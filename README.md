@@ -11,7 +11,8 @@ Herdr's `main` layout plus:
 - An agents list that shows those detached ACP sessions under their tab, with
   their sub-agents nested.
 - A keyboard-driven file explorer in the side panel's Files slot that opens
-  files in Helix (`herdr-explorer`), and Ctrl+click on terminal paths into Helix.
+  files in Helix and creates, renames and deletes files (`herdr-explorer`), and
+  Ctrl+click on terminal paths into Helix.
 - Ctrl+click on a `localhost` URL with a port in a terminal on an SSH machine
   forwards that port to this computer and opens the page in the browser
   (`port-forward`). The **Port forwards** command-palette entry (search

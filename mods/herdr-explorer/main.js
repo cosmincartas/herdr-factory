@@ -6,10 +6,11 @@
 // reveal its current file with `herdr-explorer reveal` (see bin/herdr-explorer).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, InputState, Input, Popover } from "gpui-base";
-import { spaces, panes, focused, theme, nextCommand, notify, checking, exec, readTextFile, watchFolder } from "herdr";
+import { spaces, panes, focused, theme, nextCommand, notify, checking, exec, readTextFile, watchFolder, openOverlay } from "herdr";
 import { listFolder, gitTop, gitMarks, TOTAL } from "./listing.js";
 import { listFiles, findFiles, searchContent, columnOf, MAX_FILE_RESULTS, MAX_MATCHES } from "./search.js";
 import { Router } from "./router.js";
+import { parseName, createEntry, renameEntry, trashTool, deleteEntry } from "./fileops.js";
 
 const ICON = name => `mods/herdr-explorer/${name}.svg`;
 const parentOf = path => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -37,6 +38,10 @@ const RESULT_FILE_H = 28, RESULT_MATCH_H = 20;
 const JUMP_ALPHABET = "abcdefghijklmnopqrstuvwxyz";
 const jumpLabels = n => n <= JUMP_ALPHABET.length ? [...JUMP_ALPHABET].slice(0, n)
   : [...JUMP_ALPHABET].flatMap(a => [...JUMP_ALPHABET].map(b => a + b)).slice(0, n);
+/** The tree row key of the name being typed for a new entry (no path holds a NUL). */
+const NEW_ROW = "\0new";
+/** A delete confirmed later than this after its dialog opened is ignored. */
+const CONFIRM_MAX_AGE = 5 * 60 * 1000;
 /** How many folders one refresh lists at once (remote spaces list slower). */
 const LIST_PARALLEL = 8;
 
@@ -102,6 +107,10 @@ export default class Explorer extends View {
     this.opts = { caseSensitive: false, wholeWord: false, regex: false, details: false };
     this.results = null; this.searching = false; this.searchError = null; this.ssel = 0; this.collapsed = new Set(); this.seq = 0;
     this.searchTimer = null; this.searchAgain = false;  // one rg at a time: the latest query waits here
+    // A name being typed in the tree: { kind: "new", parent } or { kind: "rename", path, dir },
+    // plus error (shown below the tree) and busy (the operation runs).
+    this.edit = null;
+    this.pendingDelete = null; // the entry the confirm dialog asks about, until it answers
 
     this.findInput = this.input("find", "Find files", cx => {
       this.findQuery = this.findInput.value();
@@ -111,6 +120,9 @@ export default class Explorer extends View {
     this.searchInput = this.input("search", "Search", research, open);
     this.includeInput = this.input("include", "files to include, e.g. *.ts, src/**", research, open);
     this.excludeInput = this.input("exclude", "files to exclude, e.g. *.min.js, dist/**", research, open);
+    this.editInput = this.input("edit", "Name", () => { if (this.edit) this.edit.error = null; }, (_e, cx) => this.commitEdit(cx));
+    // Clicking away ends the edit without taking the keyboard back.
+    this.editInput.on("blur", (_e, cx) => { if (this.edit && !this.edit.busy) this.cancelEdit(false); cx.notify(); });
 
     cx.spawn(async cx => { for (;;) { const c = await nextCommand(); this.command(c, cx); cx.notify(); } });
     if (checking()) return;
@@ -151,6 +163,7 @@ export default class Explorer extends View {
       this.startSearch(cx);
       if (text !== null) this.scheduleSearch(cx);
     } else if (name === "reveal") cx.spawn(async cx => this.reveal(cx));
+    else if (name === "delete-confirmed") cx.spawn(async cx => this.deleteConfirmed(cx));
   }
 
   // ---- where the tree is rooted ----
@@ -186,6 +199,7 @@ export default class Explorer extends View {
     this.marks = {}; this.dirty = new Set(); this.error = null; this.loading = false; this.again = false;
     this.againChanged = undefined;
     this.found = []; this.frows = []; this.fsel = 0; this.replaceResults(null); this.ssel = 0;
+    this.cancelEdit(false); this.pendingDelete = null;
     this.watchRoot(cx);
     this.refresh(cx);
     if (this.findQuery) this.ensureFiles(cx);
@@ -311,13 +325,16 @@ export default class Explorer extends View {
 
   rows() {
     if (this._rows) return this._rows;
-    const out = [];
+    const out = [], edit = this.edit;
     const walk = (rel, depth) => {
+      // A new entry's name is typed at the top of the folder it goes in.
+      if (edit?.kind === "new" && edit.parent === rel) out.push({ path: NEW_ROW, depth, dir: false, name: "", edit: true });
       for (const e of this.entries.get(rel) ?? []) {
         if (out.length >= TOTAL) return;
         if (!this.showHidden && e.name.startsWith(".")) continue;
         const path = rel ? `${rel}/${e.name}` : e.name;
-        out.push({ path, depth, dir: e.dir, name: e.name });
+        out.push(edit?.kind === "rename" && edit.path === path
+          ? { path, depth, dir: e.dir, name: e.name, edit: true } : { path, depth, dir: e.dir, name: e.name });
         if (e.dir && this.open.has(path)) walk(path, depth + 1);
       }
     };
@@ -534,6 +551,160 @@ export default class Explorer extends View {
     this.ssel = clamp(rows.findIndex(r => r.kind === "file" && r.path === path), rows.length - 1);
   }
 
+  // ---- file operations: a (new), r (rename), d (delete) ----
+
+  /** a: types a new entry's name at the top of the selected folder, else of the selected file's. */
+  startCreate(row, cx) {
+    if (!this.root) return;
+    const parent = !row ? "" : row.dir ? row.path : parentOf(row.path);
+    if (parent && !this.open.has(parent)) this.toggle(parent, cx);
+    this.beginEdit({ kind: "new", parent });
+  }
+
+  /** r: types a new name over the selected row, with the name before its extension selected. */
+  startRename(row) {
+    if (!this.root || !row || row.edit) return;
+    this.beginEdit({ kind: "rename", path: row.path, dir: row.dir }, row.name);
+    const dot = row.dir ? -1 : row.name.lastIndexOf(".");
+    this.editInput.set_selected_range({ start: 0, end: dot > 0 ? dot : row.name.length });
+  }
+
+  beginEdit(edit, value = "") {
+    this.edit = { ...edit, error: null, busy: false };
+    this.pending = this.jump = null;
+    this.editInput.set_value(value);
+    this.invalidateRows();
+    const i = this.rows().findIndex(r => r.edit);
+    if (i >= 0) this.scroll.scroll_to_item(i);
+    this.editInput.focus();
+  }
+
+  /** Ends the edit; `refocus`: the tree takes the keyboard back (not when a click moved it away). */
+  cancelEdit(refocus = true) {
+    if (!this.edit) return;
+    this.edit = null;
+    this.invalidateRows();
+    if (refocus) this.handle.focus();
+  }
+
+  /** Enter in the name being typed: creates or renames, then selects the result. A failure keeps
+   *  the name open with the reason below the tree, so it can be fixed. */
+  commitEdit(cx) {
+    const edit = this.edit;
+    if (!edit || edit.busy) return;
+    const name = parseName(this.editInput.value());
+    if (name.error) { edit.error = name.error; return; }
+    const parent = edit.kind === "new" ? edit.parent : parentOf(edit.path);
+    const rel = parent ? `${parent}/${name.rel}` : name.rel;
+    if (edit.kind === "rename" && rel === edit.path) return this.cancelEdit();
+    const gen = this.gen, root = this.root, on = this.on, to = folderAt(root, rel);
+    edit.busy = true;
+    cx.spawn(async cx => {
+      try {
+        if (edit.kind === "new") await createEntry(to, name.dir, on);
+        else await renameEntry(folderAt(root, edit.path), to, on);
+      } catch (e) {
+        if (this.edit === edit) { edit.busy = false; edit.error = message(e); }
+        cx.notify();
+        return;
+      }
+      if (this.edit === edit) { this.edit = null; this.invalidateRows(); if (this.typing === "edit") this.handle.focus(); }
+      if (this.gen !== gen) return;
+      if (edit.kind === "new") {
+        await this.showChanged({ show: rel, changed: [to] }, cx);
+        if (!name.dir) this.openFile(rel, true, cx);
+      } else {
+        this.moveState(edit.path, rel);
+        await this.showChanged({ show: rel, list: [parentOf(edit.path)], changed: [folderAt(root, edit.path), to] }, cx);
+      }
+      cx.notify();
+    });
+  }
+
+  /** A renamed folder keeps its open subfolders (and their listings) under its new name. */
+  moveState(from, to) {
+    const move = p => (p === from ? to : p.startsWith(from + "/") ? to + p.slice(from.length) : p);
+    this.open = new Set([...this.open].map(move));
+    this.entries = new Map([...this.entries].map(([rel, list]) => [move(rel), list]));
+    if (this.cursor) this.cursor = move(this.cursor);
+    this.invalidateRows();
+  }
+
+  /** After an operation: opens the folders above `show` and lists those that lack it, and the
+   *  folders in `list`; puts the cursor on `show`; refreshes git marks and Find files' list.
+   *  `changed`: the absolute paths, for the refresh. */
+  async showChanged({ show = null, list = [], changed = [] }, cx) {
+    const gen = this.gen, root = this.root, on = this.on, folders = new Set();
+    if (show !== null) {
+      // Every folder on the way whose listing lacks the next name: the one it was made or renamed
+      // in, and the folders made on the way (or never listed).
+      const parts = show.split("/");
+      for (let k = 0; k < parts.length; k++) {
+        const dir = parts.slice(0, k).join("/");
+        if (dir) this.open.add(dir);
+        if (!this.entries.get(dir)?.some(e => e.name === parts[k])) folders.add(dir);
+      }
+    }
+    for (const dir of list) if (dir === "" || this.open.has(dir)) folders.add(dir);
+    const listed = await listFolders(root, on, [...folders], () => this.gen !== gen,
+      dir => { if (this.gen === gen && this.open.delete(dir)) this.invalidateRows(); }, true);
+    if (this.gen !== gen) return;
+    if (listed.error) this.error = message(listed.error);
+    for (const [dir, entries] of listed.entries) if (dir === "" || this.open.has(dir)) this.entries.set(dir, entries);
+    this.invalidateRows();
+    if (show !== null) {
+      this.cursor = show;
+      const i = this.rows().findIndex(r => r.path === show);
+      if (i >= 0) this.scroll.scroll_to_item(i);
+    }
+    this.files.stale = true;
+    if (this.findQuery) this.ensureFiles(cx);
+    this.refresh(cx, changed);
+  }
+
+  /** d: asks Herdr's confirm dialog, which says whether the entry goes to the Trash or for good,
+   *  and answers with herdr-explorer.delete-confirmed. */
+  askDelete(row, cx) {
+    if (!this.root || !row || row.edit) return;
+    const gen = this.gen, on = this.on, abs = folderAt(this.root, row.path);
+    cx.spawn(async cx => {
+      let tool;
+      try { tool = await trashTool(on); }
+      catch (e) { notify({ level: "error", title: "Explorer", body: message(e) }); return; }
+      if (this.gen !== gen) return;
+      this.pendingDelete = { rel: row.path, abs, on, tool, gen, at: Date.now() };
+      const forGood = tool === "rm", what = row.dir ? "The folder and everything in it" : "The file";
+      openOverlay({ mod: "confirm", kind: "dialog", width: 440, height: 210, props: {
+        title: forGood ? `Delete “${row.name}” for good?` : `Move “${row.name}” to the Trash?`,
+        detail: forGood
+          ? `${abs}\n\nThis machine has no Trash (no trash, gio or trash-put), so this can't be undone. ${what} will be deleted.`
+          : `${abs}\n\n${what} can be restored from the Trash.`,
+        command: { name: "herdr-explorer.delete-confirmed" },
+      } });
+      cx.notify();
+    });
+  }
+
+  /** The confirm dialog's yes: deletes what askDelete asked about, then selects the row after it. */
+  async deleteConfirmed(cx) {
+    const p = this.pendingDelete;
+    this.pendingDelete = null;
+    if (!p || p.gen !== this.gen || Date.now() - p.at > CONFIRM_MAX_AGE) return;
+    const rows = this.rows(), at = rows.findIndex(r => r.path === p.rel);
+    const inside = r => r.path === p.rel || r.path.startsWith(p.rel + "/");
+    const next = at < 0 ? null
+      : rows.slice(at + 1).find(r => !inside(r) && !r.edit) ?? rows.slice(0, at).reverse().find(r => !r.edit);
+    try { await deleteEntry(p.abs, p.tool, p.on); }
+    catch (e) { notify({ level: "error", title: "Couldn't delete", body: message(e) }); cx.notify(); return; }
+    if (this.gen !== p.gen) return;
+    for (const f of [...this.open]) if (f === p.rel || f.startsWith(p.rel + "/")) { this.open.delete(f); this.entries.delete(f); }
+    if (this.cursor === p.rel || this.cursor?.startsWith(p.rel + "/")) this.cursor = next?.path ?? null;
+    this.invalidateRows();
+    await this.showChanged({ list: [parentOf(p.rel)], changed: [p.abs] }, cx);
+    this.handle.focus();
+    cx.notify();
+  }
+
   // ---- talking to Helix ----
 
   /** Opens `rel` in Helix, at `at.line`/`at.col` when given (Helix's :open takes path:line:col).
@@ -645,7 +816,8 @@ export default class Explorer extends View {
   // ---- keyboard ----
 
   key(e, cx) {
-    const k = e.key_char === "G" ? "shift-g" : e.keystroke;
+    const k = e.key_char === "G" ? "shift-g" : e.key_char === "R" ? "shift-r" : e.keystroke;
+    this.pendingDelete = null;  // a key in the explorer means the confirm dialog was dismissed
     if (this.typing) return this.typingKey(k, cx);
     const list = this.view === "search" ? "search" : this.findQuery ? "find" : "tree";
     if (this.jump) return this.jumpKey(k, cx);
@@ -718,6 +890,13 @@ export default class Explorer extends View {
 
   // Keys while an input has the keyboard: letters type; these move through the results.
   typingKey(k, cx) {
+    if (this.typing === "edit") {  // the input takes every key but Esc
+      if (k !== "escape") return;
+      this.cancelEdit();
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
     const list = this.typing === "find" ? "find" : "search";
     switch (k) {
       case "down": case "ctrl-n": this.move(list, 1); break;
@@ -798,7 +977,10 @@ export default class Explorer extends View {
       case "/": this.startFind(cx, e.key_char); break;
       case "?": case "shift-/": this.startSearch(cx, e.key_char); break;
       case ".": this.showHidden = !this.showHidden; this.invalidateRows(); break;
-      case "r": this.refresh(cx); break;
+      case "shift-r": this.refresh(cx); break;
+      case "a": this.startCreate(at < 0 ? null : row, cx); break;
+      case "r": this.startRename(row); break;
+      case "d": this.askDelete(row, cx); break;
       case "escape": case "q": this.router.focusEditor(); break;
       default: return;  // anything else (Herdr's own keys) passes through
     }
@@ -847,6 +1029,18 @@ export default class Explorer extends View {
         .text_color(color).child(mark || "•")));
   }
 
+  /** The name being typed: a new entry at the top of its folder, or a rename over its row. */
+  editRow(r, t) {
+    const error = Boolean(this.edit?.error);
+    const dir = r.path === NEW_ROW ? this.editInput.value().trim().endsWith("/") : r.dir;
+    return h_flex().id(`edit-${r.path}`).h(ROW_H).flex_none().w_full().pl(8 + r.depth * 16).pr(4).gap(4).items_center()
+      .child(div().size(12).flex_none())
+      .child(svg(ICON(dir ? "folder" : "file")).size(12).flex_none().text_color(t.muted))
+      .child(h_flex().flex_1().min_w(0).h(22).px(4).items_center().rounded(4).border_1()
+        .border_color(error ? t.ansi1 : t.accent).bg(t.input)
+        .child(Input.new(this.editInput).flex_1().min_w(0).h_full().text_size(12).text_color(t.foreground)));
+  }
+
   /** `first`: the top row while focused with no cursor, where the first key lands. */
   treeRow(r, i, t, active, first) {
     return this.nodeRow(r, {
@@ -864,10 +1058,11 @@ export default class Explorer extends View {
 
   /** A tree row's click, from the virtual list's `on_item_click` (keyed by row path). */
   clickTree(path, cx) {
+    const row = this.rows().find(r => r.path === path);
+    if (row?.edit) return;  // a click in the name being typed stays there
     this.jump = this.pending = null;
     this.cursor = path;
     this.handle.focus();
-    const row = this.rows().find(r => r.path === path);
     if (row?.dir) this.toggle(path, cx); else if (row) this.openFile(path, true, cx);
     cx.notify();
   }
@@ -902,7 +1097,7 @@ export default class Explorer extends View {
       onClick: (key, cx) => (kind === "tree" ? this.clickTree(key, cx) : this.clickFound(key, cx)),
       build: range => rows.slice(range.start, range.end).map((r, n) => {
         const i = range.start + n;
-        return kind === "tree" ? this.treeRow(r, i, t, active, first && i === 0)
+        return kind === "tree" ? (r.edit ? this.editRow(r, t) : this.treeRow(r, i, t, active, first && i === 0))
           : this.foundRow(r, i, t, active);
       }),
     });
@@ -1017,7 +1212,7 @@ export default class Explorer extends View {
         .tooltip(this.root ? `${this.root}\n${where}` : where)
         .child(this.root?.split("/").pop() || "Explorer"))
       .child(this.iconButton("explorer-collapse", "list-collapse", "Collapse All", () => this.collapseAll(), t, this.open.size === 0))
-      .child(this.iconButton("explorer-refresh", this.loading ? "loader-circle" : "refresh-cw", "Refresh Explorer (r)", cx => this.refresh(cx), t, !this.root))
+      .child(this.iconButton("explorer-refresh", this.loading ? "loader-circle" : "refresh-cw", "Refresh Explorer (R)", cx => this.refresh(cx), t, !this.root))
       .child(more);
   }
 
@@ -1134,6 +1329,10 @@ export default class Explorer extends View {
       .when(Boolean(this.pending || this.jump), el => el.child(div().flex_none().px(8).py(4).border_t(1).border_color(t.border)
         .text_size(11).text_color(t.muted)
         .child(this.jump ? "Type a label to jump · Esc cancels"
-          : mode === "search" ? "g  g top · e end" : "g  g top · e end · w jump to a row")));
+          : mode === "search" ? "g  g top · e end" : "g  g top · e end · w jump to a row")))
+      .when(Boolean(this.edit), el => el.child(div().flex_none().px(8).py(4).border_t(1).border_color(t.border)
+        .text_size(11).text_color(this.edit.error ? t.ansi1 : t.muted)
+        .child(this.edit.error || (this.edit.busy ? "Working…"
+          : this.edit.kind === "new" ? "Enter creates · end with / for a folder · Esc cancels" : "Enter renames · Esc cancels"))));
   }
 }

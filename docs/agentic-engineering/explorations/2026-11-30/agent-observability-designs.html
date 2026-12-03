@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Agent observability: candidate designs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --fg:#1d1d1b; --muted:#6b6b66; --line:#e3e2dc; --accent:#2f5d8a; --good:#2e7d4f; --bad:#a3412f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151514; --card:#1e1e1c; --fg:#ececea; --muted:#9a9a94; --line:#33332f; --accent:#7fb0e0; --good:#7cc79a; --bad:#e0907f; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:28px 32px 8px; max-width:1500px; margin:0 auto; }
+  h1 { margin:0 0 4px; font-size:24px; } .sub { color:var(--muted); margin:0; }
+  main { max-width:1500px; margin:0 auto; padding:16px 32px 48px; display:grid; gap:20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  @media (max-width:1000px) { .pair { grid-template-columns:1fr; } }
+  h2 { margin:0 0 6px; font-size:18px; } .tag { font-size:12px; color:var(--accent); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .decision { margin:6px 0 14px; } .decision b { color:var(--accent); }
+  .mermaid { background:transparent; text-align:center; margin:8px 0 12px; overflow-x:auto; }
+  ul { margin:6px 0 0; padding-left:20px; } li { margin:3px 0; }
+  .pro { color:var(--good); } .con { color:var(--bad); }
+  table { border-collapse:collapse; width:100%; font-size:14px; } th, td { border-top:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; } th { color:var(--muted); font-weight:600; }
+  .rec { border-left:3px solid var(--accent); padding:6px 12px; margin-top:12px; }
+</style></head>
+<body>
+<header>
+  <h1>Agent observability: candidate designs</h1>
+  <p class="sub">Supporting page for <code>agent-observability.md</code> · 2026-11-30 · tracks Claude Code, Codex and Pi only</p>
+</header>
+<main>
+  <section>
+    <div class="tag">Shared foundation · both candidates</div>
+    <h2>Correlation: hc tree + session registration + edge labels</h2>
+    <p class="decision"><b>Key decision:</b> correlate through hc's <code>parent</code> tree plus a per-terminal session registration. The spike showed hc gives each child a clean environment, so no ID can be passed down that way. The root terminal's worktree is the group, and descendants inherit it.</p>
+    <pre class="mermaid">flowchart TB
+  subgraph HC["herdr-core: existing"]
+    R["root terminal&lt;br/&gt;(herdr.space label)"] --&gt;|parent| C1["child t1n&lt;br/&gt;claude"]
+    R --&gt;|parent| C2["child t1s&lt;br/&gt;codex"]
+    R --&gt;|parent| C3["child t1t&lt;br/&gt;pi"]
+  end
+  REG["Registration: new&lt;br/&gt;Claude SessionStart hook&lt;br/&gt;codex/pi launcher wrapper"] --&gt;|"terminal, harness, session_id,&lt;br/&gt;log path, cwd, started_ms"| SES[("sessions.jsonl")]
+  EDGE["Edge labeler: new&lt;br/&gt;Claude PostToolUse on 'hc run'"] --&gt;|"hc label child&lt;br/&gt;parent.session, parent.tool_use, run"| HC
+  REC["Recorder: new&lt;br/&gt;follows hc events"] --&gt;|"terminals, parent links,&lt;br/&gt;status changes"| TER[("terminals.jsonl")]
+  HC --&gt; REC</pre>
+  </section>
+  <div class="pair">
+    <section>
+      <div class="tag">Candidate A · recommended</div>
+      <h2>Transcript-first</h2>
+      <p class="decision"><b>Key decision:</b> per-call data comes from each harness's own session log. No telemetry export.</p>
+      <pre class="mermaid">flowchart LR
+  HC["herdr-core&lt;br/&gt;hc events"] --&gt; REC["Recorder: new"]
+  HOOK["Registration hook + wrapper: new"] --&gt; SES[("sessions.jsonl")]
+  REC --&gt; TER[("terminals.jsonl")]
+  CL[("~/.claude/projects/*.jsonl&lt;br/&gt;+ subagents/")] --&gt; AD["Ingest adapters: new&lt;br/&gt;claude, codex, pi"]
+  CX[("~/.codex/sessions/rollout-*.jsonl")] --&gt; AD
+  PI[("~/.pi/agent/sessions/*.jsonl")] --&gt; AD
+  SES --&gt; AGG["Aggregator: new&lt;br/&gt;normalize, correlate, group"]
+  TER --&gt; AGG
+  AD --&gt; AGG
+  DOCS[("docs/context-engineering/subject/")] --&gt; AGG
+  AGG --&gt; SUM[("summary.json")]
+  SUM --&gt; MOD["Dashboard mod: new&lt;br/&gt;mods/agent-observatory"]</pre>
+      <ul>
+        <li class="pro">+ One approach for Claude, Codex and Pi; existing history shows up on day one; no telemetry setup; Code Mode stays on.</li>
+        <li class="con">− Depends on undocumented log formats; durations are estimated from timestamps.</li>
+      </ul>
+    </section>
+    <section>
+      <div class="tag">Candidate B</div>
+      <h2>OTel-first, with a Pi fallback</h2>
+      <p class="decision"><b>Key decision:</b> per-call data comes from OTLP log events sent to a local collector. Pi falls back to its session log.</p>
+      <pre class="mermaid">flowchart LR
+  HC["herdr-core&lt;br/&gt;hc events"] --&gt; REC["Recorder: new"]
+  WRAP["Wrapper sets OTEL_RESOURCE_ATTRIBUTES&lt;br/&gt;hc.terminal: new"] --&gt; CLA["Claude Code&lt;br/&gt;OTel logs"]
+  WRAP --&gt; CDX["Codex&lt;br/&gt;[otel] exporter"]
+  CLA --&gt;|OTLP| COL["Local collector: new&lt;br/&gt;OTLP to file"]
+  CDX --&gt;|OTLP| COL
+  PIS[("~/.pi/agent/sessions&lt;br/&gt;no OTel known")] --&gt; AD["Pi adapter: new"]
+  COL --&gt; EV[("otel-logs.jsonl")]
+  REC --&gt; TER[("terminals.jsonl")]
+  EV --&gt; AGG["Aggregator: new"]
+  TER --&gt; AGG
+  AD --&gt; AGG
+  AGG --&gt; SUM[("summary.json")]
+  SUM --&gt; MOD["Dashboard mod: new&lt;br/&gt;mods/agent-observatory"]</pre>
+      <ul>
+        <li class="pro">+ Exact documented <code>duration_ms</code>, success, error type and cost, with <code>prompt.id</code> correlation.</li>
+        <li class="con">− Extra daemon, two data paths (OTel plus a Pi parser), Codex env tagging unverified, no history.</li>
+      </ul>
+    </section>
+  </div>
+  <section>
+    <h2>Comparison</h2>
+    <table>
+      <tr><th>Candidate</th><th>Key decision</th><th>Constraint fit</th><th>Strongest advantage</th><th>Strongest disadvantage</th></tr>
+      <tr><td>A · Transcript-first</td><td>Session logs</td><td>All three harnesses the same way; Code Mode kept</td><td>Uniform, history from day one</td><td>Undocumented formats; estimated durations</td></tr>
+      <tr><td>B · OTel-first</td><td>OTLP log events</td><td>Exact for Claude; Pi and probably Codex need extra handling</td><td>Documented, exact timings and cost</td><td>Extra daemon, two data paths, no history</td></tr>
+    </table>
+    <p class="rec"><b>Recommendation: A.</b> It's the only option that treats all three harnesses the same today. The shared foundation lets OTel be added later as one more input to the aggregator. You decide.</p>
+  </section>
+</main>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "neutral", flowchart: { htmlLabels: true } });
+</script>
+</body></html>

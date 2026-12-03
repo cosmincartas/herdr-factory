@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Agent Observatory",
+  "palette": [
+    {
+      "title": "Agent Observatory",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-observatory"
+      },
+      "words": "observability agents sessions time tools dashboard"
+    }
+  ],
+  "overlay": {
+    "kind": "window",
+    "key": "agent-observatory",
+    "width": 0.85,
+    "height": 0.85
+  }
+}

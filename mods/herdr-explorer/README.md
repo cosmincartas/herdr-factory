@@ -21,6 +21,8 @@ Helix pane next to it. It works with upstream Helix (25.07+) and evil-helix; no 
   and open in Helix at the matching line and column. It has match case, whole word, regex,
   files to include and files to exclude (comma-separated globs), and stops at 2,000 matches.
 - Drag a row onto a terminal to paste its path.
+- **New, rename, delete** (`a`, `r`, `d`): the name is typed in the tree, like Orca's and VS Code's;
+  a delete asks first and goes to the Trash. See [File operations](#file-operations).
 
 ## How it reaches Helix
 
@@ -115,7 +117,10 @@ The Helix picked (paired, else last focused, else any in the tab) is kept in the
 | `gg` / `ge` (also `G`), `ctrl-d` / `ctrl-u` | Top / end, half page |
 | `gw` | Jump: label the rows on screen, type a label to move there (like Helix's `gw`) |
 | `.` | Show or hide dotfiles |
-| `r` | Refresh |
+| `a` | New file in the selected folder (or beside the selected file); end the name with `/` for a folder |
+| `r` | Rename the selected file or folder |
+| `d` | Delete the selected file or folder (asks first; to the Trash) |
+| `R` | Refresh |
 | `/` | Find files |
 | `?` | Search file contents |
 | `esc` / `q` | Back to the paired Helix |
@@ -132,6 +137,26 @@ In Find files and Search, letters type into the box and these keys work while ty
 
 With the keyboard on a results list (not the box), `j` `k`, `gg` / `ge` and `enter` / `l` / `o` work as in the tree,
 and `gw` labels the Find files rows (not Search results, whose rows vary in height).
+
+## File operations
+
+`a`, `r` and `d` work on the tree (not on Find files or Search results), through `fileops.js`, which
+runs `sh` through `exec`, so they work on remote spaces too.
+
+- **New** (`a`): a name row opens at the top of the selected folder (opening it), or of the selected
+  file's folder; with no row selected, at the root. `a/b/c.ts` makes the missing folders on the way;
+  a trailing `/` makes a folder. A new file opens in Helix, the way `l` opens one.
+- **Rename** (`r`): the row turns into its name, with the part before the extension selected. A path
+  such as `../` is refused, but `sub/name` moves the entry into `sub` (made if missing). An open
+  folder keeps its open subfolders. Only the case may change (`readme.md` → `README.md`).
+- In both, `enter` applies and `esc` cancels, as does clicking elsewhere. Nothing is replaced: a name
+  that is taken keeps the row open with the reason below the tree.
+- **Delete** (`d`): Herdr's confirm dialog asks first (`enter` confirms, `esc` cancels). It goes to
+  the Trash with macOS's `trash` (macOS 14+, else a `trash` on `PATH`), or `gio trash` or
+  `trash-put` on Linux. With none of them on that machine, the dialog says the delete is for good
+  and `rm -rf` is used.
+
+Helix keeps a renamed or deleted file's buffer under the old path.
 
 ## Settings
 
@@ -166,4 +191,4 @@ seeded work is over the host's budget.
 - Up to 500 entries per folder and 5,000 rows in the tree. The tree and Find files build only the
   rows on screen, so a long list scrolls smoothly.
 - Find files lists up to 50,000 files and shows the best 200 matches.
-- No file operations (create, rename, delete) or replace yet.
+- No copy, cut and paste, drag to move, multi-select, undo, or a right-click menu for file operations yet; no replace in Search.

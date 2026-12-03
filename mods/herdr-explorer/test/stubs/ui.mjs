@@ -215,6 +215,12 @@ export class InputState {
 
   value() { return this._value; }
 
+  set_selected_range(range) {
+    this.selected = range;
+    this.calls.push({ name: "set_selected_range", args: [range] });
+    return this;
+  }
+
   set_value(value) {
     this._value = value;
     this.calls.push({ name: "set_value", args: [value] });

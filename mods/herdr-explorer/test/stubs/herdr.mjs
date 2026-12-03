@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 
 /** Host calls, in order; the counters count reads for focused/panes/spaces/window/theme/checking. */
 export const calls = {
-  exec: [], hc: [], run: [], notify: [], readTextFile: [], writeTextFile: [], watchFolder: [],
+  exec: [], hc: [], run: [], notify: [], readTextFile: [], writeTextFile: [], watchFolder: [], openOverlay: [],
   focused: 0, panes: 0, spaces: 0, window: 0, theme: 0, checking: 0, nextCommand: 0,
 };
 
@@ -161,6 +161,13 @@ export function writeTextFile(path, text, expected) {
   calls.writeTextFile.push({ path, text, expected });
   return state.writeTextFile(path, text, expected);
 }
+
+export function openOverlay(spec) {
+  calls.openOverlay.push(spec);
+  return `overlay-${calls.openOverlay.length}`;
+}
+
+export function closeOverlay() { return null; }
 
 export function watchFolder(path) {
   calls.watchFolder.push(path);
