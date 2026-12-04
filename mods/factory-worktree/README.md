@@ -17,7 +17,7 @@ from `HEAD`.
 - The dialog's path preview shows where the worktree will be created.
 - A caller that creates at once can pass `{ branch, base }` in props.
 
-`factory-new-menu` (tab bar +) and `factory-menu` (a space's right-click menu) open
+`factory-new-menu` (tab bar +) and `factory-side`'s space menu (right-click a space) open
 it, New worktree at 460×420 so the six-row list fits. Open and Remove
 work as in Herdr's mod.
 

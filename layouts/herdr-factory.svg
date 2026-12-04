@@ -1,20 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
-  <rect width="320" height="200" rx="8" fill="#191724"/>
-  <rect x="0" y="0" width="70" height="200" rx="8" fill="#1f1d2e"/>
-  <rect x="10" y="14" width="40" height="6" rx="3" fill="#6e6a86"/>
-  <rect x="10" y="36" width="50" height="5" rx="2.5" fill="#908caa"/>
-  <rect x="10" y="48" width="44" height="5" rx="2.5" fill="#6e6a86"/>
-  <rect x="16" y="58" width="38" height="5" rx="2.5" fill="#6e6a86"/>
-  <rect x="10" y="100" width="50" height="5" rx="2.5" fill="#908caa"/>
-  <circle cx="14" cy="114" r="3" fill="#f6c177"/><rect x="20" y="112" width="36" height="5" rx="2.5" fill="#e0def4"/>
-  <circle cx="22" cy="126" r="3" fill="#9ccfd8"/><rect x="28" y="124" width="30" height="5" rx="2.5" fill="#6e6a86"/>
-  <circle cx="22" cy="138" r="3" fill="#eb6f92"/><rect x="28" y="136" width="30" height="5" rx="2.5" fill="#6e6a86"/>
-  <rect x="80" y="8" width="44" height="12" rx="6" fill="#26233a"/>
-  <rect x="128" y="8" width="44" height="12" rx="6" fill="#1f1d2e"/>
-  <rect x="80" y="28" width="232" height="152" rx="6" fill="#1f1d2e" stroke="#26233a"/>
-  <rect x="88" y="38" width="80" height="5" rx="2.5" fill="#908caa"/>
-  <rect x="88" y="50" width="110" height="4" rx="2" fill="#6e6a86"/>
-  <rect x="88" y="60" width="96" height="4" rx="2" fill="#6e6a86"/>
-  <rect x="88" y="70" width="104" height="4" rx="2" fill="#6e6a86"/>
-  <rect x="80" y="188" width="232" height="6" rx="3" fill="#1f1d2e"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 92">
+  <rect width="144" height="92" rx="8" fill="black"/>
+  <rect width="144" height="92" rx="8" fill="white" opacity=".11"/>
+  <path fill="white" opacity=".18" d="M46 16V8a4 4 0 0 1 4-4h21a4 4 0 0 1 4 4v8h57a6 6 0 0 1 6 6v56a6 6 0 0 1-6 6H40a6 6 0 0 1-6-6V22a6 6 0 0 1 6-6z"/>
+  <path fill="none" stroke="black" opacity=".45" d="M88 16v68m0-34h50"/>
+  <g fill="white" opacity=".5">
+    <rect x="6" y="6" width="23" height="6" rx="2"/>
+    <path d="M8 21h16v2H8zm0 7h18v2H8zm0 7h13v2H8zm0 13h16v2H8zm0 7h18v2H8zm0 7h12v2H8zM51 9h18v2H51zm29 0h10v2H80zm40 0h8v2h-8zm12 0h5v2h-5zM42 23h26v2H42zm52 0h23v2H94zm0 33h24v2H94z"/>
+  </g>
+  <path fill="white" opacity=".28" d="M43 32h35v2H43zm0 6h29v2H43zm0 6h37v2H43zm51-12h28v2H94zm0 6h21v2H94zm0 26h35v2H94zm0 6h22v2H94z"/>
 </svg>

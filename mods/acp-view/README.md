@@ -155,8 +155,8 @@ pictures in `~/.config/herdr-app/mods/acp-view-assets/` (content-named, safe to 
   bridge. That bridge is **detached**: its hc terminal gets `acp-view.space` /
   `acp-view.tab` labels instead of `herdr.space` / `herdr.tab`, so Herdr gives
   it no pane and the tab holds only the ACP pane. Herdr's own agents list,
-  tab status dots and agent count don't see it; the layout's `factory-agents`
-  (a clone of `agents`) lists it under its tab from `terminals()`, with its
+  tab status dots and agent count don't see it; the layout's `factory-side`
+  (a clone of `sheet-side`) lists it under its tab from `terminals()`, with its
   sub-agents nested, and a click focuses the ACP pane (or peeks at the
   bridge when the pane is gone). The header's hc chip peeks at it too. The folder is the focused pane's, else a
   terminal's in that tab or space (space folders can be stale).

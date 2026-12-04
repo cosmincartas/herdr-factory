@@ -4,12 +4,20 @@ import { exec } from "herdr";
 
 export const MAX_FILES = 50000, MAX_FILE_RESULTS = 200, MAX_MATCHES = 2000;
 
+/** What the file list may print, so a huge tree stops early (MAX_FILES paths of 256 bytes). */
+const MAX_FILES_BYTES = MAX_FILES * 256;
+
 /** Every file under `root` (relative paths), .gitignore respected, hidden files included. */
 export async function listFiles(root, on) {
-  const rg = 'rg --files --no-config --null --hidden --glob "!.git" . 2>/dev/null | head -z -n ' + MAX_FILES;
-  const find = 'find . -name .git -prune -o -type f -print0 2>/dev/null | head -z -n ' + MAX_FILES;
-  const r = await exec("sh", ["-c", `if command -v rg >/dev/null 2>&1; then ${rg}; else ${find}; fi`], { cwd: root, on, timeout: 15000 });
-  return r.stdout.split("\0").filter(Boolean).map(p => (p.startsWith("./") ? p.slice(2) : p));
+  const rg = 'rg --files --no-config --null --hidden --glob "!.git" . 2>/dev/null';
+  const find = 'find . -name .git -prune -o -type f -print0 2>/dev/null';
+  // Bounded in bytes, not paths: `head -z` is GNU-only (macOS's head has no -z), `head -c` is
+  // everywhere. The path count is capped below.
+  const r = await exec("sh", ["-c", `{ if command -v rg >/dev/null 2>&1; then ${rg}; else ${find}; fi; } | head -c ${MAX_FILES_BYTES}`],
+    { cwd: root, on, timeout: 15000 });
+  // Every path ends with NUL: the last field is empty, or a path head -c cut short. Drop it.
+  return r.stdout.split("\0").slice(0, -1).filter(Boolean).slice(0, MAX_FILES)
+    .map(p => (p.startsWith("./") ? p.slice(2) : p));
 }
 
 const BOUNDARY = new Set(["/", "_", "-", ".", " "]);

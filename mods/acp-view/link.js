@@ -21,7 +21,7 @@ export class Link {
   // tab: the pane's tab id; the bridge's terminal gets a pane there.
   // detached: no pane. The terminal gets acp-view.space/acp-view.tab labels
   // instead of Herdr's, so Herdr leaves it alone and the herdr-factory
-  // layout's agents list (factory-agents) shows it under that tab.
+  // layout's agents list (factory-side) shows it under that tab.
   constructor({ cwd, tab, detached, store, resumeOf, shouldStart, onEvent, onState }) {
     this.store = store;
     this.cwd = cwd;

@@ -42,7 +42,7 @@ before(async () => {
     + '    : > "$FAKE_MV_LOCK/go"\n'
     + '  fi\n'
     + 'fi\n'
-    + 'exec /usr/bin/mv "$@"\n');
+    + 'exec /bin/mv "$@"\n');  // /bin/mv: macOS has no /usr/bin/mv; merged-/usr Linux has both
   await chmod(join(fakeBin, "mv"), 0o755);
 });
 

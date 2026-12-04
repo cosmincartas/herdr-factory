@@ -16,7 +16,7 @@
 //             (factory-new-menu). A mod pane isn't told its tab, so it waits
 //             until it is the shown tab's only, focused pane, keeps that tab
 //             id in its store, and only then starts the bridge with its labels.
-//             Its bridge is detached: no pane; factory-agents lists it.
+//             Its bridge is detached: no pane; factory-side's agents list shows it.
 //
 // The bridge runs in an hc terminal with a pane in this tab (link.js), so the
 // session is an hc agent: it is in the Agents sidebar, and agents Claude starts

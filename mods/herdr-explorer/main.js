@@ -6,7 +6,7 @@
 // reveal its current file with `herdr-explorer reveal` (see bin/herdr-explorer).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, InputState, Input, Popover } from "gpui-base";
-import { spaces, panes, focused, theme, nextCommand, notify, checking, exec, readTextFile, watchFolder, openOverlay } from "herdr";
+import { spaces, panes, focused, theme, nextCommand, notify, checking, exec, readTextFile, watchFolder, openOverlay, props } from "herdr";
 import { listFolder, gitTop, gitMarks, TOTAL } from "./listing.js";
 import { listFiles, findFiles, searchContent, columnOf, MAX_FILE_RESULTS, MAX_MATCHES } from "./search.js";
 import { Router } from "./router.js";
@@ -1190,7 +1190,7 @@ export default class Explorer extends View {
     return svg(ICON("loader-circle")).size(12).flex_none().text_color(t.muted);
   }
 
-  toolbar(t) {
+  toolbar(t, focusLine = false) {
     const target = this.router.target();
     const where = target ? `Opens in ${target.name || "Helix"} · ${target.terminal}` : "No Helix pane: opening a file starts one";
     const more = Popover.new("explorer-more").anchor("top_right").open(this.menuOpen)
@@ -1207,7 +1207,7 @@ export default class Explorer extends View {
           .child(div().size(14).flex_none().when(this.showHidden, el => el.child(svg(ICON("check")).size(14).text_color(t.foreground))))
           .child(div().flex_1().child("Show Dotfiles"))
           .child(div().text_size(11).text_color(t.dim).child("."))));
-    return h_flex().h(32).min_h(32).flex_none().px(8).gap(8).items_center().border_b(1).border_color(t.border)
+    return h_flex().h(32).min_h(32).flex_none().px(8).gap(8).items_center().border_b(1).border_color(focusLine ? t.accent : t.border)
       .child(div().id("explorer-root").flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground)
         .tooltip(this.root ? `${this.root}\n${where}` : where)
         .child(this.root?.split("/").pop() || "Explorer"))
@@ -1317,10 +1317,14 @@ export default class Explorer extends View {
         .when(!this.searchError && res && !res.total, el => el.child(this.note("No results", t)))
         .when(!this.searchError && rows.length > 0, el => el.child(this.resultList(rows, t, active))));
     }
+    // bare (as for Herdr's Files and Changes): no card of its own, so the layout's surface shows
+    // through; the toolbar's underline turns accent while it has the keyboard.
+    const bare = props()?.bare === true;
     return v_flex().id("herdr-explorer").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(active ? t.accent : t.border)
+      .size_full().min_h(0).overflow_hidden()
+      .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(active ? t.accent : t.border))
       .text_color(t.foreground).text_size(12)
-      .child(this.toolbar(t))
+      .child(this.toolbar(t, bare && active))
       .child(v_flex().flex_none().px(8).py(8).gap(8).border_b(1).border_color(t.border)
         .child(this.viewSwitch(t))
         .child(mode === "search" ? this.searchField(t) : this.findField(t))

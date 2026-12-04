@@ -43,7 +43,11 @@ case "${1:-}" in
     [ $# -gt 0 ] && present=1 || present=0
     mkdir -p "$dir"
     tmp="$dir/command.$$.tmp"  # one per invocation: concurrent CLIs must not share it
-    printf '%s\t%s\t%s\t%s\n' "$cmd" "$present" "$(date +%s%3N)" "$*" > "$tmp"  # text: %{selection}, say
+    # Milliseconds. %3N is GNU-only (macOS's date prints "3N"); %N works on GNU and macOS 15+,
+    # else whole seconds will do (the mod only checks the request is recent).
+    now=$(date +%s%N)
+    case "$now" in *[!0-9]*) now=$(($(date +%s) * 1000)) ;; *) now=${now%??????} ;; esac
+    printf '%s\t%s\t%s\t%s\n' "$cmd" "$present" "$now" "$*" > "$tmp"  # text: %{selection}, say
     mv -f "$tmp" "$dir/command"
     # Publish first: a panel shown for the first time starts its mod after this returns, so the
     # request must already be there for the mod to read at its start (and again on the wake).

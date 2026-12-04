@@ -24,14 +24,12 @@ Herdr's `main` layout plus:
 
 | Path | What it is |
 |---|---|
-| `layouts/herdr-factory.json` | The window: sidebar (spaces, agents), tab bar, panes, Files/Changes panel, status bar |
+| `layouts/herdr-factory.json` | The window, a clone of Herdr 0.1.20's `main` (tabs joined to one sheet with the panes, `sheet-pane` headers): sidebar (spaces, agents), tab bar with the Files/Changes toggles, panes, Files/Changes panel |
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
-| `mods/factory-spaces/` | Clone of Herdr's `spaces`: right-click opens `factory-menu` |
-| `mods/factory-menu/` | Clone of `menu`: a space's New, Open and Remove worktree open `factory-worktree` |
-| `mods/factory-tabs/` | Clone of Herdr's `tabs`: + opens `factory-new-menu`, right-click opens `factory-menu` |
+| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu` |
+| `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
 | `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New and Open worktree open `factory-worktree` |
 | `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from; see its README |
-| `mods/factory-agents/` | Clone of `agents`: lists detached ACP bridges (`acp-view.tab` label) |
 | `mods/acp-view/` | Claude Code over ACP, drawn natively; see its README |
 | `mods/herdr-explorer/` | File explorer and Ctrl+click handler that open files in Helix; see its README |
 | `mods/herdr-tui-prefix/` | `Ctrl+B` prefix popup, tmux-style; see its README |
