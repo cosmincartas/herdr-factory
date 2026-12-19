@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Agent Usage",
+  "palette": [
+    {
+      "title": "Agent Usage",
+      "command": "mod.open",
+      "args": {
+        "name": "agent-usage"
+      },
+      "words": "usage limits quota claude codex copilot rate plan"
+    }
+  ],
+  "overlay": {
+    "kind": "window",
+    "key": "agent-usage",
+    "width": 720,
+    "height": 560
+  }
+}

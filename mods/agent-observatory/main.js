@@ -3,10 +3,14 @@
 // helper/snapshot.mjs reads the session files and hc, and writes summary.json.
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, home, nextCommand, props, readTextFile, run, settings, theme, watchFolder } from "herdr";
+import { v_flex, h_flex, Popover } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, home, nextCommand, props, run, settings, theme, watchFolder } from "herdr";
 
 const STALE_MS = 5 * 60e3;
+// Periods the snapshot can cover: [days, label, most recent session files read].
+const PERIODS = [[1, "Last 24 hours", 60], [7, "Last 7 days", 150], [30, "Last 30 days", 400], [90, "Last 90 days", 1000]];
+const DEFAULT_DAYS = 7;
+const periodLabel = (days) => PERIODS.find(([d]) => d === days)?.[1] ?? "Last " + days + " days";
 const VIEWS = [["wt", "Worktrees"], ["tree", "Run trees"], ["sess", "Sessions"], ["hot", "Hotspots"], ["life", "Lifecycle"]];
 // Validated categorical slots (dataviz reference palette), stepped per mode.
 const CAT = { light: { m: "#257de0", t: "#f47230", w: "#00b894" }, dark: { m: "#338ced", t: "#e76624", w: "#00a888" } };
@@ -36,6 +40,8 @@ export default class AgentObservatory extends View {
     this.refreshing = false;
     this.error = "";
     this.view = "wt";
+    this.days = null; // the chosen period; null until the snapshot says what it covers
+    this.periodOpen = false;
     this.cur = null;
     this.treeIdx = 0;
     this.dir = home() + "/.local/state/herdr-observatory";
@@ -54,6 +60,8 @@ export default class AgentObservatory extends View {
     });
     cx.spawn(async (cx) => {
       await this.load();
+      // The last snapshot's period is the one the user chose last.
+      this.days = this.data?.days ?? DEFAULT_DAYS;
       cx.notify();
       if (!this.data || Date.now() - this.data.generated > STALE_MS) await this.refresh(cx);
       await exec("mkdir", ["-p", this.dir]);
@@ -66,28 +74,61 @@ export default class AgentObservatory extends View {
     });
   }
 
+  // Read with cat, not readTextFile: that stops at 1 MiB, and a 90-day snapshot is larger (exec allows 8 MiB).
   async load() {
-    const text = await readTextFile(this.file).catch(() => null);
-    if (text) {
-      try { this.data = JSON.parse(text); this.byId = Object.fromEntries(this.data.sessions.map((s) => [s.id, s])); }
-      catch { /* mid-write: the next change reloads */ }
+    const r = await exec("cat", [this.file]).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }));
+    if (r.code === 0 && r.stdout) {
+      // The helper writes a temp file and renames it, so a failed parse means a bad file, not one mid-write.
+      try { const data = JSON.parse(r.stdout); this.data = data; this.byId = Object.fromEntries(data.sessions.map((s) => [s.id, s])); }
+      catch (e) { this.error = "Couldn't read the snapshot (" + Math.round(r.stdout.length / 1024) + " KB): " + e.message; }
     }
     this.loading = false;
   }
 
   async refresh(cx) {
-    if (this.refreshing) return;
+    if (this.refreshing) { this.again = true; return; }
     this.refreshing = true;
     this.error = "";
     cx.notify();
     const node = await this.nodePath();
-    const r = node
-      ? await exec(node, [this.helper, "--out", this.file], { timeout: 300000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }))
-      : { code: -1, stdout: "", stderr: "node not found on PATH or in your login shell" };
-    if (r.code) this.error = "Snapshot failed: " + (r.stderr || r.stdout).trim().slice(0, 300);
+    do {
+      this.again = false;
+      const days = this.days ?? DEFAULT_DAYS;
+      const max = PERIODS.find(([d]) => d === days)?.[2] ?? 150;
+      const r = node
+        ? await exec(node, [this.helper, "--days", String(days), "--max", String(max), "--out", this.file], { timeout: 300000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }))
+        : { code: -1, stdout: "", stderr: "node not found on PATH or in your login shell" };
+      if (r.code) this.error = "Snapshot failed: " + (r.stderr || r.stdout).trim().slice(0, 300);
+      await this.load();
+    } while (this.again && node); // the period changed while this snapshot was running
     this.refreshing = false;
-    await this.load();
     cx.notify();
+  }
+
+  setPeriod(days, cx) {
+    this.periodOpen = false;
+    if (days !== this.days) { this.days = days; cx.spawn(async (cx) => this.refresh(cx)); }
+    cx.notify();
+  }
+
+  // Header dropdown: the period the snapshot covers.
+  periodMenu(t) {
+    const days = this.days ?? this.data?.days ?? DEFAULT_DAYS;
+    const open = this.periodOpen;
+    return Popover.new("period").anchor("top_right").open(open)
+      .on_open_change((v, cx) => { this.periodOpen = v; cx.notify(); })
+      .trigger(div().id("period-button").px(10).py(4).rounded(6).text_size(12).cursor_pointer()
+        .bg(open ? t.hover : t.raised).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .tooltip("Which sessions the snapshot reads").child(periodLabel(days) + " ▾"))
+      .content(v_flex().id("period-list").mt(4).p(4).min_w(170).rounded(8).bg(t.popover ?? t.raised)
+        .border(1).border_color(t.border).shadow_md().text_size(12.5)
+        .children(PERIODS.map(([d, label]) => {
+          const on = d === days;
+          return h_flex().id("period-" + d).px(10).py(5).gap(8).items_center().rounded(5).cursor_pointer()
+            .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.setPeriod(d, cx))
+            .child(div().w(12).text_color(t.accent ?? t.foreground).child(on ? "✓" : ""))
+            .child(div().text_color(on ? t.accent ?? t.foreground : t.foreground).child(label));
+        })));
   }
 
   // Herdr's PATH may lack version managers (mise, nvm) that the shell rc adds: ask the shell once.
@@ -227,7 +268,7 @@ export default class AgentObservatory extends View {
     const col = (w, el) => div().w(w).flex_none().child(el);
     return v_flex().gap(14)
       .child(v_flex().child(div().text_size(40).font_semibold().child(fmt(all.active)))
-        .child(div().text_color(t.muted).child("active agent time · " + ss.length + " sessions · " + rows.length + " worktrees · last " + this.data.days + " days")))
+        .child(div().text_color(t.muted).child("active agent time · " + ss.length + " sessions · " + rows.length + " worktrees · " + periodLabel(this.data.days).toLowerCase())))
       .child(h_flex().gap(10).flex_wrap()
         .child(this.tile(t, "Model time", fmt(all.model), pct(all.model, all.active) + " of active"))
         .child(this.tile(t, "Tool time", fmt(all.tool), pct(all.tool, all.active) + " of active"))
@@ -292,7 +333,7 @@ export default class AgentObservatory extends View {
   vSess(t) {
     const ss = this.data.sessions;
     const s = this.byId[this.cur] || ss[0];
-    if (!s) return this.card(t, "No sessions", "Nothing in the last " + this.data.days + " days.");
+    if (!s) return this.card(t, "No sessions", "Nothing in the " + periodLabel(this.data.days).toLowerCase() + ".");
     const C = this.colors();
     const list = v_flex().w(280).flex_none().gap(2).children(ss.map((x, i) =>
       v_flex().id("sl" + i).px(10).py(6).rounded(6).cursor_pointer().gap(1)
@@ -397,8 +438,9 @@ export default class AgentObservatory extends View {
     const d = this.data;
     const header = h_flex().gap(12).items_center().px(16).py(10).border_b(1).border_color(t.border)
       .child(div().font_semibold().text_size(15).child("Agent Observatory"))
-      .child(div().text_size(12).text_color(t.muted).child(d ? d.sessions.length + " sessions · last " + d.days + " days · updated " + ago(d.generated) : this.loading ? "loading…" : "no snapshot yet"))
+      .child(div().text_size(12).text_color(t.muted).child(d ? d.sessions.length + " sessions · " + periodLabel(d.days).toLowerCase() + " · updated " + ago(d.generated) : this.loading ? "loading…" : "no snapshot yet"))
       .child(div().flex_1())
+      .child(this.periodMenu(t))
       .child(this.button("refresh", this.refreshing ? "Refreshing…" : "Refresh", (_e, cx) => cx.spawn(async (cx) => this.refresh(cx)), t))
       .child(this.button("close", "Close", () => this.close(), t));
     const tabs = h_flex().gap(2).px(12).border_b(1).border_color(t.border).children(VIEWS.map(([k, label], i) =>

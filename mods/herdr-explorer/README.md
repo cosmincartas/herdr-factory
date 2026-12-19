@@ -21,6 +21,9 @@ Helix pane next to it. It works with upstream Helix (25.07+) and evil-helix; no 
   and open in Helix at the matching line and column. It has match case, whole word, regex,
   files to include and files to exclude (comma-separated globs), and stops at 2,000 matches.
 - Drag a row onto a terminal to paste its path.
+- **Markdown preview**: `.md`, `.markdown` and `.mdx` rows have an eye at their right end; click it
+  (or press `p`) to show the file rendered in an `md-preview` pane to the right, which reloads as the
+  file changes. One preview per tab: previewing another file switches it. See `mods/md-preview`.
 - **New, rename, delete** (`a`, `r`, `d`): the name is typed in the tree, like Orca's and VS Code's;
   a delete asks first and goes to the Trash. See [File operations](#file-operations).
 
@@ -114,6 +117,7 @@ The Helix picked (paired, else last focused, else any in the tab) is kept in the
 | `h` / `←` | Collapse folder, or go to its parent |
 | `enter` | Toggle folder, or open file in Helix and focus it |
 | `o` | Open file in Helix, keep the explorer focused |
+| `p` | Markdown file: show it rendered in the tab's preview pane (as the row's eye does) |
 | `gg` / `ge` (also `G`), `ctrl-d` / `ctrl-u` | Top / end, half page |
 | `gw` | Jump: label the rows on screen, type a label to move there (like Helix's `gw`) |
 | `.` | Show or hide dotfiles |

@@ -9,12 +9,15 @@ Open it from the command palette: **Agent Observatory**.
 - **Hotspots:** alerts and the slowest calls across all sessions.
 - **Lifecycle:** `docs/context-engineering/<subject>/` stages and the sessions that wrote them.
 
+The dropdown next to Refresh picks the period: the last 24 hours, 7 days (the default), 30 days or 90 days.
+The choice is kept with the snapshot, so the window reopens on it.
+
 Keys inside the window: `1`–`5` switch views, `r` refreshes, `Esc` closes. Commands for `keys.json` or `herdr-app do`:
 `agent-observatory.wt|tree|sess|hot|life|refresh`.
 
 ## How it works
 
-`helper/snapshot.mjs` (Node, no dependencies) reads the last 7 days of session files
+`helper/snapshot.mjs` (Node, no dependencies) reads the session files of the chosen period (7 days by default)
 (`~/.claude/projects`, `~/.codex/sessions`, `~/.pi/agent/sessions`), `hc ls/get`, and the acp-view
 SessionStart map, then writes `~/.local/state/herdr-observatory/summary.json`. The view runs it when the
 snapshot is older than 5 minutes or on Refresh, and redraws when the file changes.

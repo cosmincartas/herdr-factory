@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Links this repo's layout and mods into Herdr's home, so Herdr reads them
+# Links this repo's layout, themes and mods into Herdr's home, so Herdr reads them
 # from here, and herdr-explorer's Helix helper into ~/.local/bin. Safe to run
 # again. A link that points elsewhere is replaced; anything else already there
 # is moved to <home>/.pre-herdr-factory/<time>/ (outside mods/, so Herdr
@@ -32,6 +32,7 @@ link() {
 }
 
 for f in "$repo"/layouts/*; do link "$f" "$home/layouts/$(basename "$f")" "layouts/$(basename "$f")"; done
+for f in "$repo"/themes/*.json; do link "$f" "$home/themes/$(basename "$f")" "themes/$(basename "$f")"; done
 for d in "$repo"/mods/*/; do
   name="$(basename "$d")"
   link "$repo/mods/$name" "$home/mods/$name" "mods/$name"

@@ -13,12 +13,19 @@ Herdr's `main` layout plus:
 - A keyboard-driven file explorer in the side panel's Files slot that opens
   files in Helix and creates, renames and deletes files (`herdr-explorer`), and
   Ctrl+click on terminal paths into Helix.
+- A Markdown preview pane: the eye on a `.md` row in the explorer (or `p`) shows the
+  file rendered beside the terminals, live as it changes (`md-preview`).
 - Ctrl+click on a `localhost` URL with a port in a terminal on an SSH machine
   forwards that port to this computer and opens the page in the browser
   (`port-forward`). The **Port forwards** command-palette entry (search
   "ssh tunnel ports") opens a dialog that adds, lists and stops forwards.
 - A start-point picker in the New worktree dialog (`factory-worktree`).
 - A tmux-style `Ctrl+B` prefix (`herdr-tui-prefix`).
+- **Agent Usage** in the command palette: Claude, Codex and Copilot plan
+  limits used and when they reset (`agent-usage`).
+- **Subagents** in the command palette: the `hc run` templates herdr-core offers,
+  with their model, effort and how many are running; add one or change its
+  harness, model, reasoning and instructions (`subagents`).
 
 ## Contents
 
@@ -26,13 +33,17 @@ Herdr's `main` layout plus:
 |---|---|
 | `layouts/herdr-factory.json` | The window, a clone of Herdr 0.1.20's `main` (tabs joined to one sheet with the panes, `sheet-pane` headers): sidebar (spaces, agents), tab bar with the Files/Changes toggles, panes, Files/Changes panel |
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
+| `themes/saffron-nightfall.json` | Rex's Saffron Nightfall theme, from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes); pick it in Herdr's theme picker |
 | `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu` |
 | `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
 | `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New and Open worktree open `factory-worktree` |
 | `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from; see its README |
 | `mods/acp-view/` | Claude Code over ACP, drawn natively; see its README |
 | `mods/herdr-explorer/` | File explorer and Ctrl+click handler that open files in Helix; see its README |
+| `mods/md-preview/` | Markdown preview pane, opened from the explorer; see its README |
 | `mods/herdr-tui-prefix/` | `Ctrl+B` prefix popup, tmux-style; see its README |
+| `mods/agent-usage/` | **Agent Usage** window: plan limits for Claude, Codex and Copilot; see its README |
+| `mods/subagents/` | **Subagents** window: lists, adds and edits the templates `hc run` can start; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
 
 The `factory-*` mods are clones of Herdr's shipped mods (`cloned_from` in
@@ -45,7 +56,7 @@ update, compare them with `~/.config/herdr-app/mods/<name>/`.
 ./install.sh
 ```
 
-It links each layout file and mod folder into `~/.config/herdr-app`
+It links each layout file, theme file and mod folder into `~/.config/herdr-app`
 (`HERDR_APP_HOME` picks another), so Herdr runs the files in this repo, and
 `herdr-explorer`'s Helix helper into `~/.local/bin`. Anything it replaces
 that isn't a link is moved to `~/.config/herdr-app/.pre-herdr-factory/<time>/`.

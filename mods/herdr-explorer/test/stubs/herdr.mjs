@@ -8,13 +8,14 @@ import { spawn } from "node:child_process";
 
 /** Host calls, in order; the counters count reads for focused/panes/spaces/window/theme/checking. */
 export const calls = {
-  exec: [], hc: [], run: [], notify: [], readTextFile: [], writeTextFile: [], watchFolder: [], openOverlay: [],
+  exec: [], hc: [], run: [], notify: [], readTextFile: [], writeTextFile: [], watchFolder: [], openOverlay: [], setShared: [],
   focused: 0, panes: 0, spaces: 0, window: 0, theme: 0, checking: 0, nextCommand: 0,
 };
 
 /** Outstanding `watchFolder` calls: { path, watch, resolve(paths) }. */
 export const watches = [];
 
+const sharedValues = new Map();  // shared() / setShared()
 const commands = [];       // pushed before a nextCommand call
 const commandWaiters = []; // nextCommand calls waiting for pushCommand
 
@@ -119,6 +120,7 @@ export function reset() {
   // that would let the previous test's Explorer resume, refresh and re-arm a watch into this
   // test's records. The next test's watchFolder call is the only one it can see.
   watches.length = 0;
+  sharedValues.clear();
   execRoutes.length = 0;
   commands.length = 0;
   commandWaiters.length = 0;
@@ -213,7 +215,7 @@ export function nextCommand() {
 export function home() { return process.env.HOME ?? "/home/test"; }
 export function appHome() { return process.env.HERDR_APP_HOME ?? "/home/test/.config/herdr-app"; }
 export function props() { return {}; }
-export function shared() { return undefined; }
-export function setShared() { return null; }
+export function shared(key) { return sharedValues.get(key); }
+export function setShared(key, value) { calls.setShared.push({ key, value }); sharedValues.set(key, value); return null; }
 export function agents() { return []; }
 export function terminals() { return []; }

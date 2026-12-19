@@ -11,6 +11,7 @@ import { listFolder, gitTop, gitMarks, TOTAL } from "./listing.js";
 import { listFiles, findFiles, searchContent, columnOf, MAX_FILE_RESULTS, MAX_MATCHES } from "./search.js";
 import { Router } from "./router.js";
 import { parseName, createEntry, renameEntry, trashTool, deleteEntry } from "./fileops.js";
+import { isMarkdown, previewMarkdown } from "./preview.js";
 
 const ICON = name => `mods/herdr-explorer/${name}.svg`;
 const parentOf = path => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -42,6 +43,9 @@ const jumpLabels = n => n <= JUMP_ALPHABET.length ? [...JUMP_ALPHABET].slice(0, 
 const NEW_ROW = "\0new";
 /** A delete confirmed later than this after its dialog opened is ignored. */
 const CONFIRM_MAX_AGE = 5 * 60 * 1000;
+/** A press this close to a row list's right edge lands on a Markdown row's eye (its row's 8 px
+ *  right padding, the 16 px eye, and the list's 4 px padding). */
+const EYE_ZONE = 30;
 /** How many folders one refresh lists at once (remote spaces list slower). */
 const LIST_PARALLEL = 8;
 
@@ -725,6 +729,22 @@ export default class Explorer extends View {
     });
   }
 
+  /** Shows the Markdown file `rel` in this tab's preview pane, beside the tab's Helix (else its
+   *  last terminal) when one opens. */
+  preview(rel) {
+    const tab = focused()?.tab;
+    const beside = this.router.target(tab)?.pane ?? (tab ? this.router.lastPane.get(tab) : null);
+    try { previewMarkdown(`${this.root}/${rel}`, this.on, { beside }); }
+    catch (e) { notify({ level: "error", title: "Markdown preview", body: message(e) }); }
+  }
+
+  /** True when the press that led to this click was on `row`'s eye (a Markdown file's). */
+  onEye(row) {
+    const x = this.pressFromRight;
+    this.pressFromRight = null;
+    return !row.dir && isMarkdown(row.name) && x != null && x <= EYE_ZONE;
+  }
+
   async watchReveals(cx) {
     const r = await exec("sh", ["-c", 'd="${XDG_RUNTIME_DIR:-/tmp}/herdr-explorer"; mkdir -p "$d" && printf "%s" "$d"']).catch(() => null);
     if (r?.code !== 0) return;
@@ -926,6 +946,11 @@ export default class Explorer extends View {
       case "ctrl-u": case "pageup": this.move(list, -15); break;
       case "enter": case "l": case "right": this.activate(list, true, cx); break;
       case "o": this.activate(list, false, cx); break;
+      case "p": {
+        const r = list === "find" ? this.frows[this.fsel] : null;
+        if (r && !r.dir && isMarkdown(r.name)) this.preview(r.path); else return;
+        break;
+      }
       case "h": case "left": {
         const r = list === "find" ? this.frows[this.fsel] : null;
         if (r?.dir && !this.fclosed.has(r.path)) this.toggleFiltered(r.path);
@@ -969,6 +994,7 @@ export default class Explorer extends View {
         break;
       case "enter": if (row) row.dir ? this.toggle(row.path, cx) : this.openFile(row.path, true, cx); break;
       case "o": if (row && !row.dir) this.openFile(row.path, false, cx); break;
+      case "p": if (row && !row.dir && isMarkdown(row.name)) this.preview(row.path); break;
       case "h": case "left":
         if (!row) break;
         if (row.dir && this.open.has(row.path)) this.toggle(row.path, cx);
@@ -1026,7 +1052,11 @@ export default class Explorer extends View {
       .child(svg(ICON(r.dir ? (open ? "folder-open" : "folder") : "file")).size(12).flex_none().text_color(t.muted))
       .child(name)
       .when(Boolean(mark) || dirty, el => el.child(div().ml_auto().mr(8).flex_none().text_size(10).font_semibold()
-        .text_color(color).child(mark || "•")));
+        .text_color(color).child(mark || "•")))
+      .when(!r.dir && isMarkdown(r.name), el => el.child(h_flex().flex_none().size(16).justify_center().items_center()
+        .rounded(3).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .when(!mark && !dirty, el => el.ml_auto())
+        .child(svg(ICON("eye")).size(12))));
   }
 
   /** The name being typed: a new entry at the top of its folder, or a rename over its row. */
@@ -1063,7 +1093,9 @@ export default class Explorer extends View {
     this.jump = this.pending = null;
     this.cursor = path;
     this.handle.focus();
-    if (row?.dir) this.toggle(path, cx); else if (row) this.openFile(path, true, cx);
+    if (row?.dir) this.toggle(path, cx);
+    else if (row && this.onEye(row)) this.preview(path);
+    else if (row) this.openFile(path, true, cx);
     cx.notify();
   }
 
@@ -1074,7 +1106,7 @@ export default class Explorer extends View {
     if (i < 0) return;
     const row = this.frows[i];
     this.fsel = i;
-    if (row.dir) this.toggleFiltered(path); else this.openFile(path, true, cx);
+    if (row.dir) this.toggleFiltered(path); else if (this.onEye(row)) this.preview(path); else this.openFile(path, true, cx);
     cx.notify();
   }
 
@@ -1082,6 +1114,12 @@ export default class Explorer extends View {
    *  its paired scrollbar, and clicks keyed by row, inside `area`. */
   virtualRows(area, { id, rows, sizes, scroll, onClick, build }) {
     return area
+      // Rows can't have handlers of their own, so the eye's click is told apart by where the
+      // press was (onEye): this sees it before the list's on_item_click.
+      .on_mouse_down("left", e => {
+        const b = e.bounds, at = e.local_position;
+        this.pressFromRight = b && at ? b.width - at.x : null;
+      })
       .child(v_virtual_list(id, rows.length, sizes,
         i => rows[i]?.key ?? rows[i]?.path ?? String(i), build)
         .size_full().track_scroll(scroll)

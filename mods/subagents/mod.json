@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Subagents",
+  "palette": [
+    {
+      "title": "Subagents",
+      "command": "mod.open",
+      "args": {
+        "name": "subagents"
+      },
+      "words": "agents templates roles hc run oracle reviewer scout tester worker"
+    }
+  ],
+  "overlay": {
+    "kind": "window",
+    "key": "subagents",
+    "width": 0.7,
+    "height": 0.85
+  }
+}
