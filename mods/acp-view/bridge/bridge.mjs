@@ -18,11 +18,12 @@
 // Usage: node bridge.mjs --cwd DIR --app-home DIR --info FILE [--log FILE] [--resume SESSION_ID] [--idle-ms N]
 
 import { spawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
+import { accessSync, constants, createWriteStream, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { WebSocketServer } from "ws";
 import { createTwoFilesPatch } from "diff";
 import { Assets } from "./assets.mjs";
@@ -141,9 +142,29 @@ function liveChildren() {
 
 // --- agent process + JSON-RPC -------------------------------------------------
 
+// The installed Claude Code (so it updates with `claude update` and runs like the
+// terminal one): CLAUDE_CODE_EXECUTABLE if already set, else `claude` on PATH, else
+// ~/.local/bin/claude. With none, the adapter falls back to the CLI its SDK bundles.
+// The adapter needs 2.1.327 or newer here; an older one fails the session at start.
+function installedClaude() {
+  if (process.env.CLAUDE_CODE_EXECUTABLE) return process.env.CLAUDE_CODE_EXECUTABLE;
+  const dirs = [...(process.env.PATH ?? "").split(delimiter).filter(Boolean), join(homedir(), ".local/bin")];
+  for (const dir of dirs) {
+    const p = join(dir, "claude");
+    try { accessSync(p, constants.X_OK); if (statSync(p).isFile()) return p; } catch {}
+  }
+  return null;
+}
+const CLAUDE = installedClaude();
+log("claude cli:", CLAUDE ?? "(bundled with the adapter)");
+
 // HC_TERMINAL_ID passes through, so Claude's `hc run` makes children of this
 // terminal. The marker tells hooks/session-start.sh this isn't a terminal Claude.
-const agent = spawn(process.execPath, [AGENT_JS], { cwd: CWD, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, HERDR_ACP_VIEW_BRIDGE: "1" } });
+const agent = spawn(process.execPath, [AGENT_JS], {
+  cwd: CWD,
+  stdio: ["pipe", "pipe", "pipe"],
+  env: { ...process.env, HERDR_ACP_VIEW_BRIDGE: "1", ...(CLAUDE ? { CLAUDE_CODE_EXECUTABLE: CLAUDE } : {}) },
+});
 agent.stderr.on("data", (d) => logStream.write(d));
 agent.on("exit", (code, signal) => {
   log("agent exited", code, signal);

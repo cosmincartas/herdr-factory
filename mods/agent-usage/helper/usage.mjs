@@ -13,6 +13,7 @@
 // Usage: node usage.mjs [--out <file>] [--print] [--only claude,codex,copilot]
 
 import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, writeFile, open } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
@@ -321,6 +322,10 @@ async function main() {
   await rename(tmp, out); // the view watches the folder: never let it see half a file
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run only as a script, not when the tests import it. Compare real paths: install.sh
+// links the mod into ~/.config/herdr-app, so argv[1] is the link while
+// import.meta.url is already resolved to the repo.
+const isMain = () => { try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } };
+if (process.argv[1] && isMain()) {
   main().catch((e) => { process.stderr.write(msg(e) + "\n"); process.exit(1); });
 }
