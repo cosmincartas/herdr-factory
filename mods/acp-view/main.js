@@ -25,13 +25,14 @@
 // Key:  keys.json  "ctrl-shift-a": "mod.open:acp-view"
 
 import { View, div, image } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, ScrollHandle, Popover } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.js";
 import { Store } from "./store.js";
 import { Transcript } from "./transcript.js";
-import { segments, hashKey } from "./segments.js";
-import { slashMatches, completion } from "./slash.js";
+import { segments, hashKey, fence, diffRanges, editorLanguage } from "./segments.js";
+import { slashMatches, completion, commandRanges, kindLabel } from "./slash.js";
+import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "./groups.js";
 import { initialPicks, pick, formContent, missing, answerLines } from "./questions.js";
 
 const SLASH_KEYS = [
@@ -39,9 +40,16 @@ const SLASH_KEYS = [
   ["down", "acp_slash_down"], ["ctrl-n", "acp_slash_down"],
   ["tab", "acp_slash_complete"], ["escape", "acp_slash_close"],
 ];
+const PLACEHOLDER = "Message Claude — Enter to send, Shift+Enter for a new line, drop images to attach";
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KIND = { read: "≡", edit: "✎", delete: "⌫", move: "⇄", search: "⌕", execute: "❯", think: "◌", fetch: "⇣", switch_mode: "⇆", other: "◇" };
 const MAX_TOOL_TEXT = 6000;
+// Sizes the header's Aa chip goes through, for Claude's replies and your messages
+// (shared by every ACP pane). Interface text keeps its own sizes, 12 at least.
+const PROSE_SIZES = [14, 15, 16, 18];
+// What may be wider than the text column: diffs, diagrams, pictures.
+const WIDE = 960;
+const CLEAR = "#00000000";
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 export default class AcpView extends View {
@@ -55,6 +63,10 @@ export default class AcpView extends View {
     this.store = new Store();
     this.transcript = new Transcript();
     this.assets = new Map();
+    // Code blocks' editors by block id: { state, src, lang, look }; see codeBlock.
+    this.codes = new Map();
+    this.codesSeen = new Set();
+    this.codesWanted = new Map();
     this.toggled = new Set();
     this.attachments = [];
     this.follow = true;
@@ -69,6 +81,8 @@ export default class AcpView extends View {
     this.slashIndex = 0;
     this.slashClosed = null;
     this.slashScroll = ScrollHandle.new();
+    // The composer's text when its commands were last marked; see markCommands.
+    this.marked = "";
     // The open question's answers in progress: { id, picks, inputs, active, error }.
     this.ask = null;
     this.askFocus = cx.focus_handle();
@@ -78,7 +92,8 @@ export default class AcpView extends View {
     st.set("cwd", this.cwd);
     this.tab = st.get("tab") ?? p.tab ?? null;
 
-    this.input = TextareaState.new({ placeholder: "Message Claude — Enter to send, Shift+Enter for a new line, drop images to attach" });
+    // No placeholder of its own: the composer draws it, or Claude's suggested next message.
+    this.input = TextareaState.new({});
     this.input.set_auto_grow(1, 10);
     this.input.on("submit", (e, cx) => {
       if (e?.shift) return;
@@ -89,6 +104,9 @@ export default class AcpView extends View {
     this.input.on("change", (_e, cx) => {
       this.slashIndex = 0;
       if (this.input.value() !== this.slashClosed) this.slashClosed = null;
+      // Marking is a step of its own for Undo and leaves the text as it was:
+      // marking again after that step is undone would trap Undo there.
+      if (this.input.value() !== this.marked) this.markCommands();
       cx.notify();
     });
     // The `/` panel's keys. "AcpSlash > Input" matches at the textarea itself,
@@ -98,6 +116,12 @@ export default class AcpView extends View {
     for (const context of ["AcpSlash > Input", "AcpSlash"]) {
       try {
         cx.bind_keys(SLASH_KEYS.map(([keystroke, action]) => ({ keystroke, action, context })));
+      } catch {}
+    }
+    // Tab takes the suggested message while the composer is empty and shows one.
+    for (const context of ["AcpSuggest > Input", "AcpSuggest"]) {
+      try {
+        cx.bind_keys([{ keystroke: "tab", action: "acp_suggest_accept", context }]);
       } catch {}
     }
 
@@ -162,7 +186,7 @@ export default class AcpView extends View {
   // A pane that comes back resumes its session in a new bridge.
   async close() {
     if (this.launcher) return;
-    this.link?.close();
+    await this.link?.close();
   }
 
   // The launcher: a new ACP pane to the right of the focused pane, in its folder.
@@ -249,6 +273,10 @@ export default class AcpView extends View {
       case "hello":
         this.transcript.reset();
         for (const ev of msg.history ?? []) this.transcript.apply(ev);
+        // Cleared while this view was away: don't resume the session from before.
+        if (msg.history?.some((ev) => ev.t === "cleared")) {
+          this.store.set("session", msg.history.some((ev) => ev.t === "user") ? this.transcript.session?.sessionId : null);
+        }
         this.working = msg.working ?? 0;
         this.terminal = msg.terminal ?? null;
         this.lookUpTerminal(this.transcript.session?.sessionId, cx);
@@ -258,6 +286,11 @@ export default class AcpView extends View {
         break;
       case "working":
         this.working = msg.working;
+        break;
+      case "cleared":
+        this.transcript.apply(msg);
+        this.store.set("session", null);
+        this.follow = true;
         break;
       case "session":
         this.transcript.apply(msg);
@@ -275,8 +308,8 @@ export default class AcpView extends View {
   }
 
   scrollToEnd() {
-    // The "end" sentinel: after the items (or after the empty-state card).
-    this.scroll.scroll_to_item(Math.max(1, this.transcript.items.length));
+    // The "end" sentinel: after the rows (or after the empty-state card).
+    this.scroll.scroll_to_item(Math.max(1, rows(this.transcript.items).length));
   }
 
   // Herdr only alerts for agents it lists. When the bridge's terminal is one,
@@ -302,6 +335,7 @@ export default class AcpView extends View {
     if (!text && !this.attachments.length) return;
     if (!this.link?.send({ t: "prompt", text, images: this.attachments })) return;
     this.input.set_value("");
+    this.marked = "";
     this.attachments = [];
     this.follow = true;
     this.scrollToEnd();
@@ -310,6 +344,30 @@ export default class AcpView extends View {
 
   cancel() {
     this.link?.send({ t: "cancel" });
+  }
+
+  // Claude's predicted next message, while the composer is empty and it's the person's turn.
+  suggested() {
+    const tr = this.transcript;
+    if (this.working || tr.exited || this.ask || tr.pendingPermission || this.input.value()) return null;
+    return tr.suggestion;
+  }
+
+  takeSuggestion(cx) {
+    const text = this.suggested();
+    if (!text) return;
+    this.input.set_value(text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    this.markCommands();
+    this.input.focus();
+    cx.notify();
+  }
+
+  copy(uid, text, cx) {
+    cx.write_to_clipboard(text);
+    this.copied = uid;
+    cx.notify();
+    cx.timer.after(1500, (cx) => { if (this.copied === uid) { this.copied = null; cx.notify(); } });
   }
 
   // The commands the `/` panel offers for the composer's text, or null when it's closed.
@@ -331,8 +389,31 @@ export default class AcpView extends View {
     const text = completion(c);
     this.input.set_value(text);
     this.input.set_selected_range({ start: text.length, end: text.length });
+    this.markCommands();
     this.input.focus();
     cx.notify();
+  }
+
+  // Makes the commands named in the composer inline tokens, which it draws in
+  // color; value() keeps their text. A token is deleted whole, so a name only
+  // becomes one once a space or a new line follows it, and is text again when
+  // more is typed onto it.
+  markCommands() {
+    const text = this.input.value();
+    this.marked = text;
+    const want = commandRanges(this.transcript.commands, text).filter((r) => /\s/.test(text[r.end] ?? ""));
+    const have = this.input.tokens();
+    const same = (a, b) => a.start === b.start && a.end === b.end;
+    const stale = have.filter((h) => !want.some((r) => same(r, h.range)));
+    const fresh = want.filter((r) => !have.some((h) => same(r, h.range)));
+    if (!stale.length && !fresh.length) return;
+    const cursor = this.input.selected_range();
+    for (const { range, token } of stale) {
+      this.input.set_selected_range(range);
+      this.input.replace(token.text);
+    }
+    for (const r of fresh) this.input.replace_range_with_token(r, { id: newId(), text: text.slice(r.start, r.end) });
+    this.input.set_selected_range(cursor);
   }
 
   // ↑/↓ (or Ctrl+P/Ctrl+N) move the highlight, Tab completes, Esc closes.
@@ -503,7 +584,9 @@ export default class AcpView extends View {
     const t = theme();
     const items = this.transcript.items;
     const clash = this.clash(t);
-    return v_flex().id("root").size_full().bg(t.background).text_color(t.foreground).text_size(13.5)
+    this.codesSeen.clear();
+    const list = rows(items);
+    const view = v_flex().id("root").size_full().bg(t.background).text_color(t.foreground).text_size(13.5)
       .track_focus(this.focus)
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .on_drop((e, cx) => { this.attach(e.paths ?? []); cx.notify(); })
@@ -513,18 +596,29 @@ export default class AcpView extends View {
         .on_scroll_wheel((e, cx) => {
           if ((e.delta?.y ?? 0) > 0 && this.follow) { this.follow = false; cx.notify(); }
         })
-        .px(22).pt(16).pb(10).gap(14)
+        .px(22).pt(16).pb(10)
         .children(this.picker ? [this.sessions(t)] : [
           ...(items.length ? [] : [this.empty(t)]),
-          ...items.map((it, i) => this.item(it, i, t)),
+          ...list.map((it, i) => this.row(it, gapBefore(list[i - 1], it, (x) => x.kind === "tool" && this.isOpen(x)), t)),
           div().id("end").h(2),
         ]))
       .when(!this.follow && !this.picker, (el) => el.child(h_flex().justify_center().pb(4)
-        .child(h_flex().id("jump").px(10).py(3).rounded(10).bg(t.raised).border_1().border_color(t.border).text_size(11.5).text_color(t.muted)
+        .child(h_flex().id("jump").px(10).py(3).rounded(10).bg(t.raised).border_1().border_color(t.border).text_size(12).text_color(t.muted)
           .cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.follow = true; this.scrollToEnd(); cx.notify(); })
           .child("↓ Latest"))))
+      .when(Boolean(this.transcript.plan) && !this.picker, (el) => el.child(this.plan(this.transcript.plan, t)))
       .child(this.composer(t));
+    if (this.codesWanted.size) cx.timer.after(0, (cx) => this.makeCodes(cx));
+    return view;
+  }
+
+  // One row of the transcript, in a centered column of a readable width.
+  row(it, gap, t) {
+    const wide = it.kind === "agent" // its segments pick their own width
+      || (it.kind === "tool" && this.isOpen(it) && (it.children?.length || hasDiff(it)));
+    return h_flex().id(`r-${it.uid}`).w_full().flex_shrink_0().justify_center().pt(gap)
+      .child(div().w_full().min_w(0).max_w(wide ? WIDE : prose().width).child(this.item(it, t)));
   }
 
   header(t) {
@@ -532,35 +626,47 @@ export default class AcpView extends View {
     const state = this.busy ? "starting" : this.link?.state ?? "starting";
     const status = state === "error" ? `Reconnecting… ${this.link?.error ?? ""}`
       : tr.status ?? (state === "starting" ? "Starting…" : this.working ? "Working" : tr.exited ? "Exited" : "Ready");
-    const modes = tr.session?.modes?.availableModes ?? [];
-    const mode = modes.find((m) => m.id === tr.mode);
     const used = tr.usage?.used, size = tr.usage?.size;
     const folder = this.cwd.startsWith(home()) ? "~" + this.cwd.slice(home().length) : this.cwd;
     return h_flex().id("header").h(34).px(12).gap(10).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12)
       .child(div().text_color(t.accent).font_semibold().child("✻"))
       .child(div().font_semibold().truncate().max_w(320).child(tr.title ?? "Claude"))
       .child(div().text_color(t.dim).truncate().flex_1().min_w(0).child(folder))
-      .when(Boolean(used && size), (el) => el.child(div().text_color(t.dim).child(`${fmtK(used)} / ${fmtK(size)}`)))
+      .when(Boolean(used && size), (el) => el.child(contextMeter(used, size, t)))
       .when(Boolean(tr.cost), (el) => el.child(div().text_color(t.dim).child(`$${tr.cost.amount.toFixed(2)}`)))
-      .when(Boolean(mode), (el) => el.child(chip("mode", mode.name, t, () => this.cycleMode(), mode.description)))
-      .children(["model", "thought_level"].map((cat) => this.configMenu(tr.option(cat), t)).filter(Boolean))
       .when(Boolean(this.terminal), (el) => el.child(chip("hc", this.terminal, t, () => (panes().some((x) => x.terminal === this.terminal) ? run("pane.focus", { terminal: this.terminal }) : run("terminal.peek", { terminal: this.terminal })), "This session's hc address: its terminal")))
       .child(h_flex().gap(5).items_center().text_color(state === "error" ? t.blocked : this.working ? t.working : t.muted)
         .when(Boolean(this.working) || state === "starting", (el) => el.child(div().frames(SPIN, 90).child(SPIN[0])))
         .child(div().truncate().max_w(220).child(status)))
+      .child(chip("prose", `Aa ${prose().size}`, t, (_e, cx) => {
+        setShared("acp-view.prose", PROSE_SIZES[(PROSE_SIZES.indexOf(prose().size) + 1) % PROSE_SIZES.length]);
+        cx.notify();
+      }, "Text size of the conversation, in every ACP pane"))
       .child(chip("sessions", this.picker ? "✕ Sessions" : "Sessions", t, (_e, cx) => this.togglePicker(cx), "Resume an earlier session in this folder"))
       .child(chip("new", "+ New", t, (_e, cx) => this.switchTo(null, cx), "Start a new session in this folder"));
   }
 
-  // A header chip that opens a list of a config option's choices.
+  // Under the message box: mode (colored by how much it lets Claude do), model, effort.
+  controls(t) {
+    const tr = this.transcript;
+    const mode = (tr.session?.modes?.availableModes ?? []).find((m) => m.id === tr.mode);
+    const menus = ["model", "thought_level"].map((cat) => this.configMenu(tr.option(cat), t)).filter(Boolean);
+    if (!mode && !menus.length) return null;
+    const color = mode && { acceptEdits: t.done, plan: t.accent, auto: t.working, bypassPermissions: t.blocked }[mode.id];
+    return h_flex().id("controls").gap(6).flex_wrap().items_center()
+      .when(Boolean(mode), (el) => el.child(chip("mode", mode.name, t, () => this.cycleMode(), [mode.description, "Click for the next mode"].filter(Boolean).join(" · "), color)))
+      .children(menus);
+  }
+
+  // A chip that opens a list of a config option's choices, upwards.
   configMenu(o, t) {
     if (!o || !o.choices.length) return null;
     const label = o.current?.name ?? o.currentValue;
     const open = this.menu === o.id;
-    return Popover.new(`cfg-${o.id}`).anchor("top_right").open(open)
+    return Popover.new(`cfg-${o.id}`).anchor("bottom_left").open(open)
       .on_open_change((v, cx) => { this.menu = v ? o.id : (this.menu === o.id ? null : this.menu); cx.notify(); })
       .trigger(chipFace(`cfg-${o.id}`, `${o.name}: ${label} ▾`, t, open))
-      .content(v_flex().id(`cfg-${o.id}-list`).mt(4).p(4).min_w(220).max_h(420).overflow_y_scrollbar()
+      .content(v_flex().id(`cfg-${o.id}-list`).mb(4).p(4).min_w(220).max_h(420).overflow_y_scrollbar()
         .rounded(8).bg(t.popover ?? t.raised).border_1().border_color(t.border).shadow_md().text_size(12.5)
         .children(o.choices.map((c) => {
           const on = c.value === o.currentValue;
@@ -570,7 +676,7 @@ export default class AcpView extends View {
             .child(h_flex().gap(8).items_center()
               .child(div().w(12).text_color(t.accent).child(on ? "✓" : ""))
               .child(div().text_color(on ? t.accent : t.foreground).child(c.name ?? c.value)))
-            .when(Boolean(c.description), (el) => el.child(div().pl(20).text_size(11).text_color(t.dim).child(c.description)));
+            .when(Boolean(c.description), (el) => el.child(div().pl(20).text_size(12).text_color(t.muted).child(c.description)));
         })));
   }
 
@@ -579,7 +685,7 @@ export default class AcpView extends View {
     const pk = this.picker;
     const current = this.store.get("session") ?? this.transcript.session?.sessionId;
     const box = v_flex().id("sessions").w_full().gap(2)
-      .child(div().pb(6).text_size(11).text_color(t.dim).child("Resume a session in this folder"));
+      .child(div().pb(6).text_size(12).text_color(t.dim).child("Resume a session in this folder"));
     if (pk.state === "loading") return box.child(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Loading…"));
     if (pk.state === "error") return box.child(div().text_size(12).text_color(t.blocked).child(pk.error));
     if (!pk.list.length) return box.child(div().text_size(12).text_color(t.dim).child("No earlier sessions here."));
@@ -589,8 +695,8 @@ export default class AcpView extends View {
       return h_flex().id(`ss-${s.id}`).px(10).py(6).gap(10).rounded(6).items_center().text_size(12.5)
         .when(!mine, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.switchTo(s.id, cx)))
         .child(div().flex_1().min_w(0).truncate().text_color(mine ? t.accent : t.foreground).child(s.title))
-        .when(Boolean(term), (el) => el.child(div().text_size(11).text_color(t.blocked).child(`open in ${term}`)))
-        .child(div().text_size(11).text_color(t.dim).child(mine ? "this pane" : ago(s.modified)));
+        .when(Boolean(term), (el) => el.child(div().text_size(12).text_color(t.blocked).child(`open in ${term}`)))
+        .child(div().text_size(12).text_color(t.dim).child(mine ? "this pane" : ago(s.modified)));
     }));
   }
 
@@ -598,7 +704,7 @@ export default class AcpView extends View {
   clash(t) {
     const rec = this.terminalOf(this.transcript.session?.sessionId, this.recorded);
     if (!rec) return null;
-    return div().id("clash").px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(11.5).text_color(t.blocked)
+    return div().id("clash").px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked)
       .child(`This session is also open in ${rec}: don't take turns in both, the conversation would split.`);
   }
 
@@ -609,37 +715,82 @@ export default class AcpView extends View {
       .child(div().text_size(12).child("Markdown, Mermaid diagrams and images show inline."));
   }
 
-  item(it, i, t) {
+  // `nested`: a step inside a subagent's card, not a row of the transcript.
+  item(it, t, nested = false) {
     switch (it.kind) {
-      case "user": return this.user(it, i, t);
-      case "agent": return this.agent(it, i, t);
-      case "thought": return this.thought(it, i, t);
-      case "tool": return this.tool(it, i, t);
-      case "permission": return this.permission(it, i, t);
-      case "question": return this.question(it, i, t);
-      case "plan": return this.plan(it, i, t);
-      case "notice": return div().id(`n-${i}`).text_size(12).text_color(t.dim).child(it.text);
-      case "error": return div().id(`e-${i}`).px(10).py(6).rounded(6).bg(t.raised).text_size(12).text_color(t.blocked).child(it.text);
+      case "user": return this.user(it, t);
+      case "agent": return this.agent(it, t, nested);
+      case "thought": return this.thought(it, t);
+      case "group": return this.group(it, t);
+      case "tool": return it.children?.length ? this.subagent(it, t) : this.tool(it, t);
+      case "permission": return this.permission(it, t);
+      case "question": return this.question(it, t);
+      case "turn": return this.turn(it, t);
+      case "banner": return this.banner(it, t);
+      case "notice": return div().id(`n-${it.uid}`).text_size(12).text_color(t.dim).child(it.text);
+      case "error": return div().id(`e-${it.uid}`).px(10).py(6).rounded(6).bg(t.raised).text_size(12).text_color(t.blocked).child(it.text);
       default: return div();
     }
   }
 
-  user(it, i, t) {
+  user(it, t) {
+    const i = it.uid;
     return h_flex().id(`u-${i}`).justify_end().child(
-      v_flex().max_w(this.maxWidth() * 0.85).px(12).py(8).gap(6).rounded(10).bg(t.raised).border_1().border_color(t.border)
-        .children(it.text ? segments(it.text).map((s, j) => this.segment(s, `u${i}-${j}`, t)) : [])
+      readable(v_flex()).max_w(this.columnWidth() * 0.85).px(12).py(8).gap(6).rounded(10).bg(t.raised).border_1().border_color(t.border)
+        .children(it.text ? segments(it.text).map((s, j) => this.segment(s, `u${i}-${j}`, t, this.transcript.commands)) : [])
         .children(it.images.map((a, j) => this.picture(`ui-${i}-${j}`, a, t, 240))));
   }
 
-  agent(it, i, t) {
-    const segs = segments(it.text);
-    return v_flex().id(`a-${i}`).gap(10).w_full()
-      .children(segs.map((s, j) => this.segment(s, `${i}-${j}`, t)))
-      .children(it.images.map((a, j) => this.picture(`ai-${i}-${j}`, a, t)));
+  agent(it, t, nested) {
+    const i = it.uid;
+    const col = prose().width;
+    const box = (el, w) => div().w_full().min_w(0).max_w(w > col ? WIDE : col).child(el);
+    return readable(v_flex()).id(`a-${i}`).gap(12).w_full().when(!nested, (el) => el.items_center())
+      .children(segments(it.text).map((s, j) => box(this.segment(s, `${i}-${j}`, t), this.naturalWidth(s, t))))
+      .children(it.images.map((a, j) => box(this.picture(`ai-${i}-${j}`, a, t), a.width ?? 0)));
   }
 
-  segment(s, id, t) {
-    if (s.kind === "md") return md(`md-${id}`, s.text);
+  // How wide a segment would like to be: a diagram's or a picture's own width, once known.
+  naturalWidth(s, t) {
+    if (s.kind === "mermaid" && s.closed) return (this.asset(...mermaidAsset(s, t)).width ?? 0) + 18;
+    if (s.kind === "img") return this.asset(`f:${s.src}`, { kind: "file", src: s.src }).width ?? 0;
+    return 0;
+  }
+
+  // Under each finished turn: how long it took, its tokens, and Copy for the reply.
+  turn(it, t) {
+    const tok = turnTokens(it.usage);
+    const parts = [
+      it.note,
+      it.ms !== null ? duration(it.ms) : null,
+      tok ? `↑ ${fmtK(tok.input)}${tok.cached ? ` (${tok.cached}% cached)` : ""}  ↓ ${fmtK(tok.output)}` : null,
+    ].filter(Boolean);
+    const copied = this.copied === it.uid;
+    return h_flex().id(`turn-${it.uid}`).gap(8).items_center().text_size(12).text_color(t.dim)
+      .when(parts.length > 0, (el) => el.child(div().child(parts.join(" · "))))
+      .when(Boolean(it.reply), (el) => el.child(div().id(`turnc-${it.uid}`).px(6).py(1).rounded(4).cursor_pointer()
+        .text_color(copied ? t.done : t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Copy Claude's last reply as Markdown")
+        .on_click((_e, cx) => this.copy(it.uid, it.reply, cx))
+        .child(copied ? "✓ Copied" : "Copy")));
+  }
+
+  // A notice from Claude Code: a hook's message, an MCP server that failed, a model fallback.
+  banner(it, t) {
+    const [mark, color] = { warning: ["!", t.working], error: ["✕", t.blocked], success: ["✓", t.done] }[it.severity] ?? ["i", t.accent];
+    return h_flex().id(`b-${it.uid}`).w_full().px(10).py(6).gap(8).items_start().rounded(6).bg(t.surface).border_1().border_color(color).text_size(12)
+      .child(div().w(10).flex_shrink_0().font_semibold().text_color(color).child(mark))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().font_medium().child(it.title))
+        .when(Boolean(it.description), (el) => el.child(div().text_color(t.muted).child(it.description))));
+  }
+
+  // `commands`: the ones to highlight where the text names them.
+  segment(s, id, t, commands = null) {
+    if (s.kind === "md") {
+      const view = tinted(md(`md-${id}`, s.text), commandRanges(commands, s.text), t.accent);
+      return s.indent ? div().w_full().pl(s.indent * 8).child(view) : view;
+    }
     if (s.kind === "img") {
       const a = this.asset(`f:${s.src}`, { kind: "file", src: s.src });
       if (a.state === "ok") return this.picture(`img-${id}`, a, t);
@@ -647,18 +798,79 @@ export default class AcpView extends View {
         .child(a.state === "error" ? `[image ${s.alt || s.src}: ${a.error}]` : `Loading ${s.alt || s.src}…`);
     }
     if (s.kind === "html") return this.htmlBlock(s, id, t);
+    if (s.kind === "code") return this.codeBlock(s, id, t);
     // mermaid
     const box = (inner) => v_flex().id(`mm-${id}`).w_full().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).gap(4)
-      .child(div().text_size(10.5).text_color(t.dim).child("mermaid"))
+      .child(div().text_size(12).text_color(t.dim).child("mermaid"))
       .child(inner);
     if (!s.closed) return box(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Drawing diagram…"));
-    const colors = mermaidColors(t);
-    const a = this.asset(`m:${hashKey(s.src + JSON.stringify(colors))}`, { kind: "mermaid", src: s.src, colors });
+    const a = this.asset(...mermaidAsset(s, t));
     if (a.state === "ok") return box(this.picture(`mmi-${id}`, a, t, this.maxWidth() - 18, true));
     if (a.state === "error") return box(v_flex().gap(4)
       .child(div().text_size(12).text_color(t.blocked).child(`Could not draw this diagram: ${a.error}`))
-      .child(md(`mms-${id}`, "```\n" + s.src + "\n```")));
+      .child(mono(`mms-${id}`, fence("", s.src))));
     return box(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Drawing diagram…"));
+  }
+
+  // A fenced block: its language, Copy, and the code. TextView can't color code,
+  // so a finished block is a read-only editor; until makeCodes has made that
+  // (one frame), and while the block is being written, it's plain text in the
+  // same place. A diff is TextView's, with tinted lines.
+  codeBlock(s, id, t) {
+    const uid = `code-${id}`;
+    if (/^(diff|patch)$/.test(s.lang)) return div().w_full().pl(s.indent * 8).child(diffText(uid, s.src, t));
+    const copied = this.copied === uid;
+    const code = s.closed ? this.editor(uid, s, t) : null;
+    const { size, line } = codeSize();
+    const height = s.src.split("\n").length * line;
+    return v_flex().id(uid).w_full().pl(s.indent * 8).child(
+      v_flex().w_full().rounded(8).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
+        .child(h_flex().h(28).pl(12).pr(6).items_center().text_size(12).line_height("18px").text_color(t.muted)
+          .child(div().flex_1().child(s.lang || "text"))
+          .when(s.closed, (el) => el.child(div().id(`${uid}-copy`).px(6).rounded(4).cursor_pointer()
+            .text_color(copied ? t.done : t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => this.copy(uid, s.src, cx))
+            .child(copied ? "✓ Copied" : "Copy"))))
+        // An editor scrolls past its last line, by half its height or three
+        // lines, and would keep the wheel for that. Taller than it needs and
+        // clipped to the code, it has nothing to scroll: the transcript does.
+        .child(!code
+          ? div().w_full().pl(12).pr(8).pb(10).when(s.closed, (el) => el.h(height + 10).overflow_hidden())
+            .font_family(monoFont()).text_size(size).line_height(`${line}px`).child(s.src)
+          : div().w_full().h(height + 10).pl(7).overflow_hidden().child(div().w_full().h(height * 2 + line * 4).line_height(`${line}px`)
+            .child(Editor.new(code).font_family(monoFont()).text_size(size).size_full()))));
+  }
+
+  // The editor for a block, or null until there is one. States can't be made
+  // while drawing, so a new block (or a new theme or size) asks for one here.
+  editor(uid, s, t) {
+    const look = [monoFont(), codeSize().size, t.foreground, t.muted, t.ansi1, t.ansi2, t.ansi3, t.ansi4, t.ansi5, t.ansi6].join();
+    const have = this.codes.get(uid);
+    this.codesSeen.add(uid);
+    if (!have || have.look !== look || have.src !== s.src || have.lang !== s.lang) this.codesWanted.set(uid, { src: s.src, lang: s.lang, look });
+    return have?.src === s.src ? have.state : null;
+  }
+
+  // Makes the editors the last frame asked for, and lets go of those it didn't draw.
+  makeCodes(cx) {
+    if (!this.codesWanted.size) return;
+    const t = theme();
+    for (const [uid, w] of this.codesWanted) {
+      this.codes.get(uid)?.state.release();
+      this.codes.set(uid, { ...w, state: EditorState.new({
+        language: editorLanguage(w.lang), value: w.src, readonly: true, line_numbers: false, folding: false,
+        font_family: monoFont(), font_size: codeSize().size,
+        syntax: {
+          keyword: t.ansi5, string: t.ansi2, comment: t.muted, function: t.ansi4, type: t.ansi3, number: t.ansi1,
+          constant: t.ansi6, boolean: t.ansi1, variable: t.foreground, operator: t.muted, punctuation: t.muted, "string.escape": t.ansi6,
+        },
+      }) });
+    }
+    this.codesWanted.clear();
+    if (!this.picker) for (const [uid, c] of this.codes) {
+      if (!this.codesSeen.has(uid)) { c.state.release(); this.codes.delete(uid); }
+    }
+    cx.notify();
   }
 
   // ```html: drawn as native HTML text (structure, no CSS or scripts). Source
@@ -668,16 +880,16 @@ export default class AcpView extends View {
     const key = `hs-${id}`;
     const source = !s.closed || this.toggled.has(key);
     const btn = (bid, label, fn) => div().id(bid).px(6).h(18).rounded(4).flex().items_center()
-      .text_size(10.5).text_color(t.dim).cursor_pointer().hover((e) => e.bg(t.hover).text_color(t.foreground))
+      .text_size(12).text_color(t.dim).cursor_pointer().hover((e) => e.bg(t.hover).text_color(t.foreground))
       .on_click(fn).child(label);
     return v_flex().id(`ht-${id}`).w_full().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).gap(4)
       .child(h_flex().gap(4).items_center()
-        .child(div().flex_1().text_size(10.5).text_color(t.dim).child(s.closed ? "html" : "html · writing…"))
+        .child(div().flex_1().text_size(12).text_color(t.dim).child(s.closed ? "html" : "html · writing…"))
         .when(s.closed, (el) => el
           .child(btn(`hts-${id}`, source ? "Rendered" : "Source", (_e, cx) => { toggle(this.toggled, key); cx.notify(); }))
           .child(btn(`hto-${id}`, "Open", () => this.openHtml(s.src)))))
       .child(source
-        ? md(`htc-${id}`, "````html\n" + s.src + "\n````")
+        ? mono(`htc-${id}`, fence("html", s.src))
         : TextView.html(`htv-${id}`, htmlText(s.src)).selectable(true));
   }
 
@@ -701,58 +913,112 @@ export default class AcpView extends View {
       .child(image(a.path).size_full());
   }
 
-  thought(it, i, t) {
+  thought(it, t) {
+    const i = it.uid;
     const open = this.toggled.has(`th-${i}`);
     const first = it.text.trim().split("\n")[0] ?? "";
-    return v_flex().id(`th-${i}`).gap(4).text_color(t.dim)
-      .child(h_flex().id(`thh-${i}`).gap(6).text_size(12).cursor_pointer().hover((s) => s.text_color(t.muted))
+    return v_flex().id(`th-${i}`).gap(4).px(10).text_color(t.muted)
+      .child(h_flex().id(`thh-${i}`).min_h(26).items_center().gap(8).text_size(12.5).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => { toggle(this.toggled, `th-${i}`); cx.notify(); })
-        .child(open ? "▾" : "▸").child(div().italic().child("Thinking")).when(!open, (el) => el.child(div().truncate().flex_1().min_w(0).child(first))))
-      .when(open, (el) => el.child(div().pl(14).border_l_1().border_color(t.border).child(md(`thm-${i}`, it.text))));
+        .child(div().w(14).flex_shrink_0().text_color(t.dim).child(KIND.think)).child(div().flex_shrink_0().child("Thinking"))
+        .child(div().truncate().flex_1().min_w(0).text_color(t.dim).child(open ? "" : first))
+        .child(div().text_color(t.dim).child(open ? "▾" : "▸")))
+      .when(open, (el) => el.child(readable(div(), 13).ml(6).pl(15).pb(4).border_l_1().border_color(t.border).child(md(`thm-${i}`, it.text))));
   }
 
-  tool(it, i, t) {
-    const hasDiff = (it.content ?? []).some((c) => c.type === "diff");
-    const key = it.toolCallId;
-    const open = hasDiff !== this.toggled.has(key);
-    const color = { completed: t.done, failed: t.blocked, in_progress: t.working, pending: t.dim }[it.status] ?? t.dim;
-    const mark = it.status === "completed" ? "✓" : it.status === "failed" ? "✕" : null;
-    const body = open ? this.toolBody(it, i, t) : null;
-    return v_flex().id(`t-${i}`).w_full().rounded(8).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
-      .child(h_flex().id(`th-${key}`).h(30).px(10).gap(8).items_center().text_size(12.5).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { toggle(this.toggled, key); cx.notify(); })
-        .child(div().w(14).text_color(t.accent).child(KIND[it.toolKind] ?? KIND.other))
-        .child(div().flex_1().min_w(0).truncate().font_family(settings().font_family ?? "monospace").child(it.title || it.name || "Tool"))
-        .child(mark ? div().text_color(color).child(mark) : div().text_color(color).frames(SPIN, 90).child(SPIN[0]))
+  // Reads and searches in a row, as one quiet line that opens to their cards.
+  group(g, t) {
+    const open = this.toggled.has(g.uid);
+    const now = g.items.findLast(running);
+    return v_flex().id(`g-${g.uid}`).w_full().gap(4)
+      .child(h_flex().id(`gh-${g.uid}`).h(26).px(10).rounded(6).gap(8).items_center().text_size(12.5).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => { toggle(this.toggled, g.uid); cx.notify(); })
+        .child(div().w(14).flex_shrink_0().text_color(t.dim).child(KIND.read))
+        .child(div().flex_shrink_0().child(groupTitle(g.items)))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(oneLine(now?.title ?? "")))
+        .child(now ? div().text_color(t.working).frames(SPIN, 90).child(SPIN[0]) : div().text_color(t.dim).child("✓"))
         .child(div().text_color(t.dim).child(open ? "▾" : "▸")))
-      .when(Boolean(body), (el) => el.child(v_flex().px(10).pb(8).pt(2).gap(6).border_t_1().border_color(t.border).children(body)));
+      .when(open, (el) => el.child(v_flex().ml(16).pl(8).gap(4).border_l_1().border_color(t.border).children(g.items.map((it) => this.tool(it, t)))));
+  }
+
+  // A subagent's card: its steps nested inside, and what it is doing now while closed.
+  subagent(it, t) {
+    const key = it.toolCallId;
+    const open = this.toggled.has(key);
+    // Its report, when it has one, is the card's body: the call's own result only points to it.
+    const report = it.children.find(isReport);
+    const inside = it.children.filter((c) => c !== report);
+    const steps = inside.filter((c) => c.kind === "tool");
+    const now = running(it) ? steps.at(-1) : null;
+    return v_flex().id(`t-${it.uid}`).w_full().rounded(8).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
+      .child(this.toolHead(it, open, t, div().flex_shrink_0().text_color(t.dim).text_size(12).child(`${steps.length} ${steps.length === 1 ? "step" : "steps"}`)))
+      .when(Boolean(now) && !open, (el) => el.child(h_flex().px(10).pb(6).pl(32).text_size(12).text_color(t.muted)
+        .child(div().flex_1().min_w(0).truncate().child(oneLine(now.title || "Working…")))))
+      .when(open, (el) => el.child(v_flex().px(10).pb(10).pt(8).gap(8).border_t_1().border_color(t.border)
+        .child(v_flex().pl(10).gap(6).border_l_2().border_color(t.accent).children(rows(inside).map((c) => this.item(c, t, true))))
+        .children(this.toolBody(report ?? it, it.uid, t))));
+  }
+
+  // A tool card's top line; a click opens or closes it. `extra` sits before the status mark.
+  toolHead(it, open, t, extra = null) {
+    const key = it.toolCallId;
+    // Quiet unless it needs a look: running, or failed.
+    const color = { completed: t.dim, failed: t.blocked, in_progress: t.working, pending: t.dim }[it.status] ?? t.dim;
+    const mark = it.status === "completed" ? "✓" : it.status === "failed" ? "✕" : null;
+    return h_flex().id(`th-${key}`).h(open ? 30 : 26).px(10).gap(8).items_center().text_size(12.5).cursor_pointer()
+      .text_color(open ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { toggle(this.toggled, key); cx.notify(); })
+      .child(div().w(14).flex_shrink_0().text_color(open ? t.accent : t.dim).child(KIND[it.toolKind] ?? KIND.other))
+      .child(div().flex_1().min_w(0).truncate().font_family(monoFont()).child(oneLine(it.title || it.name || "Tool")))
+      .when(Boolean(extra), (el) => el.child(extra))
+      .child(mark ? div().text_color(color).child(mark) : div().text_color(color).frames(SPIN, 90).child(SPIN[0]))
+      .child(div().text_color(t.dim).child(open ? "▾" : "▸"));
+  }
+
+  // Cards start closed, except the ones with a diff.
+  isOpen(it) {
+    return (hasDiff(it) && !it.children?.length) !== this.toggled.has(it.toolCallId);
+  }
+
+  // Closed, it's one plain line; only an open one gets a card's frame.
+  tool(it, t) {
+    const open = this.isOpen(it);
+    const stat = diffStat(it);
+    const counts = stat && h_flex().flex_shrink_0().gap(5).text_size(12)
+      .child(div().text_color(t.ansi2 ?? t.done).child(`+${stat.added}`))
+      .child(div().text_color(t.ansi1 ?? t.blocked).child(`−${stat.removed}`));
+    return v_flex().id(`t-${it.uid}`).w_full().rounded(8).border_1().border_color(open ? t.border : CLEAR).when(open, (el) => el.bg(t.surface)).overflow_hidden()
+      .child(this.toolHead(it, open, t, counts))
+      .when(open, (el) => el.child(v_flex().px(10).pb(10).pt(8).gap(8).border_t_1().border_color(t.border).children(this.toolBody(it, it.uid, t))));
   }
 
   toolBody(it, i, t) {
+    if (isReport(it)) return [readable(div()).child(md(`tr-${i}`, it.rawInput.message))];
     const out = [];
     const cmd = it.rawInput?.command;
-    if (cmd) out.push(md(`tc-${i}`, "```sh\n$ " + cmd + "\n```"));
+    if (cmd) out.push(mono(`tc-${i}`, fence("sh", "$ " + cmd)));
     (it.content ?? []).forEach((c, j) => {
       if (c.type === "diff") {
-        out.push(div().text_size(11.5).text_color(t.muted).child(`${c.isNew ? "new file " : ""}${shortPath(c.path, this.cwd)}`));
-        out.push(md(`td-${i}-${j}`, "```diff\n" + c.unified.replace(/^(---|\+\+\+) .*\n?/gm, "") + "\n```"));
+        out.push(div().text_size(12).text_color(t.muted).child(`${c.isNew ? "new file " : ""}${shortPath(c.path, this.cwd)}`));
+        out.push(diffText(`td-${i}-${j}`, c.unified.replace(/^(---|\+\+\+) .*\n?/gm, ""), t));
       } else if (c.type === "content") {
         const b = c.content ?? {};
         if (b.type === "image" && b.path) out.push(this.picture(`tim-${i}-${j}`, b, t));
-        else if (b.type === "text" && b.text?.trim()) out.push(md(`tt-${i}-${j}`, fenced(b.text)));
+        else if (b.type === "text" && b.text?.trim()) out.push(mono(`tt-${i}-${j}`, fenced(b.text)));
       } else if (c.type === "terminal") {
         out.push(div().text_size(12).text_color(t.dim).child("(terminal output)"));
       }
     });
     if (!out.length || (out.length === 1 && cmd)) {
-      if (typeof it.rawOutput === "string" && it.rawOutput.trim()) out.push(md(`to-${i}`, fenced(it.rawOutput)));
-      else if (!cmd && it.rawInput && Object.keys(it.rawInput).length) out.push(md(`ti-${i}`, "```json\n" + JSON.stringify(it.rawInput, null, 2).slice(0, MAX_TOOL_TEXT) + "\n```"));
+      if (typeof it.rawOutput === "string" && it.rawOutput.trim()) out.push(mono(`to-${i}`, fenced(it.rawOutput)));
+      else if (!cmd && it.rawInput && Object.keys(it.rawInput).length) out.push(mono(`ti-${i}`, fence("json", JSON.stringify(it.rawInput, null, 2).slice(0, MAX_TOOL_TEXT))));
     }
     if (!out.length) out.push(div().text_size(12).text_color(t.dim).child("No output."));
     return out;
   }
 
-  permission(it, i, t) {
+  permission(it, t) {
+    const i = it.uid;
     const answered = it.answer !== undefined;
     const chosen = it.options.find((o) => o.optionId === it.answer);
     const tc = it.toolCall ?? {};
@@ -760,8 +1026,8 @@ export default class AcpView extends View {
       .child(h_flex().gap(8).text_size(12.5)
         .child(div().text_color(t.blocked).child("⚑"))
         .child(div().font_semibold().child("Permission"))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).font_family(settings().font_family ?? "monospace").child(tc.title ?? "")))
-      .when(Boolean(tc.rawInput?.command), (el) => el.child(md(`pc-${i}`, "```sh\n$ " + tc.rawInput.command + "\n```")))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).font_family(monoFont()).child(oneLine(tc.title ?? ""))))
+      .when(Boolean(tc.rawInput?.command), (el) => el.child(mono(`pc-${i}`, fence("sh", "$ " + tc.rawInput.command))))
       .when(answered, (el) => el.child(div().text_size(12).text_color(t.dim).child(chosen ? `Answered: ${chosen.name}` : "Cancelled")))
       .when(!answered, (el) => el.child(h_flex().gap(6).flex_wrap().children(it.options.map((o) => {
         const allow = o.kind?.startsWith("allow");
@@ -774,16 +1040,17 @@ export default class AcpView extends View {
   }
 
   // The transcript's record of a question: where to answer it, then what was answered.
-  question(it, i, t) {
+  question(it, t) {
+    const i = it.uid;
     const answered = it.answer !== undefined;
     const card = v_flex().id(`q-${i}`).w_full().p(12).gap(6).rounded(8).border_1().border_color(answered ? t.border : t.blocked).bg(t.surface)
       .child(h_flex().gap(8).text_size(12.5).items_center()
         .child(div().text_color(answered ? t.accent : t.blocked).font_semibold().child("?"))
         .child(div().font_semibold().child(answered ? "Claude asked" : "Claude asks"))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(it.fields.length > 1 ? `${it.fields.length} questions` : it.message)));
-    if (!answered) return card.child(div().text_size(12).text_color(t.dim).child("Answer it below, above the message box."));
+    if (!answered) return card.child(div().text_size(12).text_color(t.muted).child("Answer it below, above the message box."));
     return card.children(answerLines(it.fields, it.answer).map((l, j) => h_flex().id(`qa-${i}-${j}`).gap(8).text_size(12)
-      .when(Boolean(l.title), (el) => el.child(div().flex_shrink_0().max_w(320).truncate().text_color(t.dim).child(l.title)))
+      .when(Boolean(l.title), (el) => el.child(div().flex_shrink_0().max_w(320).truncate().text_color(t.muted).child(l.title)))
       .child(div().flex_1().min_w(0).text_color(it.answer.action === "accept" ? t.foreground : t.dim).child(l.text))));
   }
 
@@ -803,7 +1070,7 @@ export default class AcpView extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().text_color(t.blocked).font_semibold().child("?"))
         .child(div().font_semibold().child(several ? `Claude has ${n} questions` : "Claude asks"))
-        .when(several, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${a.active + 1} of ${n}`))))
+        .when(several, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${a.active + 1} of ${n}`))))
       .when(several, (el) => el.child(h_flex().id("ask-tabs").gap(2).flex_wrap().border_b_1().border_color(t.border)
         .children(q.fields.map((g, j) => {
           const on = j === a.active;
@@ -819,7 +1086,7 @@ export default class AcpView extends View {
       .child(this.askField(q, f, a.active, t))
       .when(Boolean(a.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(a.error)))
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted)
           .child(several ? "1–9 pick · ←→ question · Enter next · Esc skip" : "1–9 pick · Enter submit · Esc skip"))
         .child(button("ask-skip", "Skip", t, false, (_e, cx) => this.answerAsk("decline", cx)))
         .when(several && a.active > 0, (el) => el.child(button("ask-back", "Back", t, false, (_e, cx) => this.askTab(a.active - 1, cx))))
@@ -841,9 +1108,9 @@ export default class AcpView extends View {
       .child(Textarea.new(a.inputs.get(key)).w_full().text_size(12.5).text_color(t.foreground));
     const question = several ? f.description : !f.options.length && f.kind !== "boolean" ? f.description : null;
     return v_flex().id(`askf-${q.id}-${j}`).gap(6)
-      .when(Boolean(f.title) && !several, (el) => el.child(h_flex().child(div().px(6).py(1).rounded(4).bg(t.raised).text_size(11).text_color(t.muted).child(f.title + (f.required ? " *" : "")))))
+      .when(Boolean(f.title) && !several, (el) => el.child(h_flex().child(div().px(6).py(1).rounded(4).bg(t.raised).text_size(12).text_color(t.muted).child(f.title + (f.required ? " *" : "")))))
       .when(Boolean(question), (el) => el.child(div().font_medium().child(question + (several && f.required ? " *" : ""))))
-      .when(f.kind === "multi", (el) => el.child(div().text_size(11).text_color(t.dim).child("Pick any that apply.")))
+      .when(f.kind === "multi", (el) => el.child(div().text_size(12).text_color(t.muted).child("Pick any that apply.")))
       .children(f.options.map((o, k) => h_flex().id(`asko-${j}-${k}`).px(8).py(5).gap(8).rounded(6).items_start().cursor_pointer()
         .when(on(o), (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
@@ -851,8 +1118,8 @@ export default class AcpView extends View {
         .child(div().w(14).flex_shrink_0().text_color(on(o) ? t.accent : t.dim).child(f.kind === "multi" ? (on(o) ? "☑" : "☐") : on(o) ? "●" : "○"))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().text_color(on(o) ? t.accent : t.foreground).child(o.label))
-          .when(Boolean(o.description), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(o.description))))
-        .when(k < 9, (el) => el.child(div().flex_shrink_0().text_size(11).text_color(t.dim).child(String(k + 1))))))
+          .when(Boolean(o.description), (el) => el.child(div().text_size(12).text_color(t.muted).child(o.description))))
+        .when(k < 9, (el) => el.child(div().flex_shrink_0().text_size(12).text_color(t.dim).child(String(k + 1))))))
       .when(Boolean(preview), (el) => el.child(div().pl(22).child(md(`askp-${j}`, preview))))
       .when(f.kind === "boolean", (el) => el.child(h_flex().id(`askb-${j}`).px(8).py(5).gap(8).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(choose(() => pick(a.picks, f, null)))
@@ -862,13 +1129,25 @@ export default class AcpView extends View {
       .when(Boolean(f.other), (el) => el.child(textBox(f.other.key)));
   }
 
-  plan(it, i, t) {
-    const mark = { completed: "☑", in_progress: "◐", pending: "☐" };
-    return v_flex().id(`pl-${i}`).w_full().p(10).gap(4).rounded(8).border_1().border_color(t.border).bg(t.surface).text_size(12.5)
-      .child(div().text_size(11).text_color(t.dim).child("Plan"))
-      .children(it.entries.map((e, j) => h_flex().id(`ple-${i}-${j}`).gap(8)
-        .child(div().text_color(e.status === "completed" ? t.done : e.status === "in_progress" ? t.working : t.dim).child(mark[e.status] ?? "☐"))
-        .child(div().flex_1().min_w(0).text_color(e.status === "completed" ? t.dim : t.foreground).child(e.content))));
+  // The current plan, pinned above the message box: progress and the current
+  // step on one line, every step when opened.
+  plan(entries, t) {
+    const mark = { completed: "✓", in_progress: "◐", pending: "○" };
+    const open = this.toggled.has("plan");
+    const done = entries.filter((e) => e.status === "completed").length;
+    const all = done === entries.length;
+    const now = entries.find((e) => e.status === "in_progress") ?? entries.find((e) => e.status !== "completed");
+    return v_flex().id("plan").px(14).py(6).gap(6).border_t_1().border_color(t.border).bg(t.chrome).text_size(12)
+      .child(h_flex().id("plan-head").gap(8).items_center().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { toggle(this.toggled, "plan"); cx.notify(); })
+        .child(div().text_color(t.dim).child(open ? "▾" : "▸"))
+        .child(div().flex_shrink_0().font_medium().child(`Plan ${done}/${entries.length}`))
+        .child(meter(72, done / entries.length, all ? t.done : t.accent, t))
+        .child(div().flex_1().min_w(0).truncate().text_color(all ? t.done : t.dim).child(all ? "Done" : now?.content ?? "")))
+      .when(open, (el) => el.child(v_flex().id("plan-list").max_h(200).overflow_y_scrollbar().pl(18).gap(3)
+        .children(entries.map((e, j) => h_flex().id(`ple-${j}`).gap(8).items_start()
+          .child(div().w(12).flex_shrink_0().text_color(e.status === "completed" ? t.done : e.status === "in_progress" ? t.working : t.dim).child(mark[e.status] ?? "○"))
+          .child(div().flex_1().min_w(0).text_color(e.status === "completed" ? t.dim : t.foreground).child(e.content))))));
   }
 
   composer(t) {
@@ -876,28 +1155,39 @@ export default class AcpView extends View {
     const pendingPerm = this.transcript.pendingPermission;
     const pendingQ = this.ask ? this.transcript.pendingQuestion : null;
     const slash = this.slashList();
+    const suggestion = this.suggested();
+    const controls = this.controls(t);
     return v_flex().px(14).pt(8).pb(12).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.attachments.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(this.attachments.map((p, j) =>
-        h_flex().id(`att-${j}`).gap(6).px(8).py(2).rounded(6).bg(t.raised).text_size(11.5).items_center()
+        h_flex().id(`att-${j}`).gap(6).px(8).py(2).rounded(6).bg(t.raised).text_size(12).items_center()
           .child(div().child(p.split("/").pop()))
           .child(div().id(`attx-${j}`).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { this.attachments.splice(j, 1); cx.notify(); }).child("✕"))))))
-      .when(Boolean(pendingPerm), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child("Claude is waiting for a permission answer above.")))
+      .when(Boolean(pendingPerm), (el) => el.child(div().text_size(12).text_color(t.blocked).child("Claude is waiting for a permission answer above.")))
       .when(Boolean(pendingQ), (el) => el.child(this.askPanel(pendingQ, t)))
       .when(Boolean(slash?.length), (el) => el.child(this.slashPanel(slash, t)))
       .child(h_flex().gap(8).items_end()
         .child(div().id("composer-box")
           // Only while the panel is open, so ↑/↓/Tab/Esc are the textarea's otherwise.
           .when(Boolean(slash?.length), (el) => el.key_context("AcpSlash"))
+          .when(Boolean(suggestion), (el) => el.key_context("AcpSuggest"))
+          .on_action("acp_suggest_accept", (_e, cx) => this.takeSuggestion(cx))
           .on_action("acp_slash_up", (_e, cx) => this.slashAction("up", cx))
           .on_action("acp_slash_down", (_e, cx) => this.slashAction("down", cx))
           .on_action("acp_slash_complete", (_e, cx) => this.slashAction("complete", cx))
           .on_action("acp_slash_close", (_e, cx) => this.slashAction("close", cx))
-          .flex_1().min_w(0).rounded(8).border_1().border_color(t.input).bg(t.background).px(10).py(6)
-          .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
+          .relative().flex_1().min_w(0).rounded(8).border_1().border_color(t.input).bg(t.background).px(10).py(6)
+          .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)
+            .token((s) => div().rounded(3).bg(s.selected ? t.selected : wash(t.accent) ?? t.raised).text_color(t.accent).child(s.token.text)))
+          .when(!this.input.value(), (el) => el.child(h_flex().absolute().left(10).right(10).top(0).bottom(0).gap(8).items_center().text_size(13.5).text_color(t.dim)
+            .child(div().flex_1().min_w(0).truncate().child(suggestion?.replace(/\s+/g, " ") ?? PLACEHOLDER))
+            .when(Boolean(suggestion), (e) => e.child(div().id("suggest").flex_shrink_0().px(6).rounded(4).border_1().border_color(t.border).bg(t.raised)
+              .text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.text_color(t.foreground))
+              .tooltip("Use Claude's suggested message").on_click((_e, cx) => this.takeSuggestion(cx)).child("Tab"))))))
         .child(this.working
           ? button("stop", "Stop", t, false, () => this.cancel())
-          : button("send", "Send", t, true, (_e, cx) => this.submit(cx), !live)));
+          : button("send", "Send", t, true, (_e, cx) => this.submit(cx), !live)))
+      .when(Boolean(controls), (el) => el.child(controls));
   }
 
   // The session's slash commands that fit what is typed, above the composer.
@@ -912,12 +1202,17 @@ export default class AcpView extends View {
           .on_click((_e, cx) => this.chooseSlash(c, false, cx))
           .child(div().flex_shrink_0().text_color(i === sel ? t.accent : t.foreground).child(`/${c.name}`))
           .when(Boolean(c.input?.hint), (el) => el.child(div().flex_shrink_0().max_w(200).truncate().text_color(t.dim).child(c.input.hint)))
-          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(c.description ?? "")))))
-      .child(div().px(4).text_size(11).text_color(t.dim).child("↑↓ choose · Tab complete · Enter run · Esc close"));
+          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(c.description ?? ""))
+          .when(Boolean(kindLabel(c)), (el) => el.child(div().flex_shrink_0().text_size(11).text_color(c.kind === "claude" ? t.dim : t.accent).child(kindLabel(c)))))))
+      .child(div().px(4).text_size(12).text_color(t.muted).child("↑↓ choose · Tab complete · Enter run · Esc close"));
   }
 
   maxWidth() {
-    return Math.max(160, (this.size?.width ?? 760) - 52);
+    return Math.min(WIDE, Math.max(160, (this.size?.width ?? 760) - 52));
+  }
+
+  columnWidth() {
+    return Math.min(prose().width, this.maxWidth());
   }
 }
 
@@ -944,25 +1239,102 @@ function htmlText(src) {
 
 function fenced(text) {
   const s = text.length > MAX_TOOL_TEXT ? text.slice(0, MAX_TOOL_TEXT) + "\n…" : text;
-  const ticks = s.includes("```") ? "````" : "```";
-  return `${ticks}\n${s.replace(/\n+$/, "")}\n${ticks}`;
+  return fence("", s.replace(/\n+$/, ""));
 }
+
+// A title of several lines (a script, say) on the one line there is for it.
+const oneLine = (s) => s.replace(/\s+/g, " ").trim();
+
+const hasDiff = (it) => (it.content ?? []).some((c) => c.type === "diff");
+
+const monoFont = () => settings().font_family ?? "monospace";
+
+// The conversation's text: its size (the Aa chip), line height, and a column of
+// about 100 characters.
+function prose() {
+  const s = shared("acp-view.prose");
+  const size = PROSE_SIZES.includes(s) ? s : 15;
+  return { size, line: Math.round(size * 1.6), width: size * 48 };
+}
+
+function codeSize() {
+  const size = prose().size - 2;
+  return { size, line: Math.round(size * 1.55) };
+}
+
+// Sets an element's text up for reading. Herdr's own Geist has one weight, so
+// bold and italic look like the rest in it; fonts/ has the same face with both.
+// A layout's or the person's own ui_font is used as it is.
+function readable(el, size = prose().size) {
+  const own = settings().ui_font_family;
+  return el.text_size(size).line_height(`${Math.round(size * 1.6)}px`).font_family(!own || own === "Geist" ? "Geist Prose" : own);
+}
+
+// Code and output as Markdown. TextView draws code in a font of its own choice
+// (DejaVu Sans Mono on Linux), so fonts/ has that one for computers without it.
+function mono(id, text, view = md(id, text)) {
+  return div().w_full().min_w(0).text_size(12.5).line_height("19px").child(view);
+}
+
+// A diff, with its added and removed lines tinted.
+function diffText(id, src, t) {
+  const text = fence("diff", src);
+  const ranges = diffRanges(text);
+  const of = (sign) => ranges.filter((r) => r.sign === sign);
+  return mono(id, text, tinted(tinted(md(id, text), of("+"), t.ansi2), of("-"), t.ansi1));
+}
+
+// A theme color thinned out to go behind text, or null for one that isn't plain hex.
+const wash = (color) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}33` : null);
+
+// A Markdown view with a color behind ranges of its source.
+function tinted(view, ranges, color) {
+  const bg = wash(color);
+  if (bg) for (const r of ranges) view = view.highlight_range(r.start, r.end, bg);
+  return view;
+}
+
+function mermaidAsset(s, t) {
+  const colors = mermaidColors(t);
+  return [`m:${hashKey(s.src + JSON.stringify(colors))}`, { kind: "mermaid", src: s.src, colors }];
+}
+
+// A subagent's last step: what it reports back, as Markdown.
+const isReport = (it) => it.name === "SubagentHandback" && typeof it.rawInput?.message === "string";
 
 function toggle(set, key) {
   if (set.has(key)) set.delete(key);
   else set.add(key);
 }
 
-function chip(id, text, t, onClick, _tip) {
-  return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(t.border).bg(t.raised)
-    .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
+// `color` makes a chip stand out (the mode chip in Bypass, say).
+function chip(id, text, t, onClick, tip, color) {
+  return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(color ?? t.border).bg(t.raised)
+    .text_size(12).text_color(color ?? t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
+    .when(Boolean(tip), (el) => el.tooltip(tip))
     .on_click(onClick).child(text);
+}
+
+// A thin bar filled to `part` (0 to 1).
+function meter(width, part, color, t) {
+  return div().flex_shrink_0().w(width).h(4).rounded(2).bg(t.border).overflow_hidden()
+    .child(div().h(4).rounded(2).bg(color).w(Math.round(width * Math.min(1, Math.max(0, part)))));
+}
+
+// How full the context window is; the numbers are in the tooltip.
+function contextMeter(used, size, t) {
+  const part = used / size;
+  const color = part >= 0.9 ? t.blocked : part >= 0.7 ? t.working : t.accent;
+  return h_flex().id("context").gap(6).items_center().text_color(part >= 0.7 ? color : t.dim)
+    .tooltip(`Context: ${fmtK(used)} of ${fmtK(size)} tokens used`)
+    .child(meter(48, part, color, t))
+    .child(div().child(`${Math.round(part * 100)}%`));
 }
 
 // A chip's look without a click handler, for a Popover trigger (it owns the press).
 function chipFace(id, text, t, active) {
   return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(t.border).bg(active ? t.hover : t.raised)
-    .text_size(11.5).text_color(active ? t.foreground : t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
+    .text_size(12).text_color(active ? t.foreground : t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
     .child(text);
 }
 

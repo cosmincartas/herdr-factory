@@ -32,6 +32,7 @@ export class Link {
     this.onEvent = onEvent;
     this.onState = onState;
     this.ws = null;
+    this.addr = null;
     this.stopped = false;
     this.state = "starting";
     this.error = null;
@@ -72,8 +73,11 @@ export class Link {
           this.store.set("bridge-info", this.info);
           addr = await this.waitFor(this.info, cx);
         }
-        this.ws = await WebSocket.connect(`ws://127.0.0.1:${addr.port}/?token=${addr.token}&view=${encodeURIComponent(this.viewId)}`);
-        if (this.stopped) break;
+        this.addr = addr;
+        const ws = await this.dial(addr);
+        // The view went away meanwhile: an open socket would count as a view.
+        if (this.stopped) { await (this.leaving ? sayClosing(ws) : ws.close()); break; }
+        this.ws = ws;
         this.set("live", cx);
         backoff = 500;
         fresh = 0;
@@ -96,6 +100,10 @@ export class Link {
         backoff = Math.min(backoff * 2, 8000);
       }
     }
+  }
+
+  dial(addr) {
+    return WebSocket.connect(`ws://127.0.0.1:${addr.port}/?token=${addr.token}&view=${encodeURIComponent(this.viewId)}`);
   }
 
   async read(info) {
@@ -177,11 +185,20 @@ export class Link {
   }
 
   // This view is going away: the bridge ends unless a view reconnects soon.
-  close() {
+  // Between connections (reconnecting) it opens one just to say so; without
+  // that, the bridge would run on, with its own copy of the session, until its
+  // idle timeout.
+  async close() {
     this.stopped = true;
-    try { this.send({ t: "closing" }); } catch {}
-    this.ws?.close().catch(() => {});
+    this.leaving = true;
+    const ws = this.ws;
     this.ws = null;
+    if (ws && await sayClosing(ws).then(() => true, () => false)) return;
+    try {
+      // Herdr gives cleanup 250 ms: use the address from the last try, if any.
+      const addr = this.addr ?? (this.info ? await this.read(this.info) : null);
+      if (addr) await sayClosing(await this.dial(addr));
+    } catch {}
   }
 
   // Leaves the bridge running (a reload, a hidden pane).
@@ -190,6 +207,11 @@ export class Link {
     this.ws?.close().catch(() => {});
     this.ws = null;
   }
+}
+
+async function sayClosing(ws) {
+  await ws.write(JSON.stringify({ t: "closing" }));
+  await ws.close();
 }
 
 // Stops the bridge behind an info file, by pid, and waits up to 5 s for it to go.

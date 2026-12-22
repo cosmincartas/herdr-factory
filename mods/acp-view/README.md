@@ -55,7 +55,11 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
 
 ## What it shows
 
-- Markdown via `TextView.markdown` (headings, tables, lists, code, links), selectable.
+- Markdown via `TextView.markdown` (headings, tables, lists, links), selectable, in a
+  centered column of about 100 characters; diffs, diagrams and pictures may be wider.
+  **Aa** in the header changes the text size (14, 15, 16, 18), in every ACP pane.
+- Code blocks in read-only editors: syntax colors, the language, **Copy**, sideways
+  scrolling for long lines. The editor has no TypeScript, so that uses JavaScript's colors.
 - ```` ```mermaid ```` blocks → rendered by the bridge with beautiful-mermaid in the
   current theme's colors, flattened (CSS vars / color-mix → literals) and rasterized
   by resvg to PNG. Unsupported diagram types fall back to source + error.
@@ -64,13 +68,31 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
   `<style>`, `<script>`, `<svg>`, `<canvas>` and the like are left out; `<mark>`
   is unwrapped, `<hr>` and `<br>` become a rule and a break. **Source** shows the
   code, **Open** writes the page to `acp-view-assets/` and opens it in the browser.
-  Bold and italic don't show (in Markdown either). While the block is being
+  While the block is being
   written it shows as code.
 - `![alt](src)` images — absolute, `~`, relative to the session folder, `file://`,
   `http(s)://` or `data:` — and ACP image blocks (e.g. Claude reading a PNG).
   Click a picture to open it with `xdg-open`.
-- Tool calls as collapsible cards (diffs open by default, as unified patches),
-  thoughts (collapsed), plans, permission requests as buttons, usage and cost.
+- Tool calls as single quiet lines that open to cards (diffs open by default, as unified
+  patches with tinted lines and `+12 −3` in the title), thoughts (collapsed), permission requests as buttons.
+  Reads and searches in a row fold into one line ("Read 6 files, 3 searches");
+  a click opens their cards. A failed one stays a card of its own (`groups.js`).
+- A subagent's tool calls inside its own card (from `_meta.claudeCode.parentToolUseId`):
+  closed, it shows the step count and the current step; open, every step and its report.
+- The current plan, pinned above the message box: progress and the current step, or
+  every step after a click. A finished plan goes away with the next message.
+- Under each finished turn: its duration, tokens in (with the cached share) and out,
+  and **Copy** for Claude's last reply as Markdown. Turns loaded from an earlier
+  session have none: their timing isn't in the replay.
+- Notices from Claude Code (hook messages, MCP servers that failed, model fallbacks) as
+  colored banners (`session.notices` client capability).
+- Claude's suggested next message as ghost text in the empty message box; Tab or a click
+  takes it. Claude Code decides when to offer one, usually not in the first turns. It
+  costs one more model request per turn, on the turn's prompt cache
+  (`session.promptSuggestions` client capability); turn it off with
+  `"promptSuggestionEnabled": false` in Claude Code's `settings.json`.
+- In the header: how full the context window is (yellow from 70%, red from 90%; the
+  numbers are in the tooltip) and the session's cost.
 - Claude's questions (`AskUserQuestion`) as a form docked above the message
   box, one question per tab (✓ once answered): options as rows (● one,
   ☑ several, with their descriptions and previews), an **Other** box,
@@ -82,8 +104,9 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
   which is what makes claude-agent-acp enable the tool; questions arrive as
   `elicitation/create` and are parsed in `questions.js`. MCP servers' forms
   (text, number, boolean, enum fields) use the same panel.
-- Mode chip (click cycles Manual → Accept edits → Plan → Auto → Bypass), Stop.
-- **Model** and **Effort** chips: click one for a menu of what the session
+- Mode chip under the message box (click cycles Manual → Accept edits → Plan → Auto →
+  Bypass), colored by mode: red in Bypass. Stop.
+- **Model** and **Effort** chips next to it: click one for a menu of what the session
   offers (ACP `configOptions`, set with `session/set_config_option`). A model
   switch can change the effort levels on offer; the chips show what the agent
   reports back. The pane remembers its picks (`config` in its store) and sends
@@ -95,9 +118,24 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
   and descriptions, filtered as you type the name (`slash.js`). ↑/↓ or
   Ctrl+P/Ctrl+N move, Tab or a click puts the name in the composer, Enter runs
   a command that takes no input (or whose whole name is typed) and completes
-  the others, Esc closes. The list is what the adapter offers: commands that
-  only work in Claude Code's terminal UI (`/clear`, `/resume`, `/status`, …)
+  the others, Esc closes. Each row says what it is: **Skill** (yours, a project's or
+  a plugin's, custom commands included), **MCP** (a server's prompt) or **Claude Code**
+  (its own, bundled skills such as `/code-review` included); a bare `/` lists them in
+  that order. The adapter doesn't pass this on, so the bridge asks Claude Code itself
+  when it starts (`bridge/commands.mjs`, no model request). The list is what the adapter offers, plus `/clear`:
+  commands that only work in Claude Code's terminal UI (`/resume`, `/status`, …)
   aren't in it.
+- Commands and skills of the session named in a message (`/code-review`, anywhere in it)
+  are highlighted in the accent color: in the message box once a space follows the name
+  (Backspace then deletes the name whole), and in sent messages. Other `/words`, such as
+  paths, stay plain.
+- `/clear` starts a new session in place of the current one. The adapter refuses
+  it, so the bridge does it: `session/new` in the same agent process, then
+  `session/close` for the old session, which stays in **Sessions**. Unlike
+  **+ New**, the bridge stays, so the hc address and the sub-agents do too, and so
+  does the permission mode. It also works through the terminal (`hc send t5m
+  "/clear"`), where it waits for a running turn; in the pane, stop the turn first.
+  A `/clear` command of your own runs instead.
 
 ## The bridge and its lifetime
 
@@ -111,7 +149,8 @@ address but no pane, so it isn't in the Agents sidebar.
   restart reconnects and replays.
 - A hidden tab keeps its pane and bridge running.
 - Closing the pane ends the bridge 20 s later, unless a view reconnects; a turn
-  or a permission prompt still running is let finish first.
+  or a permission prompt still running is let finish first. A pane closed while it
+  is reconnecting opens a connection just to say so.
 - A mod reload stops the old view without closing its WebSocket. Each pane
   sends a view id kept in its store (`view-id`), and the bridge drops an older
   connection with the same id, so a reload's leftover socket doesn't count as
@@ -131,6 +170,19 @@ Files: bridge info (`pid`, `port`, `token`) and logs in `~/.local/state/herdr-ac
 pictures in `~/.config/herdr-app/mods/acp-view-assets/` (content-named, safe to delete).
 `bridge/sessions.mjs CWD` prints the session list the picker shows.
 
+## Fonts
+
+`fonts/` has the two that Herdr lacks. It loads them at app start, so after adding or
+changing one, restart Herdr (the terminals keep running).
+
+- **Geist Prose**: Geist 1.10.0's Regular, Bold, Italic and Bold Italic under a name of
+  their own. Herdr's own Geist has one weight, so bold and italic didn't show; the
+  separate name keeps this out of the rest of the app. Not used when a layout or
+  `settings.json` sets another `ui_font`.
+- **DejaVu Sans Mono**: what TextView asks for to draw code on Linux. Without it, inline
+  code and tool output fall back to a proportional font. This one has its real name, so
+  Markdown code in other mods uses it too.
+
 ## Limits
 
 - Local only: the bridge and transcripts are on this computer. The key refuses
@@ -144,7 +196,7 @@ pictures in `~/.config/herdr-app/mods/acp-view-assets/` (content-named, safe to 
   its old bridge between turns (`kill <pid>` from its info file in
   `~/.local/state/herdr-acp-view/`): the pane starts a new bridge and resumes
   the session. `+ New` also works, with a new session.
-- Code blocks are not syntax-highlighted (TextView limitation).
+- Tool output and diffs have no syntax colors (they are TextView's code blocks).
 - `fs/*` and `terminal/*` client capabilities are off; Claude uses its own tools.
 - In the + menu only in the `herdr-factory` layout: its `factory-tabs` opens
   `factory-new-menu` (clones of the shipped mods), whose **Claude (ACP)** opens a

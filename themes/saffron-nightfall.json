@@ -8,6 +8,9 @@
     "#625f72", "#ee8b7a", "#b6cc87", "#ffd36e", "#98a9e0", "#d0a3d3", "#93cfc5", "#f1ecdf"
   ],
   "colors": {
+    "foreground": "#d9d4c8",
+    "muted": "#a39e93",
+    "dim": "#757080",
     "accent": "#ffc247",
     "accent_foreground": "#131320"
   }

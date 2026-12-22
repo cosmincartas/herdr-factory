@@ -28,6 +28,7 @@ import { WebSocketServer } from "ws";
 import { createTwoFilesPatch } from "diff";
 import { Assets } from "./assets.mjs";
 import { TerminalSide } from "./terminal.mjs";
+import { builtinCommands, builtinNames, withKinds } from "./commands.mjs";
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -103,7 +104,9 @@ function typed(text) {
 // The next turn from the queue, if it's time for one.
 function drain() {
   if (!sessionId || working || asking() || !queue.length) return false;
-  prompt({ text: queue.splice(0).join("\n\n") });
+  // A queued /clear runs on its own; the messages after it go to the new session.
+  const at = queue.findIndex(isClear);
+  prompt({ text: queue.splice(0, at < 0 ? queue.length : Math.max(at, 1)).join("\n\n") });
   return true;
 }
 
@@ -160,10 +163,11 @@ log("claude cli:", CLAUDE ?? "(bundled with the adapter)");
 
 // HC_TERMINAL_ID passes through, so Claude's `hc run` makes children of this
 // terminal. The marker tells hooks/session-start.sh this isn't a terminal Claude.
+const AGENT_ENV = { ...process.env, HERDR_ACP_VIEW_BRIDGE: "1", ...(CLAUDE ? { CLAUDE_CODE_EXECUTABLE: CLAUDE } : {}) };
 const agent = spawn(process.execPath, [AGENT_JS], {
   cwd: CWD,
   stdio: ["pipe", "pipe", "pipe"],
-  env: { ...process.env, HERDR_ACP_VIEW_BRIDGE: "1", ...(CLAUDE ? { CLAUDE_CODE_EXECUTABLE: CLAUDE } : {}) },
+  env: AGENT_ENV,
 });
 agent.stderr.on("data", (d) => logStream.write(d));
 agent.on("exit", (code, signal) => {
@@ -214,8 +218,17 @@ async function onAgentMessage(m) {
   switch (m.method) {
     case "session/update": {
       const update = await transformUpdate(m.params.update);
-      if (update.sessionUpdate === "usage_update") emit({ t: "usage", update });
-      else emit({ t: "update", update });
+      const from = m.params.sessionId;
+      if (closed.has(from)) return;
+      // The new session's first updates can come before the switch to it.
+      if (clearing && from !== sessionId) early.push(update);
+      else onUpdate(update);
+      return;
+    }
+    // Comes before the adapter's own update with the changed commands.
+    case "_claude/sdkMessage": {
+      const msg = m.params?.message;
+      if (msg?.subtype === "commands_changed" && msg.commands) builtin = builtinNames(msg.commands);
       return;
     }
     case "session/request_permission": {
@@ -277,20 +290,40 @@ async function transformToolCall(tc) {
     out._meta = { ...out._meta, claudeCode: { ...out._meta.claudeCode } };
     delete out._meta.claudeCode.toolResponse;
   }
-  if (typeof out.rawOutput === "string" && out.rawOutput.length > 20000) out.rawOutput = out.rawOutput.slice(0, 20000) + "\n…";
+  // The view shows raw output only as text. Anything else (a picture Claude read,
+  // as base64) is in `content` too, and would grow the replay past the 8 MB or so
+  // the pane's WebSocket takes in one message: it could then never reconnect.
+  if (typeof out.rawOutput !== "string") delete out.rawOutput;
+  else if (out.rawOutput.length > 20000) out.rawOutput = out.rawOutput.slice(0, 20000) + "\n…";
   if (Array.isArray(out.content)) {
     out.content = await Promise.all(out.content.map(async (c) => {
       if (c.type === "content") return { ...c, content: await transformBlock(c.content) };
       if (c.type === "diff") {
         const patch = createTwoFilesPatch(c.path, c.path, c.oldText ?? "", c.newText ?? "", "", "", { context: 3 });
         const lines = patch.split("\n").slice(2);
+        // Counted before clipping. The first two lines are the ---/+++ file header.
+        const count = (sign) => lines.slice(2).filter((l) => l[0] === sign).length;
         const clipped = lines.length > 1500 ? [...lines.slice(0, 1500), `… ${lines.length - 1500} more lines`] : lines;
-        return { type: "diff", path: c.path, isNew: c.oldText == null, unified: clipped.join("\n") };
+        return { type: "diff", path: c.path, isNew: c.oldText == null, added: count("+"), removed: count("-"), unified: clipped.join("\n") };
       }
       return c;
     }));
   }
   return out;
+}
+
+function onUpdate(update) {
+  if (update.sessionUpdate === "usage_update") return emit({ t: "usage", update });
+  if (update.sessionUpdate === "current_mode_update") mode = update.currentModeId;
+  if (update.sessionUpdate === "available_commands_update") {
+    // The adapter leaves /clear out and refuses it; the bridge does it (see clear).
+    // A command of that name in the list is the person's own, and runs instead.
+    const list = update.availableCommands ?? [];
+    ownClear = list.some((c) => c.name === "clear");
+    commands = ownClear ? list : [...list, CLEAR_COMMAND];
+    update = commandsUpdate();
+  }
+  emit({ t: "update", update });
 }
 
 async function transformUpdate(u) {
@@ -304,20 +337,48 @@ async function transformUpdate(u) {
 let sessionId = null;
 let session = null;
 let working = 0;
+let mode = null;
+
+const CLEAR_COMMAND = { name: "clear", description: "Start a new session with empty context; this one stays in Sessions", input: null, kind: "claude" };
+let ownClear = false;
+let commands = null; // the session's commands, as last listed
+let builtin = null; // names of Claude Code's own commands, once known
+const commandsUpdate = () => ({ sessionUpdate: "available_commands_update", availableCommands: withKinds(commands, builtin) });
+// Asks for Claude Code's own message when the commands change: it has the `builtin` marks.
+const SESSION_META = { claudeCode: { emitRawSDKMessages: [{ type: "system", subtype: "commands_changed" }] } };
+let clearing = null; // the promise of a /clear under way
+const early = []; // the new session's updates from before the switch to it
+const closed = new Set(); // sessions left by /clear: late updates are dropped
+const isClear = (text) => !ownClear && /^\/clear\s*$/.test(text ?? "");
+
+// Doesn't hold up the session: the list is sent again once the marks are known.
+function readBuiltin() {
+  builtinCommands({ cwd: CWD, claude: CLAUDE, env: AGENT_ENV }).then((names) => {
+    builtin ??= names;
+    if (commands) emit({ t: "update", update: commandsUpdate() });
+  }).catch((e) => log("could not tell skills from commands", e.message));
+}
 
 async function start() {
   emit({ t: "status", text: "Starting Claude…" });
+  readBuiltin();
   const init = await request("initialize", {
     protocolVersion: 1,
     // Form elicitation lets Claude ask (AskUserQuestion); without it the agent disables the tool.
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
+    // promptSuggestions: Claude Code predicts the next message after each turn (one
+    // more model request, on the turn's cache). notices: hook messages, MCP failures
+    // and model fallbacks come as `notice` updates, not as quoted text in the reply.
+    clientCapabilities: {
+      fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
+      session: { promptSuggestions: {}, notices: {} },
+    },
     clientInfo: { name: "herdr-acp-view", title: "Herdr ACP view", version: "0.1.0" },
   });
   let result = null;
   if (args.resume && init.agentCapabilities?.loadSession) {
     emit({ t: "status", text: "Loading the previous session…" });
     try {
-      result = await request("session/load", { sessionId: args.resume, cwd: CWD, mcpServers: [] });
+      result = await request("session/load", { sessionId: args.resume, cwd: CWD, mcpServers: [], _meta: SESSION_META });
       sessionId = args.resume;
     } catch (e) {
       log("session/load failed", e.message);
@@ -325,18 +386,72 @@ async function start() {
     }
   }
   if (!sessionId) {
-    result = await request("session/new", { cwd: CWD, mcpServers: [] });
+    result = await request("session/new", { cwd: CWD, mcpServers: [], _meta: SESSION_META });
     sessionId = result.sessionId;
   }
   session = { sessionId, cwd: CWD, agent: init.agentInfo ?? null, modes: result?.modes ?? null, models: result?.models ?? null, configOptions: result?.configOptions ?? null };
+  mode = session.modes?.currentModeId ?? null;
   emit({ t: "session", ...session });
   // Until now hc counts it as working (it never reported): sends wait for this.
   report();
   drain();
 }
 
+// /clear: a new session in the same agent process, in place of the current one.
+// The bridge stays, and with it the hc address and the sub-agents. The old
+// session's transcript is kept, so the pane's Sessions list can resume it.
+async function clear() {
+  const old = sessionId;
+  working++;
+  emit({ t: "working", working });
+  report();
+  try {
+    const result = await request("session/new", { cwd: CWD, mcpServers: [], _meta: SESSION_META });
+    let modes = result.modes ?? null;
+    // Like in the terminal, the permission mode outlives the conversation.
+    if (mode && modes && mode !== modes.currentModeId && modes.availableModes?.some((m) => m.id === mode)) {
+      try {
+        await request("session/set_mode", { sessionId: result.sessionId, modeId: mode });
+        modes = { ...modes, currentModeId: mode };
+      } catch (e) {
+        log("could not keep the mode after /clear", e.message);
+      }
+    }
+    sessionId = result.sessionId;
+    closed.add(old);
+    mode = modes?.currentModeId ?? null;
+    session = { ...session, sessionId, modes, models: result.models ?? null, configOptions: result.configOptions ?? null };
+    history.length = 0;
+    lastUsage = null;
+    // Kept as the first event, so a view that connects later knows of it too.
+    emit({ t: "cleared" });
+    emit({ t: "session", ...session });
+    term?.title("Claude ACP");
+    request("session/close", { sessionId: old }).catch((e) => log("session/close failed", e.message));
+  } catch (e) {
+    log("/clear failed", e.message);
+    emit({ t: "error", text: `Could not clear the session: ${e.message}` });
+  } finally {
+    clearing = null;
+    // After a failed /clear these are from a session that isn't used.
+    for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
+    working--;
+    emit({ t: "working", working });
+    if (!drain()) report();
+  }
+}
+
 async function prompt(msg) {
+  if (clearing) await clearing;
   if (!sessionId) return;
+  if (isClear(msg.text) && !msg.images?.length) {
+    if (working || asking()) {
+      emit({ t: "notice", text: "Claude is working. Stop the turn (or let it finish), then /clear." });
+      return;
+    }
+    clearing = clear();
+    return clearing;
+  }
   const blocks = [];
   const shown = [];
   for (const p of msg.images ?? []) {
@@ -357,10 +472,11 @@ async function prompt(msg) {
   working++;
   emit({ t: "working", working });
   report();
+  const started = Date.now();
   let failed = null;
   try {
     const r = await request("session/prompt", { sessionId, prompt: blocks });
-    emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null });
+    emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
   } catch (e) {
     failed = e.message;
     emit({ t: "error", text: e.message });
@@ -393,6 +509,8 @@ function cancel() {
 }
 
 async function onClientMessage(ws, msg) {
+  // Meant for the session the person will be in.
+  if (clearing && (msg.t === "mode" || msg.t === "config")) await clearing;
   switch (msg.t) {
     case "prompt": return prompt(msg);
     case "cancel": return cancel();
@@ -422,6 +540,7 @@ async function onClientMessage(ws, msg) {
     case "mode":
       try {
         await request("session/set_mode", { sessionId, modeId: msg.modeId });
+        mode = msg.modeId;
         emit({ t: "update", update: { sessionUpdate: "current_mode_update", currentModeId: msg.modeId } });
       } catch (e) {
         emit({ t: "notice", text: `Could not switch mode: ${e.message}` });
