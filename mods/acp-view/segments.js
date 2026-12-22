@@ -1,8 +1,9 @@
 // Splits Markdown into what TextView draws (Markdown), what it can't
 // (```mermaid blocks, image references) so the view can show those as pictures,
-// and ```html blocks, which the view draws as HTML text.
+// ```html blocks, which the view draws as HTML text, and other fenced blocks
+// ("code"), which it colors.
 
-// Fenced blocks that become segments of their own, by info string.
+// Fenced blocks with a segment kind of their own, by info string.
 const OWN = new Set(["mermaid", "html"]);
 
 const IMG = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
@@ -10,44 +11,79 @@ const IMG = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 export function segments(text) {
   const out = [];
   let md = [];
+  // After a block inside a list item, the item's other lines lose its indent
+  // too (on their own, they would read as something else) and carry it instead.
+  let indent = 0;
   const flush = () => {
+    const from = out.length;
     if (md.length) splitImages(md.join("\n"), out);
+    if (indent) for (const s of out.slice(from)) s.indent = indent;
     md = [];
   };
-  let fence = null;
-  for (const line of text.split("\n")) {
-    if (!fence) {
-      const m = /^ {0,3}(`{3,}|~{3,})\s*([\w+-]*)/.exec(line);
-      if (m) {
-        const lang = m[2].toLowerCase();
-        if (OWN.has(lang)) {
-          flush();
-          fence = { marker: m[1], own: lang, lines: [] };
-        } else {
-          fence = { marker: m[1], own: null };
-          md.push(line);
-        }
-        continue;
-      }
-      md.push(line);
+  let block = null;
+  for (const raw of text.split("\n")) {
+    if (block) {
+      const tl = raw.trim();
+      if (tl.length >= block.marker.length && [...tl].every((ch) => ch === block.marker[0])) {
+        out.push(segment(block, true));
+        block = null;
+      } else block.lines.push(dedent(raw, block.indent));
       continue;
     }
-    const tl = line.trim();
-    const closes = tl.length >= fence.marker.length && [...tl].every((ch) => ch === fence.marker[0]);
-    if (fence.own) {
-      if (closes) {
-        out.push({ kind: fence.own, src: fence.lines.join("\n").trim(), closed: true });
-        fence = null;
-      } else fence.lines.push(line);
-    } else {
-      md.push(line);
-      if (closes) fence = null;
-    }
+    if (indent && raw.trim() && !raw.startsWith(" ")) { flush(); indent = 0; }
+    const line = dedent(raw, indent);
+    const m = /^( {0,3})(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/.exec(line);
+    if (!m) { md.push(line); continue; }
+    flush();
+    indent += m[1].length;
+    block = { marker: m[2], lang: m[3].toLowerCase(), indent, lines: [] };
   }
-  if (fence?.own) out.push({ kind: fence.own, src: fence.lines.join("\n").trim(), closed: false });
+  if (block) out.push(segment(block, false));
   flush();
   return out;
 }
+
+function segment({ lang, indent, lines }, closed) {
+  if (OWN.has(lang)) return { kind: lang, src: lines.join("\n").trim(), closed };
+  return { kind: "code", lang, indent, src: lines.join("\n").replace(/\s+$/, ""), closed };
+}
+
+// Up to n leading spaces off a line.
+const dedent = (line, n) => (n ? line.slice(Math.min(n, line.length - line.trimStart().length)) : line);
+
+// Text as a fenced block, whatever backticks it has in it.
+export function fence(lang, src) {
+  const longest = Math.max(2, ...(src.match(/`+/g) ?? []).map((r) => r.length));
+  const ticks = "`".repeat(longest + 1);
+  return `${ticks}${lang}\n${src}\n${ticks}`;
+}
+
+// Runs of added ("+") and removed ("-") lines in a diff, as offsets into it.
+export function diffRanges(text) {
+  const out = [];
+  let at = 0;
+  for (const line of text.split("\n")) {
+    const sign = line[0];
+    const end = at + line.length;
+    if (sign === "+" || sign === "-") {
+      const last = out.at(-1);
+      if (last?.sign === sign && last.end === at - 1) last.end = end;
+      else out.push({ sign, start: at, end });
+    }
+    at = end + 1;
+  }
+  return out;
+}
+
+// The editor's name for a block's language. It has no TypeScript: JavaScript's
+// colors are right for most of it.
+const LANGUAGES = {
+  js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
+  ts: "javascript", tsx: "javascript", typescript: "javascript",
+  sh: "bash", shell: "bash", zsh: "bash", console: "bash",
+  py: "python", rs: "rust", yml: "yaml", jsonc: "json", json5: "json", md: "markdown",
+};
+export const editorLanguage = (lang) => (Object.hasOwn(LANGUAGES, lang) ? LANGUAGES[lang] : lang || "text");
 
 // Images outside code: split the Markdown around them.
 function splitImages(text, out) {

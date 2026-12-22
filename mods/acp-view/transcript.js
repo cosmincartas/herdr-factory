@@ -78,6 +78,8 @@ export class Transcript {
   apply(ev) {
     switch (ev.t) {
       case "status": this.status = ev.text; break;
+      // /clear: the bridge goes on with a new session; its events follow.
+      case "cleared": this.reset(); break;
       case "session":
         this.session = ev;
         this.mode = ev.modes?.currentModeId ?? this.mode;

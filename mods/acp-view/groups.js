@@ -23,6 +23,20 @@ export function rows(items) {
   return out;
 }
 
+// What Claude did, as opposed to what it said.
+const ACTIVITY = new Set(["tool", "group", "thought"]);
+
+// The space above a row: steps in a run sit together, text gets room on both
+// sides, and a new message from the person starts a new part. `isOpen` tells
+// which steps are open cards; those need some room too.
+export function gapBefore(prev, it, isOpen = () => false) {
+  if (!prev) return 0;
+  if (it.kind === "user") return 28;
+  if (it.kind === "turn") return 10;
+  if (ACTIVITY.has(prev.kind) && ACTIVITY.has(it.kind)) return isOpen(prev) || isOpen(it) ? 10 : 4;
+  return 16;
+}
+
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // "Read 6 files, 3 searches". The same file read twice counts once.

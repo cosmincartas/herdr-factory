@@ -8,7 +8,8 @@ const url = async (name, swap = (s) => s) =>
   "data:text/javascript," + encodeURIComponent(swap(await readFile(new URL("../" + name, import.meta.url), "utf8")));
 const questions = await url("questions.js");
 const { Transcript } = await import(await url("transcript.js", (s) => s.replace('"./questions.js"', () => JSON.stringify(questions))));
-const { rows, groupTitle, diffStat, duration, turnTokens } = await import(await url("groups.js"));
+const { rows, gapBefore, groupTitle, diffStat, duration, turnTokens } = await import(await url("groups.js"));
+const { segments, fence, diffRanges, editorLanguage } = await import(await url("segments.js"));
 
 const update = (u) => ({ t: "update", update: u });
 const call = (toolCallId, kind, rest = {}, parent) => update({
@@ -102,4 +103,53 @@ test("duration and turnTokens", () => {
   assert.deepEqual(turnTokens({ inputTokens: 10, cachedReadTokens: 80, cachedWriteTokens: 10, outputTokens: 5 }), { input: 100, output: 5, cached: 80 });
   assert.equal(turnTokens({ inputTokens: 0, outputTokens: 0 }), null);
   assert.equal(turnTokens(null), null);
+});
+
+test("/clear empties the transcript, and the new session's events follow", () => {
+  const plan = update({ sessionUpdate: "plan", entries: [{ content: "x", status: "pending" }] });
+  const t = play({ t: "session", sessionId: "a" }, { t: "user", text: "q" }, say("r"), plan, { t: "cleared" }, { t: "session", sessionId: "b" });
+  assert.deepEqual([t.items.length, t.plan, t.session.sessionId], [0, null, "b"]);
+});
+
+test("gapBefore: steps sit together, open cards and text get room", () => {
+  const [tool, group, agent, user, turn] = ["tool", "group", "agent", "user", "turn"].map((kind) => ({ kind }));
+  assert.equal(gapBefore(undefined, user), 0);
+  assert.equal(gapBefore(tool, group), 4);
+  assert.equal(gapBefore(tool, group, (x) => x === tool), 10);
+  assert.deepEqual([gapBefore(tool, agent), gapBefore(agent, tool), gapBefore(agent, turn), gapBefore(turn, user)], [16, 16, 10, 28]);
+});
+
+test("segments: code blocks stand on their own, closed or still being written", () => {
+  assert.deepEqual(segments("a\n\n```JS title=x\nlet a;\n\n```\nb\n~~~\n```\n"), [
+    { kind: "md", text: "a\n" },
+    { kind: "code", lang: "js", indent: 0, src: "let a;", closed: true },
+    { kind: "md", text: "b" },
+    { kind: "code", lang: "", indent: 0, src: "```", closed: false },
+  ]);
+  assert.deepEqual(segments("```mermaid\ngraph TD\n```"), [{ kind: "mermaid", src: "graph TD", closed: true }]);
+  // Inline code that starts a line isn't a block.
+  assert.deepEqual(segments("```a``` b").map((s) => s.kind), ["md"]);
+});
+
+test("segments: a block in a list item takes the item's indent off, and the list goes on", () => {
+  assert.deepEqual(segments("1. one\n   ```sh\n   if a\n     b\n   ```\n   more\n2. two"), [
+    { kind: "md", text: "1. one" },
+    { kind: "code", lang: "sh", indent: 3, src: "if a\n  b", closed: true },
+    { kind: "md", text: "more", indent: 3 },
+    { kind: "md", text: "2. two" },
+  ]);
+});
+
+test("fence outlasts the backticks inside it", () => {
+  assert.equal(fence("sh", "ls"), "```sh\nls\n```");
+  assert.equal(fence("", "````x"), "`````\n````x\n`````");
+});
+
+test("diffRanges joins neighbouring lines of the same sign", () => {
+  const text = fence("diff", "@@\n a\n-b\n+c\n+d\n e");
+  assert.deepEqual(diffRanges(text).map((r) => [r.sign, text.slice(r.start, r.end)]), [["-", "-b"], ["+", "+c\n+d"]]);
+});
+
+test("editorLanguage", () => {
+  assert.deepEqual(["tsx", "sh", "go", "", "constructor"].map(editorLanguage), ["javascript", "bash", "go", "text", "constructor"]);
 });

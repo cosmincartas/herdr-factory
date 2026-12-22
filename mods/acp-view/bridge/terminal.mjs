@@ -192,6 +192,9 @@ export class TerminalSide {
       case "status":
         this.print(`· ${ev.text}`);
         return;
+      case "cleared":
+        this.print("\n— context cleared: a new session");
+        return;
       case "session":
         this.print(`· session ${ev.sessionId} in ${ev.cwd}`);
         return;
