@@ -69,8 +69,26 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
 - `![alt](src)` images — absolute, `~`, relative to the session folder, `file://`,
   `http(s)://` or `data:` — and ACP image blocks (e.g. Claude reading a PNG).
   Click a picture to open it with `xdg-open`.
-- Tool calls as collapsible cards (diffs open by default, as unified patches),
-  thoughts (collapsed), plans, permission requests as buttons, usage and cost.
+- Tool calls as collapsible cards (diffs open by default, as unified patches, with
+  `+12 −3` in the title), thoughts (collapsed), permission requests as buttons.
+  Reads and searches in a row fold into one line ("Read 6 files, 3 searches");
+  a click opens their cards. A failed one stays a card of its own (`groups.js`).
+- A subagent's tool calls inside its own card (from `_meta.claudeCode.parentToolUseId`):
+  closed, it shows the step count and the current step; open, every step and its report.
+- The current plan, pinned above the message box: progress and the current step, or
+  every step after a click. A finished plan goes away with the next message.
+- Under each finished turn: its duration, tokens in (with the cached share) and out,
+  and **Copy** for Claude's last reply as Markdown. Turns loaded from an earlier
+  session have none: their timing isn't in the replay.
+- Notices from Claude Code (hook messages, MCP servers that failed, model fallbacks) as
+  colored banners (`session.notices` client capability).
+- Claude's suggested next message as ghost text in the empty message box; Tab or a click
+  takes it. Claude Code decides when to offer one, usually not in the first turns. It
+  costs one more model request per turn, on the turn's prompt cache
+  (`session.promptSuggestions` client capability); turn it off with
+  `"promptSuggestionEnabled": false` in Claude Code's `settings.json`.
+- In the header: how full the context window is (yellow from 70%, red from 90%; the
+  numbers are in the tooltip) and the session's cost.
 - Claude's questions (`AskUserQuestion`) as a form docked above the message
   box, one question per tab (✓ once answered): options as rows (● one,
   ☑ several, with their descriptions and previews), an **Other** box,
@@ -82,8 +100,9 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
   which is what makes claude-agent-acp enable the tool; questions arrive as
   `elicitation/create` and are parsed in `questions.js`. MCP servers' forms
   (text, number, boolean, enum fields) use the same panel.
-- Mode chip (click cycles Manual → Accept edits → Plan → Auto → Bypass), Stop.
-- **Model** and **Effort** chips: click one for a menu of what the session
+- Mode chip under the message box (click cycles Manual → Accept edits → Plan → Auto →
+  Bypass), colored by mode: red in Bypass. Stop.
+- **Model** and **Effort** chips next to it: click one for a menu of what the session
   offers (ACP `configOptions`, set with `session/set_config_option`). A model
   switch can change the effort levels on offer; the chips show what the agent
   reports back. The pane remembers its picks (`config` in its store) and sends

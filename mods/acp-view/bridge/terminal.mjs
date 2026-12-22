@@ -162,6 +162,8 @@ export class TerminalSide {
           this.print(`  • ${u.title ?? u.kind ?? "tool"}`);
         } else if (u.sessionUpdate === "tool_call_update" && u.status === "failed") {
           this.print(`  ✗ ${u.title ?? "tool"} failed`);
+        } else if (u.sessionUpdate === "notice") {
+          this.print(`· ${[u.title, u.description].filter(Boolean).join(": ")}`);
         }
         return;
       }

@@ -284,8 +284,10 @@ async function transformToolCall(tc) {
       if (c.type === "diff") {
         const patch = createTwoFilesPatch(c.path, c.path, c.oldText ?? "", c.newText ?? "", "", "", { context: 3 });
         const lines = patch.split("\n").slice(2);
+        // Counted before clipping. The first two lines are the ---/+++ file header.
+        const count = (sign) => lines.slice(2).filter((l) => l[0] === sign).length;
         const clipped = lines.length > 1500 ? [...lines.slice(0, 1500), `… ${lines.length - 1500} more lines`] : lines;
-        return { type: "diff", path: c.path, isNew: c.oldText == null, unified: clipped.join("\n") };
+        return { type: "diff", path: c.path, isNew: c.oldText == null, added: count("+"), removed: count("-"), unified: clipped.join("\n") };
       }
       return c;
     }));
@@ -310,7 +312,13 @@ async function start() {
   const init = await request("initialize", {
     protocolVersion: 1,
     // Form elicitation lets Claude ask (AskUserQuestion); without it the agent disables the tool.
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
+    // promptSuggestions: Claude Code predicts the next message after each turn (one
+    // more model request, on the turn's cache). notices: hook messages, MCP failures
+    // and model fallbacks come as `notice` updates, not as quoted text in the reply.
+    clientCapabilities: {
+      fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
+      session: { promptSuggestions: {}, notices: {} },
+    },
     clientInfo: { name: "herdr-acp-view", title: "Herdr ACP view", version: "0.1.0" },
   });
   let result = null;
@@ -357,10 +365,11 @@ async function prompt(msg) {
   working++;
   emit({ t: "working", working });
   report();
+  const started = Date.now();
   let failed = null;
   try {
     const r = await request("session/prompt", { sessionId, prompt: blocks });
-    emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null });
+    emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
   } catch (e) {
     failed = e.message;
     emit({ t: "error", text: e.message });

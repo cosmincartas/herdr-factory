@@ -32,6 +32,7 @@ import { Store } from "./store.js";
 import { Transcript } from "./transcript.js";
 import { segments, hashKey } from "./segments.js";
 import { slashMatches, completion } from "./slash.js";
+import { rows, groupTitle, running, diffStat, duration, turnTokens } from "./groups.js";
 import { initialPicks, pick, formContent, missing, answerLines } from "./questions.js";
 
 const SLASH_KEYS = [
@@ -39,6 +40,7 @@ const SLASH_KEYS = [
   ["down", "acp_slash_down"], ["ctrl-n", "acp_slash_down"],
   ["tab", "acp_slash_complete"], ["escape", "acp_slash_close"],
 ];
+const PLACEHOLDER = "Message Claude — Enter to send, Shift+Enter for a new line, drop images to attach";
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KIND = { read: "≡", edit: "✎", delete: "⌫", move: "⇄", search: "⌕", execute: "❯", think: "◌", fetch: "⇣", switch_mode: "⇆", other: "◇" };
 const MAX_TOOL_TEXT = 6000;
@@ -78,7 +80,8 @@ export default class AcpView extends View {
     st.set("cwd", this.cwd);
     this.tab = st.get("tab") ?? p.tab ?? null;
 
-    this.input = TextareaState.new({ placeholder: "Message Claude — Enter to send, Shift+Enter for a new line, drop images to attach" });
+    // No placeholder of its own: the composer draws it, or Claude's suggested next message.
+    this.input = TextareaState.new({});
     this.input.set_auto_grow(1, 10);
     this.input.on("submit", (e, cx) => {
       if (e?.shift) return;
@@ -98,6 +101,12 @@ export default class AcpView extends View {
     for (const context of ["AcpSlash > Input", "AcpSlash"]) {
       try {
         cx.bind_keys(SLASH_KEYS.map(([keystroke, action]) => ({ keystroke, action, context })));
+      } catch {}
+    }
+    // Tab takes the suggested message while the composer is empty and shows one.
+    for (const context of ["AcpSuggest > Input", "AcpSuggest"]) {
+      try {
+        cx.bind_keys([{ keystroke: "tab", action: "acp_suggest_accept", context }]);
       } catch {}
     }
 
@@ -275,8 +284,8 @@ export default class AcpView extends View {
   }
 
   scrollToEnd() {
-    // The "end" sentinel: after the items (or after the empty-state card).
-    this.scroll.scroll_to_item(Math.max(1, this.transcript.items.length));
+    // The "end" sentinel: after the rows (or after the empty-state card).
+    this.scroll.scroll_to_item(Math.max(1, rows(this.transcript.items).length));
   }
 
   // Herdr only alerts for agents it lists. When the bridge's terminal is one,
@@ -310,6 +319,29 @@ export default class AcpView extends View {
 
   cancel() {
     this.link?.send({ t: "cancel" });
+  }
+
+  // Claude's predicted next message, while the composer is empty and it's the person's turn.
+  suggested() {
+    const tr = this.transcript;
+    if (this.working || tr.exited || this.ask || tr.pendingPermission || this.input.value()) return null;
+    return tr.suggestion;
+  }
+
+  takeSuggestion(cx) {
+    const text = this.suggested();
+    if (!text) return;
+    this.input.set_value(text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    this.input.focus();
+    cx.notify();
+  }
+
+  copy(uid, text, cx) {
+    cx.write_to_clipboard(text);
+    this.copied = uid;
+    cx.notify();
+    cx.timer.after(1500, (cx) => { if (this.copied === uid) { this.copied = null; cx.notify(); } });
   }
 
   // The commands the `/` panel offers for the composer's text, or null when it's closed.
@@ -516,7 +548,7 @@ export default class AcpView extends View {
         .px(22).pt(16).pb(10).gap(14)
         .children(this.picker ? [this.sessions(t)] : [
           ...(items.length ? [] : [this.empty(t)]),
-          ...items.map((it, i) => this.item(it, i, t)),
+          ...rows(items).map((it) => this.item(it, t)),
           div().id("end").h(2),
         ]))
       .when(!this.follow && !this.picker, (el) => el.child(h_flex().justify_center().pb(4)
@@ -524,6 +556,7 @@ export default class AcpView extends View {
           .cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.follow = true; this.scrollToEnd(); cx.notify(); })
           .child("↓ Latest"))))
+      .when(Boolean(this.transcript.plan) && !this.picker, (el) => el.child(this.plan(this.transcript.plan, t)))
       .child(this.composer(t));
   }
 
@@ -532,18 +565,14 @@ export default class AcpView extends View {
     const state = this.busy ? "starting" : this.link?.state ?? "starting";
     const status = state === "error" ? `Reconnecting… ${this.link?.error ?? ""}`
       : tr.status ?? (state === "starting" ? "Starting…" : this.working ? "Working" : tr.exited ? "Exited" : "Ready");
-    const modes = tr.session?.modes?.availableModes ?? [];
-    const mode = modes.find((m) => m.id === tr.mode);
     const used = tr.usage?.used, size = tr.usage?.size;
     const folder = this.cwd.startsWith(home()) ? "~" + this.cwd.slice(home().length) : this.cwd;
     return h_flex().id("header").h(34).px(12).gap(10).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12)
       .child(div().text_color(t.accent).font_semibold().child("✻"))
       .child(div().font_semibold().truncate().max_w(320).child(tr.title ?? "Claude"))
       .child(div().text_color(t.dim).truncate().flex_1().min_w(0).child(folder))
-      .when(Boolean(used && size), (el) => el.child(div().text_color(t.dim).child(`${fmtK(used)} / ${fmtK(size)}`)))
+      .when(Boolean(used && size), (el) => el.child(contextMeter(used, size, t)))
       .when(Boolean(tr.cost), (el) => el.child(div().text_color(t.dim).child(`$${tr.cost.amount.toFixed(2)}`)))
-      .when(Boolean(mode), (el) => el.child(chip("mode", mode.name, t, () => this.cycleMode(), mode.description)))
-      .children(["model", "thought_level"].map((cat) => this.configMenu(tr.option(cat), t)).filter(Boolean))
       .when(Boolean(this.terminal), (el) => el.child(chip("hc", this.terminal, t, () => (panes().some((x) => x.terminal === this.terminal) ? run("pane.focus", { terminal: this.terminal }) : run("terminal.peek", { terminal: this.terminal })), "This session's hc address: its terminal")))
       .child(h_flex().gap(5).items_center().text_color(state === "error" ? t.blocked : this.working ? t.working : t.muted)
         .when(Boolean(this.working) || state === "starting", (el) => el.child(div().frames(SPIN, 90).child(SPIN[0])))
@@ -552,15 +581,27 @@ export default class AcpView extends View {
       .child(chip("new", "+ New", t, (_e, cx) => this.switchTo(null, cx), "Start a new session in this folder"));
   }
 
-  // A header chip that opens a list of a config option's choices.
+  // Under the message box: mode (colored by how much it lets Claude do), model, effort.
+  controls(t) {
+    const tr = this.transcript;
+    const mode = (tr.session?.modes?.availableModes ?? []).find((m) => m.id === tr.mode);
+    const menus = ["model", "thought_level"].map((cat) => this.configMenu(tr.option(cat), t)).filter(Boolean);
+    if (!mode && !menus.length) return null;
+    const color = mode && { acceptEdits: t.done, plan: t.accent, auto: t.working, bypassPermissions: t.blocked }[mode.id];
+    return h_flex().id("controls").gap(6).flex_wrap().items_center()
+      .when(Boolean(mode), (el) => el.child(chip("mode", mode.name, t, () => this.cycleMode(), [mode.description, "Click for the next mode"].filter(Boolean).join(" · "), color)))
+      .children(menus);
+  }
+
+  // A chip that opens a list of a config option's choices, upwards.
   configMenu(o, t) {
     if (!o || !o.choices.length) return null;
     const label = o.current?.name ?? o.currentValue;
     const open = this.menu === o.id;
-    return Popover.new(`cfg-${o.id}`).anchor("top_right").open(open)
+    return Popover.new(`cfg-${o.id}`).anchor("bottom_left").open(open)
       .on_open_change((v, cx) => { this.menu = v ? o.id : (this.menu === o.id ? null : this.menu); cx.notify(); })
       .trigger(chipFace(`cfg-${o.id}`, `${o.name}: ${label} ▾`, t, open))
-      .content(v_flex().id(`cfg-${o.id}-list`).mt(4).p(4).min_w(220).max_h(420).overflow_y_scrollbar()
+      .content(v_flex().id(`cfg-${o.id}-list`).mb(4).p(4).min_w(220).max_h(420).overflow_y_scrollbar()
         .rounded(8).bg(t.popover ?? t.raised).border_1().border_color(t.border).shadow_md().text_size(12.5)
         .children(o.choices.map((c) => {
           const on = c.value === o.currentValue;
@@ -609,33 +650,65 @@ export default class AcpView extends View {
       .child(div().text_size(12).child("Markdown, Mermaid diagrams and images show inline."));
   }
 
-  item(it, i, t) {
+  item(it, t) {
     switch (it.kind) {
-      case "user": return this.user(it, i, t);
-      case "agent": return this.agent(it, i, t);
-      case "thought": return this.thought(it, i, t);
-      case "tool": return this.tool(it, i, t);
-      case "permission": return this.permission(it, i, t);
-      case "question": return this.question(it, i, t);
-      case "plan": return this.plan(it, i, t);
-      case "notice": return div().id(`n-${i}`).text_size(12).text_color(t.dim).child(it.text);
-      case "error": return div().id(`e-${i}`).px(10).py(6).rounded(6).bg(t.raised).text_size(12).text_color(t.blocked).child(it.text);
+      case "user": return this.user(it, t);
+      case "agent": return this.agent(it, t);
+      case "thought": return this.thought(it, t);
+      case "group": return this.group(it, t);
+      case "tool": return it.children?.length ? this.subagent(it, t) : this.tool(it, t);
+      case "permission": return this.permission(it, t);
+      case "question": return this.question(it, t);
+      case "turn": return this.turn(it, t);
+      case "banner": return this.banner(it, t);
+      case "notice": return div().id(`n-${it.uid}`).text_size(12).text_color(t.dim).child(it.text);
+      case "error": return div().id(`e-${it.uid}`).px(10).py(6).rounded(6).bg(t.raised).text_size(12).text_color(t.blocked).child(it.text);
       default: return div();
     }
   }
 
-  user(it, i, t) {
+  user(it, t) {
+    const i = it.uid;
     return h_flex().id(`u-${i}`).justify_end().child(
       v_flex().max_w(this.maxWidth() * 0.85).px(12).py(8).gap(6).rounded(10).bg(t.raised).border_1().border_color(t.border)
         .children(it.text ? segments(it.text).map((s, j) => this.segment(s, `u${i}-${j}`, t)) : [])
         .children(it.images.map((a, j) => this.picture(`ui-${i}-${j}`, a, t, 240))));
   }
 
-  agent(it, i, t) {
+  agent(it, t) {
+    const i = it.uid;
     const segs = segments(it.text);
     return v_flex().id(`a-${i}`).gap(10).w_full()
       .children(segs.map((s, j) => this.segment(s, `${i}-${j}`, t)))
       .children(it.images.map((a, j) => this.picture(`ai-${i}-${j}`, a, t)));
+  }
+
+  // Under each finished turn: how long it took, its tokens, and Copy for the reply.
+  turn(it, t) {
+    const tok = turnTokens(it.usage);
+    const parts = [
+      it.note,
+      it.ms !== null ? duration(it.ms) : null,
+      tok ? `↑ ${fmtK(tok.input)}${tok.cached ? ` (${tok.cached}% cached)` : ""}  ↓ ${fmtK(tok.output)}` : null,
+    ].filter(Boolean);
+    const copied = this.copied === it.uid;
+    return h_flex().id(`turn-${it.uid}`).gap(8).items_center().text_size(11).text_color(t.dim)
+      .when(parts.length > 0, (el) => el.child(div().child(parts.join(" · "))))
+      .when(Boolean(it.reply), (el) => el.child(div().id(`turnc-${it.uid}`).px(6).py(1).rounded(4).cursor_pointer()
+        .text_color(copied ? t.done : t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Copy Claude's last reply as Markdown")
+        .on_click((_e, cx) => this.copy(it.uid, it.reply, cx))
+        .child(copied ? "✓ Copied" : "Copy")));
+  }
+
+  // A notice from Claude Code: a hook's message, an MCP server that failed, a model fallback.
+  banner(it, t) {
+    const [mark, color] = { warning: ["!", t.working], error: ["✕", t.blocked], success: ["✓", t.done] }[it.severity] ?? ["i", t.accent];
+    return h_flex().id(`b-${it.uid}`).w_full().px(10).py(6).gap(8).items_start().rounded(6).bg(t.surface).border_1().border_color(color).text_size(12)
+      .child(div().w(10).flex_shrink_0().font_semibold().text_color(color).child(mark))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().font_medium().child(it.title))
+        .when(Boolean(it.description), (el) => el.child(div().text_color(t.muted).child(it.description))));
   }
 
   segment(s, id, t) {
@@ -701,7 +774,8 @@ export default class AcpView extends View {
       .child(image(a.path).size_full());
   }
 
-  thought(it, i, t) {
+  thought(it, t) {
+    const i = it.uid;
     const open = this.toggled.has(`th-${i}`);
     const first = it.text.trim().split("\n")[0] ?? "";
     return v_flex().id(`th-${i}`).gap(4).text_color(t.dim)
@@ -711,24 +785,66 @@ export default class AcpView extends View {
       .when(open, (el) => el.child(div().pl(14).border_l_1().border_color(t.border).child(md(`thm-${i}`, it.text))));
   }
 
-  tool(it, i, t) {
-    const hasDiff = (it.content ?? []).some((c) => c.type === "diff");
+  // Reads and searches in a row, as one quiet line that opens to their cards.
+  group(g, t) {
+    const open = this.toggled.has(g.uid);
+    const now = g.items.findLast(running);
+    return v_flex().id(`g-${g.uid}`).w_full().gap(6)
+      .child(h_flex().id(`gh-${g.uid}`).gap(8).items_center().text_size(12.5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { toggle(this.toggled, g.uid); cx.notify(); })
+        .child(div().text_color(t.dim).child(open ? "▾" : "▸"))
+        .child(div().flex_shrink_0().child(groupTitle(g.items)))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(now?.title ?? ""))
+        .child(now ? div().text_color(t.working).frames(SPIN, 90).child(SPIN[0]) : div().text_color(t.done).child("✓")))
+      .when(open, (el) => el.child(v_flex().ml(4).pl(12).gap(6).border_l_1().border_color(t.border).children(g.items.map((it) => this.tool(it, t)))));
+  }
+
+  // A subagent's card: its steps nested inside, and what it is doing now while closed.
+  subagent(it, t) {
     const key = it.toolCallId;
-    const open = hasDiff !== this.toggled.has(key);
+    const open = this.toggled.has(key);
+    // Its report, when it has one, is the card's body: the call's own result only points to it.
+    const report = it.children.find(isReport);
+    const inside = it.children.filter((c) => c !== report);
+    const steps = inside.filter((c) => c.kind === "tool");
+    const now = running(it) ? steps.at(-1) : null;
+    return v_flex().id(`t-${it.uid}`).w_full().rounded(8).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
+      .child(this.toolHead(it, open, t, div().flex_shrink_0().text_color(t.dim).text_size(11.5).child(`${steps.length} ${steps.length === 1 ? "step" : "steps"}`)))
+      .when(Boolean(now) && !open, (el) => el.child(h_flex().px(10).pb(6).pl(32).text_size(11.5).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().child(now.title || "Working…"))))
+      .when(open, (el) => el.child(v_flex().px(10).pb(10).pt(8).gap(8).border_t_1().border_color(t.border)
+        .child(v_flex().pl(10).gap(6).border_l_2().border_color(t.accent).children(rows(inside).map((c) => this.item(c, t))))
+        .children(this.toolBody(report ?? it, it.uid, t))));
+  }
+
+  // A tool card's top line; a click opens or closes it. `extra` sits before the status mark.
+  toolHead(it, open, t, extra = null) {
+    const key = it.toolCallId;
     const color = { completed: t.done, failed: t.blocked, in_progress: t.working, pending: t.dim }[it.status] ?? t.dim;
     const mark = it.status === "completed" ? "✓" : it.status === "failed" ? "✕" : null;
-    const body = open ? this.toolBody(it, i, t) : null;
-    return v_flex().id(`t-${i}`).w_full().rounded(8).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
-      .child(h_flex().id(`th-${key}`).h(30).px(10).gap(8).items_center().text_size(12.5).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { toggle(this.toggled, key); cx.notify(); })
-        .child(div().w(14).text_color(t.accent).child(KIND[it.toolKind] ?? KIND.other))
-        .child(div().flex_1().min_w(0).truncate().font_family(settings().font_family ?? "monospace").child(it.title || it.name || "Tool"))
-        .child(mark ? div().text_color(color).child(mark) : div().text_color(color).frames(SPIN, 90).child(SPIN[0]))
-        .child(div().text_color(t.dim).child(open ? "▾" : "▸")))
-      .when(Boolean(body), (el) => el.child(v_flex().px(10).pb(8).pt(2).gap(6).border_t_1().border_color(t.border).children(body)));
+    return h_flex().id(`th-${key}`).h(30).px(10).gap(8).items_center().text_size(12.5).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { toggle(this.toggled, key); cx.notify(); })
+      .child(div().w(14).text_color(t.accent).child(KIND[it.toolKind] ?? KIND.other))
+      .child(div().flex_1().min_w(0).truncate().font_family(settings().font_family ?? "monospace").child(it.title || it.name || "Tool"))
+      .when(Boolean(extra), (el) => el.child(extra))
+      .child(mark ? div().text_color(color).child(mark) : div().text_color(color).frames(SPIN, 90).child(SPIN[0]))
+      .child(div().text_color(t.dim).child(open ? "▾" : "▸"));
+  }
+
+  tool(it, t) {
+    const hasDiff = (it.content ?? []).some((c) => c.type === "diff");
+    const open = hasDiff !== this.toggled.has(it.toolCallId);
+    const stat = diffStat(it);
+    const counts = stat && h_flex().flex_shrink_0().gap(5).text_size(11.5)
+      .child(div().text_color(t.ansi2 ?? t.done).child(`+${stat.added}`))
+      .child(div().text_color(t.ansi1 ?? t.blocked).child(`−${stat.removed}`));
+    return v_flex().id(`t-${it.uid}`).w_full().rounded(8).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
+      .child(this.toolHead(it, open, t, counts))
+      .when(open, (el) => el.child(v_flex().px(10).pb(8).pt(2).gap(6).border_t_1().border_color(t.border).children(this.toolBody(it, it.uid, t))));
   }
 
   toolBody(it, i, t) {
+    if (isReport(it)) return [md(`tr-${i}`, it.rawInput.message)];
     const out = [];
     const cmd = it.rawInput?.command;
     if (cmd) out.push(md(`tc-${i}`, "```sh\n$ " + cmd + "\n```"));
@@ -752,7 +868,8 @@ export default class AcpView extends View {
     return out;
   }
 
-  permission(it, i, t) {
+  permission(it, t) {
+    const i = it.uid;
     const answered = it.answer !== undefined;
     const chosen = it.options.find((o) => o.optionId === it.answer);
     const tc = it.toolCall ?? {};
@@ -774,7 +891,8 @@ export default class AcpView extends View {
   }
 
   // The transcript's record of a question: where to answer it, then what was answered.
-  question(it, i, t) {
+  question(it, t) {
+    const i = it.uid;
     const answered = it.answer !== undefined;
     const card = v_flex().id(`q-${i}`).w_full().p(12).gap(6).rounded(8).border_1().border_color(answered ? t.border : t.blocked).bg(t.surface)
       .child(h_flex().gap(8).text_size(12.5).items_center()
@@ -862,13 +980,25 @@ export default class AcpView extends View {
       .when(Boolean(f.other), (el) => el.child(textBox(f.other.key)));
   }
 
-  plan(it, i, t) {
-    const mark = { completed: "☑", in_progress: "◐", pending: "☐" };
-    return v_flex().id(`pl-${i}`).w_full().p(10).gap(4).rounded(8).border_1().border_color(t.border).bg(t.surface).text_size(12.5)
-      .child(div().text_size(11).text_color(t.dim).child("Plan"))
-      .children(it.entries.map((e, j) => h_flex().id(`ple-${i}-${j}`).gap(8)
-        .child(div().text_color(e.status === "completed" ? t.done : e.status === "in_progress" ? t.working : t.dim).child(mark[e.status] ?? "☐"))
-        .child(div().flex_1().min_w(0).text_color(e.status === "completed" ? t.dim : t.foreground).child(e.content))));
+  // The current plan, pinned above the message box: progress and the current
+  // step on one line, every step when opened.
+  plan(entries, t) {
+    const mark = { completed: "✓", in_progress: "◐", pending: "○" };
+    const open = this.toggled.has("plan");
+    const done = entries.filter((e) => e.status === "completed").length;
+    const all = done === entries.length;
+    const now = entries.find((e) => e.status === "in_progress") ?? entries.find((e) => e.status !== "completed");
+    return v_flex().id("plan").px(14).py(6).gap(6).border_t_1().border_color(t.border).bg(t.chrome).text_size(12)
+      .child(h_flex().id("plan-head").gap(8).items_center().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { toggle(this.toggled, "plan"); cx.notify(); })
+        .child(div().text_color(t.dim).child(open ? "▾" : "▸"))
+        .child(div().flex_shrink_0().font_medium().child(`Plan ${done}/${entries.length}`))
+        .child(meter(72, done / entries.length, all ? t.done : t.accent, t))
+        .child(div().flex_1().min_w(0).truncate().text_color(all ? t.done : t.dim).child(all ? "Done" : now?.content ?? "")))
+      .when(open, (el) => el.child(v_flex().id("plan-list").max_h(200).overflow_y_scrollbar().pl(18).gap(3)
+        .children(entries.map((e, j) => h_flex().id(`ple-${j}`).gap(8).items_start()
+          .child(div().w(12).flex_shrink_0().text_color(e.status === "completed" ? t.done : e.status === "in_progress" ? t.working : t.dim).child(mark[e.status] ?? "○"))
+          .child(div().flex_1().min_w(0).text_color(e.status === "completed" ? t.dim : t.foreground).child(e.content))))));
   }
 
   composer(t) {
@@ -876,6 +1006,8 @@ export default class AcpView extends View {
     const pendingPerm = this.transcript.pendingPermission;
     const pendingQ = this.ask ? this.transcript.pendingQuestion : null;
     const slash = this.slashList();
+    const suggestion = this.suggested();
+    const controls = this.controls(t);
     return v_flex().px(14).pt(8).pb(12).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.attachments.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(this.attachments.map((p, j) =>
         h_flex().id(`att-${j}`).gap(6).px(8).py(2).rounded(6).bg(t.raised).text_size(11.5).items_center()
@@ -889,15 +1021,23 @@ export default class AcpView extends View {
         .child(div().id("composer-box")
           // Only while the panel is open, so ↑/↓/Tab/Esc are the textarea's otherwise.
           .when(Boolean(slash?.length), (el) => el.key_context("AcpSlash"))
+          .when(Boolean(suggestion), (el) => el.key_context("AcpSuggest"))
+          .on_action("acp_suggest_accept", (_e, cx) => this.takeSuggestion(cx))
           .on_action("acp_slash_up", (_e, cx) => this.slashAction("up", cx))
           .on_action("acp_slash_down", (_e, cx) => this.slashAction("down", cx))
           .on_action("acp_slash_complete", (_e, cx) => this.slashAction("complete", cx))
           .on_action("acp_slash_close", (_e, cx) => this.slashAction("close", cx))
-          .flex_1().min_w(0).rounded(8).border_1().border_color(t.input).bg(t.background).px(10).py(6)
-          .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
+          .relative().flex_1().min_w(0).rounded(8).border_1().border_color(t.input).bg(t.background).px(10).py(6)
+          .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground))
+          .when(!this.input.value(), (el) => el.child(h_flex().absolute().left(10).right(10).top(0).bottom(0).gap(8).items_center().text_size(13.5).text_color(t.dim)
+            .child(div().flex_1().min_w(0).truncate().child(suggestion?.replace(/\s+/g, " ") ?? PLACEHOLDER))
+            .when(Boolean(suggestion), (e) => e.child(div().id("suggest").flex_shrink_0().px(6).rounded(4).border_1().border_color(t.border).bg(t.raised)
+              .text_size(11).text_color(t.muted).cursor_pointer().hover((h) => h.text_color(t.foreground))
+              .tooltip("Use Claude's suggested message").on_click((_e, cx) => this.takeSuggestion(cx)).child("Tab"))))))
         .child(this.working
           ? button("stop", "Stop", t, false, () => this.cancel())
-          : button("send", "Send", t, true, (_e, cx) => this.submit(cx), !live)));
+          : button("send", "Send", t, true, (_e, cx) => this.submit(cx), !live)))
+      .when(Boolean(controls), (el) => el.child(controls));
   }
 
   // The session's slash commands that fit what is typed, above the composer.
@@ -948,15 +1088,36 @@ function fenced(text) {
   return `${ticks}\n${s.replace(/\n+$/, "")}\n${ticks}`;
 }
 
+// A subagent's last step: what it reports back, as Markdown.
+const isReport = (it) => it.name === "SubagentHandback" && typeof it.rawInput?.message === "string";
+
 function toggle(set, key) {
   if (set.has(key)) set.delete(key);
   else set.add(key);
 }
 
-function chip(id, text, t, onClick, _tip) {
-  return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(t.border).bg(t.raised)
-    .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
+// `color` makes a chip stand out (the mode chip in Bypass, say).
+function chip(id, text, t, onClick, tip, color) {
+  return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(color ?? t.border).bg(t.raised)
+    .text_size(11.5).text_color(color ?? t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
+    .when(Boolean(tip), (el) => el.tooltip(tip))
     .on_click(onClick).child(text);
+}
+
+// A thin bar filled to `part` (0 to 1).
+function meter(width, part, color, t) {
+  return div().flex_shrink_0().w(width).h(4).rounded(2).bg(t.border).overflow_hidden()
+    .child(div().h(4).rounded(2).bg(color).w(Math.round(width * Math.min(1, Math.max(0, part)))));
+}
+
+// How full the context window is; the numbers are in the tooltip.
+function contextMeter(used, size, t) {
+  const part = used / size;
+  const color = part >= 0.9 ? t.blocked : part >= 0.7 ? t.working : t.accent;
+  return h_flex().id("context").gap(6).items_center().text_color(part >= 0.7 ? color : t.dim)
+    .tooltip(`Context: ${fmtK(used)} of ${fmtK(size)} tokens used`)
+    .child(meter(48, part, color, t))
+    .child(div().child(`${Math.round(part * 100)}%`));
 }
 
 // A chip's look without a click handler, for a Popover trigger (it owns the press).
