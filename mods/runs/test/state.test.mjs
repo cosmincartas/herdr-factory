@@ -1,7 +1,7 @@
 // What the views derive from the runs, the spaces and the terminals.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asking, bars, currentStage, helpersFolded, refOf, runOf, titleOf, toTell, word } from "../run-state.js";
+import { asking, bars, currentStage, goTo, helpersFolded, refOf, runOf, titleOf, toTell, word } from "../run-state.js";
 
 const NOW = 1e9;
 const run = (id, more = {}) => ({
@@ -40,6 +40,15 @@ test("runOf: the newest run wins; a stopped one that was handed over is a plain 
   assert.equal(runOf(s1, [run("a", { adopted: true, status: "stopped" })], [s1]), null);
   assert.equal(runOf(s1, [run("a", { adopted: true, status: "running" })], [s1]).id, "a");
   assert.equal(runOf(s1, [run("a", { status: "stopped" })], [s1]).id, "a");
+});
+
+test("goTo: the space it was launched in, else one in its worktree, else the worktree as a new space", () => {
+  const r = run("a"), select = (id) => ({ name: "space.select", args: { id } });
+  assert.deepEqual(goTo(r, [space("s2", "/w/shop"), space("s1")]), select("s1"));
+  assert.deepEqual(goTo(r, [space("s2", "/w/shop/src")]), select("s2"));
+  assert.deepEqual(goTo(r, [space("s2", "/w/shop", { machine: "vps" }), space("s3")]), { name: "space.new", args: { folder: "/w/shop", machine: "" } });
+  assert.equal(goTo({ ...r, gone: true }, []), null);
+  assert.deepEqual(goTo({ ...r, gone: true }, [space("s1")]), select("s1"));
 });
 
 test("titleOf and refOf: the issue, else the goal's first line", () => {

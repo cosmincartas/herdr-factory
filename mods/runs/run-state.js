@@ -1,7 +1,7 @@
 // What a run looks like right now: what its orchestrator reported, checked against
 // the terminals Herdr sees, and which space it belongs to. Pure, so node can test it.
-// Edit it in mods/runs. mods/factory-side and mods/factory-tabs hold exact copies, because a
-// mod can't import another mod's files; test/copies.test.mjs compares them.
+// Edit it in mods/runs. mods/factory-side, mods/factory-tabs and mods/issues hold exact copies,
+// because a mod can't import another mod's files; test/copies.test.mjs compares them.
 
 const STARTING_MS = 45e3; // an agent reports no status until it has started
 const ANSWER_MS = 120e3; // how long an orchestrator may take to go on after an answer
@@ -77,6 +77,13 @@ export function runOf(space, runs, spaces) {
     return !space.machine && !spaces.some((s) => s.id === r.space) && inside(space.folder, r.worktree);
   });
   return mine.reduce((best, r) => (!best || r.created > best.created ? r : best), null);
+}
+
+/** The command that goes to a run's space: an open one, else its worktree as a new space. null when that is gone too. */
+export function goTo(run, spaces) {
+  const open = spaces.find((s) => s.id === run.space) ?? spaces.find((s) => !s.machine && inside(s.folder, run.worktree));
+  if (open) return { name: "space.select", args: { id: open.id } };
+  return run.gone ? null : { name: "space.new", args: { folder: run.worktree, machine: "" } };
 }
 
 /** The stage a run is at: the one being worked on, else the last one that started. */

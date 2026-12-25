@@ -29,7 +29,7 @@ const SKILL = join(homedir(), ".claude/skills/shepherd/SKILL.md");
 const ROLES = ["scout", "oracle", "worker", "reviewer", "tester"];
 const STAGE_STATES = ["working", "done", "skipped", "failed"];
 const ENDINGS = ["done", "needs-you", "failed"];
-// The sidebar needs the list, and the window reads at most 8 MiB from a program: keep it small.
+// The sidebar needs the list, and Herdr reads at most 8 MiB from a program: keep it small.
 const MAX_TEXT = 500, MAX_EVENTS = 20, MAX_RUNS = 200;
 const MAX_OPTIONS = 4, MAX_OPTION = 80;
 // hc waits up to 60 s while someone types in the terminal. Both together stay under LOCK_STALE, after
@@ -226,7 +226,7 @@ export async function answer(id, { asked, option }, at = paths(), run = exec) {
 async function findIssue(key, at) {
   const data = await readJson(at.issues, null);
   const issue = data?.issues?.find((x) => x.key === key);
-  if (!issue) throw new Error(`issue ${key ?? ""} isn't in the last fetched list: refresh Issues`);
+  if (!issue) throw new Error(`issue ${key ?? ""} isn't in the last fetched list: refresh the issues`);
   return issue;
 }
 

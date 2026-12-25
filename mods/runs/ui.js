@@ -21,7 +21,7 @@ export const pickStage = (r, s) => selectStage(r.id, s.id === currentStage(r)?.i
 /** Opens a terminal: one without a pane opens over the tab. */
 export const openTerminal = (address) => run(panes().some((p) => p.terminal === address) ? "pane.focus" : "terminal.peek", { terminal: address });
 
-/** For on_mouse_down: a press on a control doesn't also drag its window. */
+/** For on_mouse_down: a press on a control doesn't also press what is behind it. */
 export const hold = (_e, cx) => cx.stop_propagation();
 
 export function button(id, text, onClick, t, primary = false) {

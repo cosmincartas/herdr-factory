@@ -190,12 +190,24 @@ test("Issue: the text without raw HTML, and only web addresses open", async () =
   has(await (await view({ part: "issue" })).draw(), "The issue's text wasn't kept.");
 });
 
-test("Factory runs window: every run, with the report and the changes of the shown one", async () => {
+test("Past runs: opened from the foot of the Run tab, also without a run", async () => {
+  for (const active of ["s1", "s2"]) {
+    const w = await view({ part: "run" }, { active }), opened = [];
+    host.openOverlay = (o) => { opened.push(o); };
+    click(await w.draw(), "past-runs", w.cx);
+    assert.deepEqual(opened, [{ mod: "runs", kind: "dialog", width: 0.8, height: 0.8, props: { part: "list" } }]);
+  }
+});
+
+for (const props of [{}, { part: "list" }]) test(`Past runs ${JSON.stringify(props)}: every run, with the report and the changes of the shown one`, async () => {
   const old = { ...RUN, id: "b", dir: "/runs/b", space: "gone", gone: true, status: "done", reportAt: 1, issue: { ref: "B#1", title: "Old one" } };
-  const w = await view({}, { runs: [RUN, old], files: { "/runs/b/report.md": "Old report" } });
+  const w = await view({ ...props, overlay: "o1" }, { runs: [RUN, old], files: { "/runs/b/report.md": "Old report" } });
   let el = await w.draw();
   has(el, "Checkout fails", "Old one", "1 file changed", "orchestrator");
+  click(el, "go", w.cx);
+  assert.deepEqual(w.commands, [["space.select", { id: "s1" }]]);
   click(el, "run-b", w.cx);
   el = await w.draw();
-  has(el, "Old report", "The worktree is gone");
+  has(el, "Old report", "The worktree is gone", "Ready to go");
+  assert.equal(byId(el, "go"), null); // nowhere to go
 });

@@ -2,9 +2,9 @@
 //   { part: "run" }      the Run tab: the active space's run (run.js)
 //   { part: "issue" }    the Issue tab: the issue that run works on (issue.js)
 //   { part: "strip" }    the strip above the terminals: that run's stages and question (strip.js)
-//   { start: key, from: overlay }    the "Start work" dialog for an issue, opened by the issues mod in `from`
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
-//   none                 every run, in a window (palette: "Factory runs")
+//   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the New space
+//                        dialog (mods/issues) open it
 // helper/runs.mjs keeps the runs and run-store.js shares them with the sidebar and the tab row;
 // agents' live status comes from Herdr itself.
 
@@ -12,10 +12,9 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, closeOverlay, nextCommand, props, run, spaces, terminals, theme, window } from "herdr";
 import { IssueView } from "./issue.js";
-import { agentsOf, condition, duration, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
+import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, join, refresh, runsError, runsNow } from "./run-store.js";
 import { RunView } from "./run.js";
-import { StartForm } from "./start.js";
 import { StripView } from "./strip.js";
 import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, stageRow } from "./ui.js";
 
@@ -24,7 +23,7 @@ const goes = (r) => ["running", "needs-you"].includes(r.status);
 export default class Runs extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    const part = p.part ?? (p.run ? "run" : p.start ? "start" : "list");
+    const part = p.part ?? (p.run ? "run" : "list");
     this.focus = cx.focus_handle();
     if (part === "run" || part === "issue" || part === "strip") {
       this.view = part === "run" ? new RunView(p.run) : part === "strip" ? new StripView() : new IssueView();
@@ -32,13 +31,6 @@ export default class Runs extends View {
       join(cx);
       // Elapsed times change without an event.
       if (part !== "issue") cx.timer.every(30e3, (cx) => { const r = this.view.run(); if (r && goes(r) && window()?.visible) cx.notify(); });
-      return;
-    }
-    if (part === "start") {
-      this.form = new StartForm(p.start, () => this.close());
-      if (checking()) return;
-      this.focus.focus();
-      cx.spawn(async (cx) => { await this.form.load(cx); if (p.from) closeOverlay(p.from); }); // last: it ends this task
       return;
     }
     this.extra = {}; // the shown run's { id, diff, report, reportAt }
@@ -74,9 +66,8 @@ export default class Runs extends View {
 
   close() { const id = props()?.overlay; if (id) closeOverlay(id); }
 
-  go(r) {
-    if (r.space && spaces().some((s) => s.id === r.space)) run("space.select", { id: r.space });
-    else run("space.new", { folder: r.worktree, machine: "" }); // its space was closed
+  go(to) {
+    run(to.name, to.args);
     this.close();
   }
 
@@ -105,7 +96,7 @@ export default class Runs extends View {
   detail(t, r, all) {
     const now = Date.now(), c = condition(r, all, now), over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
     const lead = orchestratorOf(r, all), agents = agentsOf(r, all);
-    const { diff, report } = this.extra.id === r.id ? this.extra : {};
+    const to = goTo(r, spaces()), { diff, report } = this.extra.id === r.id ? this.extra : {};
     const time = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type);
     return v_flex().p(16).gap(16)
@@ -124,7 +115,7 @@ export default class Runs extends View {
         .child(div().text_size(12.5).child(r.branch))
         .child(div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff === undefined ? "Counting…" : diff ?? "Couldn't count the changes")))
       .child(h_flex().flex_wrap().gap(8)
-        .child(button("go", "Go to its space", () => this.go(r), t))
+        .when(!!to, (el) => el.child(button("go", "Go to its space", () => this.go(to), t)))
         .when(isWeb(r.issue?.url), (el) => el.child(button("issue", "Open issue", () => browse(r.issue.url), t)))
         .when(goes(r), (el) => el.child(this.stopper.button(r, t))))
       .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("report-" + r.id, report))))
@@ -139,20 +130,19 @@ export default class Runs extends View {
     const t = theme();
     if (this.view) return this.view.render(t, cx);
     const root = v_flex().id("root").size_full().text_color(t.foreground).text_size(13).track_focus(this.focus)
-      .on_key_down((e, cx) => { if (e.key === "escape") this.close(); else if (this.form && e.key === "enter") cx.spawn(async (cx) => this.form.start(cx)); });
-    if (this.form) return root.bg(t.popover).child(this.form.render(t, button));
+      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.close(); } });
     const all = terminals(), list = runsNow() ?? [], loading = !runsNow(), error = this.stopper.error(this.shown()) || runsError();
     const failure = div().flex_none().px(16).py(6).text_size(12).bg(t.raised).text_color(t.blocked).child(error);
     const detail = (r) => div().id("detail").flex_1().min_w(0).min_h(0).bg(t.background).overflow_y_scrollbar()
       .child(r ? this.detail(t, r, all) : div().p(20).text_color(t.muted).child(loading ? "Loading…" : "No run selected."));
     return root.bg(t.surface)
       .child(h_flex().flex_none().gap(12).items_center().px(16).py(10).border_b(1).border_color(t.border)
-        .child(div().flex_1().font_semibold().text_size(15).child("Factory runs"))
+        .child(div().flex_1().font_semibold().text_size(15).child("Past runs"))
         .child(button("close", "Close", () => this.close(), t)))
       .when(!!error, (el) => el.child(failure))
       .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", hold)
         .child(v_flex().id("list").w(340).flex_none().min_h(0).border_r(1).border_color(t.border).overflow_y_scrollbar()
-          .children(list.length ? list.map((r) => this.row(t, r, all)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Open Issues, pick one and press Start work.")]))
+          .children(list.length ? list.map((r) => this.row(t, r, all)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one with New space, From an issue.")]))
         .child(detail(this.shown())));
   }
 }

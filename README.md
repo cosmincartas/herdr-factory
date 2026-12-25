@@ -27,9 +27,11 @@ Herdr's `main` layout plus:
 - **Subagents** in the command palette: the `hc run` templates herdr-core offers,
   with their model, effort and how many are running; add one or change its
   harness, model, reasoning and instructions (`subagents`).
-- **Issues** in the command palette: your GitHub and Jira issues in one list, connected with
-  OAuth (`issues`). **Start work…** on one makes a worktree and has agents work through it by a
-  runbook; **Factory runs** shows their stages and status live (`runs`, `runbooks/`). In the
+- **New space…** in the sidebar, the + menu and the command palette (`issues`): a project on this
+  computer or another machine, as a new worktree, an existing branch or the folder itself, with
+  a terminal, an agent or Claude (ACP). Its second tab, From an issue, has your GitHub and Jira
+  issues in one list, connected with OAuth: **Start work…** on one makes a worktree and has
+  agents work through it by a runbook (`runs`, `runbooks/`). In the
   sidebar, a run's space shows its stages and whether it asks you something. A strip above its
   terminals shows the stages and the question, with a button per answer; its **Run** and
   **Issue** tabs beside Files and Changes show the rest.
@@ -42,17 +44,17 @@ Herdr's `main` layout plus:
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
 | `themes/saffron-nightfall.json` | Rex's Saffron Nightfall theme, from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes); pick it in Herdr's theme picker |
 | `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; offers Run and Issue and shows the run strip in a space with a factory run; also keeps the factory runs up to date for the other mods (copies of `run-state.js` and `run-store.js` from `mods/runs/`) |
-| `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (same copies as `factory-tabs`); the agents list also shows detached ACP bridges (`acp-view.tab` label) |
-| `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New and Open worktree open `factory-worktree` |
-| `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from; see its README |
+| `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (same copies as `factory-tabs`); New space and a machine's + open the New space dialog; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
+| `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New space opens the New space dialog, New and Open worktree open `factory-worktree` |
+| `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from, or checks out an existing one; see its README |
 | `mods/acp-view/` | Claude Code over ACP, drawn natively; see its README |
 | `mods/herdr-explorer/` | File explorer and Ctrl+click handler that open files in Helix; see its README |
 | `mods/md-preview/` | Markdown preview pane, opened from the explorer; see its README |
 | `mods/herdr-tui-prefix/` | `Ctrl+B` prefix popup, tmux-style; see its README |
 | `mods/agent-usage/` | **Agent Usage** window: plan limits for Claude, Codex and Copilot; see its README |
 | `mods/subagents/` | **Subagents** window: lists, adds and edits the templates `hc run` can start; see its README |
-| `mods/issues/` | **Issues** window and the connectors behind it: OAuth logins, one issue format for GitHub and Jira; see its README |
-| `mods/runs/` | The run strip, the Run and Issue tabs, the **Factory runs** window, and the helper that starts an orchestrator on an issue; see its README |
+| `mods/issues/` | **New space** dialog (a plain space, or work on an issue) and the issue connectors behind it: OAuth logins, one issue format for GitHub and Jira; see its README |
+| `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, and the helper that starts an orchestrator on an issue; see its README |
 | `runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
 
@@ -89,6 +91,8 @@ Some mods also need setup outside this repo:
 - `herdr-tui-prefix`: the `ctrl-b` bindings in `~/.config/herdr-app/keys.json`;
   see its README.
 - `issues`: Node.js, and an OAuth app of your own per provider (GitHub also works through `gh`); see its README.
+- `issues`, for a key: `ctrl-shift-n` still makes a space at once. To open the New space dialog with it, set
+  `"ctrl-shift-n": "mod.open:issues"` under `global` in `~/.config/herdr-app/keys.json`.
 - `runs`: the `shepherd` skill and its roles in `hc templates`; see its README.
 - `port-forward`: an SSH machine from `hc machine ls` with key or agent
   authentication and a known host key, plus Linux `ss` and `xdg-open`.

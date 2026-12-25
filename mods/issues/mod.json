@@ -1,19 +1,18 @@
 {
   "place": "none",
-  "title": "Issues",
+  "title": "New space",
   "palette": [
     {
-      "title": "Issues",
+      "title": "New space…",
       "command": "mod.open",
       "args": {
         "name": "issues"
       },
-      "words": "issues tickets tasks jira github backlog assigned"
+      "words": "new space project folder worktree branch machine issues tickets tasks jira github backlog assigned factory runs issue runbook orchestrator shepherd agents progress"
     }
   ],
   "overlay": {
-    "kind": "window",
-    "key": "issues",
+    "kind": "dialog",
     "width": 1040,
     "height": 680
   }

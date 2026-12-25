@@ -1,11 +1,41 @@
-# Issues
+# New space
 
-A floating window with your issues from GitHub and Jira Cloud, and the connector layer behind it.
-Open it from the command palette: **Issues**. It only reads: nothing here changes an issue.
+One dialog for a new space, and the connectors to your issues behind its second tab. Open it with **New space** in the
+sidebar (or the + of a machine), in the + menu, or as **New space…** in the command palette. `Tab` switches between its
+two tabs, `Esc` closes it.
 
-Keys: `j`/`k` or arrows move, `Enter` or `o` opens the issue in the browser, `/` filters, `p` goes to the next project, `s` starts work on it (see `mods/runs`), `r` refreshes, `Esc` clears
-the filter or closes. The list refreshes when it is older than 5 minutes while the window is open.
-Command for `keys.json` or `herdr-app do`, while the window is open: `issues.refresh`.
+`ctrl-shift-n` still makes a space at once. To open this dialog with it instead, put this in
+`~/.config/herdr-app/keys.json`:
+
+```json
+{ "global": { "ctrl-shift-n": "mod.open:issues" } }
+```
+
+## Plain space
+
+Pick three things and press `Enter`; no issue and no runbook involved.
+
+- **Project:** the repositories of your open spaces, per machine. A worktree counts as its main repository.
+  **Other folder…** asks for one: with the system's picker here, as a typed path on another machine (`~` is the home
+  folder there).
+- **Where:** the folder itself; a **new worktree**, or an **existing branch** in a worktree of its own, which go on in the
+  worktree dialog. A folder that git doesn't know can only be opened as it is.
+- **Open with:** a terminal, Claude (ACP) (this computer only; the space gets a terminal tab first), or an agent
+  installed on that machine.
+
+`↑`/`↓` choose, `←`/`→` go to the next list. A machine that can't be reached is grey and says why. Herdr reconnects by
+itself; **Try again** only asks how the machine is now.
+
+## From an issue
+
+Your issues from GitHub and Jira Cloud. It only reads: nothing here changes an issue. **Start work…** picks a runbook and
+a repository and starts a [factory run](../runs/README.md). When a run is already working on the issue, **Go to its
+space** comes first. **Past runs…** lists every run.
+
+Keys: `j`/`k` or arrows move, `Enter` or `o` opens the issue in the browser, `/` filters, `p` goes to the next project,
+`s` starts work on it, `g` goes to its run's space, `r` refreshes. In Start work, `Enter` starts. `Esc` first clears the
+filter or leaves Start work. The list refreshes when it is older than 5 minutes while the dialog is open.
+Command for `keys.json` or `herdr-app do`, while the dialog is open: `issues.refresh`.
 
 The list opens on the project of the space you are in. In a GitHub repository, recognized by its `origin` remote, that is
 every open issue of the repository, whoever it is assigned to, even when there are none. A Jira project is recognized once
@@ -54,7 +84,7 @@ Connecting adds a source; edit the file to change what it fetches:
 
 | Setting | For | Meaning |
 |---|---|---|
-| `id`, `name`, `limit` | all | Unique id, label in the window, most issues to fetch (per repo; default 100, up to 1000) |
+| `id`, `name`, `limit` | all | Unique id, label in the dialog, most issues to fetch (per repo; default 100, up to 1000) |
 | `host` | GitHub | Your Enterprise server's address |
 | `repos`, `query` | GitHub | Repos to read (default: assigned to you); search terms that replace the default filters |
 | `site`, `jql` | Jira | Site address; JQL (default: assigned to you and not done) |
@@ -86,7 +116,7 @@ node --test mods/issues/test/*.test.mjs
 ## Known gaps
 
 - Jira and the OAuth logins are tested against fake servers only, not yet a real account.
-- GitLab is parked: its connector and login are in the code and its tests, but not offered in the window.
+- GitLab is parked: its connector and login are in the code and its tests, but not offered in the dialog.
 - Jira Server and Data Center aren't supported.
 - Comments and attachments aren't fetched.
 - In a fork, the list shows the fork's issues (`origin`), not the upstream repository's.

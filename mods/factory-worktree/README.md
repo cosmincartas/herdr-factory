@@ -16,10 +16,16 @@ from `HEAD`.
   push to that remote by accident.
 - The dialog's path preview shows where the worktree will be created.
 - A caller that creates at once can pass `{ branch, base }` in props.
+- With `existing: true` the dialog lists the branches that exist, local ones and remote ones without a local one, and
+  checks out the chosen one. A remote one gets a local branch that follows it.
+- With `acp: true` the new space opens with Claude (ACP), on this computer only.
 
-`factory-new-menu` (tab bar +) and `factory-side`'s space menu (right-click a space) open
-it, New worktree at 460×420 so the six-row list fits. Open and Remove
+`factory-new-menu` (tab bar +), `factory-side`'s space menu (right-click a space) and the New space dialog
+(`issues`) open it, New worktree at 460×420 so the six-row list fits. Open and Remove
 work as in Herdr's mod.
+
+`acp-space.js` is a copy of the one in `mods/issues`; a test in `mods/runs/test` compares them. The branch list is
+tested in `mods/issues/test`.
 
 After a Herdr update, compare `main.js` with `~/.config/herdr-app/mods/worktree/main.js`
 and bring upstream fixes across. It was ported from the

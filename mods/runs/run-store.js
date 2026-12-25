@@ -1,7 +1,6 @@
 // The factory runs, shared by every mod that shows them. One copy, the leader, lists them and
 // announces blocked agents; all copies read the result from one object on globalThis, because
-// mods run in one VM. Edit it in mods/runs: mods/factory-side and mods/factory-tabs hold exact
-// copies (see run-state.js).
+// mods run in one VM. Edit it in mods/runs: other mods hold exact copies (see run-state.js).
 
 import { appHome, exec, home, notify, terminals, watchFolder, window } from "herdr";
 import { currentStage, toTell } from "./run-state.js";
@@ -50,8 +49,8 @@ function changed() { store().rev++; wake(); }
 // ---------- helper/runs.mjs ----------
 
 let node = null;
-// Herdr's PATH may lack version managers (mise, nvm) that the shell rc adds: ask the shell once.
-async function nodePath() {
+/** The full path of Node.js. Herdr's PATH may lack version managers (mise, nvm) that the shell rc adds: ask the shell once. */
+export async function nodePath() {
   if (node) return node;
   for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {
     const r = await exec(shell, [flags, "command -v node"], { timeout: 15000 }).catch(() => null);

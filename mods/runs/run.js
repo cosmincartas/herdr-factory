@@ -3,12 +3,15 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, terminals } from "herdr";
+import { checking, openOverlay, terminals } from "herdr";
 import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, runsError, runsNow, selectedStage } from "./run-store.js";
 import { Stopper, activeRun, answerNote, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, replies, stageRow } from "./ui.js";
 
 const STATES = { waiting: "not started", working: "in progress", done: "done", skipped: "skipped", failed: "failed" };
+
+const pastRuns = (t) => div().id("past-runs").text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+  .on_click(() => openOverlay({ mod: "runs", kind: "dialog", width: 0.8, height: 0.8, props: { part: "list" } })).child("Past runs…");
 
 export class RunView {
   constructor(id = null) {
@@ -53,7 +56,8 @@ export class RunView {
     const root = div().id("run-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar();
     const failure = div().text_size(12).text_color(t.blocked).child(error);
     if (!r) return root.child(v_flex().p(12).gap(10).when(!!error, (el) => el.child(failure))
-      .child(div().text_color(t.muted).child(!runsNow() ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run.")));
+      .child(div().text_color(t.muted).child(!runsNow() ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
+      .child(pastRuns(t)));
     this.load(r, cx);
     const now = Date.now(), all = terminals(), c = condition(r, all, now), lead = orchestratorOf(r, all);
     const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
@@ -76,6 +80,7 @@ export class RunView {
         .px(6).py(4).mx(-6).rounded(5).cursor_pointer().bg(s.id === selectedStage(r) ? t.selected : t.background)
         .hover((x) => x.bg(t.hover)).on_click(() => pickStage(r, s)))))
       .child(this.stage(t, r))
-      .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("run-report-" + r.id, report)))));
+      .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("run-report-" + r.id, report))))
+      .child(pastRuns(t)));
   }
 }

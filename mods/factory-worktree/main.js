@@ -1,9 +1,13 @@
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
+// herdr-factory, with "new": { existing: true } picks a branch that exists instead of naming one,
+// { acp: true } opens the new space with Claude (ACP).
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { run, props, closeOverlay, theme, spaces, panes, terminals, exec, home, appHome, readTextFile } from "herdr";
+import { openAcpSpace } from "./acp-space.js";
+import { checkoutArgs, existingBranches, readRefs } from "./branches.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s, all = panes()) {
@@ -66,13 +70,7 @@ async function bases(repo, on) {
   const detached = head.ok ? "" : (await git(repo.top, ["rev-parse", "--short", "HEAD"], on)).out;
   const out = [{ ref: "HEAD", label: head.ok ? `HEAD (${head.out})` : `HEAD (${detached || "detached"})`, kind: "current", at: 0 }];
   const refs = await git(repo.main, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(refname:short)%09%(committerdate:unix)", "refs/heads", "refs/remotes"], on);
-  if (!refs.ok) return out;
-  for (const line of refs.out.split("\n")) {
-    const [full, short, at] = line.split("\t");
-    if (!full || full.endsWith("/HEAD")) continue; // origin/HEAD only repeats another branch
-    out.push({ ref: short, label: short, kind: full.startsWith("refs/remotes/") ? "remote" : "local", at: Number(at) || 0 });
-  }
-  return out;
+  return refs.ok ? [...out, ...readRefs(refs.out)] : out;
 }
 
 // The space showing a checkout: its first terminal is in it (the deepest checkout wins).
@@ -143,6 +141,7 @@ export default class Worktree extends View {
     this.on = this.space()?.machine;
     this.userHome = this.on ? null : home();
     this.opening = props()?.action === "open";
+    this.picking = props()?.action === "new" && props()?.existing === true; // only the list of branches, no name
     this.text = props()?.branch ?? "";
     this.list = undefined; // open: the checkouts, once read
     this.at = 0;
@@ -159,14 +158,14 @@ export default class Worktree extends View {
     this.baseFocused = false;
     this.baseScroll = ScrollHandle.new(); // the picker's position: the selection is brought into view through it
     this.baseReveal = false;
-    this.baseInput = InputState.new({ value: "", placeholder: "start from… (filter branches)" });
+    this.baseInput = InputState.new({ value: "", placeholder: this.picking ? "filter branches" : "start from… (filter branches)" });
     this.baseInput.on("change", (_e, cx) => { this.baseText = this.baseInput.value(); this.baseAt = 0; this.baseReveal = true; cx.notify(); });
     this.baseInput.on("submit", (_e, cx) => this.go(cx));
     this.baseInput.on("focus", (_e, cx) => { this.baseFocused = true; cx.notify(); });
     this.baseInput.on("blur", (_e, cx) => { this.baseFocused = false; cx.notify(); });
     this.handle = cx.focus_handle();
     this.handle.focus(); // the root is mounted from the first frame: keep the keyboard here while loading
-    if (props()?.action !== "remove") this.input.focus();
+    if (props()?.action !== "remove") this.mainInput().focus();
     this.busy = false;
     this.error = "";
     this.repo = undefined; // undefined: looking, null: not in git
@@ -197,11 +196,13 @@ export default class Worktree extends View {
         // done, so the keyboard must move there now — a focus call made while
         // loading lands on nothing and the dialog stays keyboard-dead.
         this.handle.focus();
-        if (props().action !== "remove") cx.timer.after(100, () => this.input.focus());
+        if (props().action !== "remove") cx.timer.after(100, () => this.mainInput().focus());
         if (props().branch) await this.work(cx);
       } catch (error) { this.repo = null; this.error = String(error); cx.notify(); }
     });
   }
+
+  mainInput() { return this.picking ? this.baseInput : this.input; }
 
   space() {
     const p = props() ?? {};
@@ -231,6 +232,13 @@ export default class Worktree extends View {
   }
 
   async create() {
+    if (this.picking) {
+      const picked = this.shownBases()[this.baseAt];
+      if (!picked) return "No branch matches.";
+      const path = `${this.root}/${this.repo.name}/${slug(picked.branch)}`;
+      const r = await git(this.repo.top, checkoutArgs(picked, path), this.on, 600_000);
+      return r.ok ? this.show(path) : r.err || "git worktree add failed.";
+    }
     const branch = this.text.trim();
     if (!branch) return "Type a branch name.";
     const path = `${this.root}/${this.repo.name}/${slug(branch)}`;
@@ -243,8 +251,17 @@ export default class Worktree extends View {
     const track = !exists && (picked?.kind === "remote" || (this.bases ?? []).some((b) => b.kind === "remote" && b.ref === base)) ? ["--no-track"] : [];
     const add = exists ? ["worktree", "add", path, branch] : ["worktree", "add", ...track, "-b", branch, path, base];
     const r = await git(this.repo.top, add, this.on, 600_000);
-    if (!r.ok) return r.err || "git worktree add failed.";
+    return r.ok ? this.show(path) : r.err || "git worktree add failed.";
+  }
+
+  // Opens a new checkout as a space. Returns what went wrong, or "".
+  async show(path) {
     const p = props();
+    if (p.acp && !this.on) {
+      try { await openAcpSpace(path); }
+      catch (e) { return `The worktree is ready in ${tilde(path, this.userHome)}, but: ${e?.message ?? e}`; }
+      return "";
+    }
     // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
     run("space.new", { folder: path, machine: this.on ?? "", tab: p.tab, argv: p.argv });
     return "";
@@ -255,10 +272,13 @@ export default class Worktree extends View {
     return (this.list ?? []).filter((c) => !f || `${c.branch ?? ""} ${c.path}`.toLowerCase().includes(f));
   }
 
+  // The start points, or the branches to check out.
+  offered() { return this.picking ? existingBranches(this.bases ?? []) : this.bases ?? []; }
+
   // The start points matching the filter (all of them while it's empty).
   shownBases() {
     const f = this.baseText.trim().toLowerCase();
-    return (this.bases ?? []).filter((b) => !f || b.label.toLowerCase().includes(f));
+    return this.offered().filter((b) => !f || b.label.toLowerCase().includes(f));
   }
 
   // The branch typed names one that already exists: it is checked out, no start point.
@@ -324,7 +344,7 @@ export default class Worktree extends View {
     if (e.key === "enter" && props()?.action === "remove") return this.go(cx);
     if (props()?.action === "remove" || !this.bases) return;
     if (e.key === "tab") { // branch name <-> filter of the start points
-      (this.baseFocused ? this.input : this.baseInput).focus();
+      if (!this.picking) (this.baseFocused ? this.input : this.baseInput).focus();
     } else if (e.key === "down" || e.key === "up") {
       const n = this.shownBases().length;
       if (n) this.baseAt = (this.baseAt + (e.key === "down" ? 1 : n - 1)) % n;
@@ -337,7 +357,7 @@ export default class Worktree extends View {
   // The start-point picker: a filter with a position counter, and a scrolling list of six rows.
   renderBases(t) {
     const rows = this.shownBases();
-    const total = (this.bases ?? []).length;
+    const total = this.offered().length;
     const tag = { current: "current", local: "local", remote: "remote" };
     if (this.baseReveal) { // after the keys or the filter moved the selection: scroll it into view
       this.baseReveal = false;
@@ -357,7 +377,7 @@ export default class Worktree extends View {
         .cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
         .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click(() => { this.baseAt = i; this.input.focus(); })
+        .on_click((_e, cx) => { this.baseAt = i; this.mainInput().focus(); cx.notify(); })
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(b.label))
         .child(div().flex_none().text_size(11).text_color(b.kind === "remote" ? t.accent : t.dim).child(tag[b.kind]))
         .child(div().flex_none().w(28).text_size(11).text_color(t.dim).child(b.at > 0 ? ago(b.at) : ""));
@@ -461,7 +481,8 @@ export default class Worktree extends View {
     const remove = props()?.action === "remove";
     const s = this.space();
     const r = this.repo;
-    const title = remove ? `Remove worktree ${s?.name ?? ""}?` : `New worktree${r ? ` of ${r.name}` : ""}`;
+    const title = remove ? `Remove worktree ${s?.name ?? ""}?` : `${this.picking ? "Existing branch" : "New worktree"}${r ? ` of ${r.name}` : ""}`;
+    const name = this.picking ? this.shownBases()[this.baseAt]?.branch ?? "" : this.text.trim();
     const detail =
       r === undefined
         ? "…"
@@ -471,7 +492,7 @@ export default class Worktree extends View {
             ? !r.linked
               ? "This is the repository's main checkout, not a worktree."
               : `Closes the space and deletes ${tilde(r.top, this.userHome)}. The branch stays.`
-            : `${tilde(this.root, this.userHome)}/${r.name}/${this.text.trim() ? slug(this.text.trim()) : "<branch>"}`;
+            : `${tilde(this.root, this.userHome)}/${r.name}/${name ? slug(name) : "<branch>"}`;
     const blocked = !r || (remove && !r.linked);
     return v_flex()
       .id("worktree")
@@ -486,7 +507,7 @@ export default class Worktree extends View {
       .child(div().truncate().text_size(11.5).text_color(t.muted).child(detail))
       .when(remove && this.dirty, (el) => el.child(div().text_color(t.blocked).child("It has uncommitted changes: they will be lost.")))
       .when(remove && this.unpushed.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)))
-      .when(!remove && !blocked, (el) =>
+      .when(!remove && !blocked && !this.picking, (el) =>
         el.child(
           Input.new(this.input)
             .h(32)
@@ -499,8 +520,8 @@ export default class Worktree extends View {
             .text_color(t.foreground),
         ),
       )
-      .when(!remove && !blocked && Boolean(this.bases) && this.existing(), (el) => el.child(div().text_color(t.muted).child(`${this.text.trim()} already exists: it will be checked out.`)))
-      .when(!remove && !blocked && Boolean(this.bases) && !this.existing(), (el) => el.child(this.renderBases(t)))
+      .when(!remove && !blocked && Boolean(this.bases) && !this.picking && this.existing(), (el) => el.child(div().text_color(t.muted).child(`${this.text.trim()} already exists: it will be checked out.`)))
+      .when(!remove && !blocked && Boolean(this.bases) && (this.picking || !this.existing()), (el) => el.child(this.renderBases(t)))
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
       .child(div().flex_1())
       .child(
@@ -510,7 +531,7 @@ export default class Worktree extends View {
           .text_color(t.dim)
           .gap(6)
           .when(this.busy, (el) => el.child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90)))
-          .child(this.busy ? "working…" : blocked ? "esc close" : remove ? "↵ remove · esc cancel" : "↑↓ start from · tab filter · ↵ create · esc cancel"),
+          .child(this.busy ? "working…" : blocked ? "esc close" : remove ? "↵ remove · esc cancel" : this.picking ? "↑↓ choose · ↵ check out · esc cancel" : "↑↓ start from · tab filter · ↵ create · esc cancel"),
       );
   }
 }

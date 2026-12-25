@@ -3,7 +3,7 @@
 import { registerHooks } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 
-const folders = ["..", "../../factory-tabs"].map((f) => new URL(f + "/", import.meta.url));
+const folders = ["..", "../../factory-tabs", "../../issues", "../../factory-worktree"].map((f) => new URL(f + "/", import.meta.url));
 const NAMES = new Set(folders.flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith(".js"))
   .flatMap((f) => [...readFileSync(new URL(f, dir), "utf8").matchAll(/import \{([^}]*)\} from "herdr"/g)].flatMap((m) => m[1].split(",").map((x) => x.trim())))));
 
@@ -43,9 +43,16 @@ const KIT = make(["div", "svg", "image"]) + "\nexport class View {}";
 const BASE = make(["h_flex", "v_flex"]) + `
 export const TextView = { markdown: (...a) => globalThis.fakeElement("markdown", ...a) };
 export const Button = { new: (id) => globalThis.fakeElement("button").id(id) };
-export const Scrollbar = { horizontal: () => globalThis.fakeElement("scrollbar") };
+export const Scrollbar = { horizontal: () => globalThis.fakeElement("scrollbar"), vertical: () => globalThis.fakeElement("scrollbar") };
+export const Input = { new: (state) => globalThis.fakeElement("input", state) };
+export const InputState = { new: ({ value = "" } = {}) => {
+  const on = {}, tell = (event) => on[event]?.({}, globalThis.fakeInputCx);
+  return { value: () => value, set_value(v) { value = v; tell("change"); }, on: (event, f) => { on[event] = f; }, focus: () => tell("focus"), tell };
+} };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };`;
 registerHooks({ resolve: (name, context, next) => (name === "herdr" ? js(HERDR) : name === "gpui-kit" ? js(KIT) : name === "gpui-base" ? js(BASE) : next(name, context)) });
+
+globalThis.fakeInputCx = { notify() {}, stop_propagation() {}, spawn: (body) => { Promise.resolve().then(() => body(globalThis.fakeInputCx)); } };
 
 /** A copy's cx: tasks run, timers only when a test calls them. */
 export function fakeCx() {

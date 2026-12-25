@@ -1,7 +1,7 @@
 # Factory runs
 
-Works through an issue on its own, and shows what is happening. In **Issues**, select an issue and press **Start work…**
-(or `s`): pick a runbook and a repository, then **Start**. All runs are in the command palette under **Factory runs**.
+Works through an issue on its own, and shows what is happening. In **New space** ([`issues`](../issues/README.md)), tab
+**From an issue**, select an issue and press **Start work…** (or `s`): pick a runbook and a repository, then **Start**.
 
 ## What a start does
 
@@ -41,12 +41,14 @@ In the space's side panel (the tabs at the right end of the tab row, only in a s
   today's if the stages still match.
 - **Issue:** the issue's text as it was at the start, and a button that opens it in the browser.
 
-The **Factory runs** window lists all runs. For the selected one it shows:
+**Past runs…**, at the foot of the Run tab and in New space under From an issue, lists every run, also when its space is
+closed or its worktree is gone. For the selected one it shows:
 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
 - **Needs you:** a question, a permission prompt, or an orchestrator that stopped early. **Answer** opens the right terminal.
 - The branch with the size of its changes, the report, and an activity log.
+- **Go to its space** selects the space, or opens the run's worktree as a space again.
 
 **Stop** (press twice) ends the run's agents and keeps the worktree, branch and files. Remove the worktree from the
 space's menu when you no longer need it.
@@ -78,13 +80,13 @@ The roles run with the command in their own template. One without a permission m
 state is read from it), `issue.md`, `brief.md`, `report.md`, `agents/`, and the `progress` script the orchestrator reports
 with. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
 
-`run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`). One open copy
+`run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `issues`). One open copy
 leads: it lists the runs when their files change and sends the notifications, and the others read its result. When it
 closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like. A mod can't
-import another mod's files, so `factory-side` and `factory-tabs` have exact copies of both: edit them here, then copy them.
+import another mod's files, so the other three have exact copies of both: edit them here, then copy them.
 
 ```sh
-for m in factory-side factory-tabs; do cp mods/runs/run-{state,store}.js mods/$m/; done
+for m in factory-side factory-tabs issues; do cp mods/runs/run-{state,store}.js mods/$m/; done
 ```
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs; `diff` gives the size of one run's
@@ -103,6 +105,6 @@ node --test mods/runs/test/*.test.mjs
 
 - Stages are what the orchestrator reports; only the agents' status is observed.
 - The no-push rule is an instruction checked by Claude's auto mode, not a technical block.
-- Blocked agents are only announced while a layout with `factory-tabs` or `factory-side`, or a Factory runs window, is open.
+- Blocked agents are only announced while a layout with `factory-tabs` or `factory-side`, or one of the dialogs here, is open.
 - An agent that was already waiting is announced again after Herdr restarts.
 - Runs are on this computer only, one repository each, and old run folders aren't cleaned up.
