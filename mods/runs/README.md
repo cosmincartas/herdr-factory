@@ -6,7 +6,7 @@ Works through an issue on its own, and shows what is happening. In **Issues**, s
 ## What a start does
 
 1. Makes a branch `factory/<issue>-<title>` and a worktree from the remote's default branch, in Herdr's worktrees folder.
-2. Opens it as a space with an orchestrator (Claude Code), and a Runs pane beside it.
+2. Opens it as a space with an orchestrator (Claude Code). The space's **Run** tab opens beside it, once per run.
 3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
 
@@ -23,7 +23,15 @@ a notification opens its terminal, also with the sidebar folded or hidden.
 A run belongs to the space it was started in. When that space is closed, it belongs to a space on this computer that is
 open in its worktree. With several runs, the newest shows.
 
-In the window and the pane:
+In the space's side panel (the tabs at the right end of the tab row, only in a space with a run):
+
+- **Run:** the state, the question in full with **Answer** and **Orchestrator** to open the terminals, **Stop**, the
+  stages, and the report. Click a stage to read what the runbook asks of it and what came out; click the current one to
+  follow the run again. The runbook's text is the one the run started with. For a run from before that was kept, it is
+  today's if the stages still match.
+- **Issue:** the issue's text as it was at the start, and a button that opens it in the browser.
+
+The **Factory runs** window lists all runs. For the selected one it shows:
 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
@@ -70,11 +78,12 @@ for m in factory-side factory-tabs; do cp mods/runs/run-{state,store}.js mods/$m
 ```
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs; `diff` gives the size of one run's
-changes.
+changes, and `stages` what its runbook says per stage.
 
 ```sh
 node mods/runs/helper/runs.mjs list
 node mods/runs/helper/runs.mjs diff <run>
+node mods/runs/helper/runs.mjs stages <run>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --repo <folder>
 node --test mods/runs/test/*.test.mjs
 ```

@@ -1,0 +1,130 @@
+// The tab row's Run and Issue panels: the row itself, in front of a pretend layout.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { byId, click, fakeCx, resetHost, settle } from "./fakes.mjs";
+
+const { default: Tabs } = await import("../../factory-tabs/main.js");
+const run = (id, more = {}) => ({ id, created: 1, status: "running", space: "s1", worktree: "/w/" + id, issue: { ref: "A#1", title: "T" }, stages: [], ...more });
+
+/** One tab row. `s1` has a run unless a test says otherwise, `s2` and `s3` never do. */
+async function world({ runs = [run("a")], children = ["files", "changes", "run", "issue"], shown = null, panels = {}, opened = [], loaded = true } = {}) {
+  const panel = { id: "panel", hidden: !shown, children: [{ id: "panel-body", active: shown ?? "files", children: children.map((id) => ({ id })) }] };
+  const w = { active: "s1", runs, commands: [], queue: [], loaded, deaf: false, closed: new Set(), cx: fakeCx() };
+  resetHost({
+    layout: () => ({ id: "root", children: [panel] }),
+    spaces: () => ["s1", "s2", "s3"].filter((id) => !w.closed.has(id)).map((id) => ({ id, name: id, folder: "/w/" + id, machine: null, active: id === w.active, tabs: [] })),
+    exec: async (_cmd, args) => ({ code: args.at(-1) === "list" && !w.loaded ? 1 : 0, stdout: args.at(-1) === "list" ? JSON.stringify({ runs: w.runs }) : "/bin/node", stderr: "no" }),
+    run: (name, args) => {
+      if (args.id !== "panel" && !args.stack) return;
+      w.commands.push(name.replace("layout.", "") + (args.child ? " " + args.child : ""));
+      if (!w.deaf) w.queue.push(() => { if (args.stack) panel.children[0].active = args.child; else panel.hidden = name === "layout.hide"; });
+    },
+  });
+  localStorage.setItem("panels", JSON.stringify(panels)); localStorage.setItem("runs.opened", JSON.stringify(opened));
+  const row = new Tabs(); row.init(null, w.cx); await settle();
+  /** Draws once; the commands land after it, as in Herdr. */
+  w.draw = () => { w.commands = []; const el = row.render(w.cx); for (const f of w.queue.splice(0)) f(); return el; };
+  w.settled = () => { w.draw(); const { commands } = w; w.draw(); assert.deepEqual(w.commands, []); return commands; };
+  w.go = (id) => { w.active = id; return w.settled(); };
+  w.list = async (next) => { w.runs = next; w.loaded = true; const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; for (const [ms, f] of w.cx.timers) if (ms === 2000) f(w.cx); await settle(); };
+  w.expire = () => { for (const [ms, f] of w.cx.timers.splice(0)) if (ms === 1000) f(w.cx); else w.cx.timers.push([ms, f]); };
+  w.shows = () => (panel.hidden ? null : panel.children[0].active);
+  w.memory = () => JSON.parse(localStorage.getItem("panels"));
+  w.opened = () => JSON.parse(localStorage.getItem("runs.opened"));
+  w.buttons = () => { const el = w.draw(); return ["run", "issue", "files", "changes"].filter((id) => byId(el, "panel-" + id)); };
+  return w;
+}
+const DONE = [run("a", { status: "done" })];
+
+test("tabs: Run and Issue are offered only in a space with a run", async () => {
+  const w = await world({ runs: DONE });
+  assert.deepEqual(w.buttons(), ["run", "issue", "files", "changes"]);
+  w.go("s2");
+  assert.deepEqual(w.buttons(), ["files", "changes"]);
+  const goal = await world({ runs: [run("a", { status: "done", issue: null, goal: "g" })] });
+  assert.deepEqual(goal.buttons(), ["run", "files", "changes"]);
+  const old = await world({ runs: DONE, children: ["files", "changes"] }); // another layout
+  assert.deepEqual(old.buttons(), ["files", "changes"]);
+});
+
+test("tabs: spaces without a run remember Files and Changes as before", async () => {
+  const w = await world({ runs: [], shown: "files", panels: { s2: "changes", s3: null } });
+  assert.deepEqual(w.settled(), []); // the first space follows the layout
+  assert.deepEqual(w.memory(), { s1: "files", s2: "changes", s3: null });
+  assert.deepEqual(w.go("s2"), ["select changes", "show"]);
+  assert.deepEqual(w.go("s3"), ["hide"]);
+  assert.deepEqual(w.go("s1"), ["select files", "show"]);
+  click(w.draw(), "panel-files", w.cx); w.draw();
+  assert.deepEqual([w.shows(), w.memory()], [null, { s1: null, s2: "changes", s3: null }]);
+});
+
+test("tabs: a switch never leaves Run or Issue showing, and going back restores it", async () => {
+  const w = await world({ runs: DONE });
+  for (const id of ["run", "issue"]) {
+    click(w.draw(), "panel-" + id, w.cx); w.draw();
+    assert.equal(w.shows(), id);
+    assert.deepEqual(w.go("s2"), ["hide"]);
+    assert.deepEqual(w.go("s1"), ["select " + id, "show"]);
+  }
+  assert.deepEqual(w.memory(), { s1: "issue", s2: null });
+});
+
+test("tabs: when the run detaches while its space shows, its panels close and are remembered", async () => {
+  const w = await world({ runs: DONE, shown: "run", panels: { s1: "run" } });
+  assert.deepEqual(w.settled(), []);
+  await w.list([]);
+  assert.deepEqual(w.settled(), ["hide"]);
+  assert.deepEqual([w.shows(), w.memory().s1], [null, "run"]);
+  const issue = await world({ runs: DONE, shown: "issue", panels: { s1: "issue" } });
+  await issue.list([run("b", { status: "done", created: 2, issue: null, goal: "g" })]);
+  assert.deepEqual(issue.settled(), ["hide"]);
+});
+
+test("tabs: a layout that refuses to close is asked once", async () => {
+  const w = await world({ runs: [], shown: "run", panels: { s1: "run" } });
+  w.deaf = true;
+  w.draw(); assert.deepEqual(w.commands, ["hide"]);
+  for (let i = 0; i < 3; i++) { w.expire(); w.draw(); assert.deepEqual(w.commands, []); }
+});
+
+test("tabs: before the runs have loaded nothing closes and nothing is forgotten", async () => {
+  const w = await world({ runs: DONE, loaded: false, shown: "run", panels: { s1: "run", s2: "files" } });
+  assert.deepEqual(w.settled(), []);
+  assert.deepEqual(w.go("s2"), ["select files", "show"]);
+  assert.deepEqual(w.go("s1"), []); // its panel is Run: not known yet
+  assert.deepEqual(w.memory(), { s1: "run", s2: "files" });
+  await w.list(DONE);
+  assert.deepEqual(w.settled(), ["select run", "show"]);
+  assert.deepEqual(w.memory(), { s1: "run", s2: "files" });
+
+  const other = await world({ loaded: false, shown: "files", panels: { s1: "run" } });
+  assert.deepEqual([other.settled(), other.memory()], [[], { s1: "run" }]);
+});
+
+test("tabs: a new run opens Run once, unless a panel is open", async () => {
+  const w = await world({ runs: [] });
+  assert.deepEqual(w.settled(), []);
+  await w.list([run("a")]);
+  assert.deepEqual(w.settled(), ["select run", "show"]);
+  assert.deepEqual([w.opened(), w.memory().s1], [["a"], "run"]);
+  click(w.draw(), "panel-run", w.cx); w.draw(); // the person closes it
+  await w.list([run("a", { status: "needs-you" })]);
+  assert.deepEqual([w.settled(), w.shows()], [[], null]);
+  w.go("s2");
+  assert.deepEqual(w.go("s1"), []);
+  await w.list([run("b", { created: 2 }), run("a")]);
+  assert.deepEqual(w.settled(), ["select run", "show"]);
+
+  const busy = await world({ shown: "files" });
+  assert.deepEqual([busy.settled(), busy.shows(), busy.opened()], [[], "files", ["a"]]);
+  const over = await world({ runs: DONE });
+  assert.deepEqual([over.settled(), over.opened()], [[], []]);
+});
+
+test("tabs: a new run in another space opens Run when the person goes there", async () => {
+  const w = await world({ runs: [run("a", { space: "s2" })], shown: "files" });
+  w.settled();
+  assert.deepEqual(w.opened(), []);
+  assert.deepEqual(w.go("s2"), ["select run", "show"]);
+  assert.deepEqual(w.opened(), ["a"]);
+});

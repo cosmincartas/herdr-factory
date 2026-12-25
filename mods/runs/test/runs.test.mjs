@@ -3,12 +3,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findRepos, projectKey, slugOf } from "../helper/repos.mjs";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { fold, listRuns, options, paths, report, runDiff, start, stop } from "../helper/runs.mjs";
+import { fold, launch, listRuns, options, paths, report, runDiff, runStages, start, stop } from "../helper/runs.mjs";
 import { condition, duration } from "../run-state.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -39,6 +39,11 @@ test("runbooks: every one loads, and its brief has no gaps", async () => {
 test("runbooks: a stage without its section is refused", () => {
   assert.throws(() => parseRunbook("---\nname: x\nstages: a, b\n---\n## a\n"), /must match/);
   assert.throws(() => parseRunbook("## a\n"), /header/);
+});
+
+test("runbooks: each stage's own text", () => {
+  const { sections } = parseRunbook("---\nname: x\nstages: a, b\n---\nintro\n\n## a\nfirst\n\n### more\n\n## b\nsecond\n");
+  assert.deepEqual(sections, { a: "first\n\n### more", b: "second" });
 });
 
 test("suggest: labels and type first, then the title, else the default", async () => {
@@ -146,6 +151,45 @@ test("fold: a run.json from before the new fields gets their defaults", () => {
   assert.deepEqual({ machine, adopted, goal, existing, options, asked, answered, stageInfo }, { machine: null, adopted: false, goal: null, existing: null, options: [], asked: null, answered: null, stageInfo: null });
   assert.deepEqual([status, issue.title], ["running", "T"]);
   assert.equal(fold({ ...old, machine: "vps", goal: "g" }, []).machine, "vps");
+});
+
+test("stages: the runbook's text as it was at the start; an old run gets today's if its stages match", async (t) => {
+  const w = await world(t), { id, worktree } = await start({ key: ISSUE.key, repo: w.repo, runbook: "feature" }, w.deps), dir = join(w.at.runs, id), file = join(dir, "run.json");
+  const kept = await runStages(id, w.at), made = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(Object.keys(kept), made.stages);
+  assert.ok(kept.scope.includes(`${dir}/criteria.md`) && !JSON.stringify(kept).includes("{{"));
+  assert.ok(!("stageInfo" in (await listRuns(w.at))[0])); // the list stays small
+  const save = (more) => writeFile(file, JSON.stringify({ ...made, ...more }));
+  await save({ stageInfo: { prepare: "As it was" } });
+  assert.deepEqual(await runStages(id, w.at), { prepare: "As it was" });
+  await save({ stageInfo: undefined });
+  assert.deepEqual(await runStages(id, w.at), kept);
+  await save({ stageInfo: undefined, stages: ["prepare", "build"] });
+  assert.equal(await runStages(id, w.at), null);
+  await save({ stageInfo: undefined, runbook: "gone" });
+  assert.equal(await runStages(id, w.at), null);
+  assert.ok(existsSync(worktree));
+});
+
+test("launch: opens a space and no pane; a failed label is told in the run's notes", async (t) => {
+  const w = await world(t), bin = join(w.dir, "bin"), log = join(w.dir, "log"), path = process.env.PATH;
+  await mkdir(bin);
+  const program = async (name, body) => { await writeFile(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "${name} $*" >> '${log}'\n${body}\n`); await chmod(join(bin, name), 0o755); };
+  process.env.PATH = bin + ":" + path; t.after(() => { process.env.PATH = path; });
+  await program("herdr-app", `echo '{"terminal":"t7","space":"sp7"}'`);
+  await program("hc", "exit 0");
+  const deps = { ...w.deps, open: launch }, one = await start({ key: ISSUE.key, repo: w.repo }, deps);
+  const calls = (await readFile(log, "utf8")).trim().split("\n");
+  assert.deepEqual([calls.length, calls[0].startsWith("herdr-app do space.new "), calls[1]], [2, true, `hc label t7 factory.run=${one.id}`]);
+  let [r] = await listRuns(w.at);
+  assert.deepEqual([r.terminal, r.space, r.events], ["t7", "sp7", []]);
+
+  await rm(join(w.at.runs, one.id), { recursive: true });
+  await program("hc", "echo 'no such terminal' >&2; exit 3");
+  await start({ key: ISSUE.key, repo: w.repo }, deps);
+  [r] = await listRuns(w.at);
+  assert.deepEqual([r.terminal, r.status, r.events.length], ["t7", "running", 1]);
+  assert.match(r.events[0].text, /no factory\.run label.*no such terminal/);
 });
 
 test("stop: ends this run's agents, then the orchestrator; late reports don't revive it", async (t) => {

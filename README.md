@@ -30,16 +30,17 @@ Herdr's `main` layout plus:
 - **Issues** in the command palette: your GitHub and Jira issues in one list, connected with
   OAuth (`issues`). **Start work…** on one makes a worktree and has agents work through it by a
   runbook; **Factory runs** shows their stages and status live (`runs`, `runbooks/`). In the
-  sidebar, a run's space shows its stages and whether it asks you something.
+  sidebar, a run's space shows its stages and whether it asks you something; its **Run** and
+  **Issue** tabs beside Files and Changes show the rest.
 
 ## Contents
 
 | Path | What it is |
 |---|---|
-| `layouts/herdr-factory.json` | The window, a clone of Herdr 0.1.20's `main` (tabs joined to one sheet with the panes, `sheet-pane` headers): sidebar (spaces, agents), tab bar with the Files/Changes toggles, panes, Files/Changes panel |
+| `layouts/herdr-factory.json` | The window, a clone of Herdr 0.1.20's `main` (tabs joined to one sheet with the panes, `sheet-pane` headers): sidebar (spaces, agents), tab bar with the panel's toggles, panes, and the panel: Files, Changes, and Run and Issue in a space with a factory run |
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
 | `themes/saffron-nightfall.json` | Rex's Saffron Nightfall theme, from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes); pick it in Herdr's theme picker |
-| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; also keeps the factory runs up to date for the other mods (copies of `run-state.js` and `run-store.js` from `mods/runs/`) |
+| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; offers Run and Issue in a space with a factory run; also keeps the factory runs up to date for the other mods (copies of `run-state.js` and `run-store.js` from `mods/runs/`) |
 | `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (same copies as `factory-tabs`); the agents list also shows detached ACP bridges (`acp-view.tab` label) |
 | `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New and Open worktree open `factory-worktree` |
 | `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from; see its README |
@@ -50,7 +51,7 @@ Herdr's `main` layout plus:
 | `mods/agent-usage/` | **Agent Usage** window: plan limits for Claude, Codex and Copilot; see its README |
 | `mods/subagents/` | **Subagents** window: lists, adds and edits the templates `hc run` can start; see its README |
 | `mods/issues/` | **Issues** window and the connectors behind it: OAuth logins, one issue format for GitHub and Jira; see its README |
-| `mods/runs/` | **Factory runs** window and pane, and the helper that starts an orchestrator on an issue; see its README |
+| `mods/runs/` | The Run and Issue tabs, the **Factory runs** window, and the helper that starts an orchestrator on an issue; see its README |
 | `runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
 

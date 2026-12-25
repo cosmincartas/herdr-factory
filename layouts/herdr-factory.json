@@ -193,16 +193,16 @@
     "helpers": {
       "kind": "choice",
       "label": "Helpers",
-      "description": "How an agent's helpers start in the agents list. Your own folds are kept.",
+      "description": "Whose helpers show in the agents list. Your own folds are kept.",
       "default": "show",
       "choices": [
         {
           "value": "show",
-          "label": "Show"
+          "label": "Active space"
         },
         {
           "value": "folded",
-          "label": "Folded"
+          "label": "None"
         }
       ]
     }
@@ -404,6 +404,26 @@
                             "mod": "changes",
                             "props": {
                               "bare": true
+                            }
+                          }
+                        },
+                        {
+                          "id": "run",
+                          "type": "block",
+                          "content": {
+                            "mod": "runs",
+                            "props": {
+                              "part": "run"
+                            }
+                          }
+                        },
+                        {
+                          "id": "issue",
+                          "type": "block",
+                          "content": {
+                            "mod": "runs",
+                            "props": {
+                              "part": "issue"
                             }
                           }
                         }
