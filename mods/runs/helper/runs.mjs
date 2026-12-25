@@ -16,7 +16,7 @@
 // (append-only, the state is read from it), issue.md, brief.md, report.md and agents/.
 
 import { realpathSync } from "node:fs";
-import { access, appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, appendFile, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,9 +32,9 @@ const ENDINGS = ["done", "needs-you", "failed"];
 // The sidebar needs the list, and Herdr reads at most 8 MiB from a program: keep it small.
 const MAX_TEXT = 500, MAX_EVENTS = 20, MAX_RUNS = 200;
 const MAX_OPTIONS = 4, MAX_OPTION = 80;
-// hc waits up to 60 s while someone types in the terminal. Both together stay under LOCK_STALE, after
-// which an answer's lock belongs to a process that was ended.
-const LS_TIMEOUT = 15000, SEND_TIMEOUT = 90000, LOCK_STALE = 120000;
+// hc waits up to 60 s while someone types in the terminal. All three stay under run-store.js's ANSWER_TIMEOUT.
+const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
+const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to become "idle" once its terminal is shown
 // What a run.json made before these fields existed means.
 const NO_QUESTION = { options: [], asked: null, answered: null };
 const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, stageInfo: null, ...NO_QUESTION };
@@ -97,7 +97,7 @@ export async function listRuns(at = paths()) {
   const runs = await Promise.all(newest.map(async ({ dir, run }) => {
     try {
       const events = await readEvents(dir), written = await stat(join(dir, "report.md")).catch(() => null);
-      const { stageInfo, ...lean } = fold(run, events); // `stages` gives a run's texts
+      const { stageInfo, ...lean } = await withClaim(dir, fold(run, events)); // `stages` gives a run's texts
       return {
         ...lean, dir, reportAt: written?.size ? written.mtimeMs : null,
         gone: await access(run.worktree).then(() => false, () => true),
@@ -175,17 +175,37 @@ export function finishWords(words) {
 /** What a question is called in its answer. */
 const questionId = (asked) => "q" + asked.toString(36);
 
-async function lock(path) {
-  const age = Date.now() - ((await stat(path).catch(() => null))?.mtimeMs ?? Infinity);
-  if (age > LOCK_STALE) await rm(path, { recursive: true, force: true });
-  try { await mkdir(path); }
-  catch (e) { throw e.code === "EEXIST" ? new Error("An answer is being sent already") : e; }
+/** The file that says someone began to send an answer to a question. */
+const claimPath = (dir, asked) => join(dir, `answer-${questionId(asked)}.json`);
+
+/**
+ * Made before the answer is sent, by one sender only, and kept: without an answer event it says that
+ * nobody knows whether the answer arrived. Only its maker removes it, when nothing was typed.
+ */
+async function claim(path, answer) {
+  let file;
+  try { file = await open(path, "wx"); }
+  catch (e) { throw e.code === "EEXIST" ? new Error("An answer was sent already, or is on its way: look at the orchestrator's terminal") : e; }
+  try { await file.writeFile(JSON.stringify(answer)); await file.sync(); }
+  catch (e) { await rm(path, { force: true }); throw e; }
+  finally { await file.close(); }
+}
+
+/** An open question whose answer was begun and never recorded: shown as not confirmed. */
+async function withClaim(dir, run) {
+  if (run.status !== "needs-you" || run.answered) return run;
+  const text = await readFile(claimPath(dir, run.asked), "utf8").catch((e) => (e.code === "ENOENT" ? null : ""));
+  if (text === null) return run;
+  let begun = {};
+  try { begun = JSON.parse(text); } catch {} // its maker died while writing it
+  return { ...run, answered: { option: begun.option ?? null, text: begun.text ?? null, delivered: false, at: begun.at ?? run.asked, claimed: true } };
 }
 
 /** What to say when an answer can't be sent to the orchestrator, or null. Only a waiting one gets text typed in. */
 function refusal(lead) {
   if (!lead) return "The orchestrator's terminal has ended";
-  if (lead.status === "idle" || lead.status === "done") return null;
+  if (lead.status === "idle") return null;
+  if (lead.status === "done") return "The orchestrator's last message hasn't been looked at: open its terminal and answer there";
   if (lead.status === "working") return "The orchestrator is already working";
   if (lead.status === "blocked" || lead.status === "error") return "The orchestrator is waiting at a prompt of its own: answer in its terminal";
   return "The orchestrator isn't running: look at its terminal"; // a shell there would run the text
@@ -193,32 +213,44 @@ function refusal(lead) {
 // hc's exit codes that say it typed nothing.
 const NOT_SENT = {
   3: "The orchestrator's terminal has ended", 11: "The orchestrator's terminal has ended",
-  9: "The orchestrator is waiting at a prompt of its own: answer in its terminal", 10: "The orchestrator just got busy: try again",
+  9: "The orchestrator is waiting at a prompt of its own: answer in its terminal", 10: "The orchestrator stopped waiting just now: look at its terminal",
 };
 
+/** The run's orchestrator, once it waits for text. Throws why it can't get any. */
+async function waitingLead(id, run, wait) {
+  for (const until = Date.now() + wait; ;) {
+    const ls = await run("hc", ["ls", "--json", "--label", "factory.run=" + id], { timeout: LS_TIMEOUT });
+    if (!ls.ok) throw new Error("hc ls failed: " + ls.err.slice(0, 200));
+    const lead = (JSON.parse(ls.out).terminals ?? []).find((t) => t.state === "live"), no = refusal(lead);
+    if (!no) return lead;
+    // "done" becomes "idle" when the person sees the terminal, which the button just showed.
+    if (lead?.status !== "done" || Date.now() >= until) throw new Error(no);
+    await new Promise((go) => setTimeout(go, LOOKED_EVERY));
+  }
+}
+
 /** Sends an option of the open question to the orchestrator, once. `asked`: the question the person saw. */
-export async function answer(id, { asked, option }, at = paths(), run = exec) {
-  const dir = folder(at, id), made = await known(dir, id), busy = join(dir, "answer.lock");
-  await lock(busy);
-  try {
+export async function answer(id, { asked, option }, at = paths(), run = exec, wait = LOOKED_WAIT) {
+  const dir = folder(at, id), made = await known(dir, id);
+  const check = async () => {
     const r = fold(made, await readEvents(dir));
     if (r.status !== "needs-you" || r.asked !== asked) throw new Error("This question isn't open any more");
     if (r.answered) throw new Error("This question already has an answer");
     const text = Number.isInteger(option) ? r.options[option] : undefined;
     if (text === undefined) throw new Error("The question has no such option");
+    return text;
+  };
+  const text = await check(), lead = await waitingLead(id, run, wait), mine = claimPath(dir, asked);
+  await claim(mine, { option, text, at: Date.now() });
+  try { await check(); } catch (e) { await rm(mine, { force: true }); throw e; } // it can have changed meanwhile
 
-    const ls = await run("hc", ["ls", "--json", "--label", "factory.run=" + id], { timeout: LS_TIMEOUT });
-    if (!ls.ok) throw new Error("hc ls failed: " + ls.err.slice(0, 200));
-    const lead = (JSON.parse(ls.out).terminals ?? []).find((t) => t.state === "live"), no = refusal(lead);
-    if (no) throw new Error(no);
-
-    const message = `Answer to question ${questionId(asked)} of factory run ${id}: "${text}". The person chose it with a button in Herdr. Go on, and report the stage as working again.`;
-    // Never --force. After -- a text that starts with a dash stays text.
-    const sent = await run("hc", ["send", lead.address, "--", message], { timeout: SEND_TIMEOUT });
-    if (NOT_SENT[sent.code]) throw new Error(NOT_SENT[sent.code]);
-    // Any other failure may have come after the typing: don't offer to send it again.
-    await append(dir, { type: "answer", asked, option, text, delivered: sent.ok });
-  } finally { await rm(busy, { recursive: true, force: true }); }
+  const message = `Answer to question ${questionId(asked)} of factory run ${id}: "${text}". The person chose it with a button in Herdr. Go on, and report the stage as working again.`;
+  // hc itself checks that the orchestrator still waits: after it ended, a shell would run the text.
+  // Never --force. After -- a text that starts with a dash stays text.
+  const sent = await run("hc", ["send", lead.address, "--if", "idle", "--", message], { timeout: SEND_TIMEOUT });
+  if (NOT_SENT[sent.code]) { await rm(mine, { force: true }); throw new Error(NOT_SENT[sent.code]); }
+  // Any other failure may have come after the typing: don't offer to send it again.
+  await append(dir, { type: "answer", asked, option, text, delivered: sent.ok });
 }
 
 // ---------- start and stop ----------

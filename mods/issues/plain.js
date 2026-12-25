@@ -11,16 +11,29 @@ import { button, heading, stop, tilde } from "./ui.js";
 const KNOWN = "new-menu.agents"; // the + menu's list: each machine's agents as last reported
 const LOOK_MS = 10000;
 
-/** A folder's repository, or null outside git. Throws when it can't be looked at. */
+/** A folder's repository, or null outside git. Throws when git can't start there. */
+async function repoAt(folder, on) {
+  const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd: folder, on, timeout: LOOK_MS });
+  return r.code === 0 ? repoFrom(r.stdout) : null;
+}
+
+/** Runs a line of the shell that a machine has: `sh`, or PowerShell on Windows. → its output, or null. The lines are fixed: a path goes in as `cwd`. */
+async function shell(sh, powershell, on, cwd) {
+  for (const [cmd, args] of [["sh", ["-c", sh]], ["powershell.exe", ["-NoProfile", "-Command", powershell]]]) {
+    const r = await exec(cmd, args, { cwd, on, timeout: LOOK_MS }).catch(() => null);
+    if (r?.code === 0) return r.stdout;
+  }
+  return null;
+}
+
+/** Like repoAt, and null in a folder of a machine without git. Throws when the folder can't be looked at. */
 async function look(folder, on) {
-  try {
-    const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], { cwd: folder, on, timeout: LOOK_MS });
-    return r.code === 0 ? repoFrom(r.stdout) : null;
-  } catch (e) {
-    // No git there, or no such folder: only the second is an error.
-    const there = await exec("test", ["-d", folder], { on, timeout: LOOK_MS }).catch(() => null);
-    if (there?.code === 0) return null;
-    throw there ? new Error("There is no such folder.") : e;
+  try { return await repoAt(folder, on); }
+  catch (e) {
+    // No git there, or no such folder: only the second is an error. A program can't start in a folder that isn't there.
+    const starts = async (cwd) => (await shell("exit 0", "exit 0", on, cwd)) !== null;
+    if (await starts(folder)) return null;
+    throw (await starts()) ? new Error("There is no such folder.") : e;
   }
 }
 
@@ -143,28 +156,23 @@ export class PlainTab {
   async browse(cx) {
     const folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
     if (folder) {
+      const mine = this.others[""] = { text: folder }; // not the one chosen before, while git looks at it
       this.pick(null, null, cx);
-      await this.inspect(null, folder, folder);
+      // The system chose it, so it is there: without git it is just a folder.
+      const git = (await repoAt(folder, null).catch(() => null)) !== null;
+      if (this.others[""] === mine) this.others[""] = { folder, text: folder, git }; // else another was picked meanwhile
     }
     cx.notify();
   }
 
-  async inspect(machine, folder, text) {
-    const key = machine ?? "";
-    try { this.others[key] = { folder, text, git: (await look(folder, machine)) !== null }; }
-    catch (e) { this.others[key] = { text, error: String(e?.message ?? e).slice(0, 300) }; }
-  }
-
-  /** Other folder… on another machine: the typed path, looked at there. */
-  async check(machine) {
-    const text = this.path.value();
+  /** What a path typed for another machine is: { folder, git, text } or { error, text }. */
+  async check(machine, text) {
     let home = null;
-    if (/^\s*(~|$)/.test(text)) {
-      const r = await exec("printenv", ["HOME"], { on: machine, timeout: LOOK_MS }).catch(() => null);
-      home = r?.code === 0 ? r.stdout.trim() : null;
-    }
+    if (/^\s*(~|$)/.test(text)) home = (await shell('printf %s "$HOME"', "[Console]::Write($HOME)", machine))?.trim().replace(/\\/g, "/");
     const { path, error } = typedPath(text, home);
-    if (error) this.others[machine] = { text, error }; else await this.inspect(machine, path, text);
+    if (error) return { text, error };
+    try { return { folder: path, text, git: (await look(path, machine)) !== null }; }
+    catch (e) { return { text, error: String(e?.message ?? e).slice(0, 300) }; }
   }
 
   create(cx) {
@@ -175,8 +183,10 @@ export class PlainTab {
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
-      await this.check(c.machine);
+      const text = this.path.value(), found = await this.check(c.machine, text);
       this.busy = false;
+      if (this.path.value() !== text) return cx.notify(); // typed on meanwhile: that is another folder
+      this.others[c.machine] = found;
       const now = this.choice();
       // Any other place needs a dialog that this one can only open from a click or a key.
       if (now?.other && now.machine === c.machine && now.folder && this.where === "folder") this.carryOut(now, cx);

@@ -13,8 +13,8 @@ const RUN = { id: "r1", created: 5, status: "running", space: "s9", worktree: "/
 const OPTIONS = { issue: { key: ISSUE.key, ref: ISSUE.ref, title: ISSUE.title }, repos: ["/w/shop"], missing: [], going: null, suggested: "bug", runbooks: [{ name: "bug", title: "Bug", description: "Fix it", stages: ["fix"] }, { name: "bad", error: "no header" }] };
 
 /** A window: `git` maps "machine:folder" to its main checkout, null outside git; a folder it lacks doesn't exist. */
-async function world(props, { noGit = false, git = { ":/trees/fix": "/w/shop", ":/w/api": "/w/api", ":/notes": null }, spaces = [["s1", "/trees/fix"], ["s2", "/w/api"], ["s3", "/notes"]], active = "s1", machines = [], runs = [], options = OPTIONS, view = NewSpace } = {}) {
-  const w = { noGit, log: [], execs: [], machines, runs, options, made: '{"space":"s5","tab":"b","terminal":"t"}', startFails: "", picks: null, shared: {}, cx: fakeCx() };
+async function world(props, { noGit = false, windows = false, git = { ":/trees/fix": "/w/shop", ":/w/api": "/w/api", ":/notes": null }, spaces = [["s1", "/trees/fix"], ["s2", "/w/api"], ["s3", "/notes"]], active = "s1", machines = [], runs = [], options = OPTIONS, view = NewSpace } = {}) {
+  const w = { noGit, windows, slow: null, log: [], execs: [], machines, runs, options, made: '{"space":"s5","tab":"b","terminal":"t"}', startFails: "", picks: null, shared: {}, cx: fakeCx() };
   resetHost({
     props: () => ({ overlay: "o1", ...props }),
     spaces: () => spaces.map(([id, folder, machine = null]) => ({ id, folder, machine, active: id === active, tabs: [], name: id })),
@@ -31,9 +31,13 @@ async function world(props, { noGit = false, git = { ":/trees/fix": "/w/shop", "
         return ok(args[1] === "list" ? JSON.stringify({ runs: w.runs }) : args[1] === "options" ? JSON.stringify(w.options) : "{}");
       }
       if (cmd === "herdr-app") return ok(w.made);
-      if (cmd === "printenv") return ok("/home/them\n");
+      if (w.windows ? ["sh", "test", "printenv"].includes(cmd) : cmd === "powershell.exe") throw new Error("not installed");
       if (cmd === "git" && w.noGit) throw new Error("couldn't start git");
-      if (cmd === "test") return { code: `${o.on ?? ""}:${args[1]}` in git ? 0 : 1, stdout: "", stderr: "" };
+      if (cmd === "git") await w.slow;
+      if (cmd === (w.windows ? "powershell.exe" : "sh")) {
+        if (o.cwd && !(key in git)) throw new Error("no such folder");
+        return ok(/HOME/.test(args.at(-1)) ? (w.windows ? "C:\\Users\\them" : "/home/them") : "");
+      }
       if (args[0] === "rev-parse" && args.includes("--git-common-dir")) {
         if (!(key in git)) throw new Error("couldn't start git");
         if (!git[key]) return { code: 128, stdout: "", stderr: "not a git repository" };
@@ -123,7 +127,7 @@ test("plain: another machine's folder is typed and looked at there, without a sh
   has(el, "Folder on vps", "this computer only");
   await w.press("enter"); // its home folder, as the + of a machine did
   assert.deepEqual(w.log[0], ["space.new", { folder: "/home/them", machine: "vps" }]);
-  assert.deepEqual(gitOn(w, "vps").map(([cmd]) => cmd), ["printenv", "git"]);
+  assert.deepEqual(gitOn(w, "vps").map(([cmd]) => cmd), ["sh", "git"]);
 
   const typed = await world({ machine: "vps" }, VPS); await typed.see();
   typed.view.plain.path.set_value("/srv/a b"); await typed.click("where-worktree"); await typed.click("create");
@@ -135,6 +139,46 @@ test("plain: another machine's folder is typed and looked at there, without a sh
   wrong.view.plain.path.set_value("/nope"); has(await wrong.click("create"), "There is no such folder.");
   wrong.view.plain.path.set_value("srv"); has(await wrong.click("create"), "Type the whole path");
   assert.deepEqual(wrong.log, []);
+});
+
+test("plain: a path that was typed on while it was looked at opens nothing", async () => {
+  for (const where of ["folder", "worktree"]) {
+    const w = await world({ machine: "vps" }, { ...VPS, git: { ...VPS.git, "vps:/srv/other": "/srv/other" } }); await w.see();
+    let go; w.slow = new Promise((done) => { go = done; });
+    const path = w.view.plain.path;
+    path.set_value("/srv/a b"); await w.click("where-" + where); await w.click("create");
+    path.set_value("/srv/other"); go(); await settle();
+    assert.deepEqual(w.log, []);
+    assert.equal(w.view.plain.choice().folder, null); // nor is the old result kept for the next Enter
+    w.slow = null; await w.press("enter"); await w.press("enter");
+    const { folder } = where === "folder" ? w.log[0][1] : w.log[1][2];
+    assert.equal(folder, "/srv/other");
+  }
+});
+
+test("plain: a folder chosen here while the one before is looked at", async () => {
+  const w = await world({}, { git: { ":/trees/fix": "/w/shop", ":/w/api": "/w/api", ":/notes": null, ":/x/a": "/x/a", ":/x/b": null } }); await w.see();
+  let go; w.slow = new Promise((done) => { go = done; });
+  w.picks = "/x/a"; await w.click("other-"); w.slow = null; w.picks = "/x/b"; await w.click("other-");
+  go(); await settle(); await w.click("create");
+  assert.deepEqual(w.log[0], ["space.new", { folder: "/x/b", machine: "" }]);
+});
+
+test("plain: Windows without git and without Unix programs", async () => {
+  const here = await world({}, { noGit: true, windows: true }); await here.see();
+  here.picks = "C:\\work"; here.execs.length = 0; await here.click("other-");
+  assert.deepEqual(here.execs.map(([cmd]) => cmd), ["git"]); // the system's picker chose it: nothing else to test
+  await here.click("create");
+  assert.deepEqual(here.log[0], ["space.new", { folder: "C:\\work", machine: "" }]);
+
+  const git = { ...VPS.git, "vps:C:/Users/them": null, "vps:D:\\it's $(x)": null };
+  const far = async () => { const w = await world({ machine: "vps" }, { ...VPS, git, noGit: true, windows: true }); await w.see(); return w; };
+  const home = await far(); await home.press("enter");
+  assert.deepEqual(home.log[0], ["space.new", { folder: "C:/Users/them", machine: "vps" }]);
+  const typed = await far(); typed.view.plain.path.set_value("D:\\it's $(x)"); await typed.click("create");
+  assert.deepEqual(typed.log[0], ["space.new", { folder: "D:\\it's $(x)", machine: "vps" }]);
+  assert.ok(gitOn(typed, "vps").every(([, args]) => !args.join(" ").includes("it's"))); // only ever a folder to start in
+  const gone = await far(); gone.view.plain.path.set_value("D:\\gone"); has(await gone.click("create"), "There is no such folder.");
 });
 
 test("plain: a machine that is away is grey, and Try again only asks", async () => {

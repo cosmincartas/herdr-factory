@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec, findRepos, projectKey, slugOf } from "../helper/repos.mjs";
@@ -192,17 +192,18 @@ test("launch: opens a space and no pane; a failed label is told in the run's not
   assert.match(r.events[0].text, /no factory\.run label.*no such terminal/);
 });
 
+const events = (w) => join(w.dir, "events.jsonl");
 const terminal = (status, state = "live") => ({ address: "t1", state, status });
 /** A run that asked, and an hc that records its calls. */
-async function asked(t, { options = ["Yes", "No"], lead = terminal("done"), send = { ok: true, code: 0 } } = {}) {
+async function asked(t, { options = ["Yes", "No"], lead = terminal("idle"), send = { ok: true, code: 0 } } = {}) {
   const w = await world(t), { id } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), dir = join(w.at.runs, id), sends = [];
   const { at: when } = await report(id, { type: "finish", state: "needs-you", text: "Which?", options }, w.at);
   const hc = async (cmd, args, o) => {
-    if (args[0] === "ls") { assert.deepEqual(args, ["ls", "--json", "--label", "factory.run=" + id]); return { ok: true, code: 0, out: JSON.stringify({ terminals: lead ? [lead] : [] }) }; }
+    if (args[0] === "ls") { assert.deepEqual(args, ["ls", "--json", "--label", "factory.run=" + id]); const now = typeof lead === "function" ? lead() : lead; return { ok: true, code: 0, out: JSON.stringify({ terminals: now ? [now] : [] }) }; }
     sends.push({ cmd, args, o });
     return typeof send === "function" ? send() : { out: "", err: "", ...send };
   };
-  return { ...w, id, dir, when, sends, hc, answer: (option = 0, at = when, run = hc) => answer(id, { asked: at, option }, w.at, run), run: async () => (await listRuns(w.at))[0], locked: () => existsSync(join(dir, "answer.lock")) };
+  return { ...w, id, dir, when, sends, hc, answer: (option = 0, at = when, run = hc) => answer(id, { asked: at, option }, w.at, run, 900), run: async () => (await listRuns(w.at))[0], claimed: () => existsSync(join(dir, `answer-q${when.toString(36)}.json`)) };
 }
 
 test("finish: --option gives answers; without it the words are as before", () => {
@@ -257,7 +258,7 @@ test("answer: arrives as one argument, whatever the option says", async (t) => {
   for (const [i, text] of texts.entries()) {
     await answer(w.id, { asked: when, option: i }, w.at); // the real exec
     const said = JSON.parse((await readFile(join(w.dir, "sent"), "utf8")).trimEnd().split("\n").pop());
-    assert.deepEqual(said, ["send", "t1", "--", `Answer to question q${when.toString(36)} of factory run ${w.id}: "${text.replace("\n", " ")}". The person chose it with a button in Herdr. Go on, and report the stage as working again.`]);
+    assert.deepEqual(said, ["send", "t1", "--if", "idle", "--", `Answer to question q${when.toString(36)} of factory run ${w.id}: "${text.replace("\n", " ")}". The person chose it with a button in Herdr. Go on, and report the stage as working again.`]);
     const { answered } = await w.run();
     assert.deepEqual([answered.option, answered.delivered], [i, true]);
     await new Promise((go) => setTimeout(go, 2)); // another time, another question
@@ -270,60 +271,90 @@ test("answer: refused for another question, no such option, or a second time", a
   await assert.rejects(w.answer(0, w.when - 1), /isn't open/);
   await assert.rejects(w.answer(0, NaN), /isn't open/);
   for (const option of [2, -1, null, 0.5, "0", "length"]) await assert.rejects(w.answer(option), /no such option/);
-  assert.deepEqual([w.sends.length, w.locked()], [0, false]);
+  assert.deepEqual([w.sends.length, w.claimed()], [0, false]);
   await w.answer(1);
   await assert.rejects(w.answer(1), /already has an answer/);
   await report(w.id, { type: "stage", stage: "fix", state: "working" }, w.at);
   await assert.rejects(w.answer(1), /isn't open/);
-  assert.deepEqual([w.sends.length, w.locked(), (await w.run()).status], [1, false, "running"]);
+  assert.deepEqual([w.sends.length, (await w.run()).status], [1, "running"]);
 });
 
 test("answer: only an orchestrator that waits gets text", async (t) => {
-  for (const [lead, why] of [[null, /has ended/], [terminal("done", "finished"), /has ended/], [terminal("blocked"), /prompt of its own/], [terminal("error"), /prompt of its own/], [terminal("working"), /already working/], [terminal(null), /isn't running/]]) {
+  for (const [lead, why] of [[null, /has ended/], [terminal("done", "finished"), /has ended/], [terminal("blocked"), /prompt of its own/], [terminal("error"), /prompt of its own/], [terminal("working"), /already working/], [terminal(null), /isn't running/], [terminal("done"), /open its terminal and answer there/]]) {
     const w = await asked(t, { lead });
     await assert.rejects(w.answer(), why);
-    assert.deepEqual([w.sends.length, w.locked(), (await w.run()).answered], [0, false, null]);
+    assert.deepEqual([w.sends.length, w.claimed(), (await w.run()).answered], [0, false, null]);
   }
-  const w = await asked(t, { lead: terminal("idle") });
+  let looks = 0; const w = await asked(t, { lead: () => terminal(++looks < 3 ? "done" : "idle") }); // the person sees its terminal
   await w.answer();
+  assert.deepEqual([looks, w.sends.length], [3, 1]);
   assert.ok(!w.sends[0].args.includes("--force") && w.sends[0].o.timeout === 90000);
 });
 
 test("answer: what hc says it didn't send can be sent again, anything else can't", async (t) => {
-  for (const [code, why] of [[9, /prompt of its own/], [10, /try again/], [11, /has ended/], [3, /has ended/]]) {
+  for (const [code, why] of [[9, /prompt of its own/], [10, /stopped waiting/], [11, /has ended/], [3, /has ended/]]) {
     const w = await asked(t, { send: { ok: false, code } });
     await assert.rejects(w.answer(), why);
-    assert.deepEqual([w.locked(), (await w.run()).answered], [false, null]);
+    assert.deepEqual([w.claimed(), (await w.run()).answered], [false, null]);
+    await assert.rejects(w.answer(), why); // hc was asked again
+    assert.equal(w.sends.length, 2);
   }
   for (const code of [null, 1]) { // null: the timeout ended it
     const w = await asked(t, { send: { ok: false, code } });
     await w.answer();
     assert.equal((await w.run()).answered.delivered, false);
     await assert.rejects(w.answer(), /already has an answer/);
-    assert.deepEqual([w.sends.length, w.locked()], [1, false]);
+    assert.equal(w.sends.length, 1);
   }
   const { code } = await exec(process.execPath, ["-e", "setTimeout(() => {}, 9e3)"], { timeout: 50 });
   assert.equal(code, null);
   assert.equal((await exec(process.execPath, ["-e", "process.exit(10)"])).code, 10);
 });
 
-test("answer: one at a time; a lock left behind ends", async (t) => {
-  let go; const w = await asked(t, { send: () => new Promise((r) => { go = r; }) }), first = w.answer();
-  while (!go) await new Promise((r) => setTimeout(r, 5));
-  await assert.rejects(w.answer(), /being sent already/);
-  assert.ok(w.locked()); // the second didn't take the first one's lock away
-  go({ ok: true, code: 0 }); await first;
-  assert.deepEqual([w.sends.length, w.locked()], [1, false]);
+test("answer: two at the same time, one send", async (t) => {
+  const w = await asked(t, { send: () => new Promise((go) => setTimeout(go, 30, { ok: true, code: 0 })) });
+  // Left by a sender that died long ago, as the lock of an earlier version: it decides nothing.
+  await mkdir(join(w.dir, "answer.lock")); const past = new Date(Date.now() - 1e6); await utimes(join(w.dir, "answer.lock"), past, past);
+  const all = await Promise.allSettled([0, 1, 0, 1].map((option) => w.answer(option)));
+  assert.equal(w.sends.length, 1);
+  assert.equal(all.filter((x) => x.status === "fulfilled").length, 1);
+  for (const x of all) if (x.reason) assert.match(x.reason.message, /sent already, or is on its way|already has an answer/);
+  assert.equal((await w.run()).answered.delivered, true);
+});
 
-  const old = await asked(t), path = join(old.dir, "answer.lock");
-  await mkdir(path);
-  await assert.rejects(old.answer(), /being sent already/);
-  const past = new Date(Date.now() - 121e3); await utimes(path, past, past);
-  await old.answer();
-  assert.deepEqual([old.sends.length, old.locked()], [1, false]);
-  const broken = await asked(t);
-  await assert.rejects(broken.answer(0, broken.when, async () => { throw new Error("boom"); }), /boom/);
-  assert.equal(broken.locked(), false);
+test("answer: one that was begun and never recorded isn't sent again, and shows as not confirmed", async (t) => {
+  const check = async (w, option) => {
+    const run = await w.run(), { answered } = run;
+    assert.deepEqual([run.status, answered.delivered, answered.option], ["needs-you", false, option]);
+    assert.match(condition({ ...run, terminal: "t1" }, [terminal("idle")], Date.now()).text, /Not sure/);
+    await assert.rejects(w.answer(), /sent already/);
+    assert.equal(w.sends.length, 1);
+  };
+  // The sender's process ends while hc types.
+  const died = await asked(t, { send: () => { throw new Error("killed"); } });
+  await assert.rejects(died.answer(1), /killed/);
+  await check(died, 1);
+  // hc typed it, but the event can't be written.
+  const full = await asked(t, { send: async () => { await rename(events(full), events(full) + ".kept"); await mkdir(events(full)); return { ok: true, code: 0 }; } });
+  await assert.rejects(full.answer(0), /EISDIR/);
+  await rm(events(full), { recursive: true }); await rename(events(full) + ".kept", events(full));
+  await check(full, 0);
+  // Cut off while the reservation itself was written.
+  const cut = await asked(t); await writeFile(join(cut.dir, `answer-q${cut.when.toString(36)}.json`), "");
+  assert.equal((await cut.run()).answered.delivered, false);
+  await assert.rejects(cut.answer(), /sent already/);
+  // The next question starts fresh.
+  await new Promise((go) => setTimeout(go, 2));
+  const { at: next } = await report(cut.id, { type: "finish", state: "needs-you", text: "And?", options: ["A"] }, cut.at);
+  assert.equal((await cut.run()).answered, null);
+  await cut.answer(0, next); assert.equal(cut.sends.length, 1);
+});
+
+test("answer: the question can end while the terminal is looked at", async (t) => {
+  let end; const w = await asked(t, { lead: () => { end = report(w.id, { type: "stage", stage: "fix", state: "working" }, w.at); return terminal("idle"); } });
+  const hc = async (...a) => { const r = await w.hc(...a); await end; return r; };
+  await assert.rejects(w.answer(0, w.when, hc), /isn't open/);
+  assert.deepEqual([w.sends.length, w.claimed()], [0, false]);
 });
 
 test("condition: after an answer the run works, until the orchestrator doesn't go on", () => {

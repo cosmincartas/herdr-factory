@@ -74,7 +74,9 @@ export async function command(args, timeout = 60000) {
  */
 export function answerOf(run) {
   const a = store().answers?.[run.id];
-  if (!a || a.asked !== run.asked || run.answered) return null;
+  if (!a || a.asked !== run.asked) return null;
+  // `claimed`: the list only knows that an answer was begun. While this one is on its way, that is it.
+  if (run.answered && (a.error || !run.answered.claimed)) return null;
   return { option: a.option, sending: !a.error && Date.now() - a.at < ANSWER_TIMEOUT + LIST_EVERY, error: a.error };
 }
 

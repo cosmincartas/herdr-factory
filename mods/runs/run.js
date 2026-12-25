@@ -64,6 +64,7 @@ export class RunView {
     const going = ["running", "needs-you"].includes(r.status), { report } = this.read;
     const leadOpens = lead?.state === "live" && lead.address !== c.terminal;
     const asks = c.kind === "needs" ? replies(t, r, c) : [], note = answerNote(r);
+    const says = r.answered?.claimed && note ? r.text ?? "" : c.text; // still on its way: the question, not "not sure"
     return root.child(v_flex().p(12).gap(14)
       .when(!!error, (el) => el.child(failure))
       .when(!!this.id, (el) => el.child(div().text_size(12).text_color(t.muted).child("Runs now show in their space's Run tab. You can close this pane.")))
@@ -71,7 +72,7 @@ export class RunView {
         .child(div().text_size(15).font_semibold().child(titleOf(r)))
         .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle} · ${duration((r.ended ?? now) - r.created)}`)))
       .child(v_flex().gap(9).px(10).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
-        .child(h_flex().gap(9).items_start().child(dot(t, c.kind).mt(5)).child(div().flex_1().min_w(0).child(c.text)))
+        .child(h_flex().gap(9).items_start().child(dot(t, c.kind).mt(5)).child(div().flex_1().min_w(0).child(says)))
         .when(!!note, (el) => el.child(div().text_size(12).text_color(note.failed ? t.blocked : t.muted).child(note.text)))
         .when(asks.length > 0 || leadOpens || going, (el) => el.child(h_flex().flex_wrap().gap(8).children(asks)
           .when(leadOpens, (x) => x.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).tooltip("Open the orchestrator's terminal")))

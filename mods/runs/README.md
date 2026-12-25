@@ -29,9 +29,10 @@ the stages, with a button per answer when the orchestrator gave options, and one
 question to read it in full in the Run tab. To do without the strip, choose **Run tab only** under Settings > Look >
 Run stages.
 
-An answer goes to the orchestrator once, as text. Herdr waits up to a minute while someone types in that terminal. It
-isn't sent when the orchestrator is working, has ended, or waits at a prompt of its own: the strip says so. When it isn't
-sure that the answer arrived, look at the terminal; it can't be sent again with the button.
+An answer goes to the orchestrator once, as text. When its last message hasn't been looked at, the button shows its
+terminal first. Herdr waits up to a minute while someone types in that terminal. The answer isn't sent when the
+orchestrator is working, has ended, or waits at a prompt of its own: the strip says so. When it isn't sure that the
+answer arrived, look at the terminal; it can't be sent again with the button.
 
 In the space's side panel (the tabs at the right end of the tab row, only in a space with a run):
 
@@ -77,8 +78,9 @@ The roles run with the command in their own template. One without a permission m
 ## How it works
 
 `helper/runs.mjs` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
-state is read from it), `issue.md`, `brief.md`, `report.md`, `agents/`, and the `progress` script the orchestrator reports
-with. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
+state is read from it), `issue.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
+with, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
+whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
 
 `run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `issues`). One open copy
 leads: it lists the runs when their files change and sends the notifications, and the others read its result. When it

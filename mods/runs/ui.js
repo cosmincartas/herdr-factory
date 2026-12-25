@@ -2,8 +2,8 @@
 
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
-import { exec, panes, readTextFile, run, spaces } from "herdr";
-import { currentStage, duration, runOf } from "./run-state.js";
+import { exec, panes, readTextFile, run, spaces, terminals } from "herdr";
+import { currentStage, duration, orchestratorOf, runOf } from "./run-state.js";
 import { answer, answerOf, command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
@@ -73,6 +73,13 @@ export function answerNote(r) {
   return a?.sending ? { text: `Sending "${r.options[a.option]}"… It waits while someone types in that terminal.`, failed: false } : null;
 }
 
+/** An answer is typed only for an orchestrator that is "idle". A "done" one becomes that once its terminal was seen: show it. */
+function choose(r, option, c) {
+  if (answerOf(r)?.sending) return;
+  if (c.terminal && orchestratorOf(r, terminals())?.status === "done") openTerminal(c.terminal);
+  answer(r, option);
+}
+
 /**
  * The buttons for a run that waits for the person, `c` its condition: one per option of the question,
  * and the terminal to answer in. `clip`: one line, each cut to fit.
@@ -80,7 +87,7 @@ export function answerNote(r) {
 export function replies(t, r, c, clip = false) {
   const options = r.answered || answerOf(r)?.sending ? [] : r.options ?? [], first = !r.options?.length;
   const buttons = options.map((text, i) => {
-    const b = button("option-" + i, text, () => answer(r, i), t, true);
+    const b = button("option-" + i, text, () => choose(r, i, c), t, true);
     return clip ? b.flex_initial().min_w(0).max_w(180).truncate().tooltip(text) : b.max_w_full();
   });
   if (c.terminal) buttons.push(button("answer", first ? "Answer" : "Terminal", () => openTerminal(c.terminal), t, first).tooltip("Open the terminal that waits for you"));

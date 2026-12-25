@@ -72,11 +72,16 @@ for (const part of ["strip", "run"]) {
     let el = await w.draw();
     has(el, part === "strip" ? ASKS.text.replace(/\s+/g, " ") : ASKS.text, "Keep it", "-rf $(x)", "Terminal");
     click(el, "answer", w.cx);
-    assert.deepEqual(w.commands, [["pane.focus", { terminal: "t1" }]]);
+    assert.deepEqual(w.commands.splice(0), [["pane.focus", { terminal: "t1" }]]);
     click(el, "option-1", w.cx); click(el, "option-1", w.cx); click(el, "option-0", w.cx); await settle();
+    assert.deepEqual(w.commands, [["pane.focus", { terminal: "t1" }]]); // "done": it takes text once it was seen
     assert.deepEqual(sent(w), [["answer", "a", "1", "--asked", "9"]]);
     el = await w.draw();
     has(el, 'Sending "-rf $(x)"'); assert.equal(byId(el, "option-0"), null);
+    w.runs = [{ ...ASKS, answered: { option: 1, text: "-rf $(x)", delivered: false, at: Date.now(), claimed: true } }]; await relist(w);
+    el = await w.draw(); // the list sees that it was begun
+    has(el, 'Sending "-rf $(x)"'); lacks(el, "Not sure");
+    w.runs = [ASKS]; await relist(w);
     done(); await settle();
     el = await w.draw(); // sent, but the list doesn't have it yet
     assert.equal(byId(el, "option-0"), null);
@@ -99,6 +104,16 @@ for (const part of ["strip", "run"]) {
     w.runs = [{ ...ASKS, answered: { option: 0, text: "Keep it", delivered: false, at: Date.now() } }]; await relist(w);
     el = await w.draw();
     has(el, "Not sure that your answer arrived", "Terminal"); assert.equal(byId(el, "option-0"), null);
+  });
+
+  test(`${part}: an answer that failed after it was begun shows as not confirmed; an idle orchestrator needs no look`, async () => {
+    const w = await view({ part }, { runs: [ASKS], terminals: [{ ...LEAD, status: "idle" }] });
+    w.answers = async () => "disk full";
+    click(await w.draw(), "option-0", w.cx); await settle();
+    assert.deepEqual(w.commands, []);
+    w.runs = [{ ...ASKS, answered: { option: 0, text: "Keep it", delivered: false, at: Date.now(), claimed: true } }]; await relist(w);
+    const el = await w.draw();
+    has(el, "Not sure that your answer arrived", "Terminal"); lacks(el, "disk full"); assert.equal(byId(el, "option-0"), null);
   });
 
   test(`${part}: a question without options opens the terminal`, async () => {
