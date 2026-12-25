@@ -112,7 +112,11 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
   reports back. The pane remembers its picks (`config` in its store) and sends
   them again to each new session it starts: + New, a resumed session, or a
   restarted bridge. A pick the new session doesn't offer is skipped.
-- Drop PNG/JPEG/GIF/WebP files on the pane to attach them to the next message.
+- Drop PNG/JPEG/GIF/WebP files on the pane to attach them to the next message, or paste
+  an image from the clipboard into the message box. `clipboard-image.sh` saves it to
+  `~/.local/state/herdr-acp-view/pasted/` (files older than two days are deleted at the next
+  paste) with `wl-paste` (Wayland, package `wl-clipboard`), `xclip` (X11) or `osascript`
+  (macOS). When the clipboard has text too, only the text is pasted.
 - Type `/` for the session's slash commands (ACP `available_commands_update`:
   Claude Code's built-ins, skills, plugin and MCP commands), with argument hints
   and descriptions, filtered as you type the name (`slash.js`). ↑/↓ or
@@ -212,7 +216,7 @@ changing one, restart Herdr (the terminals keep running).
   sub-agents nested, and a click focuses the ACP pane (or peeks at the
   bridge when the pane is gone). The header's hc chip peeks at it too. The folder is the focused pane's, else a
   terminal's in that tab or space (space folders can be stale).
-- Pinned: `@agentclientprotocol/claude-agent-acp@0.118.1`. Update in `bridge/package.json`, then `npm install` there.
+- Pinned: `@agentclientprotocol/claude-agent-acp@0.119.2`. Update in `bridge/package.json`, then `npm install` there.
 - Claude Code: the bridge runs your installed `claude` (`CLAUDE_CODE_EXECUTABLE` if set,
   else `claude` on `PATH`, else `~/.local/bin/claude`), so it updates with `claude update`.
   Without one, the adapter uses the CLI bundled with its SDK. The adapter needs Claude

@@ -1,0 +1,36 @@
+# Runbooks
+
+How the factory works through an issue, one file per scenario. **Start work…** in the Issues window offers them, and the
+orchestrator follows the chosen one with the `shepherd` skill.
+
+| Runbook | For | Ends with |
+|---|---|---|
+| `bug.md` | Something is broken | Commits with a test, and a report |
+| `feature.md` | Something new (the default) | Commits, and a report per acceptance criterion |
+| `docs.md` | Pages to write or change | Commits, and a report |
+| `investigate.md` | A question, spike or epic | A report; no code changes |
+
+`common.md` comes before every runbook: the rules on agents, progress, commits and what a run must never do.
+
+## Add one
+
+Create `<name>.md`. It shows up the next time the dialog opens:
+
+```md
+---
+name: upgrade
+title: Upgrade a dependency
+description: One line for the dialog.
+match: dependency, upgrade, bump
+stages: prepare, upgrade, verify, deliver
+---
+
+## prepare
+…one section per stage, in the same order…
+```
+
+- `match`: words that suggest this runbook. In the issue's type or labels they count 3, in its title 1.
+- `stages`: what the Runs view shows. They must equal the `##` sections, or the runbook can't be used.
+- `{{run}}`, `{{dir}}`, `{{ref}}`, `{{url}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` are filled in.
+
+A run keeps the brief it started with, so editing a runbook changes only later runs.

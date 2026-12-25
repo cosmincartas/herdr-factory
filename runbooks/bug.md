@@ -1,0 +1,47 @@
+---
+name: bug
+title: Fix a bug
+description: Reproduce it, find the root cause, fix it with a test, review and verify.
+match: bug, defect, regression, incident, error, crash, broken, fails, failing, wrong, fix
+stages: prepare, reproduce, diagnose, fix, review, verify, deliver
+---
+
+## prepare
+
+Read the issue and the repository's instructions (`AGENTS.md`, `CLAUDE.md`, `README.md`). Install dependencies the way
+the repository says, and find out how to start and test the system. Write down the observed behavior, the expected
+behavior and the known steps. If the expected behavior isn't clear, finish with `needs-you`.
+
+## reproduce
+
+Start a `tester` in **Reproduction** mode with the bug report and how to start the system. Continue only with a
+reproduction or a failing check you have read. If it can't be reproduced, try once more with what the first attempt
+taught you, then finish with `needs-you` and what was tried.
+
+## diagnose
+
+Start a `scout` to trace the code path behind the reproduction. If the cause is still uncertain, or crosses several
+components, give the evidence to an `oracle`. End with one stated root cause and the evidence for it. A place where the
+symptom shows is not a root cause.
+
+## fix
+
+Start a `worker` with the root cause, the reproduction, the files in scope and what is out of scope. It adds a test that
+fails without the fix, and makes the smallest change that corrects the cause. Read the diff, then commit.
+
+## review
+
+Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD`, with the expected behavior and
+the root cause as the requirement. Judge each finding against the code. Send the accepted ones, with their evidence, to
+the worker as a correction, commit, and ask the same reviewer for a **Verification review** of the correction only.
+At most 2 correction rounds; findings still open after that go to the person with `needs-you`.
+
+## verify
+
+Start a `tester` in **Verification** mode with the original reproduction steps and the nearby behavior that could have
+changed. Run the repository's own checks (tests, lint, types) too. A failure goes back to `fix`, once.
+
+## deliver
+
+Clean up the agents as `shepherd` says. Check that the worktree is clean and the commits hold only this fix. Write the
+report with the root cause, then finish.

@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Issues",
+  "palette": [
+    {
+      "title": "Issues",
+      "command": "mod.open",
+      "args": {
+        "name": "issues"
+      },
+      "words": "issues tickets tasks jira github backlog assigned"
+    }
+  ],
+  "overlay": {
+    "kind": "window",
+    "key": "issues",
+    "width": 1040,
+    "height": 680
+  }
+}

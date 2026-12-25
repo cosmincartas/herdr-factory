@@ -40,7 +40,7 @@ const SLASH_KEYS = [
   ["down", "acp_slash_down"], ["ctrl-n", "acp_slash_down"],
   ["tab", "acp_slash_complete"], ["escape", "acp_slash_close"],
 ];
-const PLACEHOLDER = "Message Claude — Enter to send, Shift+Enter for a new line, drop images to attach";
+const PLACEHOLDER = "Message Claude — Enter to send, Shift+Enter for a new line, paste or drop images to attach";
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KIND = { read: "≡", edit: "✎", delete: "⌫", move: "⇄", search: "⌕", execute: "❯", think: "◌", fetch: "⇣", switch_mode: "⇆", other: "◇" };
 const MAX_TOOL_TEXT = 6000;
@@ -69,6 +69,7 @@ export default class AcpView extends View {
     this.codesWanted = new Map();
     this.toggled = new Set();
     this.attachments = [];
+    this.pasting = null;
     this.follow = true;
     this.working = 0;
     this.size = null;
@@ -109,6 +110,8 @@ export default class AcpView extends View {
       if (this.input.value() !== this.marked) this.markCommands();
       cx.notify();
     });
+    // A paste with no text in it: attach the clipboard's image.
+    this.input.on("paste_other", (_e, cx) => this.pasteImage(cx));
     // The `/` panel's keys. "AcpSlash > Input" matches at the textarea itself,
     // as deep as its own bindings, and a later binding wins a tie. Each context
     // is bound on its own: a list is all-or-nothing, so one predicate the app
@@ -331,6 +334,11 @@ export default class AcpView extends View {
   // --- actions --------------------------------------------------------------------
 
   submit(cx) {
+    // An image still being pasted belongs to this message.
+    if (this.pasting) {
+      cx.spawn(async (cx) => { await this.pasting; this.submit(cx); });
+      return;
+    }
     const text = this.input.value().replace(/\s+$/, "");
     if (!text && !this.attachments.length) return;
     if (!this.link?.send({ t: "prompt", text, images: this.attachments })) return;
@@ -566,6 +574,19 @@ export default class AcpView extends View {
 
   attach(paths) {
     for (const p of paths) if (/\.(png|jpe?g|gif|webp)$/i.test(p) && !this.attachments.includes(p)) this.attachments.push(p);
+  }
+
+  // The mod API reads only text from the clipboard, so a script saves the image to a file.
+  pasteImage(cx) {
+    if (this.pasting) return;
+    this.pasting = exec("sh", [`${appHome()}/mods/acp-view/clipboard-image.sh`], { timeout: 10000 })
+      .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }))
+      .then((r) => {
+        this.pasting = null;
+        if (r.code === 0) this.attach([r.stdout.trim()]);
+        else notify({ title: "Could not paste an image", body: r.stderr.trim() || "Reading the clipboard failed", level: "warning" });
+      });
+    cx.spawn(async (cx) => { await this.pasting; cx.notify(); });
   }
 
   asset(key, request) {

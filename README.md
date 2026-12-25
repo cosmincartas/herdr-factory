@@ -26,6 +26,9 @@ Herdr's `main` layout plus:
 - **Subagents** in the command palette: the `hc run` templates herdr-core offers,
   with their model, effort and how many are running; add one or change its
   harness, model, reasoning and instructions (`subagents`).
+- **Issues** in the command palette: your GitHub and Jira issues in one list, connected with
+  OAuth (`issues`). **Start work…** on one makes a worktree and has agents work through it by a
+  runbook; **Factory runs** shows their stages and status live (`runs`, `runbooks/`).
 
 ## Contents
 
@@ -44,6 +47,9 @@ Herdr's `main` layout plus:
 | `mods/herdr-tui-prefix/` | `Ctrl+B` prefix popup, tmux-style; see its README |
 | `mods/agent-usage/` | **Agent Usage** window: plan limits for Claude, Codex and Copilot; see its README |
 | `mods/subagents/` | **Subagents** window: lists, adds and edits the templates `hc run` can start; see its README |
+| `mods/issues/` | **Issues** window and the connectors behind it: OAuth logins, one issue format for GitHub and Jira; see its README |
+| `mods/runs/` | **Factory runs** window and pane, and the helper that starts an orchestrator on an issue; see its README |
+| `runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
 
 The `factory-*` mods are clones of Herdr's shipped mods (`cloned_from` in
@@ -78,6 +84,8 @@ Some mods also need setup outside this repo:
   `space e` to reveal) and optionally `alt-e` in `keys.json`; see its README.
 - `herdr-tui-prefix`: the `ctrl-b` bindings in `~/.config/herdr-app/keys.json`;
   see its README.
+- `issues`: Node.js, and an OAuth app of your own per provider (GitHub also works through `gh`); see its README.
+- `runs`: the `shepherd` skill and its roles in `hc templates`; see its README.
 - `port-forward`: an SSH machine from `hc machine ls` with key or agent
   authentication and a known host key, plus Linux `ss` and `xdg-open`.
 

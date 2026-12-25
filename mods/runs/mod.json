@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Factory runs",
+  "palette": [
+    {
+      "title": "Factory runs",
+      "command": "mod.open",
+      "args": {
+        "name": "runs"
+      },
+      "words": "factory runs issue runbook orchestrator shepherd agents progress"
+    }
+  ],
+  "overlay": {
+    "kind": "window",
+    "key": "runs",
+    "width": 0.9,
+    "height": 0.9
+  }
+}
