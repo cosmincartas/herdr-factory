@@ -9,7 +9,8 @@ Herdr's `main` layout plus:
   session has an hc address (`hc run` sub-agents, `hc wait --children`, notes)
   without a terminal pane next to it.
 - An agents list that shows those detached ACP sessions under their tab, with
-  their sub-agents nested.
+  their sub-agents nested. They start unfolded only for the space you are in;
+  your own folds are kept, and one that needs you always shows.
 - A keyboard-driven file explorer in the side panel's Files slot that opens
   files in Helix and creates, renames and deletes files (`herdr-explorer`), and
   Ctrl+click on terminal paths into Helix.
@@ -28,7 +29,8 @@ Herdr's `main` layout plus:
   harness, model, reasoning and instructions (`subagents`).
 - **Issues** in the command palette: your GitHub and Jira issues in one list, connected with
   OAuth (`issues`). **Start work…** on one makes a worktree and has agents work through it by a
-  runbook; **Factory runs** shows their stages and status live (`runs`, `runbooks/`).
+  runbook; **Factory runs** shows their stages and status live (`runs`, `runbooks/`). In the
+  sidebar, a run's space shows its stages and whether it asks you something.
 
 ## Contents
 
@@ -37,8 +39,8 @@ Herdr's `main` layout plus:
 | `layouts/herdr-factory.json` | The window, a clone of Herdr 0.1.20's `main` (tabs joined to one sheet with the panes, `sheet-pane` headers): sidebar (spaces, agents), tab bar with the Files/Changes toggles, panes, Files/Changes panel |
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
 | `themes/saffron-nightfall.json` | Rex's Saffron Nightfall theme, from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes); pick it in Herdr's theme picker |
-| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu` |
-| `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
+| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; also keeps the factory runs up to date for the other mods (copies of `run-state.js` and `run-store.js` from `mods/runs/`) |
+| `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (same copies as `factory-tabs`); the agents list also shows detached ACP bridges (`acp-view.tab` label) |
 | `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New and Open worktree open `factory-worktree` |
 | `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from; see its README |
 | `mods/acp-view/` | Claude Code over ACP, drawn natively; see its README |

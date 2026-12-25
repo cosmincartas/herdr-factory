@@ -1,0 +1,122 @@
+// What the views derive from the runs, the spaces and the terminals.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { asking, bars, currentStage, helpersFolded, refOf, runOf, titleOf, toTell, word } from "../run-state.js";
+
+const NOW = 1e9;
+const run = (id, more = {}) => ({
+  id, created: 1, status: "running", text: null, space: "s1", worktree: "/w/shop", terminal: "lead-" + id,
+  issue: { ref: "Acme/Shop#7", title: "Checkout fails" }, goal: null, adopted: false,
+  stages: [{ id: "prepare", state: "done" }, { id: "fix", state: "working" }, { id: "review", state: "waiting" }, { id: "deliver", state: "waiting" }], ...more,
+});
+const space = (id, folder = "/elsewhere", more = {}) => ({ id, folder, machine: null, ...more });
+const lead = (id, status = "working") => ({ address: "lead-" + id, state: "live", status, labels: { "factory.run": id } });
+const agent = (address, id, status = "blocked", more = {}) => ({ address, name: "worker " + address, state: "live", status, labels: { shepherd: id }, ...more });
+
+test("runOf: the space the run was launched in", () => {
+  const s1 = space("s1"), s2 = space("s2", "/w/shop"), r = run("a");
+  assert.equal(runOf(s1, [r], [s1, s2]), r);
+  assert.equal(runOf(s2, [r], [s1, s2]), null); // its own space is still open
+  assert.equal(runOf(s1, null, [s1]), null); // not loaded yet
+  assert.equal(runOf(s1, [], [s1]), null);
+});
+
+test("runOf: once that space is closed, a local space in the worktree", () => {
+  const at = (folder, more) => { const s = space("s2", folder, more); return runOf(s, [run("a", more?.run)], [s])?.id ?? null; };
+  assert.equal(at("/w/shop"), "a");
+  assert.equal(at("/w/shop/"), "a");
+  assert.equal(at("/w/shop/src/app"), "a");
+  assert.equal(at("/w/shopping"), null);
+  assert.equal(at("/w"), null);
+  assert.equal(at(""), null);
+  assert.equal(at("/w/shop", { machine: "vps" }), null);
+  assert.equal(at("/w/shop", { run: { space: null } }), "a"); // the launch didn't say which space
+  assert.equal(at("/w/shop", { run: { worktree: undefined } }), null);
+});
+
+test("runOf: the newest run wins; a stopped one that was handed over is a plain space again", () => {
+  const s1 = space("s1"), runs = [run("old", { created: 1 }), run("new", { created: 9 }), run("mid", { created: 5 })];
+  assert.equal(runOf(s1, runs, [s1]).id, "new");
+  assert.equal(runOf(s1, [run("a", { adopted: true, status: "stopped" })], [s1]), null);
+  assert.equal(runOf(s1, [run("a", { adopted: true, status: "running" })], [s1]).id, "a");
+  assert.equal(runOf(s1, [run("a", { status: "stopped" })], [s1]).id, "a");
+});
+
+test("titleOf and refOf: the issue, else the goal's first line", () => {
+  assert.deepEqual([titleOf(run("a")), refOf(run("a"))], ["Checkout fails", "Acme/Shop#7"]);
+  const goal = run("a", { issue: null, goal: "\nAdd a dark mode\nwith a switch" });
+  assert.deepEqual([titleOf(goal), refOf(goal)], ["Add a dark mode", "Goal"]);
+});
+
+test("word: the stage, or what the run needs", () => {
+  const w = (more, ts = [lead("a")]) => word(run("a", more), ts, NOW);
+  assert.equal(w({}), "fix");
+  assert.equal(w({ status: "needs-you" }), "asks you");
+  assert.equal(w({}, [lead("a"), agent("t2", "a")]), "asks you");
+  assert.equal(w({}, []), "failed"); // its orchestrator is gone
+  assert.equal(w({ status: "failed" }), "failed");
+  assert.equal(w({ status: "stopped" }), "stopped");
+  assert.equal(w({ status: "done" }), "ready to push");
+  assert.equal(w({ status: "done", stages: [{ id: "prepare", state: "done" }, { id: "report", state: "done" }] }), "done"); // investigate
+});
+
+test("currentStage: the one being worked on, else the last that started, else the first", () => {
+  const at = (...states) => currentStage({ stages: states.map((state, i) => ({ id: "s" + i, state })) })?.id;
+  assert.equal(at("done", "working", "waiting"), "s1");
+  assert.equal(at("done", "skipped", "waiting"), "s1");
+  assert.equal(at("waiting", "waiting"), "s0");
+  assert.equal(at("done", "done"), "s1");
+});
+
+test("bars: one per stage; an unfinished stage takes the run's state", () => {
+  const stages = [{ id: "a", state: "done" }, { id: "b", state: "skipped" }, { id: "c", state: "failed" }, { id: "d", state: "working" }, { id: "e", state: "waiting" }];
+  const states = (kind) => bars({ stages }, kind).map((b) => b.state);
+  assert.deepEqual(bars({ stages }).map((b) => b.id), ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(states(), ["done", "skipped", "failed", "working", "waiting"]);
+  assert.deepEqual(states("needs"), ["done", "skipped", "failed", "needs", "waiting"]);
+  assert.deepEqual(states("stopped")[3], "stopped");
+});
+
+test("asking: spaces whose run waits for the person", () => {
+  const all = [space("s1"), space("s2"), space("s3"), space("s4", "/w/shop")];
+  const runs = [run("a", { status: "needs-you" }), run("b", { space: "s2" }), run("c", { space: "s3" })];
+  const ts = [lead("a"), lead("b"), lead("c"), agent("t9", "c")];
+  assert.equal(asking(all, runs, ts, NOW), 2);
+  assert.equal(asking([all[1]], runs, ts, NOW, all), 0);
+  assert.equal(asking([all[3]], runs, ts, NOW, all), 0); // s1 is open, only not in this group
+  assert.equal(asking(all, [], ts, NOW), 0);
+});
+
+test("toTell: one note each time an agent blocks", () => {
+  const runs = [run("a")];
+  const step = (told, ...ts) => toTell(runs, ts, told);
+  const first = step({}, lead("a", "blocked"), agent("t2", "a"), agent("t3", "a", "working"));
+  assert.deepEqual(first.notes, [{ title: "worker t2 needs you", body: "Acme/Shop#7: Checkout fails", level: "warning", action: { name: "terminal.peek", args: { terminal: "t2" } } }]);
+  assert.deepEqual(first.told, { t2: "a" });
+  const still = step(first.told, agent("t2", "a"));
+  assert.deepEqual([still.notes, still.told], [[], { t2: "a" }]);
+  const second = step(still.told, agent("t2", "a"), agent("t3", "a"));
+  assert.deepEqual(second.notes.map((n) => n.action.args.terminal), ["t3"]);
+  const on = step(second.told, agent("t2", "a", "working"), agent("t3", "a", "blocked", { state: "finished" }));
+  assert.deepEqual([on.notes, on.told], [[], {}]);
+  assert.equal(step(on.told, agent("t2", "a")).notes.length, 1);
+});
+
+test("toTell: only agents of runs that are going; a pause of the run doesn't repeat a note", () => {
+  const told = (status, before = {}) => toTell([run("a", { status })], [agent("t2", "a"), agent("t8", "other")], before);
+  assert.equal(told("needs-you").notes.length, 1);
+  for (const status of ["done", "failed", "stopped"]) assert.deepEqual(told(status), { notes: [], told: {} });
+  const paused = told("done", { t2: "a" });
+  assert.deepEqual(told("running", paused.told).notes, []);
+});
+
+test("helpersFolded: a blocked helper shows, then the person's choice, then the layout, then the shown space", () => {
+  const f = (o) => helpersFolded({ option: "show", active: false, forced: false, ...o });
+  assert.equal(f({ choice: true, option: "folded", forced: true }), false);
+  assert.equal(f({ choice: true, active: true }), true);
+  assert.equal(f({ choice: false, option: "folded" }), false);
+  assert.equal(f({ active: true }), false);
+  assert.equal(f({ active: false }), true);
+  assert.equal(f({ option: "folded", active: true }), true);
+  assert.equal(f({ option: undefined, active: true }), false); // a layout without the option
+});

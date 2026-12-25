@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { home, pickFolder, spaces } from "herdr";
-import { runs } from "./helper.js";
+import { command } from "./run-store.js";
 
 export class StartForm {
   constructor(key, done) {
@@ -19,7 +19,7 @@ export class StartForm {
     this.error = "";
     try {
       const near = spaces().filter((s) => !s.machine && s.folder).flatMap((s) => ["--near", s.folder]);
-      this.info = await runs(["options", "--issue", this.key, ...near]);
+      this.info = await command(["options", "--issue", this.key, ...near]);
       this.runbook = this.info.suggested;
       this.repo = this.info.repos[0] ?? null;
     } catch (e) { this.error = e.message; }
@@ -39,7 +39,7 @@ export class StartForm {
     cx.notify();
     try {
       // --again: the dialog already says when a run is going, and starting is then the person's choice.
-      await runs(["start", "--issue", this.key, "--runbook", this.runbook, "--repo", this.repo, ...(this.info.going ? ["--again"] : [])], 480000);
+      await command(["start", "--issue", this.key, "--runbook", this.runbook, "--repo", this.repo, ...(this.info.going ? ["--again"] : [])], 480000);
       this.done();
     } catch (e) { this.error = e.message; }
     this.busy = false;

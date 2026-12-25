@@ -2,10 +2,13 @@
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
+// herdr-factory: a space with a factory run shows the run's stages and state under its name.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, terminals, window, checking, layoutOptions } from "herdr";
+import { asking, bars, condition, runOf, titleOf, word } from "./run-state.js";
+import { runsNow } from "./run-store.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -411,8 +414,15 @@ export class SpaceList {
   grouped(t, collapsed, sp, ms, colors) {
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
+    const runs = runsNow() ?? [], live = runs.length ? terminals() : [], now = Date.now();
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
+      const found = runOf(r.w, runs, sp);
+      if (found) {
+        const { kind } = condition(found, live, now);
+        // Unnamed, the space would show its worktree's long folder name.
+        r = { ...r, factory: { title: r.w.named ? null : titleOf(found), branch: found.branch, kind, word: word(found, live, now), bars: bars(found, kind) } };
+      }
       return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
@@ -440,10 +450,12 @@ export class SpaceList {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
+      const waiting = folded ? asking(mine.map(r => r.w), runs, live, now, sp) : 0;
+      const asks = waiting ? `${waiting} asks you` : null;
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
-        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
+        .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip([login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer", asks].filter(Boolean).join(" · ")))
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
@@ -457,6 +469,7 @@ export class SpaceList {
         .when(!collapsed, el => el.child(icon))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
         .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
+          .when(Boolean(asks), el => el.child(div().flex_none().text_color(t.blocked).child(asks)))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
@@ -523,15 +536,26 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t, fill, fromIndex, sp) {
+  // A run's second line: a bar per stage, then its state in words.
+  runLine({ kind, word, bars }, t, indent) {
+    const color = state => ({ done: t.done, working: t.working, needs: t.blocked, failed: t.blocked })[state] ?? t.muted;
+    return h_flex().pl(indent).mt(2).gap(7).items_center()
+      .child(h_flex().flex_1().min_w(0).max_w(bars.length * 13).gap(3).items_center()
+        .children(bars.map(b => div().flex_1().min_w(0).h(3).rounded(1.5).bg(color(b.state)))))
+      .child(div().flex_none().text_size(11).line_height("14px")
+        .text_color(kind === "needs" || kind === "failed" ? t.blocked : t.muted).child(word));
+  }
+
+  row({ w, i, g, tree, factory }, t, fill, fromIndex, sp) {
     const on = w.active;
-    const emoji = EMOJI.exec(w.name)?.[0];
+    const name = factory?.title || w.name;
+    const emoji = EMOJI.exec(name)?.[0];
     const letters = lettersOn();
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(tree ? 28 : 30)
+      .h(factory ? 44 : tree ? 28 : 30)
       .flex_none()
       .justify_center()
       .rounded(7)
@@ -573,16 +597,20 @@ export class SpaceList {
           .gap(9)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
+          .when(!tree && letters, el => el.child(letterMark(name, fill, 18, 10.5)))
           .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
-      );
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? name.slice(emoji.length).trimStart() : name))
+          // A run's branch repeats its title, as a worktree's repeats its name.
+          .child(g ? this.gitTail(g, tree, factory?.title && g.branch === factory.branch ? g.branch : name, t) : div().flex_1()),
+      )
+      // Under the name: past the row's mark and gap.
+      .when(Boolean(factory), el => el.child(this.runLine(factory, t, tree ? 44 : letters ? 27 : 24)));
   }
 
-  compact({ w }, t, fill) {
-    const emoji = EMOJI.exec(w.name)?.[0];
+  compact({ w, factory }, t, fill) {
+    const name = factory?.title || w.name;
+    const emoji = EMOJI.exec(name)?.[0];
     return railCell(h_flex()
       .id(`space-${w.id}`)
       .relative()
@@ -595,9 +623,9 @@ export class SpaceList {
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip(w.name)
+      .tooltip(factory ? `${name} · ${factory.word}` : name)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
-      .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
+      .child(lettersOn() ? letterMark(name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)
         : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
       .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));

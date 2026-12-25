@@ -1,0 +1,156 @@
+// The factory runs, shared by every mod that shows them. One copy, the leader, lists them and
+// announces blocked agents; all copies read the result from one object on globalThis, because
+// mods run in one VM. Edit it in mods/runs: mods/factory-side and mods/factory-tabs hold exact
+// copies (see run-state.js).
+
+import { appHome, exec, home, notify, terminals, watchFolder, window } from "herdr";
+import { currentStage, toTell } from "./run-state.js";
+
+const FOLDER = () => home() + "/.local/state/herdr-factory/runs";
+const TICK = 2000, LEADER_GONE = 6000; // ms: the leader's heartbeat, and how long the others wait for one
+const LIST_EVERY = 60e3; // a folder watch can be reclaimed without a word
+const MAX_WAITERS = 50;
+
+// Data only: copies built from different versions share it. Another shape needs another name than v1.
+const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
+  rev: 0, // goes up with every change
+  runs: null, // null until the first list, then newest first
+  error: "", // why the last list failed
+  wanted: 0, loadedAt: 0, // when a list was last asked for, and which request the last one answered
+  leader: null, beat: 0, // the leader's token and its last heartbeat
+  told: {}, // terminal address -> run id: the blocked agents already announced
+  waiters: [], // wakes the copies that wait for a change
+  stage: {}, // run id -> the stage the person selected
+});
+
+/** Every run, or null before the first list. */
+export const runsNow = () => store().runs;
+/** Why the last list failed, or "". */
+export const runsError = () => store().error;
+
+/** Asks the leader for a fresh list; it comes within its next tick. */
+export function refresh() { const s = store(); s.wanted = Math.max(Date.now(), s.loadedAt + 1); }
+
+/** Selects a stage of a run in every view; null follows the run's current one again. */
+export function selectStage(run, stage) {
+  if (stage) store().stage[run] = stage; else delete store().stage[run];
+  changed();
+}
+/** The id of the stage to show for a run: the selected one, else the current one. */
+export function selectedStage(run) {
+  const id = store().stage[run.id];
+  return run.stages.some((s) => s.id === id) ? id : currentStage(run)?.id ?? null;
+}
+
+function wake() { for (const go of store().waiters.splice(0)) go(); }
+function changed() { store().rev++; wake(); }
+
+// ---------- helper/runs.mjs ----------
+
+let node = null;
+// Herdr's PATH may lack version managers (mise, nvm) that the shell rc adds: ask the shell once.
+async function nodePath() {
+  if (node) return node;
+  for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {
+    const r = await exec(shell, [flags, "command -v node"], { timeout: 15000 }).catch(() => null);
+    const p = r?.stdout.trim().split("\n").pop();
+    if (r?.code === 0 && p?.startsWith("/")) return (node = p);
+  }
+  throw new Error("node not found on PATH or in your login shell");
+}
+
+/** Runs a command of runs.mjs → its JSON, or null when it prints none. Throws its error. */
+export async function command(args, timeout = 60000) {
+  const r = await exec(await nodePath(), [appHome() + "/mods/runs/helper/runs.mjs", ...args], { timeout });
+  if (r.code) throw new Error((r.stderr || r.stdout).trim().slice(0, 400) || "runs.mjs failed");
+  return r.stdout.trim() ? JSON.parse(r.stdout) : null;
+}
+
+// ---------- one copy's part ----------
+
+/**
+ * Call once in init, never while checking(). Redraws this copy after each change, and lets it lead
+ * when no other copy does. `onChange(cx)` runs before each redraw.
+ */
+export function join(cx, onChange = null) {
+  const me = { term: null, watch: null, listing: null };
+  cx.spawn(async (cx) => {
+    for (let seen = store().rev; ;) {
+      while (store().rev === seen) {
+        await new Promise((go) => store().waiters.push(go));
+        await cx.sleep(0); // a closed or reloaded copy's loop ends here, instead of waiting again
+      }
+      seen = store().rev;
+      onChange?.(cx);
+      cx.notify();
+    }
+  });
+  cx.spawn(async (cx) => tick(cx, me)); // the first list shouldn't wait for the timer
+  cx.timer.every(TICK, (cx) => tick(cx, me));
+}
+
+// No await between the check and the claim, so of two copies that tick together one leads.
+function tick(cx, me) {
+  const s = store(), now = Date.now();
+  if (!me.term || s.leader !== me.term) {
+    if (now - s.beat < LEADER_GONE) return;
+    me.watch?.cancel(); // from an earlier term
+    const term = (s.leader = me.term = {});
+    refresh(); // the copy before may have ended in the middle of a list
+    cx.spawn(async (cx) => watch(cx, me, term));
+  }
+  s.beat = now;
+  announce(s);
+  // Closed copies leave their waiter behind until the next list: don't let them pile up without one.
+  if (s.waiters.length > MAX_WAITERS) wake();
+  if (now - s.loadedAt >= LIST_EVERY && window()?.visible) refresh();
+  list(cx, me);
+}
+
+function announce(s) {
+  if (!s.runs?.length) return;
+  const { notes, told } = toTell(s.runs, terminals(), s.told);
+  s.told = told;
+  for (const note of notes) notify(note);
+}
+
+// Lists until nothing newer is asked for, one list at a time.
+function list(cx, me) {
+  const s = store(), term = me.term;
+  if (me.listing === term || s.wanted <= s.loadedAt) return;
+  me.listing = term;
+  cx.spawn(async (cx) => {
+    while (s.leader === term && s.wanted > s.loadedAt) {
+      const asked = s.wanted;
+      let runs = s.runs, error = "";
+      try { runs = (await command(["list"])).runs; } catch (e) { error = e.message; }
+      await cx.sleep(0);
+      if (s.leader !== term) break; // the next leader lists by itself
+      const same = error === s.error && JSON.stringify(runs) === JSON.stringify(s.runs);
+      Object.assign(s, { runs, error, loadedAt: asked });
+      if (same) wake(); else changed();
+    }
+    if (me.listing === term) me.listing = null;
+  });
+}
+
+// Agents write scratch files under a run's agents/ folder: only a run's own files matter.
+function matters(path) {
+  const root = FOLDER() + "/";
+  return !path.startsWith(root) || /^[^/]+(\/(run\.json|events\.jsonl|report\.md))?$/.test(path.slice(root.length));
+}
+
+async function watch(cx, me, term) {
+  await exec("mkdir", ["-p", "-m", "700", FOLDER()]).catch(() => null); // a missing folder can't be watched
+  for (;;) {
+    await cx.sleep(0);
+    if (store().leader !== term) return;
+    me.watch = watchFolder(FOLDER());
+    const paths = await me.watch.catch(() => []);
+    if (!paths.length) await cx.sleep(LIST_EVERY); // it can't be watched: look now and then
+    else if (!paths.some(matters)) continue;
+    if (store().leader !== term) return;
+    refresh();
+    list(cx, me);
+  }
+}

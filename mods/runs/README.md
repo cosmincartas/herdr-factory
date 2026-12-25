@@ -15,6 +15,16 @@ or touch the issue.
 
 ## What you see
 
+In the sidebar, the run's space shows the issue's title (unless you named the space) and, under it, a bar per stage and
+the run's state in words: the current stage, `asks you`, `ready to push` (`done` when the runbook has no `deliver` stage),
+`failed` or `stopped`. A folded machine group says how many of its runs ask you. When one of a run's agents needs you,
+a notification opens its terminal, also with the sidebar folded or hidden.
+
+A run belongs to the space it was started in. When that space is closed, it belongs to a space on this computer that is
+open in its worktree. With several runs, the newest shows.
+
+In the window and the pane:
+
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
 - **Needs you:** a question, a permission prompt, or an orchestrator that stopped early. **Answer** opens the right terminal.
@@ -50,8 +60,21 @@ The roles run with the command in their own template. One without a permission m
 state is read from it), `issue.md`, `brief.md`, `report.md`, `agents/`, and the `progress` script the orchestrator reports
 with. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
 
+`run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`). One open copy
+leads: it lists the runs when their files change and sends the notifications, and the others read its result. When it
+closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like. A mod can't
+import another mod's files, so `factory-side` and `factory-tabs` have exact copies of both: edit them here, then copy them.
+
+```sh
+for m in factory-side factory-tabs; do cp mods/runs/run-{state,store}.js mods/$m/; done
+```
+
+`list` gives the newest 200 runs with their last 20 events, without reports or diffs; `diff` gives the size of one run's
+changes.
+
 ```sh
 node mods/runs/helper/runs.mjs list
+node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --repo <folder>
 node --test mods/runs/test/*.test.mjs
 ```
@@ -60,4 +83,6 @@ node --test mods/runs/test/*.test.mjs
 
 - Stages are what the orchestrator reports; only the agents' status is observed.
 - The no-push rule is an instruction checked by Claude's auto mode, not a technical block.
+- Blocked agents are only announced while a layout with `factory-tabs` or `factory-side`, or a Factory runs window, is open.
+- An agent that was already waiting is announced again after Herdr restarts.
 - Runs are on this computer only, one repository each, and old run folders aren't cleaned up.

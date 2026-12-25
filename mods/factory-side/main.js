@@ -3,6 +3,7 @@ import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace, listAgents } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
+import { join } from "./run-store.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
@@ -15,6 +16,7 @@ export default class SheetSide extends View {
     if (this.part === "spaces") {
       this.spaces = new SpaceList(cx, persist);
       this.scroll = ScrollHandle.new();
+      if (persist) join(cx); // the spaces' factory runs
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
     }

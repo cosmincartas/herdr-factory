@@ -1,8 +1,10 @@
-// herdr-factory: also lists ACP sessions whose bridge runs detached (see detachedAcp).
+// herdr-factory: also lists ACP sessions whose bridge runs detached (see detachedAcp), and shows
+// helpers only for the active space's agents until the person folds or unfolds them.
 
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { helpersFolded } from "./run-state.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -338,6 +340,7 @@ export class AgentList {
 
     const titles = labelsFor(ordered.map(({ agent }) => agent));
     const shown = focused()?.agent;
+    const here = spaces().find(s => s.active)?.id;
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
       const { agent, state } = item;
@@ -369,8 +372,7 @@ export class AgentList {
       return [header, ...(open ? members.flatMap(({ agent: a }) => {
         const kids = helpers.get(a.address);
         const forced = kids.some(k => k.status === "blocked");
-        // Until the person chooses, the layout's option decides; a helper that needs you always shows.
-        const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
+        const folded = helpersFolded({ choice: choices[a.address], option: layoutOptions().helpers, active: a.space === here, forced });
         return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
           ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];
       }) : [])];
