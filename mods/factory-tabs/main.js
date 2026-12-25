@@ -1,11 +1,12 @@
 // herdr-factory: clone of Herdr's sheet-tabs. + opens factory-new-menu (it has
-// Claude (ACP)). A space with a factory run also gets the Run and Issue panels.
+// Claude (ACP)). A space with a factory run also gets the Run and Issue panels, and the strip above
+// the terminals: a hidden block may not have started, so it can't show itself.
 
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
+import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
-import { offeredPanels, planPanel } from "./panels.js";
+import { offeredPanels, planNode, planPanel, wantsStrip } from "./panels.js";
 import { runOf } from "./run-state.js";
 import { join, runsNow } from "./run-store.js";
 
@@ -165,6 +166,16 @@ export default class Tabs extends View {
     if (plan.show !== undefined) this.showPanel(plan.show, cx);
   }
 
+  // Shows the run strip in spaces with a run. → whether it shows now.
+  syncStrip(strip, foundRun) {
+    if (!strip) return false;
+    const option = layoutOptions().run_strip, shown = !strip.hidden;
+    const { asked, send } = planNode({ want: wantsStrip({ loaded: runsNow() !== null, run: foundRun, option }), shown, asked: this.stripAsked });
+    this.stripAsked = asked;
+    if (send !== undefined) run(send ? "layout.show" : "layout.hide", { id: strip.id });
+    return shown && option !== "tab"; // layout() doesn't tell what an option hides
+  }
+
   render(cx) {
     const t = theme();
     const allSpaces = spaces(), space = allSpaces.find(p => p.active);
@@ -192,6 +203,7 @@ export default class Tabs extends View {
     const foundRun = space ? runOf(space, runsNow(), allSpaces) : null;
     const offered = offeredPanels(foundRun, shared("workspace.panels") ?? ["files", "changes"], (body?.children ?? []).map(child => child.id));
     const buttons = Object.keys(PANELS).filter(id => offered.includes(id));
+    const stripShows = this.syncStrip(findNode(root, "run-strip"), foundRun);
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -214,9 +226,10 @@ export default class Tabs extends View {
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     // A full-screen program that paints its own background (black, say) fills the sheet under the
-    // active tab: the tab takes that color too, so it still reads as part of the sheet.
+    // active tab: the tab takes that color too, so it still reads as part of the sheet. Not when the
+    // run strip lies between them.
     const onSheet = allPanes.filter(p => p.tab === selected);
-    const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
+    const sheetColor = stripShows ? null : (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
     const sheetInk = sheetColor && inkOn(sheetColor);
     const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
     const foot = side => svg(`mods/factory-tabs/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);

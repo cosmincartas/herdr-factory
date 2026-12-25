@@ -1,0 +1,61 @@
+// The strip above the terminals: the active space's run, its stages, and its question with the
+// answers. Always 64 px high: a question that comes while someone types mustn't move the terminal.
+// mods/factory-tabs shows it in spaces with a run and hides it in the others.
+
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { run, terminals } from "herdr";
+import { bars, condition, duration, refOf, titleOf, word } from "./run-state.js";
+import { runsError, selectedStage } from "./run-store.js";
+import { Stopper, activeRun, answerNote, color, dot, hold, pickStage, replies } from "./ui.js";
+
+const GOING = ["running", "needs-you"];
+
+function openRunTab() {
+  run("layout.select", { stack: "panel-body", child: "run" });
+  run("layout.show", { id: "panel" });
+}
+
+export class StripView {
+  constructor() { this.stopper = new Stopper(); }
+
+  run() { return activeRun(); }
+
+  /** A stage's bar; with `name` under it when there is room. */
+  stage(t, r, s, state, name) {
+    const waits = state === "waiting" || state === "skipped", on = s.id === selectedStage(r);
+    return v_flex().id("strip-stage-" + s.id).gap(4).py(name ? 3 : 8).cursor_pointer().rounded(4)
+      .when(name, (el) => el.flex_1().min_w(0).hover((x) => x.bg(t.hover))).when(!name, (el) => el.flex_none().w(18))
+      .tooltip([s.id, s.text ?? s.state].join(": "))
+      .on_mouse_down("left", hold).on_click(() => { pickStage(r, s); openRunTab(); })
+      .child(div().h(4).w_full().rounded(2).bg(waits ? t.border : color(t, state)))
+      .when(name, (el) => el.child(div().truncate().text_size(11.5).text_color(on ? t.foreground : waits ? t.dim : t.muted).child(s.id)));
+  }
+
+  render(t) {
+    const r = this.run();
+    // Without a background of its own: the layout rounds the block when panes have gaps.
+    const root = v_flex().id("run-strip").size_full().overflow_hidden().px(12).py(6).gap(4).text_color(t.foreground).text_size(13);
+    if (!r) return root; // for the moment until it is hidden
+    const now = Date.now(), c = condition(r, terminals(), now), note = answerNote(r);
+    const states = bars(r, c.kind), asks = c.kind === "needs", over = !GOING.includes(r.status);
+    const error = (note?.failed && note.text) || this.stopper.error(r) || runsError();
+    const about = [r.runbookTitle, over || c.kind === "failed" ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
+    const says = (error || note?.text || c.text).replace(/\s+/g, " ");
+    const stages = (names) => r.stages.map((s, i) => this.stage(t, r, s, states[i].state, names));
+    return root
+      .child(h_flex().h(22).flex_none().gap(8).items_center()
+        .child(dot(t, c.kind))
+        .child(div().flex_none().max_w(200).truncate().text_size(12).text_color(t.muted).child(refOf(r)))
+        .child(div().flex_1().min_w(0).truncate().font_medium().child(titleOf(r)))
+        .when(asks || !!error, (el) => el.child(h_flex().flex_none().gap(3).children(stages(false))))
+        .child(div().flex_initial().min_w(0).truncate().text_size(12).text_color(t.muted).child(about))
+        .when(!over, (el) => el.child(this.stopper.button(r, t).py(2))))
+      .child(asks || error
+        ? h_flex().h(26).flex_none().gap(8).items_center()
+          .child(div().id("strip-says").flex_1().min_w(120).truncate().cursor_pointer().text_color(error || asks ? t.blocked : t.muted)
+            .tooltip(error || "Open the Run tab").on_mouse_down("left", hold).on_click(openRunTab).child(says))
+          .children(asks ? replies(t, r, c, true) : [])
+        : h_flex().h(26).flex_none().gap(6).items_center().children(stages(true)));
+  }
+}

@@ -30,7 +30,7 @@ stages: prepare, upgrade, verify, deliver
 ```
 
 - `match`: words that suggest this runbook. In the issue's type or labels they count 3, in its title 1.
-- `stages`: what the Runs view shows. They must equal the `##` sections, or the runbook can't be used.
+- `stages`: what Herdr shows for a run. They must equal the `##` sections, or the runbook can't be used.
 - `{{run}}`, `{{dir}}`, `{{ref}}`, `{{url}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` are filled in.
 
 A run keeps the brief it started with, so editing a runbook changes only later runs.

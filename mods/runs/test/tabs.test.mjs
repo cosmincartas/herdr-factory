@@ -1,20 +1,26 @@
 // The tab row's Run and Issue panels: the row itself, in front of a pretend layout.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byId, click, fakeCx, resetHost, settle } from "./fakes.mjs";
+import { byId, called, click, fakeCx, host, resetHost, settle } from "./fakes.mjs";
 
 const { default: Tabs } = await import("../../factory-tabs/main.js");
 const run = (id, more = {}) => ({ id, created: 1, status: "running", space: "s1", worktree: "/w/" + id, issue: { ref: "A#1", title: "T" }, stages: [], ...more });
 
-/** One tab row. `s1` has a run unless a test says otherwise, `s2` and `s3` never do. */
-async function world({ runs = [run("a")], children = ["files", "changes", "run", "issue"], shown = null, panels = {}, opened = [], loaded = true } = {}) {
+/** One tab row. `strip`: whether the run strip shows at start; null: the layout has none. `s1` has a run unless a test says otherwise, `s2` and `s3` never do. */
+async function world({ runs = [run("a")], children = ["files", "changes", "run", "issue"], shown = null, panels = {}, opened = [], loaded = true, strip = null, option = "strip" } = {}) {
   const panel = { id: "panel", hidden: !shown, children: [{ id: "panel-body", active: shown ?? "files", children: children.map((id) => ({ id })) }] };
-  const w = { active: "s1", runs, commands: [], queue: [], loaded, deaf: false, closed: new Set(), cx: fakeCx() };
+  const node = { id: "run-strip", hidden: !strip };
+  const w = { option, strip: [], stripDeaf: false, stripShows: () => !node.hidden, active: "s1", runs, commands: [], queue: [], loaded, deaf: false, closed: new Set(), cx: fakeCx() };
   resetHost({
-    layout: () => ({ id: "root", children: [panel] }),
+    layout: () => ({ id: "root", children: strip === null ? [panel] : [node, panel] }),
+    layoutOptions: () => ({ run_strip: w.option }),
     spaces: () => ["s1", "s2", "s3"].filter((id) => !w.closed.has(id)).map((id) => ({ id, name: id, folder: "/w/" + id, machine: null, active: id === w.active, tabs: [] })),
     exec: async (_cmd, args) => ({ code: args.at(-1) === "list" && !w.loaded ? 1 : 0, stdout: args.at(-1) === "list" ? JSON.stringify({ runs: w.runs }) : "/bin/node", stderr: "no" }),
     run: (name, args) => {
+      if (args.id === "run-strip") {
+        w.strip.push(name.replace("layout.", ""));
+        if (!w.stripDeaf) w.queue.push(() => { node.hidden = name === "layout.hide"; });
+      }
       if (args.id !== "panel" && !args.stack) return;
       w.commands.push(name.replace("layout.", "") + (args.child ? " " + args.child : ""));
       if (!w.deaf) w.queue.push(() => { if (args.stack) panel.children[0].active = args.child; else panel.hidden = name === "layout.hide"; });
@@ -28,6 +34,8 @@ async function world({ runs = [run("a")], children = ["files", "changes", "run",
   w.go = (id) => { w.active = id; return w.settled(); };
   w.list = async (next) => { w.runs = next; w.loaded = true; const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; for (const [ms, f] of w.cx.timers) if (ms === 2000) f(w.cx); await settle(); };
   w.expire = () => { for (const [ms, f] of w.cx.timers.splice(0)) if (ms === 1000) f(w.cx); else w.cx.timers.push([ms, f]); };
+  /** The strip's commands until nothing changes any more. */
+  w.stripped = (id = w.active) => { w.active = id; w.strip = []; for (let i = 0; i < 4; i++) w.draw(); return w.strip; };
   w.shows = () => (panel.hidden ? null : panel.children[0].active);
   w.memory = () => JSON.parse(localStorage.getItem("panels"));
   w.opened = () => JSON.parse(localStorage.getItem("runs.opened"));
@@ -127,4 +135,55 @@ test("tabs: a new run in another space opens Run when the person goes there", as
   assert.deepEqual(w.opened(), []);
   assert.deepEqual(w.go("s2"), ["select run", "show"]);
   assert.deepEqual(w.opened(), ["a"]);
+});
+
+test("strip: shows in a space with a run, hides in the others, one command per switch", async () => {
+  const w = await world({ runs: [run("a"), run("b", { space: "s3", status: "done" })], strip: false });
+  assert.deepEqual([w.stripped(), w.stripShows()], [["show"], true]);
+  assert.deepEqual([w.stripped("s2"), w.stripShows()], [["hide"], false]);
+  assert.deepEqual([w.stripped("s3"), w.stripShows()], [["show"], true]);
+  assert.deepEqual(w.stripped("s1"), []); // both have one
+  await w.list([]);
+  assert.deepEqual([w.stripped(), w.stripShows()], [["hide"], false]);
+});
+
+test("strip: switches faster than the layout still end right", async () => {
+  const w = await world({ strip: true });
+  w.stripped();
+  const late = () => w.queue.splice(0), draw = (id) => { w.active = id; const q = late(); w.draw(); w.queue.unshift(...q); };
+  w.strip = [];
+  draw("s2"); draw("s1"); draw("s2"); draw("s1");
+  assert.deepEqual([w.stripped("s2"), w.stripShows()].at(-1), false);
+  assert.equal((w.stripped("s1"), w.stripShows()), true);
+});
+
+test("strip: a layout that refuses is asked once per switch", async () => {
+  const w = await world({ strip: false });
+  w.stripDeaf = true;
+  assert.deepEqual(w.stripped(), ["show"]);
+  w.expire();
+  assert.deepEqual(w.stripped(), []);
+  assert.deepEqual(w.stripped("s2"), []);
+  w.stripDeaf = false;
+  assert.deepEqual([w.stripped("s1"), w.stripShows()], [["show"], true]);
+});
+
+test("strip: left alone before the runs have loaded, and when the option moves it to the Run tab", async () => {
+  for (const strip of [true, false]) {
+    const w = await world({ loaded: false, strip });
+    assert.deepEqual([w.stripped(), w.stripped("s2"), w.stripShows()], [[], [], strip]);
+    await w.list([run("a")]);
+    assert.deepEqual([w.stripped(), w.stripShows()], [strip ? ["hide"] : [], false]);
+    const tab = await world({ strip, option: "tab" });
+    assert.deepEqual([tab.stripped(), tab.stripped("s2")], [[], []]);
+    tab.option = "strip";
+    assert.equal((tab.stripped("s1"), tab.stripShows()), true);
+  }
+});
+
+test("strip: under it the active tab doesn't take a program's background", async () => {
+  const black = (w) => { host.panes = () => [{ tab: "t", program_background: "#000000" }]; const { spaces } = host; host.spaces = () => spaces().map((s) => ({ ...s, tabs: s.id === "s1" ? [{ id: "t", name: "x", active: true }] : [] })); w.draw(); return called(byId(w.draw(), "tab-t"), "bg")[0]; };
+  assert.equal(black(await world({ strip: false, runs: [] })), "#000000");
+  assert.equal(black(await world({ strip: true })), "<background>");
+  assert.equal(black(await world({ strip: true, option: "tab" })), "#000000"); // the option hides it
 });

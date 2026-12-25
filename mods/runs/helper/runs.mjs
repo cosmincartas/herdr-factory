@@ -8,7 +8,8 @@
 //   node runs.mjs stages <run>                                    what its runbook says per stage (JSON)
 //   node runs.mjs stage <run> <stage> working|done|skipped|failed [text]
 //   node runs.mjs note <run> <text>
-//   node runs.mjs finish <run> done|needs-you|failed [text]
+//   node runs.mjs finish <run> done|needs-you|failed [text] [--option <answer>]…   (options: needs-you only, 1 to 4)
+//   node runs.mjs answer <run> <option's index> --asked <at>      sends the person's answer to the orchestrator
 //   node runs.mjs stop <run>                                      ends its agents, keeps its files
 //
 // A run is a folder in ~/.local/state/herdr-factory/runs/: run.json (never changes), events.jsonl
@@ -30,8 +31,13 @@ const STAGE_STATES = ["working", "done", "skipped", "failed"];
 const ENDINGS = ["done", "needs-you", "failed"];
 // The sidebar needs the list, and the window reads at most 8 MiB from a program: keep it small.
 const MAX_TEXT = 500, MAX_EVENTS = 20, MAX_RUNS = 200;
+const MAX_OPTIONS = 4, MAX_OPTION = 80;
+// hc waits up to 60 s while someone types in the terminal. Both together stay under LOCK_STALE, after
+// which an answer's lock belongs to a process that was ended.
+const LS_TIMEOUT = 15000, SEND_TIMEOUT = 90000, LOCK_STALE = 120000;
 // What a run.json made before these fields existed means.
-const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, options: [], asked: null, answered: null, stageInfo: null };
+const NO_QUESTION = { options: [], asked: null, answered: null };
+const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, stageInfo: null, ...NO_QUESTION };
 // "auto" checks each action by itself. Issue text comes from others, so never bypass permissions here.
 const ORCHESTRATOR = ["claude", "--permission-mode", "auto"];
 
@@ -56,11 +62,14 @@ export function fold(run, events) {
       const s = stages.find((x) => x.id === e.stage);
       if (!s) continue;
       // Work after a question or an ending means the run goes on.
-      if (out.status !== "stopped") Object.assign(out, { status: "running", text: null, ended: null });
+      if (out.status !== "stopped") Object.assign(out, { status: "running", text: null, ended: null, ...NO_QUESTION });
       if (e.state === "working") Object.assign(s, { state: "working", started: s.started ?? e.at, ended: null, text: e.text ?? s.text });
       else Object.assign(s, { state: e.state, ended: e.at, text: e.text ?? s.text });
-    } else if (e.type === "finish") Object.assign(out, { status: e.state, text: e.text ?? null, ended: e.state === "needs-you" ? null : e.at });
-    else if (e.type === "stop") Object.assign(out, { status: "stopped", ended: e.at });
+    } else if (e.type === "finish") {
+      const question = e.state === "needs-you" ? { options: e.options ?? [], asked: e.at } : {};
+      Object.assign(out, { status: e.state, text: e.text ?? null, ended: e.state === "needs-you" ? null : e.at, ...NO_QUESTION, ...question });
+    } else if (e.type === "answer" && e.asked === out.asked) out.answered = { option: e.option, text: e.text, delivered: e.delivered, at: e.at };
+    else if (e.type === "stop") Object.assign(out, { status: "stopped", ended: e.at, ...NO_QUESTION });
   }
   return out;
 }
@@ -71,7 +80,11 @@ async function readEvents(dir) {
   return lines.flatMap((l) => { try { return l ? [JSON.parse(l)] : []; } catch { return []; } }); // a line being written
 }
 
-const append = (dir, event) => appendFile(join(dir, "events.jsonl"), JSON.stringify({ at: Date.now(), ...event }) + "\n");
+async function append(dir, event) {
+  const line = { at: Date.now(), ...event };
+  await appendFile(join(dir, "events.jsonl"), JSON.stringify(line) + "\n");
+  return line;
+}
 
 /** The newest runs, newest first. `gone`: its worktree was removed. `reportAt`: when its report was written, or null. */
 export async function listRuns(at = paths()) {
@@ -114,7 +127,20 @@ export async function runStages(id, at = paths()) {
   return runbook?.stages?.join() === run.stages.join() ? stageTexts(runbook, facts(run, dir)) : null;
 }
 
-/** Called by the orchestrator through its run's `progress` script. */
+// One line of plain text: an answer is typed into a terminal.
+const clean = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+
+function checkOptions(event) {
+  const options = event.options.map(clean);
+  if (event.state !== "needs-you") throw new Error("--option is only for needs-you");
+  if (!event.text) throw new Error("options need a question");
+  if (options.length > MAX_OPTIONS) throw new Error(`a question has at most ${MAX_OPTIONS} options`);
+  if (options.some((o) => !o || [...o].length > MAX_OPTION)) throw new Error(`an option has 1 to ${MAX_OPTION} characters`);
+  if (new Set(options).size < options.length) throw new Error("two options are the same");
+  return options;
+}
+
+/** Called by the orchestrator through its run's `progress` script → the event as written. */
 export async function report(id, event, at = paths()) {
   const dir = folder(at, id);
   const run = await known(dir, id);
@@ -124,7 +150,75 @@ export async function report(id, event, at = paths()) {
   }
   if (event.type === "finish" && !ENDINGS.includes(event.state)) throw new Error(`a run finishes ${ENDINGS.join(", ")}`);
   if (event.type === "note" && !event.text) throw new Error("the note is empty");
-  await append(dir, { ...event, ...(event.text ? { text: event.text.slice(0, MAX_TEXT) } : { text: undefined }) });
+  const options = event.options?.length ? checkOptions(event) : undefined;
+  return append(dir, { ...event, ...(event.text ? { text: event.text.slice(0, MAX_TEXT) } : { text: undefined }), options });
+}
+
+// ---------- answers ----------
+
+/** The words after `finish <run> <state>` → { text, options }. Without --option every word is text, as it always was. */
+export function finishWords(words) {
+  const text = [], options = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === "--") { text.push(...words.slice(i + 1)); break; }
+    if (w === "--option") {
+      if (++i === words.length) throw new Error("--option needs a text");
+      options.push(words[i]);
+    } else if (w.startsWith("--option=")) options.push(w.slice("--option=".length));
+    else text.push(w);
+  }
+  const escaped = words.includes("--") && words.slice(words.indexOf("--")).some((w) => /^--option(=|$)/.test(w));
+  return { text: (options.length || escaped ? text : words).filter(Boolean).join(" "), options };
+}
+
+/** What a question is called in its answer. */
+const questionId = (asked) => "q" + asked.toString(36);
+
+async function lock(path) {
+  const age = Date.now() - ((await stat(path).catch(() => null))?.mtimeMs ?? Infinity);
+  if (age > LOCK_STALE) await rm(path, { recursive: true, force: true });
+  try { await mkdir(path); }
+  catch (e) { throw e.code === "EEXIST" ? new Error("An answer is being sent already") : e; }
+}
+
+/** What to say when an answer can't be sent to the orchestrator, or null. Only a waiting one gets text typed in. */
+function refusal(lead) {
+  if (!lead) return "The orchestrator's terminal has ended";
+  if (lead.status === "idle" || lead.status === "done") return null;
+  if (lead.status === "working") return "The orchestrator is already working";
+  if (lead.status === "blocked" || lead.status === "error") return "The orchestrator is waiting at a prompt of its own: answer in its terminal";
+  return "The orchestrator isn't running: look at its terminal"; // a shell there would run the text
+}
+// hc's exit codes that say it typed nothing.
+const NOT_SENT = {
+  3: "The orchestrator's terminal has ended", 11: "The orchestrator's terminal has ended",
+  9: "The orchestrator is waiting at a prompt of its own: answer in its terminal", 10: "The orchestrator just got busy: try again",
+};
+
+/** Sends an option of the open question to the orchestrator, once. `asked`: the question the person saw. */
+export async function answer(id, { asked, option }, at = paths(), run = exec) {
+  const dir = folder(at, id), made = await known(dir, id), busy = join(dir, "answer.lock");
+  await lock(busy);
+  try {
+    const r = fold(made, await readEvents(dir));
+    if (r.status !== "needs-you" || r.asked !== asked) throw new Error("This question isn't open any more");
+    if (r.answered) throw new Error("This question already has an answer");
+    const text = Number.isInteger(option) ? r.options[option] : undefined;
+    if (text === undefined) throw new Error("The question has no such option");
+
+    const ls = await run("hc", ["ls", "--json", "--label", "factory.run=" + id], { timeout: LS_TIMEOUT });
+    if (!ls.ok) throw new Error("hc ls failed: " + ls.err.slice(0, 200));
+    const lead = (JSON.parse(ls.out).terminals ?? []).find((t) => t.state === "live"), no = refusal(lead);
+    if (no) throw new Error(no);
+
+    const message = `Answer to question ${questionId(asked)} of factory run ${id}: "${text}". The person chose it with a button in Herdr. Go on, and report the stage as working again.`;
+    // Never --force. After -- a text that starts with a dash stays text.
+    const sent = await run("hc", ["send", lead.address, "--", message], { timeout: SEND_TIMEOUT });
+    if (NOT_SENT[sent.code]) throw new Error(NOT_SENT[sent.code]);
+    // Any other failure may have come after the typing: don't offer to send it again.
+    await append(dir, { type: "answer", asked, option, text, delivered: sent.ok });
+  } finally { await rm(busy, { recursive: true, force: true }); }
 }
 
 // ---------- start and stop ----------
@@ -253,9 +347,14 @@ async function main() {
     case "stages": return print({ stages: await runStages(id) });
     case "stage": return report(id, { type: "stage", stage: a, state: b, text: more.join(" ") });
     case "note": return report(id, { type: "note", text: rest.slice(1).join(" ") });
-    case "finish": return report(id, { type: "finish", state: a, text: [b, ...more].filter(Boolean).join(" ") });
+    case "finish": {
+      const { at, options: choices } = await report(id, { type: "finish", state: a, ...finishWords(rest.slice(2)) });
+      if (choices) process.stdout.write(`Question ${questionId(at)} recorded. A button answer arrives as "Answer to question ${questionId(at)}…".\n`);
+      return;
+    }
+    case "answer": return answer(id, { asked: Number(flag("--asked")), option: /^\d+$/.test(a ?? "") ? Number(a) : null });
     case "stop": return stop(id);
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|stage|note|finish|stop (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|stage|note|finish|answer|stop (see the top of the file)");
   }
 }
 

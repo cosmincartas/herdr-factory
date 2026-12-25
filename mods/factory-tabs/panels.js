@@ -1,4 +1,5 @@
-// Which panels the tab row offers for a space, and when it opens, closes or remembers one.
+// Which panels the tab row offers for a space, when it opens, closes or remembers one, and when the
+// run strip shows.
 // Pure, so node can test it: main.js reads the facts and carries out the plan.
 
 const OWN = ["run", "issue"]; // only for a space with a factory run
@@ -45,4 +46,21 @@ export function planPanel({ space, before, now, stored, loaded, run, offered, op
   // Keep choices for panels available in a different composition.
   if (now !== null || typeof stored !== "string" || offered.includes(stored)) plan.save = now;
   return plan;
+}
+
+/** Whether the run strip should show, or null to leave it alone. `option`: the layout's run_strip. */
+export const wantsStrip = ({ loaded, run, option }) => (!loaded || option === "tab" ? null : Boolean(run));
+
+/**
+ * Brings a layout node that only the tab row shows and hides to what is wanted.
+ *   want    true, false, or null for not known
+ *   shown   what the layout says now
+ *   asked   what the last plan returned (null at start)
+ * → { asked, send }: send true shows the node, false hides it, undefined does nothing.
+ * It asks once. A command that hasn't landed yet and one the layout refused look the same here, and
+ * asking again on each redraw would loop; it asks again once `want` has changed or was reached.
+ */
+export function planNode({ want, shown, asked = null }) {
+  if (want === null || want === shown) return { asked: null };
+  return asked === want ? { asked } : { asked: want, send: want };
 }

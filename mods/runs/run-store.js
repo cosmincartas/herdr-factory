@@ -10,6 +10,7 @@ const FOLDER = () => home() + "/.local/state/herdr-factory/runs";
 const TICK = 2000, LEADER_GONE = 6000; // ms: the leader's heartbeat, and how long the others wait for one
 const LIST_EVERY = 60e3; // a folder watch can be reclaimed without a word
 const MAX_WAITERS = 50;
+const ANSWER_TIMEOUT = 115e3; // runs.mjs gives up before this
 
 // Data only: copies built from different versions share it. Another shape needs another name than v1.
 const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
@@ -21,6 +22,7 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   told: {}, // terminal address -> run id: the blocked agents already announced
   waiters: [], // wakes the copies that wait for a change
   stage: {}, // run id -> the stage the person selected
+  answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
 });
 
 /** Every run, or null before the first list. */
@@ -64,6 +66,29 @@ export async function command(args, timeout = 60000) {
   const r = await exec(await nodePath(), [appHome() + "/mods/runs/helper/runs.mjs", ...args], { timeout });
   if (r.code) throw new Error((r.stderr || r.stdout).trim().slice(0, 400) || "runs.mjs failed");
   return r.stdout.trim() ? JSON.parse(r.stdout) : null;
+}
+
+/**
+ * The answer the person pressed for a run's open question, or null: { option, sending, error }.
+ * It is sending until it fails or the list brings it. The view that sent it can be closed or
+ * reloaded meanwhile, so that ends by itself.
+ */
+export function answerOf(run) {
+  const a = store().answers?.[run.id];
+  if (!a || a.asked !== run.asked || run.answered) return null;
+  return { option: a.option, sending: !a.error && Date.now() - a.at < ANSWER_TIMEOUT + LIST_EVERY, error: a.error };
+}
+
+/** Sends an option of a run's question to its orchestrator, unless one is on its way. */
+export async function answer(run, option) {
+  if (answerOf(run)?.sending) return;
+  const mine = { asked: run.asked, option, at: Date.now(), error: "" };
+  (store().answers ??= {})[run.id] = mine;
+  changed();
+  try { await command(["answer", run.id, String(option), "--asked", String(run.asked)], ANSWER_TIMEOUT); }
+  catch (e) { mine.error = e.message; }
+  refresh();
+  changed();
 }
 
 // ---------- one copy's part ----------

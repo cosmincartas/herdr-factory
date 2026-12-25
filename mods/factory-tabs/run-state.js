@@ -4,6 +4,7 @@
 // mod can't import another mod's files; test/copies.test.mjs compares them.
 
 const STARTING_MS = 45e3; // an agent reports no status until it has started
+const ANSWER_MS = 120e3; // how long an orchestrator may take to go on after an answer
 
 /** A run's live agents (started by shepherd with its label), oldest first. */
 export const agentsOf = (run, terminals) => terminals
@@ -25,7 +26,15 @@ export function condition(run, terminals, now) {
   if (run.status === "failed") return { kind: "failed", text: run.text ?? "Failed" };
   if (run.status === "stopped") return { kind: "stopped", text: "Stopped" };
   const lead = orchestratorOf(run, terminals);
-  if (run.status === "needs-you") return { kind: "needs", text: run.text ?? "It has a question for you", terminal: live(lead) ? lead.address : null };
+  if (run.status === "needs-you") {
+    const needs = (text) => ({ kind: "needs", text, terminal: live(lead) ? lead.address : null }), { answered } = run;
+    if (!answered) return needs(run.text ?? "It has a question for you");
+    if (!answered.delivered) return needs("Not sure that your answer arrived: look at the orchestrator's terminal");
+    if (!live(lead)) return { kind: "failed", text: "The orchestrator's terminal ended before the run did" };
+    if (lead.status === "blocked") return needs("The orchestrator is waiting for your answer");
+    if (lead.status !== "working" && now - answered.at > ANSWER_MS) return needs("The orchestrator hasn't gone on: look at its terminal");
+    return { kind: "working", text: "Answer sent" };
+  }
   const agents = agentsOf(run, terminals).filter(live);
   const blocked = [lead, ...agents].find((t) => live(t) && t.status === "blocked");
   if (blocked) return { kind: "needs", text: (blocked === lead ? "The orchestrator" : label(blocked)) + " is waiting for your answer", terminal: blocked.address };

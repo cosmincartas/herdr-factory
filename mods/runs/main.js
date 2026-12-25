@@ -1,6 +1,7 @@
 // Factory runs. The props say what a copy shows:
 //   { part: "run" }      the Run tab: the active space's run (run.js)
 //   { part: "issue" }    the Issue tab: the issue that run works on (issue.js)
+//   { part: "strip" }    the strip above the terminals: that run's stages and question (strip.js)
 //   { start: key, from: overlay }    the "Start work" dialog for an issue, opened by the issues mod in `from`
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
 //   none                 every run, in a window (palette: "Factory runs")
@@ -15,6 +16,7 @@ import { agentsOf, condition, duration, label, orchestratorOf, refOf, titleOf } 
 import { command, join, refresh, runsError, runsNow } from "./run-store.js";
 import { RunView } from "./run.js";
 import { StartForm } from "./start.js";
+import { StripView } from "./strip.js";
 import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, stageRow } from "./ui.js";
 
 const goes = (r) => ["running", "needs-you"].includes(r.status);
@@ -24,12 +26,12 @@ export default class Runs extends View {
     const p = props() ?? {};
     const part = p.part ?? (p.run ? "run" : p.start ? "start" : "list");
     this.focus = cx.focus_handle();
-    if (part === "run" || part === "issue") {
-      this.view = part === "run" ? new RunView(p.run) : new IssueView();
+    if (part === "run" || part === "issue" || part === "strip") {
+      this.view = part === "run" ? new RunView(p.run) : part === "strip" ? new StripView() : new IssueView();
       if (checking()) return;
       join(cx);
       // Elapsed times change without an event.
-      if (part === "run") cx.timer.every(30e3, (cx) => { const r = this.view.run(); if (r && goes(r) && window()?.visible) cx.notify(); });
+      if (part !== "issue") cx.timer.every(30e3, (cx) => { const r = this.view.run(); if (r && goes(r) && window()?.visible) cx.notify(); });
       return;
     }
     if (part === "start") {
@@ -139,7 +141,7 @@ export default class Runs extends View {
     const root = v_flex().id("root").size_full().text_color(t.foreground).text_size(13).track_focus(this.focus)
       .on_key_down((e, cx) => { if (e.key === "escape") this.close(); else if (this.form && e.key === "enter") cx.spawn(async (cx) => this.form.start(cx)); });
     if (this.form) return root.bg(t.popover).child(this.form.render(t, button));
-    const all = terminals(), list = runsNow() ?? [], loading = !runsNow(), error = this.stopper.error || runsError();
+    const all = terminals(), list = runsNow() ?? [], loading = !runsNow(), error = this.stopper.error(this.shown()) || runsError();
     const failure = div().flex_none().px(16).py(6).text_size(12).bg(t.raised).text_color(t.blocked).child(error);
     const detail = (r) => div().id("detail").flex_1().min_w(0).min_h(0).bg(t.background).overflow_y_scrollbar()
       .child(r ? this.detail(t, r, all) : div().p(20).text_color(t.muted).child(loading ? "Loading…" : "No run selected."));

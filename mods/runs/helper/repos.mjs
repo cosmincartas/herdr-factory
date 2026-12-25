@@ -10,7 +10,7 @@ export const CONFIG = join(homedir(), ".config/herdr-factory/factory.json");
 export function exec(cmd, args, { cwd, timeout = 30000 } = {}) {
   return new Promise((resolve) => {
     execFile(cmd, args, { cwd, timeout, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) =>
-      resolve({ ok: !err, out: String(stdout ?? "").trim(), err: String(stderr || err?.message || "").trim() }));
+      resolve({ ok: !err, code: err ? err.code ?? null : 0, out: String(stdout ?? "").trim(), err: String(stderr || err?.message || "").trim() }));
   });
 }
 const git = (cwd, args, timeout) => exec("git", args, { cwd, timeout });

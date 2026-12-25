@@ -3,21 +3,12 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, panes, run, spaces, terminals } from "herdr";
-import { condition, currentStage, duration, orchestratorOf, refOf, runOf, titleOf } from "./run-state.js";
-import { command, runsError, runsNow, selectStage, selectedStage } from "./run-store.js";
-import { Stopper, button, color, dot, heading, markdown, readRunFile, stageRow } from "./ui.js";
+import { checking, terminals } from "herdr";
+import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
+import { command, runsError, runsNow, selectedStage } from "./run-store.js";
+import { Stopper, activeRun, answerNote, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, replies, stageRow } from "./ui.js";
 
 const STATES = { waiting: "not started", working: "in progress", done: "done", skipped: "skipped", failed: "failed" };
-
-/** The run of the space that is shown, or null. */
-export function activeRun() {
-  const all = spaces(), space = all.find((s) => s.active);
-  return space ? runOf(space, runsNow(), all) : null;
-}
-
-// A terminal without a pane opens over the tab.
-const openTerminal = (address) => run(panes().some((p) => p.terminal === address) ? "pane.focus" : "terminal.peek", { terminal: address });
 
 export class RunView {
   constructor(id = null) {
@@ -58,7 +49,7 @@ export class RunView {
   }
 
   render(t, cx) {
-    const r = this.run(), error = this.stopper.error || runsError();
+    const r = this.run(), error = this.stopper.error(r) || runsError();
     const root = div().id("run-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar();
     const failure = div().text_size(12).text_color(t.blocked).child(error);
     if (!r) return root.child(v_flex().p(12).gap(10).when(!!error, (el) => el.child(failure))
@@ -68,8 +59,7 @@ export class RunView {
     const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
     const going = ["running", "needs-you"].includes(r.status), { report } = this.read;
     const leadOpens = lead?.state === "live" && lead.address !== c.terminal;
-    // Selecting the current stage again follows the run.
-    const select = (s) => selectStage(r.id, s.id === currentStage(r)?.id ? null : s.id);
+    const asks = c.kind === "needs" ? replies(t, r, c) : [], note = answerNote(r);
     return root.child(v_flex().p(12).gap(14)
       .when(!!error, (el) => el.child(failure))
       .when(!!this.id, (el) => el.child(div().text_size(12).text_color(t.muted).child("Runs now show in their space's Run tab. You can close this pane.")))
@@ -78,13 +68,13 @@ export class RunView {
         .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle} · ${duration((r.ended ?? now) - r.created)}`)))
       .child(v_flex().gap(9).px(10).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
         .child(h_flex().gap(9).items_start().child(dot(t, c.kind).mt(5)).child(div().flex_1().min_w(0).child(c.text)))
-        .when(!!c.terminal || leadOpens || going, (el) => el.child(h_flex().flex_wrap().gap(8)
-          .when(!!c.terminal, (x) => x.child(button("answer", "Answer", () => openTerminal(c.terminal), t, true)))
+        .when(!!note, (el) => el.child(div().text_size(12).text_color(note.failed ? t.blocked : t.muted).child(note.text)))
+        .when(asks.length > 0 || leadOpens || going, (el) => el.child(h_flex().flex_wrap().gap(8).children(asks)
           .when(leadOpens, (x) => x.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).tooltip("Open the orchestrator's terminal")))
           .when(going, (x) => x.child(this.stopper.button(r, t))))))
       .child(v_flex().gap(1).child(heading(t, "Stages").mb(4)).children(r.stages.map((s) => stageRow(t, r, s, over, true)
         .px(6).py(4).mx(-6).rounded(5).cursor_pointer().bg(s.id === selectedStage(r) ? t.selected : t.background)
-        .hover((x) => x.bg(t.hover)).on_click(() => select(s)))))
+        .hover((x) => x.bg(t.hover)).on_click(() => pickStage(r, s)))))
       .child(this.stage(t, r))
       .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("run-report-" + r.id, report)))));
   }

@@ -1,12 +1,25 @@
-// What the views of a run share: buttons, dots, stage rows, a run's files and Stop.
+// What the views of a run share: buttons, dots, stage rows, a run's files, answers and Stop.
 
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
-import { exec, readTextFile } from "herdr";
-import { duration } from "./run-state.js";
-import { command, refresh } from "./run-store.js";
+import { exec, panes, readTextFile, run, spaces } from "herdr";
+import { currentStage, duration, runOf } from "./run-state.js";
+import { answer, answerOf, command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
+const STOP_MS = 5000; // how long Stop waits for its second press
+
+/** The run of the space that is shown, or null. */
+export function activeRun() {
+  const all = spaces(), space = all.find((s) => s.active);
+  return space ? runOf(space, runsNow(), all) : null;
+}
+
+/** Shows a stage in every view. The current one again: follow the run. */
+export const pickStage = (r, s) => selectStage(r.id, s.id === currentStage(r)?.id ? null : s.id);
+
+/** Opens a terminal: one without a pane opens over the tab. */
+export const openTerminal = (address) => run(panes().some((p) => p.terminal === address) ? "pane.focus" : "terminal.peek", { terminal: address });
 
 /** For on_mouse_down: a press on a control doesn't also drag its window. */
 export const hold = (_e, cx) => cx.stop_propagation();
@@ -53,21 +66,50 @@ export async function readRunFile(r, name) {
   return (text ?? "").slice(0, MAX_TEXT);
 }
 
+/** What happened to the answer the person pressed: { text, failed }, or null. */
+export function answerNote(r) {
+  const a = answerOf(r);
+  if (a?.error) return { text: a.error, failed: true };
+  return a?.sending ? { text: `Sending "${r.options[a.option]}"… It waits while someone types in that terminal.`, failed: false } : null;
+}
+
+/**
+ * The buttons for a run that waits for the person, `c` its condition: one per option of the question,
+ * and the terminal to answer in. `clip`: one line, each cut to fit.
+ */
+export function replies(t, r, c, clip = false) {
+  const options = r.answered || answerOf(r)?.sending ? [] : r.options ?? [], first = !r.options?.length;
+  const buttons = options.map((text, i) => {
+    const b = button("option-" + i, text, () => answer(r, i), t, true);
+    return clip ? b.flex_initial().min_w(0).max_w(180).truncate().tooltip(text) : b.max_w_full();
+  });
+  if (c.terminal) buttons.push(button("answer", first ? "Answer" : "Terminal", () => openTerminal(c.terminal), t, first).tooltip("Open the terminal that waits for you"));
+  return buttons;
+}
+
 /** Stop, which takes two presses. */
 export class Stopper {
-  constructor() { this.asked = null; this.error = ""; } // asked: the run whose Stop was pressed once
+  constructor() { this.asked = null; this.failed = null; } // asked: the run whose Stop was pressed once; failed: { id, text }
+
+  /** Why a run couldn't be stopped, or "". */
+  error(r) { return r && this.failed?.id === r.id ? this.failed.text : ""; }
 
   button(r, t) {
     return button("stop", this.asked === r.id ? "Press again to end its agents" : "Stop", (_e, cx) => this.press(r, cx), t);
   }
 
   press(r, cx) {
-    if (this.asked !== r.id) { this.asked = r.id; return cx.notify(); }
+    if (this.asked !== r.id) {
+      const asked = this.asked = r.id;
+      // One forgotten press mustn't make the next one, much later, end the run.
+      cx.timer.after(STOP_MS, (cx) => { if (this.asked === asked) { this.asked = null; cx.notify(); } });
+      return cx.notify();
+    }
     this.asked = null;
-    this.error = "";
+    this.failed = null;
     cx.notify();
     cx.spawn(async (cx) => {
-      try { await command(["stop", r.id]); } catch (e) { this.error = e.message; }
+      try { await command(["stop", r.id]); } catch (e) { this.failed = { id: r.id, text: e.message }; }
       refresh();
       cx.notify();
     });

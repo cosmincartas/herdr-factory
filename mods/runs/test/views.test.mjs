@@ -1,7 +1,7 @@
 // The Run and Issue tabs and an old Runs pane, drawn from the exported view.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, resetHost, says, settle } from "./fakes.mjs";
+import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "./fakes.mjs";
 
 const { default: Runs } = await import("../main.js");
 const RUN = {
@@ -22,6 +22,8 @@ async function view(props, { runs = [RUN], terminals = [LEAD], stages = { prepar
       if (args[1] === "command -v node") return { code: 0, stdout: "/bin/node", stderr: "" };
       const [name, ...rest] = cmd === "/bin/node" ? args.slice(1) : [cmd, ...args];
       if (!["list", "mkdir"].includes(name)) w.calls.push([name, ...rest]);
+      const answer = name === "answer" && (await w.answers?.());
+      if (answer) return { code: 1, stdout: "", stderr: answer };
       return { code: 0, stdout: name === "list" ? JSON.stringify({ runs: w.runs }) : name === "stages" ? JSON.stringify({ stages }) : name === "diff" ? '{"diff":"1 file changed"}' : "", stderr: "" };
     },
   });
@@ -31,6 +33,92 @@ async function view(props, { runs = [RUN], terminals = [LEAD], stages = { prepar
 }
 const has = (el, ...texts) => { for (const x of texts) assert.ok(says(el).includes(x), `says "${x}":\n${says(el)}`); };
 const lacks = (el, ...texts) => { for (const x of texts) assert.ok(!says(el).includes(x), `doesn't say "${x}"`); };
+
+const ASKS = { ...RUN, status: "needs-you", text: "Keep the old\nbehavior? " + "Really? ".repeat(30), asked: 9, options: ["Keep it", "-rf $(x)"], answered: null };
+const WAITS = { ...LEAD, status: "done" };
+const relist = async (w) => { const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; w.cx.timers.find(([ms]) => ms === 2000)[1](w.cx); await settle(); };
+const sent = (w) => w.calls.filter(([name]) => name !== "stages");
+
+test("strip: the issue, the stages and Stop; a stage opens in the Run tab", async () => {
+  const w = await view({ part: "strip" });
+  let el = await w.draw();
+  has(el, "Checkout fails", "Acme/Shop#7", "Fix a bug · 1 min", "prepare", "fix", "deliver", "Stop");
+  lacks(el, "Fixing it");
+  click(el, "strip-stage-prepare", w.cx);
+  assert.deepEqual(w.commands, [["layout.select", { stack: "panel-body", child: "run" }], ["layout.show", { id: "panel" }]]);
+  assert.deepEqual(globalThis[Symbol.for("herdr-factory.runs.v1")].stage, { a: "prepare" });
+  click(el, "strip-stage-fix", w.cx); // the current one: follow the run
+  assert.deepEqual(globalThis[Symbol.for("herdr-factory.runs.v1")].stage, {});
+  click(el, "stop", w.cx); await settle();
+  el = await w.draw();
+  has(el, "Press again to end its agents");
+  w.cx.timers.find(([ms]) => ms === 5000)[1](w.cx);
+  el = await w.draw(); lacks(el, "Press again"); // forgotten
+  click(el, "stop", w.cx); click(el, "stop", w.cx); await settle();
+  assert.deepEqual(w.calls, [["stop", "a"]]); // no other process of its own
+});
+
+test("strip: empty without a run; a finished one says how it ended and has no Stop", async () => {
+  const none = await view({ part: "strip" }, { active: "s2" });
+  assert.equal(says(await none.draw()), "");
+  const el = await (await view({ part: "strip" }, { runs: [{ ...RUN, status: "done", ended: Date.now() }] })).draw();
+  has(el, "ready to push"); assert.equal(byId(el, "stop"), null);
+});
+
+for (const part of ["strip", "run"]) {
+  test(`${part}: a button per answer, sent once, then "Answer sent"`, async () => {
+    const w = await view({ part }, { runs: [ASKS], terminals: [WAITS] });
+    let done; w.answers = () => new Promise((go) => { done = go; });
+    let el = await w.draw();
+    has(el, part === "strip" ? ASKS.text.replace(/\s+/g, " ") : ASKS.text, "Keep it", "-rf $(x)", "Terminal");
+    click(el, "answer", w.cx);
+    assert.deepEqual(w.commands, [["pane.focus", { terminal: "t1" }]]);
+    click(el, "option-1", w.cx); click(el, "option-1", w.cx); click(el, "option-0", w.cx); await settle();
+    assert.deepEqual(sent(w), [["answer", "a", "1", "--asked", "9"]]);
+    el = await w.draw();
+    has(el, 'Sending "-rf $(x)"'); assert.equal(byId(el, "option-0"), null);
+    done(); await settle();
+    el = await w.draw(); // sent, but the list doesn't have it yet
+    assert.equal(byId(el, "option-0"), null);
+    w.runs = [{ ...ASKS, answered: { option: 1, text: "-rf $(x)", delivered: true, at: Date.now() } }];
+    await relist(w);
+    el = await w.draw();
+    lacks(el, "Sending", "Keep it");
+    assert.equal(byId(el, "answer"), null);
+    if (part === "run") has(el, "Answer sent"); else has(el, "prepare");
+  });
+
+  test(`${part}: a refused answer says why and can be given again; an uncertain one only opens the terminal`, async () => {
+    const w = await view({ part }, { runs: [ASKS], terminals: [WAITS] });
+    w.answers = async () => "The orchestrator is already working";
+    click(await w.draw(), "option-0", w.cx); await settle();
+    let el = await w.draw();
+    has(el, "The orchestrator is already working", "Keep it");
+    w.runs = [{ ...ASKS, asked: 10 }]; await relist(w); // another question
+    lacks(await w.draw(), "already working");
+    w.runs = [{ ...ASKS, answered: { option: 0, text: "Keep it", delivered: false, at: Date.now() } }]; await relist(w);
+    el = await w.draw();
+    has(el, "Not sure that your answer arrived", "Terminal"); assert.equal(byId(el, "option-0"), null);
+  });
+
+  test(`${part}: a question without options opens the terminal`, async () => {
+    const w = await view({ part }, { runs: [{ ...ASKS, options: [] }], terminals: [WAITS] });
+    const el = await w.draw();
+    assert.equal(byId(el, "option-0"), null);
+    click(el, "answer", w.cx);
+    assert.deepEqual(w.commands, [["pane.focus", { terminal: "t1" }]]);
+  });
+}
+
+test("a failed Stop shows with its own run only", async () => {
+  const w = await view({ part: "strip" }, { runs: [RUN, { ...RUN, id: "b", space: "s2", issue: { ref: "B#1", title: "Other" } }] });
+  const { exec, spaces } = host;
+  host.exec = async (cmd, args) => (args.includes("stop") ? { code: 1, stdout: "", stderr: "couldn't end t5" } : exec(cmd, args));
+  const el = await w.draw(); click(el, "stop", w.cx); click(el, "stop", w.cx); await settle();
+  has(await w.draw(), "couldn't end t5");
+  host.spaces = () => spaces().map((s) => ({ ...s, active: s.id === "s2" }));
+  const other = await w.draw(); has(other, "Other"); lacks(other, "couldn't end");
+});
 
 test("Run: the current stage with its text and result, no agents, and any stage by a click", async () => {
   const w = await view({ part: "run" }, { terminals: [LEAD, { ...HELPER, status: "working" }] });
