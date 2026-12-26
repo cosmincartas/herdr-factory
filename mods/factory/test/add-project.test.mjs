@@ -335,8 +335,9 @@ test("an error of an earlier dialog doesn't come back", async () => {
   assert.deepEqual([s.text("add-error"), s.text("add-folder")], [null, "No folder chosen"]);
 });
 
+const NOW = Date.now(); // one time, so that APP-1, APP-2, APP-3 always sort in that order
 const issue = (ref) => ({ key: `jira:${ref}`, source: "jira", provider: "jira", ref, title: "Title " + ref, url: "https://x.test/" + ref,
-  status: "Open", category: "todo", type: null, priority: null, assignees: [], labels: [], updated: Date.now() - 3600e3, body: "", assignedToMe: false });
+  status: "Open", category: "todo", type: null, priority: null, assignees: [], labels: [], updated: NOW - Number(ref.slice(4)) * 60e3, body: "", assignedToMe: false });
 const issues = () => JSON.stringify({ version: 1, generated: Date.now(), projects: [{ id: "app", github: [], jira: ["APP"], units: ["jira:APP"] }],
   units: [{ id: "jira:APP", provider: "jira", name: "APP", source: "jira", host: "https://jira.test", limit: 100, fetched: Date.now(), truncated: false, error: null,
     issues: [issue("APP-1"), issue("APP-2"), issue("APP-3")] }] });
