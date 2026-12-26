@@ -2,8 +2,8 @@
 
 A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`).
 Its side menu has the Dashboard (empty for now), your projects, suggested ones, and **Connections**
-at its foot. The X or Escape closes it; Escape first leaves a text field, the choice list or the
-remove question, or clears the issue search.
+at its foot. The X or Escape closes it; Escape first closes the Start work dialog, leaves a text
+field, the choice list or the remove question, or clears the issue search.
 
 ## Projects
 
@@ -42,6 +42,7 @@ says so. At most 200 rows are drawn.
 | `j` `k`, arrows | select the next or previous issue |
 | `/` | search |
 | `o` | open the issue in the browser |
+| `s` | start work on the issue |
 | `r` | refresh |
 | Escape | clear the search, then close |
 
@@ -52,6 +53,30 @@ writes `~/.local/state/herdr-factory/project-issues.json`. The tab shows that fi
 fetched again when it is older than 5 minutes, when a project's sources changed, or with `r` or
 **Refresh**. A source that fails keeps its older issues and says why; **Reconnect** shows when the
 login is the problem, and opens a terminal for it.
+
+## Start work
+
+**Start work…** in an issue's details, or `s`, opens a dialog over the screen: pick a runbook (the
+suggested one is selected), then **Start**. It shows the worktree's folder and the branch before
+they are made. The run starts from the project's root workspace, whatever `factory.json` remembers
+and whatever remote the root has; `factory.json` isn't written. `../runs/helper/runs.mjs` does the
+work (see `../runs/README.md`).
+
+- While a run on the issue is going, the dialog names it: **Go to its space** closes the screen and
+  goes there, **Start another** makes a second run.
+- A missing `shepherd` skill or role is named, and Start is disabled.
+- A root that is gone or no longer in a git repository is named, with **Open Setup**.
+- A failed start leaves the dialog open with the reason. A branch name taken meanwhile makes
+  nothing, and the new name is shown.
+
+| Key | What it does in the dialog |
+|---|---|
+| Enter | the main button: **Start**, or with a run going **Go to its space** (never a second run) |
+| Escape | close the dialog only |
+
+Nothing else reaches the screen behind, and Enter, Escape, Cancel and Start do nothing while a
+start is going. Afterwards the issue's details say **Handed to the factory**, with **Go to its
+space**, until you select another issue.
 
 ## Rules
 

@@ -12,10 +12,13 @@ export const stop = (_e, cx) => cx.stop_propagation();
 /** A folder of this computer with ~ for the home folder. */
 export const tilde = (path) => (path === home() || path.startsWith(home() + "/") ? "~" + path.slice(home().length) : path);
 
-export function button(t, id, label, onClick, primary = false) {
-  return div().id(id).flex_none().px(10).py(4).rounded(6).text_size(12).cursor_pointer()
+/** `off`: disabled; it is drawn faded and does nothing. */
+export function button(t, id, label, onClick, primary = false, off = false) {
+  return div().id(id).flex_none().px(10).py(4).rounded(6).text_size(12)
     .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-    .hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))).on_mouse_down("left", stop).on_click(onClick).child(label);
+    .when(!off, (el) => el.cursor_pointer().hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))))
+    .when(off, (el) => el.opacity(0.45))
+    .on_mouse_down("left", stop).on_click(off ? () => {} : onClick).child(label);
 }
 
 /** A colored square with the project's first letter. */

@@ -1,0 +1,134 @@
+// The Start work dialog: a runbook for an issue, then a run made from the project's root workspace.
+// runs.mjs (mods/runs) does the work. main.js draws it over the whole screen and gives it the keys.
+// `view` is the screen: view.dialog is the open one, view.handed the last run started from it.
+
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { run, spaces } from "herdr";
+import { goTo } from "./run-state.js";
+import { command, refresh, runsNow } from "./run-store.js";
+import { button, stop, tilde } from "./ui.js";
+
+const START_MS = 480000;
+
+/** The command to the space of a run just started: by the list's newest state of it, once it is listed. null: nowhere to go. */
+export const wayTo = (started) => goTo(runsNow()?.find((r) => r.id === started.id) ?? started, spaces());
+
+/** Goes there, and closes the screen: it covers the space. */
+export function goThere(view, to) {
+  run(to.name, to.args);
+  view.dismiss();
+}
+
+export function startWork(view, project, issue, cx) {
+  view.leave();
+  const dialog = (view.dialog = new StartWork(view, project.root, issue));
+  cx.spawn(async (cx) => dialog.load(cx));
+  cx.notify();
+}
+
+class StartWork {
+  constructor(view, root, issue) {
+    this.view = view;
+    this.root = root;
+    this.issue = issue; // { key, ref, title }
+    this.info = null; // what `runs.mjs options` said
+    this.runbook = null;
+    this.looking = false;
+    this.busy = false; // a start is going
+    this.error = "";
+  }
+
+  /** Still on the screen: an answer for a dialog that was closed, or opened again, is dropped. */
+  shown() { return this.view.dialog === this; }
+
+  /** Asks what there is to start with. An error already on the screen stays. */
+  async load(cx) {
+    this.looking = true;
+    cx.notify();
+    let info = null, error = "";
+    try { info = await command(["options", "--issue", this.issue.key, "--root", this.root]); } catch (e) { error = e.message; }
+    if (!this.shown()) return;
+    this.looking = false;
+    if (info) { this.info = info; this.runbook ??= info.suggested; }
+    this.error ||= error;
+    cx.notify();
+  }
+
+  chosen() { return this.info?.runbooks.find((r) => r.name === this.runbook && !r.error) ?? null; }
+
+  ready() { return Boolean(!this.busy && !this.looking && this.chosen() && !this.info.root.problem && !this.info.missing.length); }
+
+  /** The command to the space of the run that is already going, or null. */
+  there() {
+    const going = runsNow()?.find((r) => r.id === this.info?.going);
+    return going ? goTo(going, spaces()) : null;
+  }
+
+  async start(cx) {
+    if (!this.ready()) return;
+    const { info } = this, { branch } = this.chosen();
+    this.busy = true;
+    this.error = "";
+    cx.notify();
+    let started = null, error = "";
+    try {
+      // --again: the dialog already says when a run is going, and starting is then the person's choice.
+      started = await command(["start", "--issue", this.issue.key, "--runbook", this.runbook, "--root", info.root.folder, "--branch", branch, ...(info.going ? ["--again"] : [])], START_MS);
+    } catch (e) { error = e.message; }
+    refresh(); // the list of runs
+    if (!this.shown()) return;
+    this.busy = false;
+    if (started) {
+      this.view.handed = { key: this.issue.key, run: started };
+      return this.view.closeDialog(cx);
+    }
+    this.error = error;
+    await this.load(cx); // a name taken meanwhile, or a run that stayed
+  }
+
+  /** Enter does the main button. With a run going that is its space, so Enter never makes a second run. */
+  enter(cx) {
+    if (this.busy) return;
+    if (!this.info?.going) return cx.spawn(async (cx) => this.start(cx));
+    const to = this.there();
+    if (to) goThere(this.view, to);
+  }
+
+  render(t) {
+    const i = this.info, chosen = this.chosen(), going = i?.going, to = going && !this.busy ? this.there() : null;
+    const line = (id, text, color = t.blocked) => div().id(id).flex_none().text_size(12).text_color(color).child(text);
+    const card = (r) => {
+      const on = r.name === this.runbook && !r.error;
+      return v_flex().id("runbook-" + r.name).flex_none().gap(3).px(12).py(8).rounded(7).border(1).border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background)
+        .when(!r.error, (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { if (!this.busy) this.runbook = r.name; cx.notify(); }))
+        .child(h_flex().gap(8).child(div().flex_1().font_semibold().child(r.title ?? r.name)).when(r.name === i.suggested, (el) => el.child(div().text_size(11).text_color(t.accent).child("suggested"))))
+        .child(div().text_size(12).text_color(r.error ? t.blocked : t.muted).child(r.error ? "Can't be used: " + r.error : r.description))
+        .when(on, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(r.stages.join("  →  "))));
+    };
+    const panel = v_flex().id("start-work").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
+      .child(v_flex().flex_none().gap(3)
+        .child(div().text_size(15).font_semibold().child("Start work"))
+        .child(div().truncate().text_size(12.5).text_color(t.muted).child(`${this.issue.ref} · ${this.issue.title}`)))
+      .when(!!i, (el) => el
+        .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child("Runbook"))
+        .child(v_flex().id("runbooks").flex_initial().min_h(0).gap(6).overflow_y_scroll().children(i.runbooks.map(card)))
+        .when(!!chosen?.branch, (el) => el.child(line("start-where",
+          `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted)))
+        .when(!!i.root.problem, (el) => el
+          .child(line("start-root", `${tilde(i.root.folder)}: ${i.root.problem}`))
+          .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))
+        .when(!!going, (el) => el.child(line("start-going", `Run ${going} is already working on this issue. Starting makes a second one.`)))
+        .children(i.missing.map((text, k) => line("start-missing-" + k, text))))
+      .when(this.looking, (el) => el.child(line("start-looking", "Looking up the runbooks and the branch…", t.muted)))
+      .when(!!this.error, (el) => el.child(line("start-error", this.error)))
+      .child(h_flex().flex_none().gap(8).justify_end()
+        .child(button(t, "start-cancel", "Cancel", (_e, cx) => this.view.closeDialog(cx), false, this.busy))
+        .child(button(t, "start-go-ahead", this.busy ? "Starting…" : going ? "Start another" : "Start", (_e, cx) => cx.spawn(async (cx) => this.start(cx)), !going, !this.ready()))
+        .when(!!to, (el) => el.child(button(t, "start-go", "Go to its space", () => goThere(this.view, to), true))));
+    // Over everything: a press or a scroll beside the panel ends here, and does nothing.
+    return h_flex().id("start-backdrop").absolute().inset_0().p(24).items_center().justify_center().bg("#00000080").cursor_default()
+      .on_mouse_down("left", stop).on_mouse_down("right", stop).on_mouse_down("middle", stop).on_scroll_wheel(stop)
+      .child(panel);
+  }
+}
