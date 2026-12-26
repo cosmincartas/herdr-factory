@@ -1,7 +1,7 @@
 // What the New space dialog offers and what Create does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { at, away, firstPick, goToIssueRun, goingRun, groupProjects, placeOf, plan, repoFrom, typedPath, usable, whatChoices, whereChoices } from "../logic.js";
+import { at, away, firstPick, groupProjects, placeOf, plan, repoFrom, typedPath, usable, whatChoices, whereChoices } from "../logic.js";
 
 const repo = (folder, name = folder.split("/").pop()) => ({ key: folder + "/.git", folder, name });
 const ODD = `/w/it's "ünï" $(x) \`y\``;
@@ -80,13 +80,4 @@ test("plan: what Create does", () => {
   assert.deepEqual(props("vps", "worktree", "agent:pi"), { folder: ODD, machine: "vps", action: "new", argv: ["pi", "--x y"] });
   assert.deepEqual(props(null, "worktree", "acp"), { folder: ODD, machine: null, action: "new", acp: true });
   assert.deepEqual(props(null, "branch", "terminal"), { folder: ODD, machine: null, action: "new", existing: true });
-});
-
-test("runs: an issue goes to its newest run that is still going", () => {
-  const run = (id, created, status, key = "gh:a#1") => ({ id, created, status, space: "s-" + id, worktree: "/w/" + id, issue: { key } });
-  const runs = [run("old", 1, "running"), run("new", 5, "needs-you"), run("done", 9, "done"), run("other", 7, "running", "gh:a#2"), { ...run("goal", 8, "running"), issue: null }];
-  assert.equal(goingRun(runs, "gh:a#1").id, "new");
-  assert.deepEqual(goToIssueRun(runs, "gh:a#1", [{ id: "s-new", folder: "/", machine: null }]), { name: "space.select", args: { id: "s-new" } });
-  assert.deepEqual(goToIssueRun(runs, "gh:a#1", []), { name: "space.new", args: { folder: "/w/new", machine: "" } });
-  assert.deepEqual([goingRun(null, "x"), goToIssueRun(runs, "gh:none", [])], [null, null]);
 });

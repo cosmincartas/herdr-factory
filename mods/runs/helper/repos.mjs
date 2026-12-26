@@ -1,7 +1,7 @@
-// Which local repository an issue belongs to, and a worktree for it.
+// Git for the runs: a worktree for an issue, and what is going on in a checkout.
 
 import { execFile } from "node:child_process";
-import { access, lstat, mkdir, readFile, readdir, realpath, rename, rmdir, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, realpath, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -20,47 +20,11 @@ export async function readJson(path, fallback) {
   catch (e) { if (e.code === "ENOENT") return fallback; throw new Error(`couldn't read ${path}: ${e.message}`); }
 }
 
-/** What an issue's repository is remembered under: "owner/repo", or a Jira project's key. */
-export const projectKey = (issue) => (issue.provider === "jira" ? issue.ref.split("-")[0] : issue.project ?? issue.ref);
-
-/** "git@github.com:Owner/Repo.git" → "owner/repo". */
-export const slugOf = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url ?? "")?.[1].toLowerCase() ?? null;
-
 /** The main checkout a folder belongs to, or null outside git. */
 export async function mainCheckout(folder) {
   const r = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (!r.ok) return null;
   return r.out.endsWith("/.git") ? r.out.slice(0, -5) : r.out;
-}
-
-/** Checkouts for an issue, best first: the remembered one, then those beside `near` with its remote. */
-export async function findRepos(issue, near, config) {
-  const key = projectKey(issue), found = [];
-  const add = (path) => { if (path && !found.includes(path)) found.push(path); };
-  const saved = config.repos?.[key];
-  if (saved) add(await mainCheckout(saved.replace(/^~(?=\/)/, homedir())));
-  if (issue.provider === "jira") return found; // a Jira project doesn't say which repository
-  const mains = (await Promise.all([...new Set(near)].map(mainCheckout))).filter(Boolean);
-  const folders = new Set(mains);
-  for (const parent of new Set(mains.map(dirname))) {
-    for (const d of await readdir(parent, { withFileTypes: true }).catch(() => [])) if (d.isDirectory()) folders.add(join(parent, d.name));
-  }
-  const matches = (await Promise.all([...folders].map(async (f) => {
-    const r = await git(f, ["config", "--get", "remote.origin.url"]);
-    return r.ok && slugOf(r.out) === key.toLowerCase() ? mainCheckout(f) : null;
-  }))).filter(Boolean);
-  const name = key.split("/").pop().toLowerCase();
-  for (const m of matches.sort((a, b) => (basename(b).toLowerCase() === name) - (basename(a).toLowerCase() === name) || a.localeCompare(b))) add(m);
-  return found;
-}
-
-export async function rememberRepo(issue, repo, path = CONFIG) {
-  const config = await readJson(path, {});
-  if (config.repos?.[projectKey(issue)] === repo) return;
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = path + ".tmp-" + process.pid;
-  await writeFile(tmp, JSON.stringify({ ...config, repos: { ...config.repos, [projectKey(issue)]: repo } }, null, 2) + "\n");
-  await rename(tmp, path);
 }
 
 /** Where Herdr puts worktrees (settings.json, as in its own dialog). */

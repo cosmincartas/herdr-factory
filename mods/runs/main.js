@@ -5,8 +5,8 @@
 //   { part: "hand" }     the band above the Changes tab, with Hand to the factory… (hand.js)
 //   { part: "handover", space }    what that opens: a goal for the agents to work on in the space's folder (handover.js)
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
-//   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the New space
-//                        dialog (mods/issues) open it
+//   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the Factory
+//                        (mods/factory) open it
 // helper/runs.mjs keeps the runs and run-store.js shares them with the sidebar and the tab row;
 // agents' live status comes from Herdr itself.
 
@@ -20,7 +20,7 @@ import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titl
 import { command, join, refresh, runsError, runsNow } from "./run-store.js";
 import { RunView } from "./run.js";
 import { StripView } from "./strip.js";
-import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, stageRow } from "./ui.js";
+import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, openTerminal, readRunFile, stageRow } from "./ui.js";
 
 const goes = (r) => ["running", "needs-you"].includes(r.status);
 
@@ -96,7 +96,7 @@ export default class Runs extends View {
     const status = x.state === "live" ? x.status ?? "starting" : "ended";
     return h_flex().id("agent-" + x.address).gap(8).items_center().px(10).py(6).rounded(6).bg(t.raised)
       .when(x.state === "live", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Open its terminal")
-        .on_mouse_down("left", hold).on_click(() => { run("terminal.peek", { terminal: x.address }); this.close(); }))
+        .on_mouse_down("left", hold).on_click(() => { openTerminal(x.address); this.close(); }))
       .child(dot(t, status))
       .child(div().flex_none().child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(x.program?.name ?? ""))
@@ -116,7 +116,7 @@ export default class Runs extends View {
       .child(h_flex().gap(10).items_center().px(12).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
         .child(dot(t, c.kind))
         .child(div().flex_1().min_w(0).child(c.text))
-        .when(!!c.terminal, (el) => el.child(button("answer", "Answer", () => { run("terminal.peek", { terminal: c.terminal }); this.close(); }, t, true))))
+        .when(!!c.terminal, (el) => el.child(button("answer", "Answer", () => { openTerminal(c.terminal); this.close(); }, t, true))))
       .child(v_flex().gap(7).child(heading(t, "Stages")).children(r.stages.map((s) => stageRow(t, r, s, over))))
       .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))
         .when(!!lead, (x) => x.child(this.agent(t, lead, "orchestrator")))
@@ -153,7 +153,7 @@ export default class Runs extends View {
       .when(!!error, (el) => el.child(failure))
       .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", hold)
         .child(v_flex().id("list").w(340).flex_none().min_h(0).border_r(1).border_color(t.border).overflow_y_scrollbar()
-          .children(list.length ? list.map((r) => this.row(t, r, all)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one with New space, From an issue.")]))
+          .children(list.length ? list.map((r) => this.row(t, r, all)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one from a project's issue in the Factory.")]))
         .child(detail(this.shown())));
   }
 }

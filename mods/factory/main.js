@@ -1,15 +1,16 @@
-// The Factory screen: covers the whole window. A side menu has the Dashboard (empty for now), the
-// projects and the suggested ones, and Connections at its foot (connections.js); a project has the
-// tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs) opens it
-// with mod.open. The X and Escape close it; Escape first leaves a text field, the choice list or the
-// remove question, or clears the issue search.
+// The Factory screen: covers the whole window. A side menu has the Dashboard (only Past runs… for
+// now), the projects and the suggested ones, and Connections at its foot (connections.js); a project
+// has the tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs)
+// opens it with mod.open, and From an issue… of New space (mods/issues) with { project: "here" }: on
+// the current space's project. The X and Escape close it; Escape first leaves a text field, the choice
+// list or the remove question, or clears the issue search.
 // The Issues tab is in issue-tab.js, and takes keys of its own. Its Start work dialog (start-work.js)
 // lies over the whole screen and takes the keys and Escape before anything else; Escape closes its
 // branch list (start-from.js) first.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
-import { checking, closeOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
+import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
 import { CommentStore, IssueStore } from "./issue-store.js";
 import { issueKey, issueTab, readComments } from "./issue-tab.js";
@@ -37,6 +38,7 @@ export default class Factory extends View {
     this.store = new Store();
     this.page = null; // a project's id or CONNECTIONS; null: the Dashboard
     this.tab = "issues";
+    this.landing = props()?.project === "here"; // the current space's project is still to be shown
     this.places = []; // the folders of the open spaces
     this.remembered = []; // factory.json's [{ key, folder }]
     this.editing = null; // the name (in `fields`) of the text field that has the keyboard
@@ -47,7 +49,7 @@ export default class Factory extends View {
     this.named = null; // the shown project's name as the name field last saw it
     this.fields = {
       name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
-      search: this.textField("search", "Search title, reference, label, person…"),
+      search: this.textField("search", "Search title, reference, label, person, status…"),
       from: this.textField("from", "Filter branches"), // the Start work dialog's list
       site: this.textField("site", "https://acme.atlassian.net"), email: this.textField("email", "you@example.com"), token: this.textField("token", "API token"),
     };
@@ -86,15 +88,16 @@ export default class Factory extends View {
 
   async load(cx) {
     this.remembered = await this.store.remembered();
-    await this.refresh(cx);
+    await this.refresh(cx, true);
   }
 
   /** Reads the projects again and has git look at the folders that are new. */
-  async refresh(cx) {
+  async refresh(cx, first = false) {
     const changed = await this.store.read(), places = openPlaces();
     const moved = places.join("\n") !== this.places.join("\n");
     this.places = places;
     if (changed) this.sync();
+    if (first && this.landing) cx.spawn(async (cx) => this.openHere(cx));
     if (changed || moved) cx.notify();
     cx.spawn(async (cx) => this.syncIssues(cx)); // beside git, which can be slow
     const folders = [...this.store.projects.map((p) => p.root), ...places, ...this.remembered.map((r) => r.folder)];
@@ -102,6 +105,23 @@ export default class Factory extends View {
       await this.store.known(f);
       cx.notify();
     }));
+  }
+
+  /** Shows the project whose root is in the current space's repository, else the first one. */
+  async openHere(cx) {
+    const { store } = this, space = spaces().find((s) => s.active);
+    const folder = space && !space.machine ? placeOf(space, panes()) : null;
+    let text, projects;
+    // A poll can bring another file while git looks: then the choice is made from that one.
+    do {
+      ({ text, projects } = store); // every read makes a new array, so the text tells a change
+      if (folder && projects.length) await Promise.all([folder, ...projects.map((p) => p.root)].map((f) => store.known(f)));
+    } while (this.landing && text !== store.text);
+    if (!this.landing) return; // the person went elsewhere meanwhile
+    this.landing = false;
+    if (!projects.length) return;
+    const key = folder && store.keyOf(folder);
+    this.show(((key && projects.find((p) => store.keyOf(p.root) === key)) || projects[0]).id, cx);
   }
 
   /** Shows what the issues file holds now, then fetches when that is too old. */
@@ -162,6 +182,7 @@ export default class Factory extends View {
   }
 
   go(page, tab = "issues") {
+    this.landing = false;
     this.leave();
     if (page !== this.page) {
       this.named = null; // another project: its own name fills the field
@@ -195,6 +216,11 @@ export default class Factory extends View {
 
   dismiss() { const id = props()?.overlay; if (id) closeOverlay(id); }
 
+  pastRuns() {
+    this.dismiss(); // first: going to a run's space would leave the screen over it
+    openOverlay({ mod: "runs", kind: "dialog", width: 0.8, height: 0.8, props: { part: "list" } });
+  }
+
   /** Herdr calls this when the screen goes: the timers would go with it, so they end here. */
   close() {
     this.closed = true;
@@ -205,6 +231,7 @@ export default class Factory extends View {
   }
 
   choose(kind, cx) {
+    this.landing = false;
     this.leave();
     this.removing = false;
     this.note = null;
@@ -298,6 +325,7 @@ export default class Factory extends View {
   select(ask, picked, cx) {
     if (this.picking) return;
     this.picking = true;
+    this.landing = false;
     if (ask) ask.error = "";
     this.note = null;
     const page = this.page;
@@ -389,7 +417,8 @@ export default class Factory extends View {
       .when(empty, (el) => el
         .child(div().id("empty").flex_none().text_color(t.muted).child(ABOUT))
         .children(suggested.map((s) => this.offer(t, s, "offer")))
-        .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => this.choose("add", cx), true))));
+        .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => this.choose("add", cx), true))))
+      .child(h_flex().flex_none().child(button(t, "past-runs", "Past runs…", () => this.pastRuns())));
   }
 
   content(t, project, suggested) {

@@ -1,15 +1,16 @@
-// The factory runs, shared by every mod that shows them. One copy, the leader, lists them and
-// announces blocked agents; all copies read the result from one object on globalThis, because
+// The factory runs, shared by every mod that shows them. One copy, the leader, lists them, announces
+// blocked agents and ends the orchestrators of runs that are over; all copies read the result from one object on globalThis, because
 // mods run in one VM. Edit it in mods/runs: other mods hold exact copies (see run-state.js).
 
 import { appHome, exec, home, notify, terminals, watchFolder, window } from "herdr";
-import { currentStage, toTell } from "./run-state.js";
+import { currentStage, settled, toEnd, toTell } from "./run-state.js";
 
 const FOLDER = () => home() + "/.local/state/herdr-factory/runs";
 const TICK = 2000, LEADER_GONE = 6000; // ms: the leader's heartbeat, and how long the others wait for one
 const LIST_EVERY = 60e3; // a folder watch can be reclaimed without a word
 const MAX_WAITERS = 50;
 const ANSWER_TIMEOUT = 115e3; // runs.mjs gives up before this
+const END_AGAIN = 30e3; // before the helper is asked again to end an orchestrator
 
 // Data only: copies built from different versions share it. Another shape needs another name than v1.
 const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
@@ -19,13 +20,14 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   wanted: 0, loadedAt: 0, // when a list was last asked for, and which request the last one answered
   leader: null, beat: 0, // the leader's token and its last heartbeat
   told: {}, // terminal address -> run id: the blocked agents already announced
+  ending: {}, // run id -> when the helper was asked to end its orchestrator
   waiters: [], // wakes the copies that wait for a change
   stage: {}, // run id -> the stage the person selected
   answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
 });
 
 /** Every run, or null before the first list. */
-export const runsNow = () => store().runs;
+export const runsNow = () => settled(store().runs, store().runs && terminals(), Date.now());
 /** Why the last list failed, or "". */
 export const runsError = () => store().error;
 
@@ -127,6 +129,7 @@ function tick(cx, me) {
   }
   s.beat = now;
   announce(s);
+  reap(s, now);
   // Closed copies leave their waiter behind until the next list: don't let them pile up without one.
   if (s.waiters.length > MAX_WAITERS) wake();
   if (now - s.loadedAt >= LIST_EVERY && window()?.visible) refresh();
@@ -138,6 +141,17 @@ function announce(s) {
   const { notes, told } = toTell(s.runs, terminals(), s.told);
   s.told = told;
   for (const note of notes) notify(note);
+}
+
+// Over, and no viewer shows it: nobody would ever close it.
+function reap(s, now) {
+  if (!s.runs?.length) return;
+  const ending = (s.ending ??= {}); // a store made by an older copy has none
+  for (const id of toEnd(s.runs, terminals() ?? [], now)) {
+    if (now - (ending[id] ?? 0) < END_AGAIN) continue;
+    ending[id] = now;
+    command(["reap", id]).catch(() => {}); // the list can be old: the helper looks again
+  }
 }
 
 // Lists until nothing newer is asked for, one list at a time.
