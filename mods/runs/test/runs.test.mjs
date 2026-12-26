@@ -423,6 +423,10 @@ test("base: an empty * counts only when it leaves a ref", async (t) => {
   git(w.repo, "config", "--add", "remote.origin.fetch", "+refs/heads/extra/*:refs/remotes/origin/release*"); // refs/heads/extra/ is no ref
   await starts("origin/release", advance("picked"));
   await starts(undefined, advance("default"));
+  // refs/heads/release. is none either: git takes no name that ends with a dot.
+  git(w.repo, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/release.*:refs/remotes/origin/release*", "extra");
+  await starts("origin/release", advance("picked-dot"));
+  await starts(undefined, advance("default-dot"));
   // Such a mapping can't have made the ref: with no other one, it is fetched by its name.
   git(w.repo, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/extra/*:refs/remotes/origin/release*");
   await starts("origin/release", advance("by-name"));

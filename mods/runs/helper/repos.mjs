@@ -116,7 +116,8 @@ async function trackedFrom(repo, ref) {
       const part = to ? starred(to, ref) : null;
       if (part === null) continue;
       const source = from.replace("*", () => part); // a function: a name can hold "$$"
-      if (source.split("/").includes("")) continue; // no ref (an empty *), so this mapping can't have made it
+      // No ref (an empty *), so this mapping can't have made it.
+      if (from.includes("*") && !(await git(repo, ["check-ref-format", source])).ok) continue;
       found.push({ remote, source, weight: to.replace("*", "").length, excluded: excluded.some((x) => starred(x, source) !== null) });
     }
   }
