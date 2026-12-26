@@ -43,7 +43,7 @@ test("menu: Dashboard, the Projects heading with +, the projects, then the sugge
   const s = await open(one());
   assert.equal(s.text("factory-menu"), ["Factory", "Dashboard", "Projects", "+", "A", "app", "lib", "/code/lib", "Add project"].join("\n"));
   assert.deepEqual(ids(s.draw(), "nav-"), ["nav-dashboard"]);
-  assert.equal(s.text("page-dashboard"), "Dashboard\nPast runs…");
+  assert.match(s.text("page-dashboard"), /^Dashboard\nPast runs…\nNo runs yet\./);
 });
 
 test("empty screen: it says what a project is and offers the suggestions and +", async () => {

@@ -7,7 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, terminals } from "herdr";
 import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "./run-state.js";
 import { runsError, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, color, dot, hold, inPane, openTerminal, pickStage } from "./ui.js";
+import { Stopper, activeRun, answerButton, button, color, dot, hold, inPane, openTerminal, pickStage } from "./run-ui.js";
 
 const GOING = ["running", "needs-you"];
 

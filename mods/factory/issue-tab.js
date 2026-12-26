@@ -5,7 +5,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { PROVIDERS, age, commentsTitle, emptyText, isWeb, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "./issues.js";
 import { goThere, startWork, wayTo } from "./start-work.js";
-import { button, field, stop } from "./ui.js";
+import { button, choice, field, stop } from "./ui.js";
 
 const MAX_ROWS = 200; // a plain scroll area: past this, narrow the filters
 const SORTS = [["recent", "Recently updated"], ["status", "By status"]];
@@ -71,9 +71,6 @@ export function issueKey(view, project, e, cx) {
   else if (e.key === "o" && at >= 0) open(view, rows[at].url, cx);
   else if (e.key === "s" && at >= 0) startWork(view, project, rows[at], cx);
 }
-
-/** A button that shows whether it is chosen. */
-const choice = (t, id, label, on, onClick) => button(t, id, label, onClick).bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted);
 
 function filterRow(view, t, all) {
   const { provider, sort, mine } = view.filters;

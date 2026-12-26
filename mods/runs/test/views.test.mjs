@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "./fakes.mjs";
 
 const { default: Runs } = await import("../main.js");
-const { openTerminal } = await import("../ui.js");
+const { openTerminal } = await import("../run-ui.js");
 const { AgentList } = await import("../../factory-side/agents.js");
 const RUN = {
   id: "a", dir: "/runs/a", created: Date.now() - 60e3, status: "running", text: null, space: "s1", worktree: "/w/a", terminal: "t1", runbookTitle: "Fix a bug", reportAt: null, events: [],
@@ -193,6 +193,44 @@ for (const props of [{}, { part: "list" }]) test(`Past runs ${JSON.stringify(pro
   el = await w.draw();
   has(el, "Old report", "The worktree is gone", "Ready to go");
   assert.equal(byId(el, "go"), null); // nowhere to go
+});
+
+test("Past runs: a slow report or diff shows until a newer one has ended, and never replaces a newer one", async () => {
+  const w = await view({ part: "list" }, { runs: [{ ...RUN, reportAt: 1 }], files: { "/runs/a/report.md": "First report" } });
+  const reads = [], diffs = [], { exec } = host;
+  const later = (list) => new Promise((done) => list.push(done));
+  host.readTextFile = () => later(reads);
+  host.exec = async (cmd, args) => (args[1] === "diff" ? { code: 0, stdout: JSON.stringify({ diff: await later(diffs) }), stderr: "" } : exec(cmd, args));
+  const relist = async (reportAt) => {
+    w.runs = [{ ...RUN, reportAt }];
+    const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; w.cx.timers.find(([ms]) => ms === 2000)[1](w.cx); await settle();
+  };
+  const end = async (i, report, diff) => { reads[i](report); diffs[i](diff); await settle(); return w.draw(); };
+
+  await relist(2);
+  await relist(3);
+  assert.deepEqual([reads.length, diffs.length], [2, 2]);
+  let el = await end(0, "Report A", "diff A");
+  has(el, "Report A", "diff A"); // although the next is on its way
+  el = await end(1, "Report B", "diff B");
+  has(el, "Report B", "diff B"); lacks(el, "Report A", "diff A");
+
+  await relist(4);
+  await relist(5);
+  el = await end(3, "Report D", "diff D");
+  has(el, "Report D", "diff D");
+  el = await end(2, "Report C", "diff C");
+  has(el, "Report D", "diff D"); lacks(el, "Report C", "diff C");
+});
+
+test("Activity: hours and minutes, two digits each, whatever the engine's locale times look like", async () => {
+  const real = Date.prototype.toLocaleTimeString;
+  Date.prototype.toLocaleTimeString = () => "6:05:09 PM"; // the app's engine ignores the options
+  try {
+    const events = [{ type: "stage", stage: "fix", state: "working", at: new Date(2026, 0, 2, 7, 4).getTime() }, { type: "finish", state: "done", at: new Date(2026, 0, 2, 18, 5, 9).getTime() }];
+    const el = await (await view({ part: "list" }, { runs: [{ ...RUN, events }] })).draw();
+    has(el, "07:04", "18:05"); lacks(el, "6:05:09");
+  } finally { Date.prototype.toLocaleTimeString = real; }
 });
 
 test("an older run that is going comes in short: its question and buttons are there, its activity says why not", async () => {

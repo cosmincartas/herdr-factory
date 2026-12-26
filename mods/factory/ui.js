@@ -21,6 +21,9 @@ export function button(t, id, label, onClick, primary = false, off = false) {
     .on_mouse_down("left", stop).on_click(off ? () => {} : onClick).child(label);
 }
 
+/** A button that shows whether it is chosen. */
+export const choice = (t, id, label, on, onClick) => button(t, id, label, onClick).bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted);
+
 /** A colored square with the project's first letter. */
 export const square = (project) => h_flex().size(18).flex_none().rounded(5).bg(fillOf(project)).items_center().justify_center()
   .text_size(11).font_bold().text_color("#ffffff").child([...project.name][0].toUpperCase());

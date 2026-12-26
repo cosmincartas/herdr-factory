@@ -6,10 +6,42 @@ project: the one whose root workspace is in the same git repository as the space
 also for a space on another machine, it shows the first project's, and without projects the Dashboard. A page you choose
 before git has answered stays.
 
-Its side menu has the Dashboard (**Past runs…**, which closes the screen and lists the factory runs, see
-[`../runs/README.md`](../runs/README.md)), your projects, suggested ones, and **Connections** at its foot. The X or
-Escape closes it; Escape first closes the branch list of the Start work dialog, then the dialog, leaves a text field, the
-choice list or the remove question, or clears the issue search.
+Its side menu has the Dashboard, your projects, suggested ones, and **Connections** at its foot. The X or Escape closes
+it; Escape first closes the branch list of the Start work dialog, then the dialog, leaves a text field, the choice list or
+the remove question, closes a run's details, or clears the search.
+
+## Dashboard
+
+Every factory run, of all projects, also when its space is closed or its worktree is gone (see
+[Factory runs](../runs/README.md)), in three groups:
+
+- **Needs you:** a card per run with the question in full, **Answer** when a terminal waits, and
+  **Go to its space**. Answer closes the screen and opens that terminal: you answer there.
+- **Working:** a row with the project, title, reference, runbook, a bar per stage, the state in words
+  and how long it has been going.
+- **Ended:** done, failed and stopped, also a run whose orchestrator died; with how long ago it ended.
+
+Needs you and Working are newest first by start, Ended by end. The side menu says how many runs need
+you. **Go to its space** isn't there when both the space and the worktree are gone.
+
+Selecting a run shows its details beside the list, as **Past runs** does: stages, agents, the branch
+and size of its changes, report, activity, **Open issue** and, while it is going, **Stop** (press twice). The size and the
+report are read for the selected run only.
+
+A run belongs to the project whose root is in the same git repository as the run's repository, also
+when the root is a subfolder or a linked worktree. A run of no project is under **Other folders**.
+
+The filters combine: All, Needs you, Working or Ended; a project; and a search over title, reference
+and project that wants every word.
+
+| Key | What it does |
+|---|---|
+| `j` `k`, arrows | select the next or previous run |
+| `/` | search |
+| Escape | close the details, then clear the search, then close |
+
+The Dashboard shows the helper's list; see [Factory runs](../runs/README.md#how-it-works) for its limits. **Past runs…**
+at the top closes the screen and lists them in a dialog.
 
 ## Projects
 

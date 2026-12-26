@@ -1,0 +1,99 @@
+// One run's details, as Past runs and the Factory's Dashboard show them: state, stages, agents,
+// changes, report, activity, Answer, Go to its space, Open issue and Stop. The screen says how a
+// terminal is opened and how to go to a space: both close it.
+// Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
+
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { spaces } from "herdr";
+import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
+import { command } from "./run-store.js";
+import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, stageRow } from "./run-ui.js";
+
+export const goes = (r) => ["running", "needs-you"].includes(r.status);
+
+export class RunDetail {
+  /** `open(terminal)` opens a terminal; `go(command)` runs what goTo gave. */
+  constructor(open, go) {
+    this.open = open;
+    this.go = go;
+    this.stopper = new Stopper();
+    this.extra = {}; // the shown run's { id, diff, report, reportAt, and load's read numbers }
+  }
+
+  /** What the list leaves out, for the shown run only: its report and the size of its changes. */
+  load(r, cx) {
+    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0, reported: 0, diffed: 0 };
+    const x = this.extra;
+    // Reads are numbered as they start: a slow one can end after a newer one, and is dropped then. One that
+    // a later read is only on its way behind still shows, else updates faster than the read would show nothing.
+    if (x.reportAt !== r.reportAt) {
+      x.reportAt = r.reportAt;
+      const n = ++x.reports;
+      cx.spawn(async (cx) => {
+        const report = r.reportAt ? await readRunFile(r, "report.md") : "";
+        if (n <= x.reported) return;
+        x.reported = n;
+        x.report = report;
+        cx.notify();
+      });
+    }
+    if (!r.gone) {
+      const n = ++x.diffs;
+      cx.spawn(async (cx) => {
+        const diff = await command(["diff", r.id]).then((d) => d.diff, () => null);
+        if (n <= x.diffed) return;
+        x.diffed = n;
+        x.diff = diff;
+        cx.notify();
+      });
+    }
+  }
+
+  agent(t, x, name) {
+    const status = x.state === "live" ? x.status ?? "starting" : "ended";
+    return h_flex().id("agent-" + x.address).gap(8).items_center().px(10).py(6).rounded(6).bg(t.raised)
+      .when(x.state === "live", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Open its terminal")
+        .on_mouse_down("left", hold).on_click(() => this.open(x.address)))
+      .child(dot(t, status))
+      .child(div().flex_none().child(name))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(x.program?.name ?? ""))
+      .child(div().flex_none().text_size(11.5).text_color(color(t, status)).child(status === "blocked" ? "needs you" : status));
+  }
+
+  draw(t, r, all) {
+    const now = Date.now(), c = condition(r, all, now), over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
+    const lead = orchestratorOf(r, all), agents = agentsOf(r, all);
+    const to = goTo(r, spaces()), { diff, report } = this.extra.id === r.id ? this.extra : {};
+    // By hand: the app's engine ignores toLocaleTimeString's options, and a long time wraps.
+    const two = (n) => String(n).padStart(2, "0");
+    const time = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+    const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type);
+    return v_flex().p(16).gap(16)
+      .child(v_flex().gap(4)
+        .child(div().text_size(16).font_semibold().child(titleOf(r)))
+        .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle} · ${duration((r.ended ?? now) - r.created)}`)))
+      .child(h_flex().gap(10).items_center().px(12).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
+        .child(dot(t, c.kind))
+        .child(div().flex_1().min_w(0).child(c.text))
+        .when(!!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal), t, true))))
+      .child(v_flex().gap(7).child(heading(t, "Stages")).children(r.stages.map((s) => stageRow(t, r, s, over))))
+      .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))
+        .when(!!lead, (x) => x.child(this.agent(t, lead, "orchestrator")))
+        .children(agents.map((x) => this.agent(t, x, label(x))))))
+      .child(v_flex().gap(3).child(heading(t, "Changes"))
+        .child(div().text_size(12.5).child(r.branch))
+        .when(!!r.startedFrom, (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(`Started from ${r.startedFrom}`)))
+        .child(div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff === undefined ? "Counting…" : diff ?? "Couldn't count the changes")))
+      .child(h_flex().flex_wrap().gap(8)
+        .when(!!to, (el) => el.child(button("go", "Go to its space", () => this.go(to), t)))
+        .when(isWeb(r.issue?.url), (el) => el.child(button("issue", "Open issue", () => browse(r.issue.url), t)))
+        .when(goes(r), (el) => el.child(this.stopper.button(r, t))))
+      .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("report-" + r.id, report))))
+      .child(v_flex().gap(4).child(heading(t, "Activity"))
+        .children(r.events.slice().reverse().map((e, i) => h_flex().id("event-" + i).gap(8).items_start().text_size(12)
+          .child(div().flex_none().w(44).text_color(t.dim).child(time(e.at)))
+          .child(div().flex_1().min_w(0).text_color(t.muted).child(word(e) + (e.text ? ": " + e.text : "")))))
+        .when(!r.events.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(r.short ? "Not listed for an older run that is still going" : "Nothing reported yet"))));
+  }
+}

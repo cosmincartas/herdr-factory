@@ -6,7 +6,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, openOverlay, terminals } from "herdr";
 import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, runsError, runsNow, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, stageRow } from "./ui.js";
+import { Stopper, activeRun, answerButton, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, stageRow } from "./run-ui.js";
 
 const STATES = { waiting: "not started", working: "in progress", done: "done", skipped: "skipped", failed: "failed" };
 

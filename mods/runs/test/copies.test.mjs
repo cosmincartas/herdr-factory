@@ -1,11 +1,13 @@
 // A mod can't import another mod's files, so some files are copied. Edit them in the first mod, then:
-//   for m in factory-side factory-tabs factory; do cp mods/runs/run-{state,store}.js mods/$m/; done
+//   for m in factory-side factory-tabs; do cp mods/runs/run-{state,store}.js mods/$m/; done
+//   cp mods/runs/run-{state,store,ui,detail}.js mods/factory/
 //   cp mods/issues/acp-space.js mods/factory-worktree/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const COPIES = ["factory-side", "factory-tabs", "factory"].flatMap((mod) => ["run-state.js", "run-store.js"].map((file) => ["runs", mod, file]));
+const FILES = { "factory-side": ["state", "store"], "factory-tabs": ["state", "store"], factory: ["state", "store", "ui", "detail"] };
+const COPIES = Object.entries(FILES).flatMap(([mod, names]) => names.map((name) => ["runs", mod, `run-${name}.js`]));
 for (const [from, mod, file] of [...COPIES, ["issues", "factory-worktree", "acp-space.js"]])
   test(`${mod}/${file} is the same as ${from}/${file}`, async () => {
     const read = (m) => readFile(new URL(`../../${m}/${file}`, import.meta.url), "utf8");

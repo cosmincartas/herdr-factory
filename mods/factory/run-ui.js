@@ -1,4 +1,5 @@
 // What the views of a run share: buttons, dots, stage rows, a run's files, Answer and Stop.
+// Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";

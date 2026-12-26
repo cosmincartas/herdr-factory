@@ -79,7 +79,8 @@ In the space's side panel (the tabs at the right end of the tab row, only in a s
 - **Issue:** the issue's text as it was at the start, and a button that opens it in the browser. Not for a goal.
 
 **Past runs…**, at the foot of the Run tab and on the Factory's Dashboard, lists the newest 200 runs and older ones that
-are still going, also when their space is closed or their worktree is gone. For the selected one it shows:
+are still going, also when their space is closed or their worktree is gone. The [Factory](../factory/README.md)'s Dashboard
+shows the same runs, grouped and filtered. For the selected one both show:
 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
@@ -126,9 +127,12 @@ leads: it lists the runs when their files change, sends the notifications and as
 files and `hc` as they are then), and the others read its result. When it
 closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like. A mod can't
 import another mod's files, so the other three have exact copies of both: edit them here, then copy them.
+`factory` also has copies of `run-ui.js` (buttons, dots, stage rows, Stop) and `run-detail.js` (one run's details), so
+that Past runs and its Dashboard show the same.
 
 ```sh
-for m in factory-side factory-tabs factory; do cp mods/runs/run-{state,store}.js mods/$m/; done
+for m in factory-side factory-tabs; do cp mods/runs/run-{state,store}.js mods/$m/; done
+cp mods/runs/run-{state,store,ui,detail}.js mods/factory/
 ```
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
