@@ -10,6 +10,9 @@ import { join } from "node:path";
 const SERVICE = "herdr-factory";
 const LOCK_STALE_MS = 60e3; // longer than a token request can take
 
+// A JSON error quotes the text it failed on, here a token.
+const unquoted = (e) => (e instanceof SyntaxError ? "it isn't valid JSON" : e.message);
+
 function pipe(cmd, args, input = "") {
   return new Promise((resolve) => {
     const p = spawn(cmd, args, { timeout: 30000 });
@@ -29,7 +32,7 @@ export function createStore({ dir = join(homedir(), ".local/share/herdr-factory"
   const ready = async () => { await mkdir(dir, { recursive: true, mode: 0o700 }); await chmod(dir, 0o700); };
   const readAll = async () => {
     try { return JSON.parse(await readFile(file, "utf8")); }
-    catch (e) { if (e.code === "ENOENT") return {}; throw new Error(`couldn't read ${file}: ${e.message}`); }
+    catch (e) { if (e.code === "ENOENT") return {}; throw new Error(`couldn't read ${file}: ${unquoted(e)}`); }
   };
   const writeAll = async (all) => {
     await ready();
@@ -50,7 +53,10 @@ export function createStore({ dir = join(homedir(), ".local/share/herdr-factory"
       if (saved) return saved;
       const r = secretTool ? await pipe(secretTool, ["lookup", ...attrs(key)]) : { missing: true };
       if (r.missing) return null;
-      if (r.code === 0 && r.stdout) return JSON.parse(r.stdout);
+      if (r.code === 0 && r.stdout) {
+        try { return JSON.parse(r.stdout); }
+        catch (e) { throw new Error("the login in the system keyring can't be read: " + unquoted(e)); }
+      }
       if (r.code === 1 && !r.stderr) return null; // not there
       throw new Error("the system keyring didn't answer" + (r.stderr ? ": " + r.stderr.slice(0, 160) : " (is it locked?)"));
     },

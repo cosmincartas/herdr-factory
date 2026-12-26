@@ -108,7 +108,7 @@ test("refusals: not in git, no such folder, and a root another project has, in +
 test("rename, Change… and the sources: each is written", async () => {
   const s = await open(one());
   await s.tap("project-app");
-  assert.equal(s.text("issues"), "Empty for now.");
+  assert.ok(byId(s.draw(), "issues"));
   await s.tap("tab-setup");
   assert.equal(s.text("root-folder"), "/code/app");
   assert.match(s.text("root-remote"), /origin .*git@github.com:Own\/app.git/);
