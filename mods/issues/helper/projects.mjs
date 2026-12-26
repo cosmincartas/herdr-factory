@@ -3,12 +3,13 @@
 // only its login and limit here, never its filters. Also one issue's comments, for `--comments`.
 
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createStore } from "./auth/store.mjs";
 import { DEFAULT_LIMIT, baseUrl, getJson } from "./connectors/shared.mjs";
-import { CONFIG, CONNECTORS, STATE, addRepo, connectionKey, explain, freeId, parseConfig, readConfig, signIn, writeWhole } from "./issues.mjs";
+import { CONFIG, CONNECTORS, connectionKey, explain, freeId, parseConfig, readConfig, signIn, writeWhole } from "./issues.mjs";
 
-export const PROJECT_STATE = join(dirname(STATE), "project-issues.json");
+export const PROJECT_STATE = join(homedir(), ".local/state/herdr-factory/project-issues.json");
 
 // Checked before a name becomes part of a search or an address.
 const NAME = { github: /^[\w.-]+\/[\w.-]+$/, jira: /^[A-Z][A-Z0-9_]{1,9}$/ };
@@ -32,10 +33,14 @@ async function readProjects(path) {
 const borrow = ({ id, provider, host, site, email, cloudId, tokenCommand, tokenEnv, limit }) =>
   ({ id, provider, host, site, email, cloudId, tokenCommand, tokenEnv, limit });
 
-/** The github.com source that --repo would use; without one, gh's login under the id Connect would give it. */
+/**
+ * The github.com source that names the repository, else one without filters, else any; without one, gh's
+ * login under the id Connect would give it.
+ */
 function githubSource(sources, repo) {
-  const id = addRepo(sources.map((s) => ({ ...s })), "github.com/" + repo); // copies: addRepo marks its choice
-  return sources.find((s) => s.id === id) ?? { id: freeId(sources, "github", "https://github.com"), provider: "github", limit: DEFAULT_LIMIT };
+  const mine = sources.filter((s) => !s.invalid && s.provider === "github" && CONNECTORS.github.host(s) === "github.com");
+  return mine.find((s) => s.repos?.some((r) => r.toLowerCase() === repo)) ?? mine.find((s) => !s.repos?.length && !s.query) ?? mine[0]
+    ?? { id: freeId(sources, "github", "https://github.com"), provider: "github", limit: DEFAULT_LIMIT };
 }
 
 /** The first valid source of each Jira site. */

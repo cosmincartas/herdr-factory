@@ -1,7 +1,6 @@
 // GitHub issues (github.com or Enterprise Server) through the search API.
 // Without "repos": open issues assigned to you. With them: every open issue in each.
 // "query" replaces those filters with your own search terms.
-// `source.here` (owner/repo, set by issues.mjs --repo) adds every open issue of that repo.
 
 import { COMMENTS, baseUrl, issue, message, run, sourceToken, strings } from "./shared.mjs";
 
@@ -111,9 +110,6 @@ export async function list(source, { token, get, me }) {
       if (found.length >= source.limit) { truncated = true; return found; }
     }
   };
-  // The login may not reach this repo: that must not take the other issues with it.
-  let warning = null;
-  const here = source.here ? search(`is:issue is:open repo:${source.here}`).catch((e) => { warning = `${source.here}: ${e?.status === 422 ? "not found, or this login can't read it" : message(e)}`; return []; }) : [];
-  const items = (await Promise.all([...queries(source).map(search), here])).flat();
-  return { issues: items.map((x) => toIssue(source, x, me)), truncated, warning };
+  const items = (await Promise.all(queries(source).map(search))).flat();
+  return { issues: items.map((x) => toIssue(source, x, me)), truncated };
 }

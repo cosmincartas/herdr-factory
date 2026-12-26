@@ -151,6 +151,23 @@ test("auth.mjs: an API token is no OAuth app to offer again", async (t) => {
   assert.doesNotMatch(login, /undefined|secret-token/);
 });
 
+test("auth.mjs: a login prints what each source answered and writes no list", async (t) => {
+  const p = await provider(t, (_c, n) => n === 1 ? [200, { device_code: "D", user_code: "U", verification_uri: "https://x/device", interval: 0, expires_in: 60 }]
+    : n === 2 ? [200, { access_token: "A" }] : [200, { total_count: 0, items: [] }]);
+  // No source yet: nothing asks the real gh.
+  const home = await temp(t), config = join(home, ".config/herdr-factory/connectors.json");
+  await mkdir(join(home, ".config/herdr-factory"), { recursive: true });
+  await writeFile(config, JSON.stringify({ sources: [] }));
+  const out = await new Promise((resolve) => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL("../helper/auth.mjs", import.meta.url)), "login", "github", "--host", p.host], { env: { HOME: home, PATH: home } });
+    let text = "", asked = false;
+    for (const s of [child.stdout, child.stderr]) s.on("data", (d) => { text += d; if (!asked && /Client ID: /.test(text)) { asked = true; child.stdin.end("I\n"); } });
+    child.on("close", () => resolve(text));
+  });
+  assert.ok(out.includes("  GitHub: 0 issues\n"), out);
+  await assert.rejects(readFile(join(home, ".local/state/herdr-factory/issues.json")), { code: "ENOENT" });
+});
+
 test("sources: connecting adds one once and keeps GitHub through gh", async (t) => {
   const dir = await temp(t), path = join(dir, "c", "connectors.json");
   const add = (provider, host) => addSource(provider, host, path, { store: createStore({ dir, secretTool: null }) });
@@ -184,6 +201,6 @@ test("collect: OAuth beats the default login, a source's own token beats OAuth",
   const used = [];
   const fake = { host: () => "h", token: async () => "default", list: async (_s, l) => { used.push(l.token); return { issues: [], truncated: false }; } };
   const store = { load: async () => ({ accessToken: "oauth" }) };
-  await collect(parseConfig({ sources: [{ id: "a", provider: "github" }, { id: "b", provider: "github", tokenEnv: "X" }] }), null, { connectors: { github: fake }, store });
+  await collect(parseConfig({ sources: [{ id: "a", provider: "github" }, { id: "b", provider: "github", tokenEnv: "X" }] }), { connectors: { github: fake }, store });
   assert.deepEqual(used.sort(), ["default", "oauth"]);
 });

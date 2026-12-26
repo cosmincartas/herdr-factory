@@ -79,7 +79,7 @@ test("units: a shared repository is read once, whatever its case; the shape", as
   assert.ok(tracker.calls.some((c) => c.params?.jql === 'project = "APP" AND statusCategory != Done ORDER BY updated DESC'));
 });
 
-test("login: addRepo's choice, without the source's own filters; an implicit one keeps its id", async (t) => {
+test("login: the source that names a repository, else one without filters; without the source's own filters; an implicit one keeps its id", async (t) => {
   const own = [{ id: "bugs", provider: "github", query: "label:bug", limit: 7 }, { id: "mine", provider: "github", limit: 5 }, { id: "named", provider: "github", repos: ["Me/Docs"], limit: 3 }];
   const a = await setup(t, [{ github: ["me/app", "me/docs"] }], own);
   const tracker = trackers();
@@ -186,7 +186,7 @@ test("assignedToMe is null when the identity can't be read, and the issues still
   assert.deepEqual(unit(nobody, JR).issues.map((x) => x.assignedToMe), [false, false]);
 });
 
-test("without an identity asked for, an issue has no assignedToMe (issues.json is as before)", async () => {
+test("without an identity asked for, an issue has no assignedToMe", async () => {
   assert.equal("assignedToMe" in github.toIssue({ id: "g" }, gh("o/r", 1)), false);
   assert.equal("assignedToMe" in jira.toIssue({ id: "j", site: SITE }, jr("A-1", "x")), false);
 });
