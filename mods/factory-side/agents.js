@@ -4,7 +4,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
-import { helpersFolded } from "./run-state.js";
+import { helpersFolded, viewed } from "./run-state.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -315,7 +315,9 @@ export class AgentList {
         return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
       });
     };
-    const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
+    // herdr-factory: a factory orchestrator has no pane, so its row is its viewer's.
+    const views = viewed(all);
+    const helpers = new Map(list.map(a => [a.address, tree(views.get(a.address) ?? a.address)]));
     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
     const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);

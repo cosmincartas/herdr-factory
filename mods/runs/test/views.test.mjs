@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "./fakes.mjs";
 
 const { default: Runs } = await import("../main.js");
+const { openTerminal } = await import("../ui.js");
+const { AgentList } = await import("../../factory-side/agents.js");
 const RUN = {
   id: "a", dir: "/runs/a", created: Date.now() - 60e3, status: "running", text: null, space: "s1", worktree: "/w/a", terminal: "t1", runbookTitle: "Fix a bug", reportAt: null, events: [],
   issue: { ref: "Acme/Shop#7", title: "Checkout fails", url: "https://example.com/7" },
@@ -235,4 +237,60 @@ test("an older run that is going comes in short: its question and buttons are th
   }
   const list = await (await view({ part: "list" }, { runs: [old] })).draw();
   has(list, "Begins with…", "Not listed for an older run that is still going"); lacks(list, "Nothing reported yet");
+});
+
+const VIEWER = { address: "t9", state: "live", labels: { "factory.view": "a" } };
+
+test("an orchestrator without a pane: its viewer is focused, else one is opened in the run's space", async () => {
+  const w = await view({ part: "run" }, { terminals: [LEAD, VIEWER, HELPER] });
+  host.panes = () => [{ pane: "p9", terminal: "t9" }];
+  openTerminal("t1");
+  assert.deepEqual(w.commands.splice(0), [["pane.focus", { terminal: "t9" }]]);
+  host.panes = () => [];
+  openTerminal("t1"); openTerminal("t1"); await settle(); // one at a time
+  assert.deepEqual([w.commands, sent(w)], [[], [["show", "a", "--space", "s1"]]]);
+  openTerminal("t2");
+  assert.deepEqual(w.commands.splice(0), [["terminal.peek", { terminal: "t2" }]]);
+  const notes = [];
+  host.notify = (n) => notes.push(n);
+  host.exec = async () => ({ code: 1, stdout: "", stderr: "Herdr couldn't run tab.new" });
+  openTerminal("t1"); await settle();
+  assert.deepEqual([w.commands, notes.map((n) => n.body)], [[["terminal.peek", { terminal: "t1" }]], ["Herdr couldn't run tab.new"]]);
+});
+
+test("strip: a button for an orchestrator that no pane shows", async () => {
+  const w = await view({ part: "strip" });
+  assert.equal(byId(await w.draw(), "lead"), null);
+  host.panes = () => [];
+  click(await w.draw(), "lead", w.cx); await settle();
+  assert.deepEqual(sent(w), [["show", "a", "--space", "s1"]]);
+  w.terminals = [LEAD, VIEWER]; host.panes = () => [{ pane: "p9", terminal: "t9" }];
+  assert.equal(byId(await w.draw(), "lead"), null);
+});
+
+test("a run whose orchestrator ended has no Stop", async () => {
+  for (const part of ["strip", "run"]) {
+    const el = await (await view({ part }, { terminals: [{ address: "t5", state: "live" }] })).draw();
+    has(el, part === "strip" ? "failed" : "ended before the run did"); assert.equal(byId(el, "stop"), null);
+  }
+});
+
+test("Past runs: the orchestrator's row and Answer open it the same way", async () => {
+  for (const id of ["agent-t1", "answer"]) {
+    const w = await view({ part: "list", overlay: "o1" }, { terminals: [{ ...LEAD, status: "blocked" }] });
+    host.panes = () => [];
+    click(await w.draw(), id, w.cx); await settle();
+    assert.deepEqual(w.calls.filter(([name]) => name === "show"), [["show", "a", "--space", "s1"]]);
+  }
+});
+
+test("sidebar: a viewer's row has the helpers of the orchestrator it shows", () => {
+  const space = { id: "s1", name: "Shop", active: true, tabs: [{ id: "tb", name: "Factory" }] };
+  resetHost({
+    spaces: () => [space], focused: () => null, shared: () => null,
+    agents: () => [{ address: "t9", pane: "p9", space: "s1", space_name: "Shop", tab: "tb", tab_index: 0, tab_name: "Factory", status: "working", seq: 0 }],
+    terminals: () => [LEAD, VIEWER, { ...HELPER, parent: "t1" }],
+  });
+  const rows = new AgentList(fakeCx(), false).rows(host.theme(), false);
+  assert.ok(rows.some((el) => byId(el, "helper-t9-t2")));
 });

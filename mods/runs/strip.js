@@ -5,9 +5,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run, terminals } from "herdr";
-import { bars, condition, duration, refOf, titleOf, word } from "./run-state.js";
+import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "./run-state.js";
 import { runsError, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerNote, color, dot, hold, pickStage, replies } from "./ui.js";
+import { Stopper, activeRun, answerNote, button, color, dot, hold, inPane, openTerminal, pickStage, replies } from "./ui.js";
 
 const GOING = ["running", "needs-you"];
 
@@ -42,6 +42,9 @@ export class StripView {
     const error = (note?.failed && note.text) || this.stopper.error(r) || runsError();
     const about = [r.runbookTitle, over || c.kind === "failed" ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
     const says = (error || note?.text || c.text).replace(/\s+/g, " ");
+    // Its pane was closed, and no answer button leads there.
+    const lead = over ? null : orchestratorOf(r, terminals());
+    const hidden = lead?.state === "live" && lead.address !== c.terminal && !inPane(lead.address);
     const stages = (names) => r.stages.map((s, i) => this.stage(t, r, s, states[i].state, names));
     return root
       .child(h_flex().h(22).flex_none().gap(8).items_center()
@@ -50,6 +53,7 @@ export class StripView {
         .child(div().flex_1().min_w(0).truncate().font_medium().child(titleOf(r)))
         .when(asks || !!error, (el) => el.child(h_flex().flex_none().gap(3).children(stages(false))))
         .child(div().flex_initial().min_w(0).truncate().text_size(12).text_color(t.muted).child(about))
+        .when(hidden, (el) => el.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).py(2).tooltip("Open the orchestrator's terminal")))
         .when(!over, (el) => el.child(this.stopper.button(r, t).py(2))))
       .child(asks || error
         ? h_flex().h(26).flex_none().gap(8).items_center()

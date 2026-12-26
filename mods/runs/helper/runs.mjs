@@ -14,6 +14,7 @@
 //   node runs.mjs stage <run> <stage> working|done|skipped|failed [text]
 //   node runs.mjs note <run> <text>
 //   node runs.mjs finish <run> done|needs-you|failed [text] [--option <answer>]…   (options: needs-you only, 1 to 4)
+//   node runs.mjs show <run> [--space <id>]                       opens a viewer of the orchestrator's terminal
 //   node runs.mjs answer <run> <option's index> --asked <at>      sends the person's answer to the orchestrator
 //   node runs.mjs stop <run>                                      ends its agents, keeps its files
 //
@@ -331,11 +332,28 @@ async function preflight() {
   return missing;
 }
 
-export async function options(key, near, { at = paths(), config = CONFIG, check = preflight } = {}) {
+/**
+ * False only when hc knows that a run's orchestrator ended: it then isn't in the way of another, whatever
+ * its events say. A start that hasn't written `launched` yet has no terminal and counts as live.
+ */
+export async function leadAlive(run, hc = exec) {
+  if (!run.terminal) return true;
+  try {
+    return (await live(hc, "--label", "factory.run=" + run.id)).length > 0 || (await live(hc)).includes(run.terminal);
+  } catch { return true; }
+}
+
+/** The first of `runs` whose orchestrator may still live, or null. */
+async function firstAlive(runs, alive) {
+  for (const r of runs) if (await alive(r)) return r;
+  return null;
+}
+
+export async function options(key, near, { at = paths(), config = CONFIG, check = preflight, alive = leadAlive } = {}) {
   const issue = await findIssue(key, at);
   const runbooks = await loadRunbooks();
   const [repos, missing, runs] = await Promise.all([findRepos(issue, [...near, FOLDER], await readJson(config, {})), check(), goingRuns(at)]);
-  const going = runs.find((r) => r.issue?.key === key);
+  const going = await firstAlive(runs.filter((r) => r.issue?.key === key), alive);
   return {
     issue: { key, ref: issue.ref, title: issue.title }, repos, missing, going: going?.id ?? null, suggested: suggest(issue, runbooks),
     runbooks: runbooks.map(offer),
@@ -355,12 +373,13 @@ async function projectRoot(folder) {
 }
 
 /** What a start on a project's issue would use. The root decides the repository: none is searched for. */
-export async function projectOptions({ key, root }, { at = paths(), check = preflight, trees } = {}) {
+export async function projectOptions({ key, root }, { at = paths(), check = preflight, trees, alive = leadAlive } = {}) {
   const issue = await findIssue(key, at, true);
   const [runbooks, found, missing, runs, parent] = await Promise.all([loadRunbooks(), projectRoot(root), check(), goingRuns(at), trees ?? worktreeRoot()]);
+  const going = await firstAlive(runs.filter((r) => r.issue?.key === key), alive);
   return {
     issue: { key, ref: issue.ref, title: issue.title }, root: found, missing,
-    going: runs.find((r) => r.issue?.key === key)?.id ?? null, suggested: suggest(issue, runbooks),
+    going: going?.id ?? null, suggested: suggest(issue, runbooks),
     runbooks: await Promise.all(runbooks.map(async (r) => {
       const next = found.problem || r.error ? null : await freeName(found.folder, issueBranch(issue, r.branch), parent);
       return { ...offer(r), branch: next?.branch ?? null, folder: next?.path ?? null };
@@ -369,22 +388,22 @@ export async function projectOptions({ key, root }, { at = paths(), check = pref
 }
 
 /** Of the runs that are going, the one in a checkout or a space, or null. */
-const goingIn = (runs, top, space) => runs.find((r) => r.worktree === top || (space && r.space === space)) ?? null;
+const goingIn = (runs, top, space, alive) => firstAlive(runs.filter((r) => r.worktree === top || (space && r.space === space)), alive);
 
 /**
  * What the hand-over dialog needs to know. Only reads the folder.
  * `problem`: why it can't start there whatever the person answers; `tree` is null outside git.
  */
-export async function handOptions({ goal, worktree, space }, { at = paths(), check = preflight } = {}) {
+export async function handOptions({ goal, worktree, space }, { at = paths(), check = preflight, alive = leadAlive } = {}) {
   const [runbooks, tree, missing, runs] = await Promise.all([loadRunbooks(), treeState(worktree), check(), goingRuns(at)]);
-  const going = tree && goingIn(runs, tree.top, space);
+  const going = tree && (await goingIn(runs, tree.top, space, alive));
   return { runbooks: runbooks.map(offer), suggested: suggest({ title: goal }, runbooks), missing, tree, problem: going ? stillGoing(going) : treeProblem(tree) };
 }
 const stillGoing = (r) => `Run ${r.id} is still going here: stop it first.`;
 
 /** Throws unless a run may work in the person's checkout → its state. The same rules as the dialog, for whoever calls. */
-async function freeTree(worktree, space, onDefault, runs) {
-  const tree = await treeState(worktree), problem = treeProblem(tree), going = tree && goingIn(runs, tree.top, space);
+async function freeTree(worktree, space, onDefault, runs, alive) {
+  const tree = await treeState(worktree), problem = treeProblem(tree), going = tree && (await goingIn(runs, tree.top, space, alive));
   if (going) throw new Error(stillGoing(going));
   if (problem) throw new Error(problem);
   if (tree.changed) throw new Error(`${tree.changed} uncommitted ${tree.changed === 1 ? "file" : "files"}: commit first. The factory doesn't commit your changes.`);
@@ -431,32 +450,79 @@ async function endAll(find, run, wait) {
   }
 }
 
-/** Ends the orchestrator of a start that failed. `made.terminal`: what Herdr said it opened, or null. */
-export const endStarted = (made, wait = END_WAIT) => endAll(async () => {
-  const named = made.terminal ? (await live(exec)).filter((x) => x === made.terminal) : [];
-  return named.length ? named : startedBy(made);
-}, exec, wait);
+/** The terminals that show a run's orchestrator. Ask before it ends: a viewer then takes its name off. */
+const viewersOf = (id, run) => live(run, "--label", "factory.view=" + id).catch(() => []);
+/** Best effort: a viewer that stays is only a shell, and no reason for a run to go on. */
+async function endViewers(addresses, run) { for (const a of addresses) await run("hc", ["kill", a]); }
 
-/** Opens the orchestrator in a tab of `space`, or without one opens the worktree as a space → { terminal, space, warning }. */
-export async function launch(run, argv, { space: existing = null, focus = true } = {}) {
-  const [command, args] = existing ? ["tab.new", { space: existing, name: "Factory", folder: run.worktree, argv, focus }] : ["space.new", { folder: run.worktree, machine: "", argv, focus }];
-  const r = await exec("herdr-app", ["do", command, JSON.stringify(args)], { timeout: 60000 });
-  let made = {};
-  try { made = JSON.parse(r.out) ?? {}; } catch {}
-  if (!r.ok || made.error) throw new Error(`Herdr couldn't run ${command}: ${made.error ?? r.err}`.slice(0, 300));
-  // From here on the run exists: a missing label is no reason to undo it, but the views find the orchestrator by it.
-  const terminal = made.terminal ?? (await startedBy(run).catch(() => []))[0] ?? null, space = existing ?? made.space ?? null;
-  const label = terminal ? await exec("hc", ["label", terminal, "factory.run=" + run.id]) : { err: "Herdr didn't name its terminal" };
-  return { terminal, space, warning: label.ok ? null : `The orchestrator has no factory.run label: ${label.err}`.slice(0, 300) };
+/**
+ * Ends the orchestrator of a start that failed, then its viewers. `made.terminal`: the orchestrator's, or
+ * null when it isn't known. `made.viewer`: the pane Herdr opened, which may not have named itself yet.
+ */
+export async function endStarted(made, wait = END_WAIT) {
+  const viewers = new Set(await viewersOf(made.id, exec));
+  if (made.viewer) viewers.add(made.viewer);
+  const ended = await endAll(async () => {
+    const named = made.terminal ? (await live(exec)).filter((x) => x === made.terminal) : [];
+    return named.length ? named : startedBy(made);
+  }, exec, wait);
+  await endViewers(viewers, exec);
+  return ended;
+}
+
+/**
+ * `argv` as a terminal's program that has what the person's shell rc adds, as in a pane of Herdr's.
+ * The shell gives way to it, so the terminal ends when the program does.
+ */
+export function shelled(argv, shell) {
+  const name = shell?.split("/").pop();
+  if (["sh", "bash", "zsh", "dash", "ksh"].includes(name)) return [shell, "-ic", 'exec "$@"', shell, ...argv];
+  return name === "fish" ? [shell, "-ic", "exec $argv", ...argv] : argv;
+}
+
+// A viewer names itself while it shows the orchestrator: after ctrl+\ a plain shell stays in its pane.
+// $1: the run, $2: the orchestrator's terminal.
+const VIEWER = 'hc label "$HC_TERMINAL_ID" "factory.view=$1"; hc attach "$2"; hc label "$HC_TERMINAL_ID" factory.view=';
+
+/** Opens a viewer in a tab of `space`, or without one opens the worktree as a space with it → { space, viewer }. */
+async function view(made, terminal, { space: existing = null, focus = true }, run = exec) {
+  const argv = ["sh", "-c", VIEWER, "sh", made.id, terminal];
+  const [command, args] = existing ? ["tab.new", { space: existing, name: "Factory", folder: made.worktree, argv, focus }] : ["space.new", { folder: made.worktree, machine: "", argv, focus }];
+  const r = await run("herdr-app", ["do", command, JSON.stringify(args)], { timeout: 60000 });
+  let opened = {};
+  try { opened = JSON.parse(r.out) ?? {}; } catch {}
+  if (!r.ok || opened.error) throw new Error(`Herdr couldn't run ${command}: ${opened.error ?? r.err}`.slice(0, 300));
+  return { space: existing ?? opened.space ?? null, viewer: opened.terminal ?? null };
+}
+
+/**
+ * Starts the orchestrator in a terminal without a pane, so closing one can't end it, and opens a viewer
+ * of it → { terminal, space, viewer }. When only the viewer fails, the error has the `terminal`.
+ */
+export async function launch(run, argv, { space = null, focus = true } = {}) {
+  const r = await exec("hc", ["run", "--json", "--bg", "--no-parent", "--cwd", run.worktree, "--label", "factory.run=" + run.id, "--", ...shelled(argv, process.env.SHELL)], { timeout: 60000 });
+  let terminal = null;
+  try { terminal = JSON.parse(r.out).address ?? null; } catch {}
+  if (!r.ok || !terminal) throw new Error(`hc couldn't start the orchestrator: ${r.err || r.out}`.slice(0, 300));
+  try { return { terminal, ...(await view(run, terminal, { space, focus })) }; }
+  catch (e) { throw Object.assign(e, { terminal }); }
+}
+
+/** Opens the orchestrator's terminal again. */
+export async function show(id, { space = null } = {}, at = paths(), run = exec) {
+  const made = await known(folder(at, id), id);
+  const [terminal] = await live(run, "--label", "factory.run=" + id);
+  if (!terminal) throw new Error("The orchestrator has ended");
+  await view(made, terminal, { space }, run);
 }
 
 /** As an argument, the first message survives Claude's question about trusting a new folder. */
 const firstMessage = (run) => `Read ${join(run.dir, "brief.md")} and follow it: you are the orchestrator of factory run ${run.id}.`;
 
 /** What an issue run works on, and how it gets its folder. With `root` it is a project's issue. */
-async function issueJob({ key, runbook, repo: chosen, root, branch: shownBranch, folder: shownFolder, again }, { at, config, check, trees }) {
+async function issueJob({ key, runbook, repo: chosen, root, branch: shownBranch, folder: shownFolder, again }, { at, config, check, trees, alive }) {
   const project = root !== undefined;
-  const found = project ? await projectOptions({ key, root }, { at, check, trees }) : await options(key, [], { at, config, check });
+  const found = project ? await projectOptions({ key, root }, { at, check, trees, alive }) : await options(key, [], { at, config, check, alive });
   if (found.missing.length) throw new Error(found.missing.join(" "));
   if (found.going && !again) throw new Error(`run ${found.going} is already working on this issue`);
   if (found.root?.problem) throw new Error(found.root.problem);
@@ -479,7 +545,7 @@ async function issueJob({ key, runbook, repo: chosen, root, branch: shownBranch,
 }
 
 /** A goal in the person's own checkout. Nothing here changes that folder, so there is nothing to undo. */
-async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, { at, check }) {
+async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, { at, check, alive }) {
   const text = goal.trim();
   if (!text) throw new Error("the goal is empty");
   if (text.length > MAX_GOAL) throw new Error(`a goal has at most ${MAX_GOAL} characters`);
@@ -487,7 +553,7 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
   if (!EXISTING.includes(existing)) throw new Error("--existing is draft or keep");
   const missing = await check();
   if (missing.length) throw new Error(missing.join(" "));
-  const tree = await freeTree(worktree, space, onDefault, await goingRuns(at));
+  const tree = await freeTree(worktree, space, onDefault, await goingRuns(at), alive);
   return {
     name: ["goal", slug(text.split("\n")[0], 24)].filter(Boolean).join("-"), runbook: runbook ?? suggest({ title: text }, await loadRunbooks()), space,
     task: { issue: null, goal: text }, file: ["goal.md", text + "\n"],
@@ -495,7 +561,7 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
     // Just before the orchestrator opens: the person may have gone on working, or started another run.
     // This run is written down already, so of two starts at once the later look sees the other: both may give up, never both go.
     async ready(run) {
-      const now = await freeTree(tree.top, space, onDefault, (await goingRuns(at)).filter((r) => r.id !== run.id));
+      const now = await freeTree(tree.top, space, onDefault, (await goingRuns(at)).filter((r) => r.id !== run.id), alive);
       if (now.head !== tree.head || now.branch !== tree.branch) throw new Error("The branch changed meanwhile: start again.");
     },
     started: async () => {},
@@ -507,9 +573,9 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
  * space, existing: "draft" | "keep", onDefault }) in the person's own checkout and space. An issue of a
  * project comes with its `root` workspace and the `branch` and `folder` that were shown. `trees`: where worktrees go.
  */
-export async function start(wanted, { at = paths(), config = CONFIG, check = preflight, open = launch, end = endStarted, trees } = {}) {
+export async function start(wanted, { at = paths(), config = CONFIG, check = preflight, open = launch, end = endStarted, trees, alive = leadAlive } = {}) {
   checkWords(wanted);
-  const job = await (wanted.goal == null ? issueJob : goalJob)(wanted, { at, config, check, trees });
+  const job = await (wanted.goal == null ? issueJob : goalJob)(wanted, { at, config, check, trees, alive });
   const runbook = (await loadRunbooks()).find((r) => r.name === job.runbook);
   if (!runbook) throw new Error(`no runbook "${job.runbook}"`);
   if (runbook.error) throw new Error(`runbook ${runbook.name}: ${runbook.error}`);
@@ -539,17 +605,16 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     if (base[0].split("/").pop() === "claude") argv.push("--name", id, "--add-dir", dir, "--allowedTools", `Bash(${progress}:*)`);
     await job.ready(run);
     opening = true;
-    const { warning, ...made } = opened = await open({ ...run, dir }, argv, { space: job.space });
+    const { viewer, ...made } = opened = await open({ ...run, dir }, argv, { space: job.space });
     await append(dir, { type: "launched", ...made });
-    if (warning) await append(dir, { type: "note", text: warning });
     await job.started();
     return run;
   } catch (e) {
     // No orchestrator without a run: Herdr can have opened it and failed after that. While it may live, the run stays and is going.
     if (opening) {
-      let terminal = opened?.terminal ?? null, unsure = false;
+      let terminal = opened?.terminal ?? e.terminal ?? null, unsure = false;
       try {
-        const ended = await end({ id, dir, terminal });
+        const ended = await end({ id, dir, terminal, viewer: opened?.viewer });
         unsure = opened && !terminal && !ended.length; // it is there, and nobody knows where
       } catch (x) { unsure = true; terminal = x.left?.[0] ?? terminal; e.message += ` (${x.message})`; }
       if (unsure) {
@@ -567,16 +632,18 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
 }
 
 /**
- * Ends the run's own agents, then its orchestrator. The worktree, branch and files stay. It is stopped
- * only once all of them have ended: until then it is going, and Stop can be tried again.
+ * Ends the run's own agents, then its orchestrator, then its viewers. The worktree, branch and files stay.
+ * It is stopped only once agents and orchestrator have ended: until then it is going, and Stop can be tried again.
  */
 export async function stop(id, at = paths(), run = exec, wait = END_WAIT) {
   const dir = folder(at, id);
   await known(dir, id);
+  const viewers = await viewersOf(id, run);
   await endAll(async () => {
     const agents = await live(run, "--label", "shepherd=" + id), leads = await live(run, "--label", "factory.run=" + id);
     return agents.length || leads.length ? [...agents, ...leads] : startedBy({ id, dir }, run);
   }, run, wait);
+  await endViewers(viewers, run);
   await append(dir, { type: "stop" });
 }
 
@@ -628,8 +695,9 @@ async function main() {
       return;
     }
     case "answer": return answer(id, { asked: Number(flag("--asked")), option: /^\d+$/.test(a ?? "") ? Number(a) : null });
+    case "show": return show(id, { space: flag("--space") });
     case "stop": return stop(id);
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|stage|note|finish|answer|stop (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|stage|note|finish|show|answer|stop (see the top of the file)");
   }
 }
 

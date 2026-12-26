@@ -5,6 +5,9 @@
 
 const STARTING_MS = 45e3; // an agent reports no status until it has started
 const ANSWER_MS = 120e3; // how long an orchestrator may take to go on after an answer
+const END_MS = 10e3; // how long the orchestrator of a run that is over stays without a viewer
+const GOING = ["running", "needs-you"];
+const LOST = "The orchestrator's terminal ended before the run did";
 
 /** A run's live agents (started by shepherd with its label), oldest first. */
 export const agentsOf = (run, terminals) => terminals
@@ -30,7 +33,7 @@ export function condition(run, terminals, now) {
     const needs = (text) => ({ kind: "needs", text, terminal: live(lead) ? lead.address : null }), { answered } = run;
     if (!answered) return needs(run.text ?? "It has a question for you");
     if (!answered.delivered) return needs("Not sure that your answer arrived: look at the orchestrator's terminal");
-    if (!live(lead)) return { kind: "failed", text: "The orchestrator's terminal ended before the run did" };
+    if (!live(lead)) return { kind: "failed", text: LOST };
     if (lead.status === "blocked") return needs("The orchestrator is waiting for your answer");
     if (lead.status !== "working" && now - answered.at > ANSWER_MS) return needs("The orchestrator hasn't gone on: look at its terminal");
     return { kind: "working", text: "Answer sent" };
@@ -38,7 +41,7 @@ export function condition(run, terminals, now) {
   const agents = agentsOf(run, terminals).filter(live);
   const blocked = [lead, ...agents].find((t) => live(t) && t.status === "blocked");
   if (blocked) return { kind: "needs", text: (blocked === lead ? "The orchestrator" : label(blocked)) + " is waiting for your answer", terminal: blocked.address };
-  if (!live(lead)) return now - run.created < STARTING_MS ? { kind: "working", text: "Starting" } : { kind: "failed", text: "The orchestrator's terminal ended before the run did" };
+  if (!live(lead)) return now - run.created < STARTING_MS ? { kind: "working", text: "Starting" } : { kind: "failed", text: LOST };
   if (!lead.status) return now - run.created < STARTING_MS ? { kind: "working", text: "Starting" } : { kind: "needs", text: "The orchestrator isn't running: look at its terminal", terminal: lead.address };
   if (lead.status !== "working" && !agents.some((t) => t.status === "working"))
     return { kind: "needs", text: lead.status === "error" ? "The orchestrator hit an error" : "The orchestrator stopped without finishing the run", terminal: lead.address };
@@ -89,15 +92,18 @@ export function placeOf(space, panes) {
 /** Whether the factory can take over a space, apart from what git says about its folder. Not before the runs are known. */
 export function canHandOver(space, runs, spaces) {
   if (!space || space.machine || !runs) return false;
-  return !["running", "needs-you"].includes(runOf(space, runs, spaces)?.status);
+  return !GOING.includes(runOf(space, runs, spaces)?.status);
 }
 
 /** How the dialog for that opens. A window: the person can commit in the Changes tab beside it. */
 export const handOverWindow = (space) => ({ mod: "runs", kind: "window", key: "handover", width: 620, height: 640, props: { part: "handover", space } });
 
+/** The open space of a run: the one it started in, else one on this computer in its worktree. */
+export const openSpace = (run, spaces) => spaces.find((s) => s.id === run.space) ?? spaces.find((s) => !s.machine && inside(s.folder, run.worktree)) ?? null;
+
 /** The command that goes to a run's space: an open one, else its worktree as a new space. null when that is gone too. */
 export function goTo(run, spaces) {
-  const open = spaces.find((s) => s.id === run.space) ?? spaces.find((s) => !s.machine && inside(s.folder, run.worktree));
+  const open = openSpace(run, spaces);
   if (open) return { name: "space.select", args: { id: open.id } };
   return run.gone ? null : { name: "space.new", args: { folder: run.worktree, machine: "" } };
 }
@@ -125,14 +131,45 @@ export const asking = (some, runs, terminals, now, spaces = some) => some.filter
 }).length;
 
 /**
+ * The runs as they are: a going one whose orchestrator ended without a finish event has failed. helper/runs.mjs
+ * decides the same before a start (`leadAlive`). With no terminal at all Herdr can't tell, so it is left going.
+ */
+export function settled(runs, terminals, now) {
+  if (!runs || !terminals?.length) return runs;
+  return runs.map((r) => {
+    if (!GOING.includes(r.status) || !r.terminal || now - r.created < STARTING_MS) return r;
+    const alive = terminals.some((t) => live(t) && (t.labels?.["factory.run"] === r.id || t.address === r.terminal));
+    return alive ? r : { ...r, status: "failed", text: LOST };
+  });
+}
+
+/**
+ * The orchestrators to end: of runs that are over for 10 s, idle and shown by no viewer. One that has a pane
+ * of its own (herdr.space), as before viewers, is the person's to close.
+ */
+export function toEnd(runs, terminals, now) {
+  return runs.flatMap((run) => {
+    if (GOING.includes(run.status) || now - run.ended <= END_MS) return [];
+    if (terminals.some((t) => live(t) && t.labels?.["factory.view"] === run.id)) return [];
+    return terminals.filter((t) => live(t) && t.labels?.["factory.run"] === run.id && !t.labels["herdr.space"] && t.status !== "working").map((t) => t.address);
+  });
+}
+
+/** Viewer's address -> the address of the orchestrator it shows. */
+export function viewed(terminals) {
+  const leads = new Map(terminals.filter((t) => live(t) && t.labels?.["factory.run"]).map((t) => [t.labels["factory.run"], t.address]));
+  return new Map(terminals.filter((t) => live(t) && leads.has(t.labels?.["factory.view"])).map((t) => [t.address, leads.get(t.labels["factory.view"])]));
+}
+
+/**
  * Notifications for a run's agents that just got blocked: Herdr announces the orchestrator, which
- * has a pane, but not its agents. `told`: terminal address -> run id, the blocked agents already
+ * a pane shows, but not its agents. `told`: terminal address -> run id, the blocked agents already
  * announced. The new `told` drops those that went on, so that they are announced when they block again.
  */
 export function toTell(runs, terminals, told) {
   const notes = [], next = {};
   for (const run of runs) {
-    const going = ["running", "needs-you"].includes(run.status);
+    const going = GOING.includes(run.status);
     for (const t of agentsOf(run, terminals)) {
       if (!live(t) || t.status !== "blocked" || !(going || t.address in told)) continue;
       next[t.address] = run.id;

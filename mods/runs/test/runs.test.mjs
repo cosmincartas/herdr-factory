@@ -1,6 +1,7 @@
 // node --test mods/runs/test/*.test.mjs   Real git in temp folders; no Herdr, hc or agents.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as helper from "../helper/runs.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
@@ -23,7 +24,7 @@ async function world(t) {
   git(origin, "commit", "-q", "--allow-empty", "-m", "two"); // only a fetch sees this
   const at = paths(join(dir, "state")); await mkdir(at.state); await writeFile(at.issues, JSON.stringify({ issues: [ISSUE] }));
   const opened = [];
-  const deps = { at, config: join(dir, "factory.json"), trees: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, end: async () => [] };
+  const deps = { at, config: join(dir, "factory.json"), trees: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, alive: async () => true, end: async () => [] };
   return { dir, origin, repo, at, deps, opened };
 }
 
@@ -384,25 +385,60 @@ test("stages: the runbook's text as it was at the start; an old run gets today's
   assert.ok(existsSync(worktree));
 });
 
-test("launch: opens a space and no pane; a failed label is told in the run's notes", async (t) => {
-  const w = await world(t), bin = join(w.dir, "bin"), log = join(w.dir, "log"), path = process.env.PATH;
+/** Programs that stand in for `hc` and `herdr-app`, first on PATH → `program(name, js)`, and `said()`: the calls since the last look. */
+async function fakePrograms(t, dir) {
+  const bin = join(dir, "bin"), log = join(dir, "log"), { PATH, SHELL } = process.env;
   await mkdir(bin);
-  const program = async (name, body) => { await writeFile(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "${name} $*" >> '${log}'\n${body}\n`); await chmod(join(bin, name), 0o755); };
-  process.env.PATH = bin + ":" + path; t.after(() => { process.env.PATH = path; });
-  await program("herdr-app", `echo '{"terminal":"t7","space":"sp7"}'`);
-  await program("hc", "exit 0");
-  const deps = { ...w.deps, open: launch }, one = await start({ key: ISSUE.key, repo: w.repo }, deps);
-  const calls = (await readFile(log, "utf8")).trim().split("\n");
-  assert.deepEqual([calls.length, calls[0].startsWith("herdr-app do space.new "), calls[1]], [2, true, `hc label t7 factory.run=${one.id}`]);
-  let [r] = await listRuns(w.at);
+  process.env.PATH = bin + ":" + PATH; process.env.SHELL = "/bin/bash";
+  t.after(() => { process.env.PATH = PATH; process.env.SHELL = SHELL; });
+  const program = async (name, body = "") => { await writeFile(join(bin, name), `#!${process.execPath}\nconst a = process.argv.slice(2), fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(["${name}", ...a]) + "\\n");\n${body}\n`); await chmod(join(bin, name), 0o755); };
+  const said = async () => { const text = await readFile(log, "utf8").catch(() => ""); await rm(log, { force: true }); return text.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); };
+  return { program, said };
+}
+
+test("launch: the orchestrator gets a terminal without a pane, and the space a viewer of it that names itself", async (t) => {
+  const w = await world(t), { program, said } = await fakePrograms(t, w.dir), ended = [];
+  const deps = { ...w.deps, open: launch, end: async (made) => { ended.push(made.terminal); return [made.terminal]; } };
+  await program("hc", `if (a[0] === "run") console.log('{"address":"t7"}')`);
+  await program("herdr-app", `console.log('{"terminal":"t8","space":"sp7"}')`);
+  const one = await start({ key: ISSUE.key, repo: w.repo }, deps), [run, open, ...more] = await said();
+  assert.deepEqual(run.slice(0, 15), ["hc", "run", "--json", "--bg", "--no-parent", "--cwd", one.worktree, "--label", "factory.run=" + one.id, "--", "/bin/bash", "-ic", 'exec "$@"', "/bin/bash", "claude"]);
+  const { argv } = JSON.parse(open[3]);
+  assert.deepEqual([open.slice(0, 3), argv.slice(0, 2), argv.slice(3), more], [["herdr-app", "do", "space.new"], ["sh", "-c"], ["sh", one.id, "t7"], []]);
+  const [r] = await listRuns(w.at);
   assert.deepEqual([r.terminal, r.space, r.events], ["t7", "sp7", []]);
 
+  // The viewer, run as Herdr would: named while it shows the orchestrator, and no longer after a detach.
+  execFileSync(argv[0], argv.slice(1), { env: { ...process.env, HC_TERMINAL_ID: "t8" } });
+  assert.deepEqual(await said(), [["hc", "label", "t8", "factory.view=" + one.id], ["hc", "attach", "t7"], ["hc", "label", "t8", "factory.view="]]);
+
   await rm(join(w.at.runs, one.id), { recursive: true });
-  await program("hc", "echo 'no such terminal' >&2; exit 3");
-  await start({ key: ISSUE.key, repo: w.repo }, deps);
-  [r] = await listRuns(w.at);
-  assert.deepEqual([r.terminal, r.status, r.events.length], ["t7", "running", 1]);
-  assert.match(r.events[0].text, /no factory\.run label.*no such terminal/);
+  await program("herdr-app", `console.log('{"error":"no window"}'); process.exit(1)`); // hc run worked, the pane can't open
+  await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, deps), /couldn't run space\.new: no window/);
+  assert.deepEqual([ended, await listRuns(w.at)], [["t7"], []]);
+
+  await said(); await program("hc", `console.error("core is down"); process.exit(1)`);
+  await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, deps), /core is down/);
+  assert.deepEqual([(await said()).map((c) => c[0]), await listRuns(w.at)], [["hc"], []]);
+});
+
+test("a failed start ends the orchestrator, then the viewers: the named ones and the one Herdr just opened", async (t) => {
+  const w = await world(t), { program, said } = await fakePrograms(t, w.dir), gone = join(w.dir, "gone");
+  // t8 loses its name once the orchestrator t7 has ended; t9 hasn't named itself yet.
+  await program("hc", `const over = fs.existsSync(${JSON.stringify(gone)}), named = a[3] === "factory.view=r";
+if (a[0] === "ls") console.log(JSON.stringify({ terminals: (named ? (over ? [] : ["t8"]) : over ? ["t8", "t9"] : ["t7", "t8", "t9"]).map((address) => ({ address, state: "live" })) }));
+if (a[0] === "get") console.log('{"argv":["bash"]}');
+if (a[0] === "kill" && a[1] === "t7") fs.writeFileSync(${JSON.stringify(gone)}, "");`);
+  assert.deepEqual(await helper.endStarted({ id: "r", dir: "/runs/r", terminal: "t7", viewer: "t9" }, 0), ["t7"]);
+  assert.deepEqual((await said()).filter((c) => c[1] === "kill").map((c) => c[2]), ["t7", "t8", "t9"]);
+});
+
+test("shelled: run by the person's shell, which gives way to the program", () => {
+  const argv = ["claude", "Read $(x)"];
+  for (const shell of ["/bin/bash", "/usr/bin/zsh", "/bin/sh"]) assert.deepEqual(helper.shelled(argv, shell), [shell, "-ic", 'exec "$@"', shell, ...argv]);
+  assert.deepEqual(helper.shelled(argv, "/usr/bin/fish"), ["/usr/bin/fish", "-ic", "exec $argv", ...argv]);
+  for (const shell of ["/usr/bin/nu", undefined]) assert.deepEqual(helper.shelled(argv, shell), argv);
+  assert.equal(execFileSync("/bin/bash", helper.shelled(["printf", "%s|", "a b", "$(x)"], "/bin/bash").slice(1), { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), "a b|$(x)|");
 });
 
 const events = (w) => join(w.dir, "events.jsonl");
@@ -592,6 +628,52 @@ function fakeHc(id, live, kill = () => 0) {
     return { ok: true, code: 0, err: "", out: JSON.stringify({ terminals: [...all, { address: "t0", state: "finished" }] }) };
   }, { calls });
 }
+
+test("stop: ends the viewers too, found before their orchestrator ends; one that can't be ended doesn't keep the run going", async (t) => {
+  const w = await world(t), { id } = await start({ key: ISSUE.key, repo: w.repo }, w.deps);
+  for (const stuck of [null, "t8"]) {
+    const live = { t1: "factory.run", t5: "shepherd", t8: "factory.view" };
+    // Its orchestrator ended, a viewer takes its name off.
+    const hc = fakeHc(id, live, (a) => { if (a === "t1") live.t8 = "none"; return a === stuck ? 1 : 0; });
+    await stop(id, w.at, hc, 0);
+    assert.deepEqual(hc.calls, ["t5", "t1", "t8"]);
+    assert.equal((await listRuns(w.at))[0].status, "stopped");
+  }
+});
+
+test("the orchestrator counts as live unless hc knows that it isn't", async () => {
+  const hc = (labelled, all = labelled) => async (_c, args) => ({ ok: true, out: JSON.stringify({ terminals: (args.includes("--label") ? labelled : all).map((address) => ({ address, state: "live" })) }) });
+  const run = { id: "r", terminal: "t7" };
+  assert.equal(await helper.leadAlive(run, hc(["t7"])), true);
+  assert.equal(await helper.leadAlive(run, hc([], ["t7"])), true); // unlabelled
+  assert.equal(await helper.leadAlive(run, hc([], ["t1"])), false);
+  assert.equal(await helper.leadAlive(run, async () => ({ ok: false, err: "down" })), true);
+  assert.equal(await helper.leadAlive({ id: "r", terminal: null }, hc([], [])), true);
+});
+
+test("an issue whose orchestrator ended without finishing can be started again; not when hc can't tell", async (t) => {
+  const w = await world(t), first = await start({ key: ISSUE.key, repo: w.repo }, w.deps);
+  const unsure = { ...w.deps, alive: (r) => helper.leadAlive(r, async () => ({ ok: false, err: "down" })) };
+  await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, unsure), /already working/);
+  const ended = { ...w.deps, alive: async () => false };
+  assert.equal((await options(ISSUE.key, [], ended)).going, null);
+  await new Promise((go) => setTimeout(go, 1000)); // another id
+  assert.notEqual((await start({ key: ISSUE.key, repo: w.repo }, ended)).id, first.id);
+});
+
+test("show: a viewer in the run's open space, else in a space of its own; none for an orchestrator that ended", async (t) => {
+  const w = await world(t), { id, worktree } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), calls = [];
+  const run = (terminals) => async (cmd, args) => {
+    if (cmd === "hc") return { ok: true, out: JSON.stringify({ terminals }) };
+    calls.push([args[1], JSON.parse(args[2])]);
+    return { ok: true, out: '{"terminal":"t8","space":"sp7"}' };
+  };
+  await helper.show(id, { space: "sp1" }, w.at, run([{ address: "t1", state: "live" }]));
+  await helper.show(id, {}, w.at, run([{ address: "t1", state: "live" }]));
+  assert.deepEqual(calls.map(([command, a]) => [command, a.space ?? null, a.folder, a.focus, a.argv.slice(3)]), [["tab.new", "sp1", worktree, true, ["sh", id, "t1"]], ["space.new", null, worktree, true, ["sh", id, "t1"]]]);
+  await assert.rejects(helper.show(id, {}, w.at, run([{ address: "t1", state: "finished" }])), /orchestrator has ended/);
+  assert.equal(calls.length, 2);
+});
 
 test("stop: ends this run's agents, then the orchestrator; late reports don't revive it", async (t) => {
   const w = await world(t), { id, worktree } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), hc = fakeHc(id, { t1: "factory.run", t5: "shepherd", t6: null });
