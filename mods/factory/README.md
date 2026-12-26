@@ -29,7 +29,8 @@ worktree are gone. Whether a worktree is there is as of when the Dashboard was o
 can take a minute to count, and then its run goes from Ready to push to Ended.
 
 The columns share the width and don't get narrower than their cards need: in a narrow window or with the details
-open, the board scrolls sideways.
+open, the board scrolls sideways. Beside the details it keeps at least one column, and the details narrow a little;
+when both still don't fit, they scroll sideways together. In a low window, what is above the board scrolls by itself.
 
 Selecting a run shows its details beside the board, as **Past runs** does: stages, agents, the branch
 and size of its changes, report, activity, **Open issue** and, while it is going, **Stop** (press twice). The size and the

@@ -12,10 +12,20 @@ import { color, dot } from "./run-ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
-// A column's least width: under four of them the board scrolls sideways.
-const COLUMN = 260;
+// A column's least width: under four of them the board scrolls sideways. It is also the board's least
+// beside the details, and LEAST its least height: the headings and part of a card.
+const COLUMN = 260, LEAST = 160;
 // What each key moves by: [columns, cards].
 const MOVES = { down: [0, 1], j: [0, 1], up: [0, -1], k: [0, -1], left: [-1, 0], h: [-1, 0], right: [1, 0], l: [1, 0] };
+
+/**
+ * Keeps the wheel over a scroller from the sideways scrollers around it, which take up and down as
+ * sideways too. `mine`: whether this one was the scroller's. The handler is on a parent of the scroller:
+ * on the scroller itself it would stop that one's own scrolling.
+ */
+const holdWheel = (scroller, mine) => v_flex().flex_1().min_h(0)
+  .on_scroll_wheel((e, cx) => { if (mine(e.delta)) cx.stop_propagation(); }).child(scroller);
+const upOrDown = (d) => Math.abs(d.y) > Math.abs(d.x);
 
 /** Every run as the Dashboard sees it now. Once per draw: the side menu counts the same ones. */
 export const runsOf = (view) => entries(runsNow() ?? [], {
@@ -77,10 +87,11 @@ function select(view, id, cx) {
   cx.notify();
 }
 
-/** Scrolls the board to the selected run's column, and that one to its card. */
+/** Scrolls to the selected run: back to the board beside the details, to its column, and that one to its card. */
 function reveal(view) {
   const board = boardOf(view, runsOf(view)), c = columnOfSelected(view, board);
   if (c < 0) return;
+  view.runPairScroll.scroll_to_item(0);
   view.runBoardScroll.scroll_to_item(c);
   const i = board[c].cards.findIndex((e) => e.run.id === view.runSelected);
   if (i >= 0) view.runScrolls[board[c].id].scroll_to_item(i);
@@ -160,8 +171,6 @@ function filterBar(view, t, all) {
     .child(h_flex().w(220).flex_none().child(field(t, "run-search-field", view.fields.runs, view.editing === "runs")));
 }
 
-const meta = (e) => [e.place || "Other folders", refOf(e.run), e.run.runbookTitle].join(" · ");
-
 /** One bar per stage. */
 const stageBars = (t, e) => h_flex().flex_none().gap(3).children(bars(e.run, e.c.kind).map((b) =>
   div().w(14).h(4).rounded(2).bg(b.state === "waiting" || b.state === "skipped" ? t.border : color(t, b.state))));
@@ -187,47 +196,47 @@ function card(view, t, e, open, now) {
     .on_mouse_down("left", stop).on_click((_e, cx) => select(view, r.id, cx))
     .child(h_flex().gap(8).items_center().child(dot(t, c.kind))
       .when(!!e.project, (el) => el.child(square(e.project)))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(meta(e)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(e.place || "Other folders"))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child(timeOf(e, now))))
+    .child(div().w_full().min_w(0).text_size(11.5).text_color(t.muted).child([refOf(r), r.runbookTitle].join(" · ")))
     .child(div().w_full().min_w(0).font_semibold().child(titleOf(r)))
     .child(stageBars(t, e))
     .child(needs ? state.child(said) : state.truncate().tooltip(said).child(said))
     .when(!!failed, (el) => el.child(failed))
-    .child(h_flex().flex_wrap().gap(8)
-      .when(!!c.terminal, (el) => el.child(button(t, "answer-" + r.id, "Answer", () => view.answerRun(c.terminal), true)))
-      .when(!!go, (el) => el.child(go)));
+    .when(!!c.terminal || !!go, (el) => el.child(h_flex().flex_wrap().gap(8)
+      .when(!!c.terminal, (row) => row.child(button(t, "answer-" + r.id, "Answer", () => view.answerRun(c.terminal), true)))
+      .when(!!go, (row) => row.child(go))));
 }
 
 /** A column: its heading, and its cards, one child each so that it can scroll to one. */
 function column(view, t, { id, name, none, entries: runs, cards }, { open, now, filtered }) {
   return v_flex().id("column-" + id).flex_1().min_w(COLUMN).min_h(0)
     .child(div().id("head-" + id).flex_none().pt(4).pb(6).text_size(11.5).font_semibold().text_color(t.muted).child(`${name} ${runs.length}`))
-    .child(v_flex().id("cards-" + id).flex_1().min_h(0).gap(8).pb(12).overflow_y_scrollbar().track_scroll(view.runScrolls[id])
-      // The board takes a wheel's up and down as sideways: not one that is meant for a column.
-      .on_scroll_wheel((e, cx) => { if (Math.abs(e.delta.y) > Math.abs(e.delta.x)) cx.stop_propagation(); })
+    .child(holdWheel(v_flex().id("cards-" + id).flex_1().min_h(0).gap(8).pb(12).overflow_y_scrollbar().track_scroll(view.runScrolls[id])
       .children(cards.map((e) => card(view, t, e, open, now)))
       .when(!runs.length, (el) => el.child(div().id("none-" + id).flex_none().text_size(12).text_color(t.dim).child(filtered ? "Nothing matches." : none)))
       .when(runs.length > cards.length, (el) => el.child(h_flex().flex_none().justify_center()
-        .child(button(t, "show-all", `Show all ${runs.length}`, (_e, cx) => { view.runAll = true; cx.notify(); })))));
+        .child(button(t, "show-all", `Show all ${runs.length}`, (_e, cx) => { view.runAll = true; cx.notify(); })))), upOrDown));
 }
 
 /** The four columns side by side; sideways it scrolls when they don't fit. */
 function board(view, t, list, filtered) {
   const at = { open: spaces(), now: Date.now(), filtered };
+  const columnsRow = h_flex().id("run-board").size_full().items_stretch().gap(10).overflow_x_scroll().track_scroll(view.runBoardScroll)
+    .children(columns(list, view.runAll).map((c) => column(view, t, c, at)));
   return v_flex().relative().flex_1().min_h(0)
-    .child(h_flex().id("run-board").size_full().items_stretch().gap(10).overflow_x_scroll().track_scroll(view.runBoardScroll)
-      .children(columns(list, view.runAll).map((c) => column(view, t, c, at))))
+    .child(holdWheel(columnsRow, () => true)) // the details beside the board don't move with it
     .child(Scrollbar.horizontal("run-board").viewport_from_layout().absolute().bottom(0).left(0).right(0).h(9));
 }
 
 function side(view, t, r) {
   const failed = failure(view, t, r);
-  return v_flex().id("run-side").w(400).flex_none().min_h(0).border_l(1).border_color(t.border)
+  return v_flex().id("run-side").w(400).min_w(320).flex_shrink_1().min_h(0).border_l(1).border_color(t.border)
     .child(h_flex().flex_none().gap(8).items_center().justify_end().px(16).pt(8)
       .child(div().flex_1().min_w(0).when(!!failed, (el) => el.child(failed)))
       .child(button(t, "run-detail-close", "Close", (_e, cx) => { view.runSelected = null; cx.notify(); })))
-    .child(div().id("run-detail").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.runDetailScroll)
-      .child(view.runDetail.draw(t, r, terminals())));
+    .child(holdWheel(div().id("run-detail").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.runDetailScroll)
+      .child(view.runDetail.draw(t, r, terminals())), upOrDown));
 }
 
 /** `all`: runsOf(view). `offer`: what comes above the runs while there is no project, or null. */
@@ -242,14 +251,20 @@ export function dashboardTab(view, t, all, offer) {
   });
   const why = empty ? div().id("run-empty").flex_none().py(8).text_color(t.muted).child(empty) : null;
   const filtered = project !== null || runbook !== null || !!words.trim();
-  // Without any run there is no board: the offer and the line that says why scroll by themselves.
-  const content = total
-    ? [...(offer ? [v_flex().id("run-offer").flex_none().max_h(260).overflow_y_scroll().child(offer)] : []), ...(why ? [why] : []), board(view, t, found, filtered)]
-    : [v_flex().id("run-list").flex_1().min_h(0).overflow_y_scrollbar().children([offer, why].filter(Boolean))];
+  // Without any run there is no board: the offer and the line that says why fill its place and scroll.
+  const notes = [offer, why].filter(Boolean);
+  const column = total ? board(view, t, found, filtered)
+    : v_flex().id("run-list").flex_1().min_h(0).overflow_y_scrollbar().children(notes);
   return v_flex().id("dashboard").flex_1().min_h(0).pt(14)
-    .when(!!total, (el) => el.child(filterBar(view, t, all)))
-    .when(!!error, (el) => el.child(div().id("runs-error").flex_none().pb(8).text_color(t.blocked).child("Couldn't list the runs: " + error)))
-    .child(h_flex().flex_1().min_h(0).items_stretch()
-      .child(v_flex().id("run-column").flex_1().min_w(0).min_h(0).on_size_change((_size, cx) => resized(view, cx)).children(content))
-      .when(!!selected, (el) => el.child(side(view, t, selected.run))));
+    // What is above the board takes half of the height at most, and gives way to the board's least.
+    .child(v_flex().id("run-above").min_h(0).max_h_1_2().overflow_y_scroll()
+      .when(!!total, (el) => el.child(filterBar(view, t, all)))
+      .when(!!error, (el) => el.child(div().id("runs-error").flex_none().pb(8).text_color(t.blocked).child("Couldn't list the runs: " + error)))
+      .children(total ? notes : []))
+    // The board and the details side by side; when both don't fit even at their least, the two scroll sideways.
+    .child(v_flex().id("run-body").relative().flex_1().min_h(LEAST)
+      .child(h_flex().id("run-pair").size_full().items_stretch().overflow_x_scroll().track_scroll(view.runPairScroll)
+        .child(v_flex().id("run-column").flex_1().min_w(COLUMN).min_h(0).on_size_change((_size, cx) => resized(view, cx)).child(column))
+        .when(!!selected, (el) => el.pb(10).child(side(view, t, selected.run)))) // the padding: under the board's own bar
+      .when(!!selected, (el) => el.child(Scrollbar.horizontal("run-pair").viewport_from_layout().absolute().bottom(0).left(0).right(0).h(9))));
 }

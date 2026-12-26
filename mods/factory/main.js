@@ -79,6 +79,7 @@ export default class Factory extends View {
     this.runSelected = null; // the selected run's id
     this.runOpened = false; // its details just opened: the board's next size brings it back into view
     this.projectsOpen = false; // the project choice is open
+    this.runPairScroll = ScrollHandle.new(); // the board and the details beside it
     this.runBoardScroll = ScrollHandle.new();
     this.runScrolls = { needs: ScrollHandle.new(), working: ScrollHandle.new(), ready: ScrollHandle.new(), ended: ScrollHandle.new() };
     this.runDetailScroll = ScrollHandle.new();
@@ -102,6 +103,7 @@ export default class Factory extends View {
     });
     join(cx, (cx) => {
       cx.spawn(async (cx) => this.look(runRepos(), cx));
+      keepRun(this); // on every page: a chosen runbook that this list no longer has is let go
       loadRun(this, cx);
     });
   }

@@ -54,6 +54,7 @@ async function open({ runs = [], terminals = [], projects = [project("app"), pro
   /** What the board and each column were told to scroll to, from now on. */
   const scrolls = () => {
     const seen = [];
+    view.runPairScroll.scroll_to_item = (i) => seen.push(["pair", i]);
     view.runBoardScroll.scroll_to_item = (i) => seen.push(["board", i]);
     for (const [id, handle] of Object.entries(view.runScrolls)) handle.scroll_to_item = (i) => seen.push([id, i]);
     return seen;
@@ -105,16 +106,56 @@ test("Needs you and Working are newest first by start, Ready to push and Ended b
 test("a card: project, reference, runbook, time, title, a bar per stage, the state and its button; the question in full", async () => {
   const s = await open(MIXED());
   const card = s.text("card-a");
-  for (const x of ["Title a", "app · A#a · Fix a bug", "2 h 0 min", "review · " + QUESTION, "Answer", "Go to its space"]) assert.ok(card.includes(x), x);
-  assert.match(s.text("card-w"), /app · A#w · Fix a bug\n1 h 12 min\nTitle w\nreview · Working on review\nGo to its space/);
-  assert.match(s.text("card-p"), /4 h ago\nTitle p\nready to push · Fixed\n/);
-  assert.match(s.text("card-x"), /30 min ago\nTitle x\nfailed · The orchestrator's terminal ended before the run did/);
+  for (const x of ["Title a", "A#a · Fix a bug", "2 h 0 min", "review · " + QUESTION, "Answer", "Go to its space"]) assert.ok(card.includes(x), x);
+  assert.match(s.text("card-w"), /app\n1 h 12 min\nA#w · Fix a bug\nTitle w\nreview · Working on review\nGo to its space/);
+  assert.match(s.text("card-p"), /4 h ago\nA#p · Fix a bug\nTitle p\nready to push · Fixed\n/);
+  assert.match(s.text("card-x"), /30 min ago\nA#x · Fix a bug\nTitle x\nfailed · The orchestrator's terminal ended before the run did/);
   assert.match(s.text("card-s"), /(^|\n)stopped(\n|$)/);
   assert.equal(all(s.$("card-w")).filter((x) => called(x, "h")?.[0] === 4).length, 3, "a bar per stage");
   assert.ok(!called(s.$("run-state:a"), "truncate"), "the question is wrapped");
   assert.ok(called(s.$("run-state:x"), "truncate"));
   assert.deepEqual(called(s.$("run-state:x"), "tooltip"), ["failed · The orchestrator's terminal ended before the run did"]);
   assert.notDeepEqual(called(s.$("card-a"), "border_color"), called(s.$("card-w"), "border_color"), "Needs you stands out");
+});
+
+test("a card never cuts its reference; the project may be cut", async () => {
+  const s = await open({ runs: [done("d", HOUR)] });
+  const line = (words) => all(s.$("card-d")).find((x) => called(x, "child")?.[0] === words);
+  assert.ok(called(line("app"), "truncate"));
+  assert.ok(line("A#d · Fix a bug") && !called(line("A#d · Fix a bug"), "truncate"));
+});
+
+test("a card without a button has no row for them", async () => {
+  const s = await open({ runs: [done("d", HOUR), done("g", HOUR, { gone: true })] });
+  const rows = (id) => all(s.$("card-" + id)).filter((x) => called(x, "flex_wrap")).length;
+  assert.deepEqual([rows("d"), rows("g")], [1, 0]);
+});
+
+test("small windows: the board keeps a column and some height; details and board scroll sideways together", async () => {
+  const s = await open({ ...MIXED(), projects: [] });
+  const above = s.$("run-above");
+  assert.ok(byId(above, "run-filters") && byId(above, "empty-add"), "filters and offer are above the board");
+  for (const call of ["max_h_1_2", "min_h", "overflow_y_scroll"]) assert.ok(called(above, call), call);
+  assert.ok(called(s.$("run-body"), "min_h")[0] > 100, "the board's least height");
+  await s.tap("card-w");
+  const pair = s.$("run-pair");
+  assert.ok(called(pair, "overflow_x_scroll") && byId(pair, "run-column") && byId(pair, "run-side"));
+  assert.ok(called(s.$("run-column"), "min_w")[0] >= called(s.$("column-working"), "min_w")[0]);
+  assert.equal(called(s.$("run-side"), "w")[0], 400);
+  assert.equal(called(s.$("run-side"), "min_w")[0], 320);
+  assert.ok(!called(s.$("run-side"), "flex_none"), "it may shrink");
+});
+
+// The host's own scrolling is stopped by a handler on the element that scrolls: it is on a parent.
+test("the wheel is held around what scrolls, not on it", async () => {
+  const s = await open(MIXED());
+  await s.tap("card-w");
+  const tree = s.draw();
+  for (const id of ["cards-ended", "run-board", "run-detail"]) {
+    assert.ok(!called(byId(tree, id), "on_scroll_wheel"), id);
+    const around = all(tree).find((x) => called(x, "on_scroll_wheel") && called(x, "child")?.[0] === byId(tree, id));
+    assert.ok(around, "nothing holds the wheel of " + id);
+  }
 });
 
 test("columns keep a minimum width and the board scrolls sideways; cards are not squeezed", async () => {
@@ -275,6 +316,12 @@ test("a runbook's button has the newest run's title, else its name; one that no 
   assert.deepEqual(s.board().ready, ["d", "e"]);
   await s.relist(runs);
   assert.deepEqual(s.board().ready, ["d", "e", "g"], "it doesn't come back chosen");
+  await s.tap("runbook:docs"); // and with another page open when the list arrives
+  await s.tap("project-app");
+  await s.relist(runs.slice(0, 2));
+  await s.relist(runs);
+  await s.tap("nav-dashboard");
+  assert.deepEqual(s.board().ready, ["d", "e", "g"]);
 });
 
 test("an empty column stays and says so", async () => {
@@ -291,7 +338,7 @@ test("project choice: each project and Other folders, which only shows when a ru
   assert.equal(s.text("run-empty"), "No runs in lib.");
   await s.choose("run-project-other");
   assert.deepEqual(s.board().ready, ["o"]);
-  assert.match(s.text("card-o"), /other · A#o/);
+  assert.match(s.text("card-o"), /^other\n1 h ago\nA#o ·/);
   const none = await open({ runs: [done("d", HOUR)] });
   called(none.$("run-projects"), "on_open_change")[0](true, none.cx);
   assert.equal(none.$("run-project-other"), null);
@@ -302,8 +349,9 @@ test("projects: a root that is a subfolder or a linked worktree; a folder that i
   const projects = [project("web", { root: "/code/app/web" }), project("side", { root: "/wt/lib" }), project("old", { root: "/code/old" })];
   const runs = [done("a", HOUR), done("b", HOUR), done("c", HOUR, { repo: "/code/lib" }), done("o", HOUR, { repo: "/code/old" }), done("g", HOUR, { repo: "/code/gone" })];
   const s = await open({ runs, projects, folders });
-  const meta = (id) => s.text("card-" + id).split("\n").find((x) => x.includes(" · A#"));
-  assert.deepEqual(["a", "b", "c", "o", "g"].map((id) => meta(id).split(" · ")[0]), ["web", "web", "side", "old", "gone"]);
+  // the project is two lines above the reference: the time is between them
+  const place = (id) => { const lines = s.text("card-" + id).split("\n"); return lines[lines.findIndex((x) => x.startsWith("A#")) - 2]; };
+  assert.deepEqual(["a", "b", "c", "o", "g"].map(place), ["web", "web", "side", "old", "gone"]);
   assert.equal(s.$("note"), null);
   const asked = () => s.w.ran.filter(([c]) => c === "rev-parse").map(([, f]) => f).sort();
   const once = ["/code/app", "/code/app/web", "/code/gone", "/code/lib", "/code/old", "/wt/lib"];
@@ -478,16 +526,16 @@ test("the selected card scrolls into view: its column and the board; again once 
   const s = await open(MIXED()), seen = s.scrolls();
   await s.key("j");
   await s.key("j");
-  assert.deepEqual(seen.splice(0), [["board", 0], ["needs", 0], ["board", 0], ["needs", 1]]);
+  assert.deepEqual(seen.splice(0), [["pair", 0], ["board", 0], ["needs", 0], ["pair", 0], ["board", 0], ["needs", 1]]);
   await s.resize(600);
-  assert.deepEqual(seen.splice(0), [["board", 0], ["needs", 1]], "the details opened");
+  assert.deepEqual(seen.splice(0), [["pair", 0], ["board", 0], ["needs", 1]], "the details opened");
   await s.resize(900);
   assert.deepEqual(seen, [], "a resized window doesn't scroll");
   await s.escape();
   await s.tap("card-d");
   assert.deepEqual(seen, [], "a click: nothing before the layout");
   await s.resize(500);
-  assert.deepEqual(seen.splice(0), [["board", 3], ["ended", 2]]);
+  assert.deepEqual(seen.splice(0), [["pair", 0], ["board", 3], ["ended", 2]]);
   await s.tap("card-f");
   await s.resize(400);
   assert.deepEqual(seen, [], "once per opening");
