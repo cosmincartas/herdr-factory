@@ -1,49 +1,249 @@
-// The Factory screen: its side menu and its X.
+// The Factory screen: its side menu, a project's page, and closing it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { all, byId, called, click, fakeCx, host, resetHost, says } from "../../runs/test/fakes.mjs";
+import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
+import { CONFIG, FILE, file, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
 
-function open() {
-  resetHost();
-  const cx = fakeCx(), view = new Factory();
-  view.init({}, cx);
-  return { cx, draw: () => view.render(cx) };
-}
-const items = (el) => all(el).filter((x) => called(x, "id")?.[0].startsWith("nav-"));
-const selected = (el) => items(el).filter((x) => called(x, "bg")).map(says);
+const APP = repo("/code/app", { origin: "git@github.com:Own/app.git" });
+const LIB = repo("/code/lib", { origin: "git@github.com:own/lib" });
 
-test("factory: the menu has Dashboard and Issues, and starts on Dashboard", () => {
-  const { draw } = open();
-  assert.deepEqual(items(draw()).map(says), ["Dashboard", "Issues"]);
-  assert.deepEqual(selected(draw()), ["Dashboard"]);
-  assert.equal(says(byId(draw(), "page-dashboard")), "Dashboard");
-});
-
-test("factory: a click shows that page and marks its item", () => {
-  const { cx, draw } = open();
-  for (const [id, label] of [["issues", "Issues"], ["dashboard", "Dashboard"]]) {
-    const before = cx.redraws;
-    click(draw(), "nav-" + id, cx);
-    assert.equal(cx.redraws, before + 1);
-    assert.deepEqual(selected(draw()), [label]);
-    assert.equal(says(byId(draw(), "page-" + id)), label);
-  }
-});
-
-test("factory: the X closes the screen, on every page", () => {
-  const { cx, draw } = open(), closed = [];
+async function open(setup) {
+  const w = world(setup), closed = [];
   host.props = () => ({ overlay: "o1" });
   host.closeOverlay = (id) => closed.push(id);
-  for (const id of ["dashboard", "issues"]) {
-    click(draw(), "nav-" + id, cx);
-    click(draw(), "close", cx);
-  }
-  assert.deepEqual(closed, ["o1", "o1"]);
+  const cx = fakeCx(), view = new Factory();
+  view.init({}, cx);
+  await settle();
+  const draw = () => view.render(cx);
+  const tap = async (id) => { assert.ok(byId(draw(), id), "no " + id); click(draw(), id, cx); await settle(); };
+  const state = (field) => all(byId(draw(), field + "-field")).find((x) => x.fake.tag === "input").fake.args[0];
+  const type = async (field, text) => { const s = state(field); s.focus(); s.set_value(text); s.tell("submit"); await settle(); };
+  const escape = () => called(byId(draw(), "factory"), "on_key_down")[0]({ key: "escape" }, cx);
+  const text = (id) => (byId(draw(), id) ? says(byId(draw(), id)) : null);
+  return { w, cx, view, closed, draw, tap, state, type, escape, text };
+}
+const ids = (el, prefix) => all(el).map((x) => called(x, "id")?.[0]).filter((id) => id?.startsWith(prefix));
+const one = () => ({ files: { [FILE]: file(project("app", { github: ["Own/app"] })) }, folders: { "/code/app": APP, "/code/lib": LIB, "/plain": null }, open: ["/code/app", "/code/lib"] });
+
+test("menu: Dashboard, the Projects heading with +, the projects, then the suggestions; no Issues item", async () => {
+  const s = await open(one());
+  assert.equal(s.text("factory-menu"), ["Factory", "Dashboard", "Projects", "+", "A", "app", "lib", "/code/lib", "Add project"].join("\n"));
+  assert.deepEqual(ids(s.draw(), "nav-"), ["nav-dashboard"]);
+  assert.equal(s.text("page-dashboard"), "Dashboard");
 });
 
-test("factory: its icons exist", () => {
-  for (const el of all(open().draw()).filter((x) => x.fake.tag === "svg")) assert.ok(existsSync(new URL("../../../" + el.fake.args[0], import.meta.url)), el.fake.args[0]);
+test("empty screen: it says what a project is and offers the suggestions and +", async () => {
+  const s = await open({ folders: { "/code/app": APP }, open: ["/code/app"] });
+  assert.match(s.text("empty"), /one repository on this computer.*issues/);
+  assert.ok(byId(s.draw(), "offer-add-/code/app"));
+  assert.ok(byId(s.draw(), "projects-add"));
+  await s.tap("empty-add");
+  assert.ok(byId(s.draw(), "choice-/code/app"));
+});
+
+test("suggestion: Add project makes it, with its repository as issue source, and it stays after a restart", async () => {
+  const s = await open({ folders: { "/code/app": APP }, open: ["/code/app"] });
+  await s.tap("suggest-add-/code/app");
+  assert.deepEqual(s.w.saved(), [{ id: "app", name: "app", root: "/code/app", color: "ansi6", github: ["Own/app"], jira: [] }]);
+  assert.ok(byId(s.draw(), "setup"));
+  assert.deepEqual(ids(s.draw(), "suggest-"), []);
+  const again = await open({ files: { [FILE]: s.w.files.get(FILE) }, folders: { "/code/app": APP } });
+  assert.ok(byId(again.draw(), "project-app"));
+});
+
+test("suggestion: a remembered folder under a Jira key brings the key; factory.json stays", async () => {
+  const config = JSON.stringify({ repos: { APP: "~/app", GONE: "/nowhere" } });
+  const s = await open({ files: { [CONFIG]: config }, folders: { "/home/me/app": repo("/home/me/app") } });
+  assert.deepEqual(ids(s.draw(), "suggest-add-"), ["suggest-add-/home/me/app"]);
+  await s.tap("suggest-add-/home/me/app");
+  assert.deepEqual([s.w.saved()[0].jira, s.w.saved()[0].github], [["APP"], []]);
+  assert.deepEqual([s.w.files.get(CONFIG), s.w.writes], [config, [FILE]]);
+});
+
+test("+: a repository of an open space or a chosen folder; no git after its own change", async () => {
+  const s = await open(one());
+  await s.tap("projects-add");
+  await s.tap("choice-/code/lib");
+  assert.deepEqual(s.w.saved()[1].github, ["own/lib"]);
+  assert.equal(byId(s.draw(), "choices"), null);
+  assert.equal(s.w.ran.filter(([c, f]) => c === "rev-parse" && f === "/code/lib").length, 1);
+
+  s.w.folders["/code/web"] = repo("/code/web");
+  host.pickFolder = async () => "/code/web";
+  await s.tap("projects-add");
+  await s.tap("choose-folder");
+  assert.deepEqual(s.w.saved().map((p) => p.name), ["app", "lib", "web"]);
+});
+
+test("refusals: not in git, no such folder, and a root another project has, in + and in Change…", async () => {
+  const s = await open({ ...one(), files: { [FILE]: file(project("app"), project("lib")) } });
+  for (const [list, start] of [["+", () => s.tap("projects-add")], ["Change…", async () => { await s.tap("project-lib"); await s.tap("tab-setup"); await s.tap("root-change"); }]]) {
+    await start();
+    for (const [folder, why] of [["/plain", /isn't in a git repository/], ["/nowhere", /no such folder/], ["/code/app", /"app" already has/]]) {
+      host.pickFolder = async () => folder;
+      await s.tap("choose-folder");
+      assert.match(s.text("choices-error"), why, list);
+    }
+    await s.tap("choice-/code/app");
+    assert.match(s.text("choices-error"), /"app" already has/, list);
+    await s.tap("choices-cancel");
+  }
+  assert.deepEqual(s.w.writes, []);
+});
+
+test("rename, Change… and the sources: each is written", async () => {
+  const s = await open(one());
+  await s.tap("project-app");
+  assert.equal(s.text("issues"), "Empty for now.");
+  await s.tap("tab-setup");
+  assert.equal(s.text("root-folder"), "/code/app");
+  assert.match(s.text("root-remote"), /origin .*git@github.com:Own\/app.git/);
+  assert.equal(s.state("name").value(), "app");
+
+  await s.type("name", "My app");
+  assert.equal(s.w.saved()[0].name, "My app");
+  s.state("name").set_value("Other");
+  await s.tap("rename");
+  assert.equal(s.w.saved()[0].name, "Other");
+
+  await s.tap("root-change");
+  await s.tap("choice-/code/lib");
+  assert.equal(s.w.saved()[0].root, "/code/lib");
+  assert.equal(s.text("root-folder"), "/code/lib");
+
+  await s.type("jira", "abc");
+  await s.type("github", "o/two");
+  assert.deepEqual([s.w.saved()[0].jira, s.w.saved()[0].github], [["ABC"], ["Own/app", "o/two"]]);
+  assert.equal(s.state("jira").value(), "");
+  await s.tap("jira-remove-ABC");
+  await s.tap("github-remove-o/two");
+  assert.deepEqual([s.w.saved()[0].jira, s.w.saved()[0].github], [[], ["Own/app"]]);
+});
+
+test("refusals on the page: a malformed source, an empty name, a write that fails", async () => {
+  const s = await open(one());
+  await s.tap("project-app");
+  await s.tap("tab-setup");
+  await s.type("github", "nope");
+  assert.match(s.text("note"), /"nope" isn't a GitHub repository/);
+  assert.equal(s.state("github").value(), "nope");
+  await s.type("jira", "9");
+  assert.match(s.text("note"), /Jira project key/);
+  await s.type("name", " ");
+  assert.match(s.text("note"), /needs a name/);
+  host.writeTextFile = async () => { throw new Error("disk full"); };
+  await s.type("name", "x");
+  assert.match(s.text("note"), /Couldn't save .*disk full/);
+});
+
+test("warning: no remote of the root matches; it names both and blocks nothing", async () => {
+  const s = await open({ ...one(), files: { [FILE]: file(project("app", { github: ["else/where"] })) } });
+  await s.tap("project-app");
+  await s.tap("tab-setup");
+  assert.match(s.text("warning"), /else\/where.*origin \(git@github.com:Own\/app.git\)/);
+  await s.type("github", "own/APP");
+  assert.equal(byId(s.draw(), "warning"), null);
+});
+
+test("a root that is gone: Setup says so, and name, sources and Change… still work", async () => {
+  const s = await open({ ...one(), files: { [FILE]: file(project("app", { root: "/code/old" })) } });
+  await s.tap("project-app");
+  await s.tap("tab-setup");
+  assert.equal(s.text("root-remote"), "There is no such folder.");
+  await s.type("name", "Still here");
+  await s.type("jira", "APP");
+  await s.tap("root-change");
+  await s.tap("choice-/code/app");
+  assert.deepEqual([s.w.saved()[0].name, s.w.saved()[0].jira, s.w.saved()[0].root], ["Still here", ["APP"], "/code/app"]);
+});
+
+test("remove: it asks once, and only the file changes", async () => {
+  const s = await open(one());
+  await s.tap("project-app");
+  await s.tap("tab-setup");
+  await s.tap("remove");
+  assert.match(s.text("remove-question"), /only forgets it/);
+  await s.tap("remove-no");
+  assert.equal(s.w.saved().length, 1);
+  await s.tap("remove");
+  const before = s.w.ran.length;
+  host.run = () => assert.fail("no command");
+  await s.tap("remove-yes");
+  assert.deepEqual(s.w.saved(), []);
+  assert.deepEqual([s.w.writes, s.w.ran.length], [[FILE], before]);
+  assert.ok(byId(s.draw(), "empty"));
+});
+
+test("broken file: the error names it, and nothing on the screen writes", async () => {
+  const s = await open({ ...one(), files: { [FILE]: "{ nope" } });
+  assert.match(s.text("note"), /projects\.json can't be used/);
+  for (const prefix of ["projects-add", "project-", "offer-", "suggest-", "empty"]) assert.deepEqual(ids(s.draw(), prefix), [], prefix);
+  assert.deepEqual(s.w.writes, []);
+  await s.tap("close");
+  s.escape();
+  assert.deepEqual(s.closed, ["o1", "o1"]);
+});
+
+test("the timer reads the file again and looks at new places only, and only while visible", async () => {
+  const s = await open(one());
+  await s.tap("project-app");
+  const tick = async () => { s.cx.timers[0][1](s.cx); await settle(); };
+  const looked = s.w.ran.length;
+  await tick();
+  assert.equal(s.w.ran.length, looked);
+  s.w.files.set(FILE, file());
+  host.window = () => ({ visible: false });
+  await tick();
+  assert.ok(byId(s.draw(), "project-app"));
+  host.window = () => ({ visible: true });
+  await tick();
+  assert.ok(byId(s.draw(), "page-dashboard"), "removed by another window");
+});
+
+test("herdr-app check: no git calls and no writes", async () => {
+  const s = await open({ ...one(), more: { checking: () => true } });
+  s.draw();
+  assert.deepEqual([s.w.ran, s.w.writes, s.cx.timers], [[], [], []]);
+});
+
+test("the X closes the screen, on every page", async () => {
+  const s = await open(one());
+  await s.tap("close");
+  await s.tap("project-app");
+  await s.tap("close");
+  await s.tap("tab-setup");
+  await s.tap("close");
+  assert.deepEqual(s.closed, ["o1", "o1", "o1"]);
+});
+
+test("Escape: first the text field, the choice list or the question; then the screen", async () => {
+  const s = await open(one());
+  await s.tap("projects-add");
+  s.escape();
+  assert.equal(byId(s.draw(), "choices"), null);
+  await s.tap("project-app");
+  await s.tap("tab-setup");
+  await s.tap("root-change");
+  s.escape();
+  assert.equal(byId(s.draw(), "choices"), null);
+  await s.tap("remove");
+  s.escape();
+  assert.equal(byId(s.draw(), "remove-question"), null);
+  for (const [field, was] of [["name", "app"], ["github", ""], ["jira", ""]]) {
+    s.state(field).focus();
+    s.state(field).set_value("typed");
+    s.escape();
+    assert.equal(s.state(field).value(), was, field);
+  }
+  assert.deepEqual(s.closed, []);
+  s.escape();
+  assert.deepEqual(s.closed, ["o1"]);
+});
+
+test("its icons exist", async () => {
+  const s = await open(one());
+  for (const el of all(s.draw()).filter((x) => x.fake.tag === "svg")) assert.ok(existsSync(new URL("../../../" + el.fake.args[0], import.meta.url)), el.fake.args[0]);
 });

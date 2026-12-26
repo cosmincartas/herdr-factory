@@ -1,42 +1,311 @@
-// The Factory screen: covers the whole window. A side menu picks the page; the pages are empty for
-// now. The Factory button in the tab row (mods/factory-tabs) opens it with mod.open; it is a dialog,
-// so Escape closes it, as does the X.
+// The Factory screen: covers the whole window. A side menu has the Dashboard (empty for now), the
+// projects and the suggested ones; a project has the tabs Issues and Setup (setup.js). The Factory
+// button in the tab row (mods/factory-tabs) opens it with mod.open. The X and Escape close it; Escape
+// first leaves a text field, the choice list or the remove question.
 
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, props, theme } from "herdr";
+import { h_flex, v_flex, InputState } from "gpui-base";
+import { checking, closeOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
+import { add, addSource, mainGithub, remove, removeSource, rename, setRoot, suggestions } from "./projects.js";
+import { placeOf } from "./run-state.js";
+import { setup } from "./setup.js";
+import { Store } from "./store.js";
+import { button, choiceList, square, stop, tilde } from "./ui.js";
 
-const PAGES = [
-  { id: "dashboard", label: "Dashboard", icon: "mods/factory/dashboard.svg" },
-  { id: "issues", label: "Issues", icon: "mods/factory-tabs/issue.svg" },
-];
+const REFRESH_MS = 10000;
+const TABS = [["issues", "Issues"], ["setup", "Setup"]];
+const ABOUT = "A project is one repository on this computer, its root workspace, and the places its issues come from: GitHub repositories and Jira projects.";
+
+/** Where the open spaces of this computer are now. */
+function openPlaces() {
+  const all = panes();
+  return [...new Set(spaces().filter((s) => !s.machine).map((s) => placeOf(s, all)).filter(Boolean))];
+}
 
 export default class Factory extends View {
-  init() { this.page = "dashboard"; }
+  init(_props, cx) {
+    this.focus = cx.focus_handle();
+    this.store = new Store();
+    this.page = null; // a project's id; null: the Dashboard
+    this.tab = "issues";
+    this.places = []; // the folders of the open spaces
+    this.remembered = []; // factory.json's [{ key, folder }]
+    this.editing = null; // the text field that has the keyboard: "name", "github" or "jira"
+    this.choosing = null; // the open choice list: { kind: "add" | "root", id, error }
+    this.removing = false; // the remove question is open
+    this.note = null; // { page, text }: why the last action failed
+    this.adding = false;
+    this.named = null; // the name that the name field was filled with
+    this.fields = { name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY") };
+    if (checking()) return;
+    this.focus.focus();
+    cx.spawn(async (cx) => this.load(cx));
+    cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) cx.spawn(async (cx) => this.refresh(cx)); });
+  }
 
-  show(id, cx) { this.page = id; cx.notify(); }
+  textField(name, placeholder) {
+    const state = InputState.new({ value: "", placeholder });
+    state.on("focus", (_e, cx) => { this.editing = name; cx.notify(); });
+    state.on("blur", (_e, cx) => { if (this.editing === name) this.editing = null; cx.notify(); });
+    state.on("submit", (_e, cx) => this.submit(name, cx));
+    return state;
+  }
+
+  // ---------- what there is ----------
+
+  async load(cx) {
+    this.remembered = await this.store.remembered();
+    await this.refresh(cx);
+  }
+
+  /** Reads the projects again and has git look at the folders that are new. */
+  async refresh(cx) {
+    const changed = await this.store.read(), places = openPlaces();
+    const moved = places.join("\n") !== this.places.join("\n");
+    this.places = places;
+    if (changed) this.sync();
+    if (changed || moved) cx.notify();
+    const folders = [...this.store.projects.map((p) => p.root), ...places, ...this.remembered.map((r) => r.folder)];
+    await Promise.all([...new Set(folders)].filter((f) => !this.store.seen.has(f)).map(async (f) => {
+      await this.store.known(f);
+      cx.notify();
+    }));
+  }
+
+  project() { return this.store.projects.find((p) => p.id === this.page) ?? null; }
+
+  /** After the projects changed: the shown one may be gone, or have another name. */
+  sync() {
+    if (this.store.error) this.choosing = null;
+    const project = this.project();
+    if (!project) { if (this.page !== null) this.go(null); return; }
+    if (project.name !== this.named) { this.named = project.name; this.fields.name.set_value(project.name); }
+  }
+
+  repos(folders) { return folders.map((f) => this.store.seen.get(f)?.repo).filter(Boolean); }
+
+  suggested() {
+    const { store } = this;
+    // Not before git has looked at every root: a project's own repository would show up.
+    if (!store.loaded || store.error || store.projects.some((p) => !store.seen.has(p.root))) return [];
+    return suggestions(store.projects, (root) => store.keyOf(root), this.repos(this.places),
+      this.remembered.map((r) => ({ key: r.key, repo: store.seen.get(r.folder)?.repo })));
+  }
+
+  // ---------- moving around ----------
+
+  /** Takes the keyboard out of a text field: Escape then works on the screen. */
+  leave() {
+    this.editing = null;
+    this.focus.focus();
+  }
+
+  go(page, tab = "issues") {
+    this.leave();
+    this.page = page;
+    this.tab = tab;
+    this.choosing = null;
+    this.removing = false;
+    this.named = null;
+    this.fields.github.set_value("");
+    this.fields.jira.set_value("");
+    this.sync();
+  }
+
+  show(page, cx) { this.go(page); cx.notify(); }
+
+  showTab(tab, cx) { this.go(this.page, tab); cx.notify(); }
 
   close() { const id = props()?.overlay; if (id) closeOverlay(id); }
 
-  item(t, { id, label, icon }) {
-    const on = this.page === id;
-    return h_flex().id(`nav-${id}`).h(30).px(8).gap(9).flex_none().items_center().rounded(7).cursor_pointer()
-      .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .on_click((_e, cx) => this.show(id, cx)).child(svg(icon).size(15).flex_none()).child(label);
+  choose(kind, cx) {
+    this.leave();
+    this.removing = false;
+    this.note = null;
+    this.choosing = { kind, id: this.page, error: "" };
+    cx.notify();
+  }
+
+  cancelChoice(cx) { this.choosing = null; this.leave(); cx.notify(); }
+
+  askRemove(cx) { this.leave(); this.choosing = null; this.removing = true; cx.notify(); }
+
+  keepProject(cx) { this.removing = false; this.leave(); cx.notify(); }
+
+  key(e, cx) {
+    if (e.key !== "escape") return;
+    cx.stop_propagation();
+    if (this.editing) {
+      this.fields[this.editing].set_value(this.editing === "name" ? this.project()?.name ?? "" : "");
+      this.leave();
+    } else if (this.choosing) return this.cancelChoice(cx);
+    else if (this.removing) return this.keepProject(cx);
+    else return this.close();
+    cx.notify();
+  }
+
+  // ---------- changes ----------
+
+  /** Writes a change. `done` runs when it worked; why it didn't is shown on this page. */
+  apply(op, cx, done) {
+    const page = this.page;
+    this.note = null;
+    cx.spawn(async (cx) => {
+      const r = await this.store.change(op);
+      if (r.error) this.note = { page, text: r.error };
+      this.sync();
+      if (!r.error) done?.();
+      cx.notify();
+    });
+  }
+
+  submit(name, cx) {
+    const id = this.page, field = this.fields[name], text = field.value();
+    if (name === "name") return this.apply(rename(id, text), cx, () => { this.named = null; this.sync(); });
+    this.apply(addSource(id, name, text), cx, () => { if (this.page === id && field.value() === text) field.set_value(""); });
+  }
+
+  drop(kind, name, cx) { this.apply(removeSource(this.page, kind, name), cx); }
+
+  removeProject(cx) {
+    this.removing = false;
+    this.apply(remove(this.page), cx);
+  }
+
+  /** Makes a project; `ask`: the choice list it was picked in, or null for a suggestion. */
+  async addProject(pick, ask, cx) {
+    if (this.adding) return;
+    this.adding = true;
+    const page = this.page;
+    this.note = null;
+    this.store.keep(pick.repo);
+    const r = await this.store.change(add(pick), { roots: true });
+    this.adding = false;
+    if (r.error) this.refuse(ask, page, r.error);
+    this.sync();
+    // To the new project, unless the person moved on meanwhile.
+    if (!r.error && this.page === page && this.choosing === ask) this.go(r.id, "setup");
+    cx.notify();
+  }
+
+  refuse(ask, page, text) {
+    if (ask && this.choosing === ask) ask.error = text;
+    else this.note = { page, text };
+  }
+
+  suggestion(s, cx) { cx.spawn(async (cx) => this.addProject(s, null, cx)); }
+
+  /** A repository picked in the choice list: a new project, or another root for one. */
+  pick(repo, cx) {
+    const ask = this.choosing;
+    cx.spawn(async (cx) => this.take(ask, repo, cx));
+  }
+
+  async take(ask, repo, cx) {
+    if (ask.kind === "add") {
+      const github = mainGithub(repo.remotes);
+      return this.addProject({ repo, github: github ? [github] : [], jira: [] }, ask, cx);
+    }
+    this.note = null;
+    this.store.keep(repo);
+    const r = await this.store.change(setRoot(ask.id, repo), { roots: true });
+    if (r.error) this.refuse(ask, ask.id, r.error);
+    else if (this.choosing === ask) this.choosing = null;
+    this.sync();
+    cx.notify();
+  }
+
+  /** Choose folder…: the system's picker. */
+  browse(cx) {
+    const ask = this.choosing;
+    ask.error = "";
+    cx.spawn(async (cx) => {
+      const folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
+      this.leave();
+      if (!folder || this.choosing !== ask) return cx.notify();
+      const found = await this.store.chosen(folder);
+      if (this.choosing !== ask) return;
+      if (!found.repo) { ask.error = `${tilde(folder)}: ${found.why}`; return cx.notify(); }
+      await this.take(ask, found.repo, cx);
+    });
+  }
+
+  // ---------- drawing ----------
+
+  choices(t) {
+    const unique = new Map(this.repos(this.places).map((r) => [r.key, r]));
+    return choiceList(t, {
+      title: this.choosing.kind === "add" ? "Add a project" : "Change the root workspace",
+      repos: [...unique.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      error: this.choosing.error,
+      onPick: (repo, cx) => this.pick(repo, cx),
+      onFolder: (cx) => this.browse(cx),
+      onCancel: (_e, cx) => this.cancelChoice(cx),
+    });
+  }
+
+  row(t, id, on, onClick) {
+    return h_flex().id(id).h(30).px(8).gap(9).flex_none().items_center().rounded(7).cursor_pointer()
+      .text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", stop).on_click(onClick);
+  }
+
+  offer(t, s, prefix) {
+    return h_flex().id(`${prefix}-${s.repo.folder}`).flex_none().px(8).py(4).gap(8).items_center()
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().text_color(t.muted).child(s.repo.name))
+        .child(div().truncate().text_size(11).text_color(t.dim).child(tilde(s.repo.folder))))
+      .child(button(t, `${prefix}-add-${s.repo.folder}`, "Add project", (_e, cx) => this.suggestion(s, cx)));
+  }
+
+  menu(t, suggested) {
+    return v_flex().id("factory-menu").w(240).flex_none().min_h(0).px(8).pb(8).gap(2).bg(t.chrome).border_r(1).border_color(t.border)
+      .overflow_y_scrollbar()
+      .child(h_flex().h(46).flex_none().px(8).items_center().font_semibold().child("Factory"))
+      .child(this.row(t, "nav-dashboard", this.page === null, (_e, cx) => this.show(null, cx))
+        .child(svg("mods/factory/dashboard.svg").size(15).flex_none()).child("Dashboard"))
+      .child(h_flex().flex_none().px(8).pt(10).pb(2).items_center().justify_between()
+        .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Projects"))
+        .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => this.choose("add", cx)))))
+      .children(this.store.projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
+        .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))))
+      .children(suggested.map((s) => this.offer(t, s, "suggest")));
+  }
+
+  dashboard(t, suggested) {
+    const empty = this.store.loaded && !this.store.error && !this.store.projects.length;
+    return v_flex().id("dashboard").flex_1().min_h(0).py(14).gap(10).overflow_y_scrollbar()
+      .when(empty, (el) => el
+        .child(div().id("empty").flex_none().text_color(t.muted).child(ABOUT))
+        .children(suggested.map((s) => this.offer(t, s, "offer")))
+        .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => this.choose("add", cx), true))));
+  }
+
+  content(t, project, suggested) {
+    if (!project) return this.dashboard(t, suggested);
+    if (this.tab === "setup") return setup(this, t, project);
+    return div().id("issues").py(14).text_color(t.muted).child("Empty for now.");
   }
 
   render() {
-    const t = theme();
-    const page = PAGES.find(p => p.id === this.page);
+    const t = theme(), project = this.project(), suggested = this.suggested();
+    const tab = ([id, label]) => div().id(`tab-${id}`).flex_none().px(10).py(4).rounded(6).cursor_pointer()
+      .bg(this.tab === id ? t.selected : t.background).text_color(this.tab === id ? t.foreground : t.muted)
+      .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);
+    const note = this.store.error || (this.note?.page === this.page ? this.note.text : "");
     return h_flex().id("factory").size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
-      .child(v_flex().id("factory-menu").w(200).flex_none().px(8).gap(2).bg(t.chrome).border_r(1).border_color(t.border)
-        .child(h_flex().h(46).flex_none().px(8).items_center().font_semibold().child("Factory"))
-        .children(PAGES.map(p => this.item(t, p))))
-      .child(v_flex().id(`page-${page.id}`).flex_1().min_w(0).px(20)
-        .child(h_flex().h(46).flex_none().items_center().justify_between()
-          .child(div().text_size(15).font_semibold().child(page.label))
+      .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
+      .child(this.menu(t, suggested))
+      .child(v_flex().id(project ? `page-project-${project.id}` : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
+        .child(h_flex().h(46).flex_none().gap(12).items_center()
+          .child(div().min_w(0).truncate().text_size(15).font_semibold().child(project?.name ?? "Dashboard"))
+          .when(!!project, (el) => el.children(TABS.map(tab)))
+          .child(div().flex_1())
           .child(h_flex().id("close").size(28).mr(-8).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
-            .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click(() => this.close()).child(svg("mods/factory-tabs/win-close.svg").size(16)))));
+            .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click(() => this.close()).child(svg("mods/factory-tabs/win-close.svg").size(16))))
+        .when(!!note, (el) => el.child(div().id("note").flex_none().pt(8).text_color(t.blocked).child(note)))
+        .when(this.choosing?.kind === "add", (el) => el.child(this.choices(t)))
+        .child(this.content(t, project, suggested)));
   }
 }
