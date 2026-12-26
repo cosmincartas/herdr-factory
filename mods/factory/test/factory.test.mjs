@@ -437,24 +437,37 @@ test("from New space: a page chosen before git answers stays", async () => {
   }
 });
 
-test("from New space: a poll that brings changed projects while git is slow starts no second look", async () => {
-  const setup = here("/trees/fix", { folders: { "/code/lib2": { ...LIB, top: "/code/lib2" } } });
+/** As `here` in /trees/fix, with git waiting on these folders. → the screen, another window's write, and a release. */
+async function slow(folders, more) {
+  const setup = here("/trees/fix", more);
   world(setup);
   const exec = host.exec, held = {};
   setup.more.exec = async (command, args) => {
-    if (command === "git" && ["/trees/fix", "/code/lib2"].includes(args[1])) await new Promise((done) => (held[args[1]] ??= []).push(done));
+    if (command === "git" && folders.includes(args[1])) await new Promise((done) => (held[args[1]] ??= []).push(done));
     return exec(command, args);
   };
-  const release = async (folder) => { for (const done of held[folder]) done(); await settle(); };
   const s = await open(setup);
+  const poll = async (...projects) => { s.w.files.set(FILE, file(...projects)); s.cx.timers[0][1](s.cx); await settle(); };
+  const release = async (folder) => { for (const done of held[folder]) done(); await settle(); };
+  return { s, poll, release };
+}
+
+test("from New space: a root changed while git is slow is looked at before the choice", async () => {
+  const { s, poll, release } = await slow(["/trees/fix", "/code/lib2"], { folders: { "/code/lib2": { ...LIB, top: "/code/lib2" } } });
   // Another window gives lib another checkout of the same repository as its root.
-  s.w.files.set(FILE, file(project("app"), project("lib", { root: "/code/lib2" })));
-  s.cx.timers[0][1](s.cx);
-  await settle();
+  await poll(project("app"), project("lib", { root: "/code/lib2" }));
   await release("/trees/fix");
-  shows(s, "page-project-lib");
+  shows(s, "page-dashboard");
   await release("/code/lib2");
   shows(s, "page-project-lib");
+});
+
+test("from New space: the current space's project removed while git is slow: the first one left", async () => {
+  const { s, poll, release } = await slow(["/trees/fix"]);
+  await poll(project("app"));
+  await release("/trees/fix");
+  shows(s, "page-project-app");
+  shows(s, "issues");
 });
 
 test("Past runs… is on the Dashboard with and without projects: closes the screen, then opens the list", async () => {

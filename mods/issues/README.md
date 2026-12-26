@@ -121,7 +121,8 @@ What the Factory shows is decided in each project's **Setup**: its GitHub reposi
 `~/.config/herdr-factory/connectors.json` lists the sources; of one, a project takes only the login and `limit` (see
 [For automations](#for-automations)). `repos`, `query` and `jql` filter nothing there: they are read by the check after a
 terminal login, which prints for each source its name and the number of issues it found, or its error. Without the file
-there is one source, GitHub through `gh`. Connecting adds a source; edit the file to change these settings:
+there is one source, github.com; its login follows the precedence told below the table. Connecting adds a source; edit
+the file to change these settings:
 
 ```json
 {

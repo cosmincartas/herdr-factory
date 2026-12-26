@@ -105,12 +105,17 @@ export default class Factory extends View {
 
   /** Shows the project whose root is in the current space's repository, else the first one. */
   async openHere(cx) {
-    const { store } = this, { projects } = store, space = spaces().find((s) => s.active);
-    if (!projects.length) { this.landing = false; return; }
+    const { store } = this, space = spaces().find((s) => s.active);
     const folder = space && !space.machine ? placeOf(space, panes()) : null;
-    if (folder) await Promise.all([folder, ...projects.map((p) => p.root)].map((f) => store.known(f)));
+    let text, projects;
+    // A poll can bring another file while git looks: then the choice is made from that one.
+    do {
+      ({ text, projects } = store); // every read makes a new array, so the text tells a change
+      if (folder && projects.length) await Promise.all([folder, ...projects.map((p) => p.root)].map((f) => store.known(f)));
+    } while (this.landing && text !== store.text);
     if (!this.landing) return; // the person went elsewhere meanwhile
     this.landing = false;
+    if (!projects.length) return;
     const key = folder && store.keyOf(folder);
     this.show(((key && projects.find((p) => store.keyOf(p.root) === key)) || projects[0]).id, cx);
   }
