@@ -13,8 +13,9 @@ import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
 // A column's least width: under four of them the board scrolls sideways. It is also the board's least
-// beside the details, and LEAST its least height: the headings and part of a card.
-const COLUMN = 260, LEAST = 160;
+// beside the details. LEAST: the height the board keeps, for the headings and part of a card, while
+// what is above it can still keep ROW, about a row of filters.
+const COLUMN = 260, LEAST = 160, ROW = 40;
 // What each key moves by: [columns, cards].
 const MOVES = { down: [0, 1], j: [0, 1], up: [0, -1], k: [0, -1], left: [-1, 0], h: [-1, 0], right: [1, 0], l: [1, 0] };
 
@@ -193,7 +194,12 @@ function card(view, t, e, open, now) {
   const state = div().id("run-state:" + r.id).w_full().min_w(0).text_size(12).text_color(c.kind === "failed" ? t.blocked : needs ? t.foreground : t.muted);
   return v_flex().id("card-" + r.id).flex_none().gap(6).p(10).rounded(8).cursor_pointer()
     .border(1).border_color(on ? t.accent : needs ? t.blocked : t.border).bg(on ? t.selected : t.surface)
-    .on_mouse_down("left", stop).on_click((_e, cx) => select(view, r.id, cx))
+    .on_mouse_down("left", stop).on_click((_e, cx) => {
+      // Beside open details no new layout follows (see resized): another card comes into view now.
+      const beside = view.runSelected && view.runSelected !== r.id;
+      select(view, r.id, cx);
+      if (beside) reveal(view);
+    })
     .child(h_flex().gap(8).items_center().child(dot(t, c.kind))
       .when(!!e.project, (el) => el.child(square(e.project)))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(e.place || "Other folders"))
@@ -256,15 +262,16 @@ export function dashboardTab(view, t, all, offer) {
   const column = total ? board(view, t, found, filtered)
     : v_flex().id("run-list").flex_1().min_h(0).overflow_y_scrollbar().children(notes);
   return v_flex().id("dashboard").flex_1().min_h(0).pt(14)
-    // What is above the board takes half of the height at most, and gives way to the board's least.
-    .child(v_flex().id("run-above").min_h(0).max_h_1_2().overflow_y_scroll()
+    // What is above the board takes half of the height at most. In a low window it gives way first (its
+    // shrink), down to about a row, and only then the board below its least height.
+    .child(v_flex().id("run-above").min_h(total || error ? ROW : 0).flex_shrink(1000).max_h_1_2().overflow_y_scroll()
       .when(!!total, (el) => el.child(filterBar(view, t, all)))
       .when(!!error, (el) => el.child(div().id("runs-error").flex_none().pb(8).text_color(t.blocked).child("Couldn't list the runs: " + error)))
       .children(total ? notes : []))
     // The board and the details side by side; when both don't fit even at their least, the two scroll sideways.
-    .child(v_flex().id("run-body").relative().flex_1().min_h(LEAST)
+    .child(v_flex().id("run-body").relative().flex_grow(1).flex_shrink(1).flex_basis(LEAST).min_h(0)
       .child(h_flex().id("run-pair").size_full().items_stretch().overflow_x_scroll().track_scroll(view.runPairScroll)
-        .child(v_flex().id("run-column").flex_1().min_w(COLUMN).min_h(0).on_size_change((_size, cx) => resized(view, cx)).child(column))
+        .child(v_flex().id("run-column").flex_1().min_w(selected ? COLUMN : 0).min_h(0).on_size_change((_size, cx) => resized(view, cx)).child(column))
         .when(!!selected, (el) => el.pb(10).child(side(view, t, selected.run)))) // the padding: under the board's own bar
       .when(!!selected, (el) => el.child(Scrollbar.horizontal("run-pair").viewport_from_layout().absolute().bottom(0).left(0).right(0).h(9))));
 }

@@ -135,8 +135,11 @@ test("small windows: the board keeps a column and some height; details and board
   const s = await open({ ...MIXED(), projects: [] });
   const above = s.$("run-above");
   assert.ok(byId(above, "run-filters") && byId(above, "empty-add"), "filters and offer are above the board");
-  for (const call of ["max_h_1_2", "min_h", "overflow_y_scroll"]) assert.ok(called(above, call), call);
-  assert.ok(called(s.$("run-body"), "min_h")[0] > 100, "the board's least height");
+  for (const call of ["max_h_1_2", "overflow_y_scroll"]) assert.ok(called(above, call), call);
+  assert.ok(called(above, "min_h")[0] >= 30, "about a row of filters stays, however low the window");
+  const body = s.$("run-body");
+  assert.ok(called(body, "flex_basis")[0] > 100 && called(body, "min_h")[0] === 0, "the board's least height, which gives way");
+  assert.ok(called(above, "flex_shrink")[0] > called(body, "flex_shrink")[0], "after what is above it");
   await s.tap("card-w");
   const pair = s.$("run-pair");
   assert.ok(called(pair, "overflow_x_scroll") && byId(pair, "run-column") && byId(pair, "run-side"));
@@ -144,6 +147,17 @@ test("small windows: the board keeps a column and some height; details and board
   assert.equal(called(s.$("run-side"), "w")[0], 400);
   assert.equal(called(s.$("run-side"), "min_w")[0], 320);
   assert.ok(!called(s.$("run-side"), "flex_none"), "it may shrink");
+});
+
+test("the board's least width holds only beside the details; a column's always does", async () => {
+  const s = await open(MIXED());
+  const least = () => [called(s.$("run-column"), "min_w")[0], called(s.$("column-ended"), "min_w")[0]];
+  const [, column] = least();
+  assert.deepEqual(least(), [0, column], "alone, the board shrinks with the window and scrolls inside");
+  await s.tap("card-w");
+  assert.deepEqual(least(), [column, column]);
+  await s.tap("run-detail-close");
+  assert.deepEqual(least(), [0, column]);
 });
 
 // The host's own scrolling is stopped by a handler on the element that scrolls: it is on a parent.
@@ -536,7 +550,10 @@ test("the selected card scrolls into view: its column and the board; again once 
   assert.deepEqual(seen, [], "a click: nothing before the layout");
   await s.resize(500);
   assert.deepEqual(seen.splice(0), [["pair", 0], ["board", 3], ["ended", 2]]);
+  await s.tap("card-f"); // the details are open: there is no layout to wait for
+  assert.deepEqual(seen.splice(0), [["pair", 0], ["board", 3], ["ended", 1]]);
   await s.tap("card-f");
+  assert.deepEqual(seen, [], "the same run again: the person may have scrolled to its details");
   await s.resize(400);
   assert.deepEqual(seen, [], "once per opening");
 });
