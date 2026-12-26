@@ -337,6 +337,49 @@ test("base: a second remote, with a slash in its name, is fetched from itself; a
   await startFrom(w, "team/up/topic", (run) => assert.deepEqual([run.base, run.startedFrom], [latest, "team/up/topic"]));
 });
 
+test("base: a narrowed refspec still gives the fetched commit, for a picked branch and the default", async (t) => {
+  const w = await project(t);
+  originBranch(w, "release");
+  git(w.origin, "branch", "other");
+  git(w.repo, "config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other");
+  git(w.origin, "switch", "-q", "release"); const latest = commit(w.origin, "late"); git(w.origin, "switch", "-q", "trunk");
+  await startFrom(w, "origin/release", (run) => assert.equal(run.base, latest));
+  assert.equal(git(w.repo, "rev-parse", "origin/release"), latest);
+  await startFrom(w, undefined, (run) => assert.equal(run.base, git(w.origin, "rev-parse", "trunk")));
+});
+
+test("base: a remapped remote branch is fetched from where its refspec says", async (t) => {
+  const w = await project(t);
+  git(w.origin, "branch", "2.4"); // unrelated, with the name that the tracking ref has
+  originBranch(w, "release/2.4");
+  git(w.origin, "update-ref", "refs/pull/5/head", "trunk~1");
+  git(w.repo, "remote", "add", "upstream", w.origin);
+  git(w.repo, "config", "--replace-all", "remote.upstream.fetch", "+refs/heads/release/*:refs/remotes/upstream/*");
+  for (const spec of ["+refs/heads/trunk:refs/remotes/renamed/stable", "+refs/pull/*/head:refs/remotes/upstream/pr/*", "^refs/heads/nope"]) git(w.repo, "config", "--add", "remote.upstream.fetch", spec);
+  git(w.repo, "fetch", "-q", "upstream");
+  git(w.origin, "switch", "-q", "release/2.4"); const latest = commit(w.origin, "late"); git(w.origin, "switch", "-q", "trunk");
+  const trunk = commit(w.origin, "more"), pull = git(w.origin, "rev-parse", "trunk");
+  git(w.origin, "update-ref", "refs/pull/5/head", pull);
+  for (const [base, at] of [["upstream/2.4", latest], ["renamed/stable", trunk], ["upstream/pr/5", pull]]) {
+    await startFrom(w, base, async (run) => {
+      assert.deepEqual([run.base, run.startedFrom], [at, base]);
+      assert.deepEqual(await notes(w), []);
+    });
+  }
+  git(w.origin, "branch", "-q", "-D", "release/2.4");
+  await assert.rejects(start({ key: ISSUE.key, root: w.repo, base: "upstream/2.4" }, w.deps), /upstream\/2\.4 is gone at the remote/);
+  assert.equal(git(w.repo, "rev-parse", "upstream/2.4"), latest);
+  await w.nothing();
+});
+
+test("base: a short name can begin with refs/; a missing full ref is no short name", async (t) => {
+  const w = await project(t), one = git(w.repo, "rev-parse", "HEAD");
+  git(w.repo, "branch", "refs/release"); git(w.repo, "branch", "refs/heads/dev");
+  await startFrom(w, "refs/release", (run) => assert.deepEqual([run.base, run.startedFrom], [one, "refs/release"]));
+  await assert.rejects(start({ key: ISSUE.key, root: w.repo, base: "refs/heads/dev" }, w.deps), /There is no branch dev/);
+  await w.nothing("refs/heads/dev", "refs/release");
+});
+
 test("base: a remote that can't be reached starts from the last fetched state, with a note", async (t) => {
   const w = await project(t), tip = originBranch(w, "dev");
   git(w.repo, "remote", "set-url", "origin", join(w.dir, "nowhere"));

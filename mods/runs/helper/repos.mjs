@@ -86,9 +86,32 @@ export async function defaultStart(repo) {
 
 /** A branch by full ref or short name, local first. Tags, commits and a remote's HEAD aren't branches. */
 async function findBranch(repo, wanted) {
-  for (const ref of wanted.startsWith("refs/") ? [wanted] : ["refs/heads/" + wanted, "refs/remotes/" + wanted])
-    if (/^refs\/(heads|remotes)\//.test(ref) && (await hasRef(repo, ref)) && !(await git(repo, ["symbolic-ref", "-q", ref])).ok) return { ref, name: shortRef(ref) };
+  // A short name can begin with "refs/" too. A full ref that is missing is never taken for a short one.
+  for (const ref of /^refs\/(heads|remotes)\//.test(wanted) ? [wanted] : ["refs/heads/" + wanted, "refs/remotes/" + wanted])
+    if ((await hasRef(repo, ref)) && !(await git(repo, ["symbolic-ref", "-q", ref])).ok) return { ref, name: shortRef(ref) };
   throw new Error(`There is no branch ${shortRef(wanted)} in this repository: pick another one.`);
+}
+
+/**
+ * Where a remote-tracking ref is fetched from → { remote, source }: by the configured refspecs, the most specific
+ * one first; when none has it, by its name. Right before anything is written to it, or null.
+ */
+async function trackedFrom(repo, ref) {
+  // A remote's name can have a slash: the longest one that fits is it.
+  const remotes = (await git(repo, ["remote"])).out.split("\n").filter(Boolean).sort((a, b) => b.length - a.length);
+  const found = [];
+  for (const remote of remotes) {
+    for (const spec of (await git(repo, ["config", "--get-all", `remote.${remote}.fetch`])).out.split("\n")) {
+      const [source, to] = spec.replace(/^\+/, "").split(":");
+      if (!to || source.startsWith("^")) continue;
+      const [before, after] = to.split("*");
+      const fits = after === undefined ? to === ref : ref.startsWith(before) && ref.endsWith(after) && ref.length > before.length + after.length;
+      if (fits) found.push({ remote, source: after === undefined ? source : source.replace("*", ref.slice(before.length, ref.length - after.length)), weight: to.replace("*", "").length });
+    }
+  }
+  if (found.length) return found.sort((a, b) => b.weight - a.weight)[0];
+  const name = shortRef(ref), remote = remotes.find((x) => name.startsWith(x + "/"));
+  return remote ? { remote, source: "refs/heads/" + name.slice(remote.length + 1) } : null; // in full: a tag can have the same name
 }
 
 /** Where a new branch starts: `wanted`, else the default. A remote branch is fetched first. */
@@ -96,13 +119,11 @@ async function startPoint(repo, wanted) {
   const from = wanted === undefined ? await defaultStart(repo) : await findBranch(repo, wanted);
   if (from.checkedOut) return { ...from, warning: "The remote's default branch isn't known: started from what is checked out." };
   if (!from.ref.startsWith("refs/remotes/")) return { ...from, warning: null };
-  // A remote's name can have a slash: the longest one that fits is it.
-  const remote = (await git(repo, ["remote"])).out.split("\n").filter((x) => x && from.name.startsWith(x + "/")).sort((a, b) => b.length - a.length)[0];
-  const head = remote && "refs/heads/" + from.name.slice(remote.length + 1); // in full: a tag can have the same name
-  // In English, to tell a branch that is gone there from a remote that can't be reached.
-  const fetched = remote && (await exec("git", ["fetch", "--quiet", remote, head], { cwd: repo, timeout: 60000, env: { LC_ALL: "C" } }));
+  const at = await trackedFrom(repo, from.ref);
+  // To the ref by name: a narrowed refspec would leave it as it was. In English, to tell a gone branch from an unreachable remote.
+  const fetched = at && (await exec("git", ["fetch", "--quiet", at.remote, `+${at.source}:${from.ref}`], { cwd: repo, timeout: 60000, env: { LC_ALL: "C" } }));
   // Only for a picked branch: the default starts from the last fetched state either way.
-  if (wanted !== undefined && fetched && !fetched.ok && fetched.err.includes("couldn't find remote ref " + head))
+  if (wanted !== undefined && fetched && !fetched.ok && fetched.err.includes("couldn't find remote ref " + at.source))
     throw new Error(`The branch ${from.name} is gone at the remote: pick another one.`);
   return { ...from, warning: fetched?.ok ? null : `Couldn't fetch ${from.name}: started from the last fetched state.` };
 }
