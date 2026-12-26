@@ -1,9 +1,9 @@
 // Which local repository an issue belongs to, and a worktree for it.
 
 import { execFile } from "node:child_process";
-import { access, mkdir, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, realpath, rename, rmdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 export const CONFIG = join(homedir(), ".config/herdr-factory/factory.json");
 
@@ -77,15 +77,47 @@ async function startPoint(repo) {
   return { ref: head.out, warning: fetched.ok ? null : `Couldn't fetch ${head.out}: started from the last fetched state.` };
 }
 
-/** A new worktree on a new branch → { path, branch, base, warning, undo() }. */
-export async function addWorktree(repo, wanted, root) {
+const hasBranch = async (repo, branch) => (await git(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" + branch])).ok;
+/** A path as git will name it, also when its last parts aren't there yet. */
+const real = (path) => realpath(path).catch(async () => (dirname(path) === path ? path : join(await real(dirname(path)), basename(path))));
+
+/**
+ * The first free name from `wanted` and the folder of its worktree, under `trees` → { branch, path }.
+ * Taken: the branch exists, or the folder does (git adds no worktree to one with files in it).
+ */
+export async function freeName(repo, wanted, trees) {
+  for (let n = 1; ; n++) {
+    const branch = n > 1 ? `${wanted}-${n}` : wanted;
+    const path = await real(resolve(repo, trees, basename(repo), branch.replace(/[^\w.-]+/g, "-")));
+    if (!(await hasBranch(repo, branch)) && !(await lstat(path).then(() => true, () => false))) return { branch, path };
+  }
+}
+
+/** A new worktree on a new branch → { path, branch, base, warning, undo() }. `shown`: the only branch and folder it may get. */
+export async function addWorktree(repo, wanted, trees, shown = {}) {
   const from = await startPoint(repo);
-  const taken = async (b) => (await git(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" + b])).ok;
-  let branch = wanted;
-  for (let n = 2; await taken(branch); n++) branch = `${wanted}-${n}`;
-  const path = join(root, basename(repo), branch.replace(/[^\w.-]+/g, "-"));
-  const r = await git(repo, ["worktree", "add", "--no-track", "-b", branch, path, from.ref], 300000);
-  if (!r.ok) throw new Error("git worktree add failed: " + r.err.slice(0, 300));
+  const { branch, path } = await freeName(repo, wanted, trees);
+  const meanwhile = (name) => new Error(`The branch ${name} was taken meanwhile: start again.`);
+  if (shown.branch !== undefined && branch !== shown.branch) throw meanwhile(shown.branch);
+  if (shown.folder !== undefined && path !== shown.folder) throw new Error(`The folder for the worktree changed meanwhile, it would be ${path} now: start again.`);
+  // The branch first: that fails when it exists, so from here on it is this call's to remove.
+  const made = await git(repo, ["branch", "--no-track", branch, from.ref]);
+  if (!made.ok) throw (await hasBranch(repo, branch)) ? meanwhile(branch) : new Error("git branch failed: " + made.err.slice(0, 300));
+  const drop = () => git(repo, ["branch", "-D", branch]);
+  // Then the folder, the same way: git would also take an empty one that someone else made meanwhile.
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await mkdir(path).catch((e) => { throw e.code === "EEXIST" ? meanwhile(branch) : e; });
+  } catch (e) { await drop(); throw e; }
+  const r = await git(repo, ["worktree", "add", path, branch], 300000);
+  if (!r.ok) {
+    // A failing hook leaves the worktree, which git removes itself. rmdir takes the reserved folder only while it
+    // is empty: what someone else has put there since stays.
+    await git(repo, ["worktree", "remove", "--force", path]);
+    await rmdir(path).catch(() => {});
+    await drop();
+    throw new Error("git worktree add failed: " + r.err.slice(0, 300));
+  }
   const base = (await git(path, ["rev-parse", "HEAD"])).out;
   const undo = async () => { await git(repo, ["worktree", "remove", "--force", path]); await git(repo, ["branch", "-D", branch]); };
   return { path: await realpath(path), branch, base, warning: from.warning, undo };

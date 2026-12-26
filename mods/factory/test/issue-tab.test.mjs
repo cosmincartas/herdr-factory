@@ -91,7 +91,7 @@ test("details: only what the issue has, safe Markdown, and Open in the tracker",
   assert.match(s.text("issue-detail"), /Select an issue/);
   await s.tap("row-github:me/app#1");
   const detail = s.text("issue-detail");
-  assert.match(detail, /me\/app#1\nOpen in GitHub\nTitle me\/app#1\nAssignee\nann\nLabels\nbug\nUpdated\n2 h ago/);
+  assert.match(detail, /me\/app#1\nOpen in GitHub\nStart work…\nTitle me\/app#1\nAssignee\nann\nLabels\nbug\nUpdated\n2 h ago/);
   assert.doesNotMatch(detail, /Status|Type|Priority/);
   const body = all(s.draw()).find((x) => x.fake.tag === "markdown");
   assert.deepEqual(called(body, "raw_html"), [false]);
@@ -102,7 +102,7 @@ test("details: only what the issue has, safe Markdown, and Open in the tracker",
   await s.tap("issue-open");
   assert.deepEqual(s.opened(), ["https://ok.test/", "https://x.test/me/app#1"]);
   await s.tap("row-jira:APP-2");
-  assert.match(s.text("issue-detail"), /Open in Jira\n.*\nStatus\nIn Progress\nType\nTask\nPriority\nHigh\n/);
+  assert.match(s.text("issue-detail"), /Open in Jira\nStart work…\n.*\nStatus\nIn Progress\nType\nTask\nPriority\nHigh\n/);
   assert.match(s.text("issue-detail"), /No description/);
 });
 

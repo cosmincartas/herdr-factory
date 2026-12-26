@@ -3,7 +3,8 @@
 // tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs) opens it
 // with mod.open. The X and Escape close it; Escape first leaves a text field, the choice list or the
 // remove question, or clears the issue search.
-// The Issues tab is in issue-tab.js, and takes keys of its own.
+// The Issues tab is in issue-tab.js, and takes keys of its own. Its Start work dialog (start-work.js)
+// lies over the whole screen and takes the keys and Escape before anything else.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
@@ -14,6 +15,7 @@ import { issueKey, issueTab, readComments } from "./issue-tab.js";
 import { counts } from "./issues.js";
 import { add, addSource, mainGithub, remove, removeSource, rename, setRoot, suggestions } from "./projects.js";
 import { placeOf } from "./run-state.js";
+import { join } from "./run-store.js";
 import { setup } from "./setup.js";
 import { Store } from "./store.js";
 import { button, choiceList, square, stop, tilde } from "./ui.js";
@@ -54,6 +56,8 @@ export default class Factory extends View {
     this.comments = new CommentStore();
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
+    this.dialog = null; // the open Start work dialog
+    this.handed = null; // { key, run }: the run last started from the selected issue
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
     this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
@@ -63,6 +67,7 @@ export default class Factory extends View {
     this.focus.focus();
     cx.spawn(async (cx) => this.load(cx));
     this.poll = cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) cx.spawn(async (cx) => this.refresh(cx)); });
+    join(cx); // the runs: where Go to its space leads
   }
 
   textField(name, placeholder) {
@@ -159,12 +164,14 @@ export default class Factory extends View {
       this.fields.search.set_value("");
       this.filters.provider = null;
       this.selected = null;
+      this.handed = null;
       this.comments.stop();
       this.listScroll.scroll_to_item(0);
     }
     this.page = page;
     this.tab = tab;
     if (tab !== "issues") this.comments.stop(); // nobody looks at the issue
+    this.dialog = null;
     this.choosing = null;
     this.removing = false;
     this.fields.github.set_value("");
@@ -187,6 +194,7 @@ export default class Factory extends View {
   /** Herdr calls this when the screen goes: the timers would go with it, so they end here. */
   close() {
     this.closed = true;
+    this.dialog = null;
     this.fields.token.set_value("");
     this.poll?.cancel();
     this.comments.stop();
@@ -206,8 +214,11 @@ export default class Factory extends View {
 
   keepProject(cx) { this.removing = false; this.leave(); cx.notify(); }
 
-  /** Escape: leaves the text field, the choice list or the remove question, or clears the search; else closes the screen. */
+  closeDialog(cx) { this.dialog = null; this.leave(); cx.notify(); }
+
+  /** Escape: closes the dialog, unless it is starting; else leaves the text field, the choice list or the remove question, or clears the search; else closes the screen. */
   escape(cx) {
+    if (this.dialog) { if (!this.dialog.busy) this.closeDialog(cx); return; }
     this.fields.token.set_value("");
     if (this.editing) {
       this.fields[this.editing].set_value(this.editing === "name" ? this.project()?.name ?? "" : "");
@@ -221,6 +232,10 @@ export default class Factory extends View {
 
   key(e, cx) {
     const project = this.project(), m = e.modifiers ?? {};
+    if (this.dialog) {
+      if (e.key === "enter" && !(m.control || m.alt || m.platform || m.shift)) this.dialog.enter(cx);
+      return;
+    }
     if (!project || this.tab !== "issues" || this.editing || this.choosing || this.removing) return;
     if (m.control || m.alt || m.platform || (m.shift && e.key !== "/")) return; // some layouts type / with shift
     issueKey(this, project, e, cx);
@@ -386,7 +401,7 @@ export default class Factory extends View {
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);
     const note = this.store.error || (this.note?.page === this.page ? this.note.text : "");
     const connections = this.page === CONNECTIONS;
-    return h_flex().id("factory").size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
+    return h_flex().id("factory").relative().size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => this.key(e, cx))
       .child(this.menu(t, suggested))
@@ -400,6 +415,7 @@ export default class Factory extends View {
             .on_click(() => this.dismiss()).child(svg("mods/factory-tabs/win-close.svg").size(16))))
         .when(!!note, (el) => el.child(div().id("note").flex_none().pt(8).text_color(t.blocked).child(note)))
         .when(this.choosing?.kind === "add", (el) => el.child(this.choices(t)))
-        .child(this.content(t, project, suggested)));
+        .child(this.content(t, project, suggested)))
+      .when(!!this.dialog, (el) => el.child(this.dialog.render(t)));
   }
 }

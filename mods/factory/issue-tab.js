@@ -4,6 +4,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { PROVIDERS, age, commentsTitle, emptyText, isWeb, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "./issues.js";
+import { goThere, startWork, wayTo } from "./start-work.js";
 import { button, field, stop } from "./ui.js";
 
 const MAX_ROWS = 200; // a plain scroll area: past this, narrow the filters
@@ -35,7 +36,10 @@ export function readComments(view, cx, opened = false) {
 function select(view, key, cx) {
   view.leave();
   const opened = key !== view.selected;
-  if (opened) view.detailScroll.scroll_to_item(0);
+  if (opened) {
+    view.detailScroll.scroll_to_item(0);
+    view.handed = null; // the message goes with its issue, for good
+  }
   view.selected = key;
   if (opened) readComments(view, cx, true);
   cx.notify();
@@ -65,6 +69,7 @@ export function issueKey(view, project, e, cx) {
   else if (e.key === "/") { view.fields.search.focus(); cx.stop_propagation(); }
   else if (e.key === "r") view.fetchIssues(cx);
   else if (e.key === "o" && at >= 0) open(view, rows[at].url, cx);
+  else if (e.key === "s" && at >= 0) startWork(view, project, rows[at], cx);
 }
 
 /** A button that shows whether it is chosen. */
@@ -113,6 +118,14 @@ function row(view, t, x) {
       .when(!!x.updated, (el) => el.child(div().flex_none().child(age(x.updated)))));
 }
 
+/** What was started on this issue from here. */
+function handed(view, t, started) {
+  const to = wayTo(started);
+  return h_flex().id("handed").gap(8).items_center().px(10).py(6).rounded(6).bg(t.raised).text_size(12)
+    .child(div().flex_1().min_w(0).child("Handed to the factory"))
+    .when(!!to, (el) => el.child(button(t, "handed-go", "Go to its space", () => goThere(view, to))));
+}
+
 // Other people wrote it: no raw HTML, and a link only opens a web page.
 const markdown = (view, id, text) => TextView.markdown(id, text).raw_html(false).selectable(true).on_link_click((url, cx) => open(view, url, cx));
 
@@ -140,14 +153,16 @@ function comments(view, t, x) {
     .when(busy || (!kept?.comments && !kept?.error), (el) => el.child(line("comments-loading", "Loading comments…")));
 }
 
-function details(view, t, x) {
+function details(view, t, project, x) {
   if (!x) return div().p(16).text_color(t.muted).child("Select an issue to read it.");
   const facts = [["Status", statusOf(x)], ["Type", x.type], ["Priority", x.priority], ["Assignee", x.assignees?.join(", ")],
     ["Labels", x.labels?.join(", ")], ["Updated", x.updated && age(x.updated)]].filter(([, value]) => value);
   return v_flex().p(16).gap(12)
     .child(h_flex().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(x.ref))
-      .when(isWeb(x.url), (el) => el.child(button(t, "issue-open", "Open in " + PROVIDERS[x.provider], (_e, cx) => open(view, x.url, cx)))))
+      .when(isWeb(x.url), (el) => el.child(button(t, "issue-open", "Open in " + PROVIDERS[x.provider], (_e, cx) => open(view, x.url, cx))))
+      .child(button(t, "issue-start", "Start work…", (_e, cx) => startWork(view, project, x, cx), true)))
+    .when(view.handed?.key === x.key, (el) => el.child(handed(view, t, view.handed.run)))
     .child(div().text_size(17).font_semibold().child(x.title))
     .child(v_flex().gap(2).text_size(12).children(facts.map(([name, value]) => h_flex().gap(8)
       .child(div().w(70).flex_none().text_color(t.muted).child(name))
@@ -175,5 +190,5 @@ export function issueTab(view, t, project) {
         .when(found.length > rows.length, (el) => el.child(div().id("issue-cap").flex_none().px(10).py(6).text_size(11.5).text_color(t.muted)
           .child(`Showing ${rows.length} of ${found.length}: narrow the search or the filters.`))))
       .child(div().id("issue-detail").flex_1().min_w(0).min_h(0).overflow_y_scrollbar().track_scroll(view.detailScroll)
-        .child(details(view, t, selected))));
+        .child(details(view, t, project, selected))));
 }
