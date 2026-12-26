@@ -1,9 +1,41 @@
 # Factory
 
 A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`).
-Its side menu has the Dashboard (empty for now), your projects, suggested ones, and **Connections**
-at its foot. The X or Escape closes it; Escape first closes the Start work dialog, leaves a text
-field, the choice list or the remove question, or clears the issue search.
+Its side menu has the Dashboard, your projects, suggested ones, and **Connections** at its foot.
+The X or Escape closes it; Escape first closes the Start work dialog, leaves a text field, the choice
+list or the remove question, closes a run's details, or clears the search.
+
+## Dashboard
+
+Every factory run, of all projects, also when its space is closed or its worktree is gone (see
+[Factory runs](../runs/README.md)), in three groups:
+
+- **Needs you:** a card per run with the question in full, **Answer** when a terminal waits, and
+  **Go to its space**. Answer closes the screen and opens that terminal: you answer there.
+- **Working:** a row with the project, title, reference, runbook, a bar per stage, the state in words
+  and how long it has been going.
+- **Ended:** done, failed and stopped, also a run whose orchestrator died; with how long ago it ended.
+
+Needs you and Working are newest first by start, Ended by end. The side menu says how many runs need
+you. **Go to its space** isn't there when both the space and the worktree are gone.
+
+Selecting a run shows its details beside the list, as **Past runs** does: stages, agents, the branch
+and size of its changes, report, activity, **Open issue** and **Stop** (press twice). The size and the
+report are read for the selected run only.
+
+A run belongs to the project whose root is in the same git repository as the run's repository, also
+when the root is a subfolder or a linked worktree. A run of no project is under **Other folders**.
+
+The filters combine: All, Needs you, Working or Ended; a project; and a search over title, reference
+and project that wants every word.
+
+| Key | What it does |
+|---|---|
+| `j` `k`, arrows | select the next or previous run |
+| `/` | search |
+| Escape | close the details, then clear the search, then close |
+
+The list is the newest 200 runs and any older one that is still going.
 
 ## Projects
 

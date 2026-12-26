@@ -44,6 +44,7 @@ const BASE = make(["h_flex", "v_flex"]) + `
 export const TextView = { markdown: (...a) => globalThis.fakeElement("markdown", ...a) };
 export const Button = { new: (id) => globalThis.fakeElement("button").id(id) };
 export const Scrollbar = { horizontal: () => globalThis.fakeElement("scrollbar"), vertical: () => globalThis.fakeElement("scrollbar") };
+export const Popover = { new: (id) => globalThis.fakeElement("popover").id(id) };
 export const Input = { new: (state) => globalThis.fakeElement("input", state) };
 export const Textarea = { new: (state) => globalThis.fakeElement("input", state) };
 export const TextareaState = { new: (options) => InputState.new(options) };
@@ -71,7 +72,9 @@ export const settle = async () => { for (let i = 0; i < 30; i++) await new Promi
 
 // ---------- reading a tree ----------
 
-const kids = (el) => el.fake.calls.filter(([k]) => k === "child" || k === "children").flatMap(([, ...a]) => a.flat());
+// A popover's trigger, and its content while it is open.
+const kids = (el) => el.fake.calls.filter(([k]) => k === "child" || k === "children" || k === "trigger" || (k === "content" && called(el, "open")?.[0]))
+  .flatMap(([, ...a]) => a.flat());
 /** Every element, depth first. */
 export const all = (el) => [el, ...kids(el).filter((k) => k?.fake).flatMap(all)];
 export const called = (el, name) => el.fake.calls.find(([k]) => k === name)?.slice(1);

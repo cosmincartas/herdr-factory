@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
 import { runsNow } from "./run-store.js";
-import { activeRun, browse, button, isWeb, markdown, readRunFile } from "./ui.js";
+import { activeRun, browse, button, isWeb, markdown, readRunFile } from "./run-ui.js";
 
 export class IssueView {
   constructor() { this.read = {}; } // the shown run's { id, text }

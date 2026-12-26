@@ -7,7 +7,7 @@ import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { home, panes, spaces, window } from "herdr";
 import { placeOf } from "./run-state.js";
 import { command, refresh } from "./run-store.js";
-import { button, heading, hold } from "./ui.js";
+import { button, heading, hold } from "./run-ui.js";
 
 const START_TIMEOUT = 480000;
 const MAX_GOAL = 4000; // as in helper/runs.mjs
