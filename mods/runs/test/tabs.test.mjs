@@ -1,7 +1,8 @@
 // The tab row's Run and Issue panels: the row itself, in front of a pretend layout.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byId, called, click, fakeCx, host, resetHost, settle } from "./fakes.mjs";
+import { readFile } from "node:fs/promises";
+import { all, byId, called, click, fakeCx, host, resetHost, settle } from "./fakes.mjs";
 
 const { default: Tabs } = await import("../../factory-tabs/main.js");
 const run = (id, more = {}) => ({ id, created: 1, status: "running", space: "s1", worktree: "/w/" + id, issue: { ref: "A#1", title: "T" }, stages: [], ...more });
@@ -59,6 +60,22 @@ test("tabs: Run and Issue are offered only in a space with a run", async () => {
   assert.deepEqual(goal.buttons(), ["run", "files", "changes"]);
   const old = await world({ runs: DONE, children: ["files", "changes"] }); // another layout
   assert.deepEqual(old.buttons(), ["files", "changes"]);
+});
+
+test("tabs: Factory comes first in every space, opens the whole window and leaves the panel alone", async () => {
+  const w = await world({ runs: DONE, shown: "files" }), opened = [], { run } = host;
+  host.run = (name, args) => { if (name === "mod.open") opened.push(args.name); else run(name, args); };
+  for (const id of ["s1", "s2"]) {
+    w.go(id);
+    const ids = all(w.draw()).map((el) => called(el, "id")?.[0]).filter((x) => x === "factory" || x?.startsWith("panel-"));
+    assert.equal(ids[0], "factory");
+    const before = w.shows();
+    click(w.draw(), "factory", w.cx);
+    assert.deepEqual([w.settled(), w.shows()], [[], before]);
+  }
+  assert.deepEqual(opened, ["factory", "factory"]);
+  const { overlay } = JSON.parse(await readFile(new URL("../../factory/mod.json", import.meta.url), "utf8"));
+  assert.deepEqual(overlay, { kind: "dialog", width: 1, height: 1, frame: "none" });
 });
 
 test("tabs: spaces without a run remember Files and Changes as before", async () => {

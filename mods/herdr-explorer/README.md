@@ -1,24 +1,22 @@
 # herdr-explorer
 
-A keyboard-driven file explorer pane for [Herdr](https://herdr.dev) that opens files in a
-Helix pane next to it. It works with upstream Helix (25.07+) and evil-helix; no editor plugin needed.
+A keyboard-driven file explorer for [Herdr](https://herdr.dev). It opens files in Neovim,
+Helix (25.07+) or evil-helix.
 
 - The tree is rooted at the git checkout (else the folder) of the terminal you last focused,
   and remembers each project's open folders.
-- Files open in a Helix pane **in the current tab**, never one in another tab: the tab's
-  paired Helix (the one you last opened into or revealed from there), else the last focused
-  Helix in the tab, else any Helix in the tab. With none in the tab, a new `hx` pane opens
-  to the right.
+- Files open in the current tab. The explorer prefers the paired editor, then the last
+  focused editor, then any Neovim or Helix pane. If none is open, it starts Neovim to the right.
 - Git status marks (`M` `A` `D` `U`), a dot on folders with changes, live updates through
   a folder watch (local) or a 10 s refresh (remote spaces).
 - Laid out like Orca's Files pane: a toolbar (folder name, Collapse All, Refresh, and a `…` menu
   with Show Dotfiles), a **Names | Contents** switch, then the tree. Hover the folder name to see
-  which Helix pane files open in.
+  which editor pane files open in.
 - **Find files** (`/`, Names): fuzzy match on file names over the whole checkout, like Orca's; the
   matches show as a tree of their folders (`h`/`l` fold them). It uses
   `rg --files` (`.gitignore` respected, hidden files included, `.git` left out), falling back to `find`.
 - **Search** (`?`, Contents): file contents through ripgrep, like Orca's search. Results are grouped by file
-  and open in Helix at the matching line and column. It has match case, whole word, regex,
+  and open in the editor at the matching line and column. It has match case, whole word, regex,
   files to include and files to exclude (comma-separated globs), and stops at 2,000 matches.
 - Drag a row onto a terminal to paste its path.
 - **Markdown preview**: `.md`, `.markdown` and `.mdx` rows have an eye at their right end; click it
@@ -27,22 +25,20 @@ Helix pane next to it. It works with upstream Helix (25.07+) and evil-helix; no 
 - **New, rename, delete** (`a`, `r`, `d`): the name is typed in the tree, like Orca's and VS Code's;
   a delete asks first and goes to the Trash. See [File operations](#file-operations).
 
-## How it reaches Helix
+## How it reaches the editor
 
-Helix has no remote-control API, and Herdr can't type `:` into it (Helix asks the terminal
-for detailed key reports, so Shift+; arrives as Shift+;). So the explorer writes the path
-to `$XDG_RUNTIME_DIR/herdr-explorer/<terminal id>` and presses `Esc`, `F12` in that
-terminal. Helix binds F12 to `:open %sh{herdr-explorer take}`, which prints the queued
-path and deletes it. Esc first means it works from insert mode and with a picker open.
+The explorer writes the path to `$XDG_RUNTIME_DIR/herdr-explorer/<terminal id>` and
+presses F12. The editor runs `herdr-explorer take` to print the path and delete the queue file.
+If the file remains queued, the explorer retries with Esc followed by F12.
 
-The other way, `herdr-explorer reveal <file>` (bound to `space e` below) writes a reveal request.
-The explorer expands to that file, selects it, takes the keyboard, and pairs with that Helix.
+In the other direction, `herdr-explorer reveal <file>` selects the file in the explorer,
+moves focus there and pairs the sending editor with the explorer in that tab.
 
 ## Install
 
 herdr-factory's `install.sh` (at the repo root) links this folder to
 `~/.config/herdr-app/mods/herdr-explorer` and `bin/herdr-explorer` to `~/.local/bin`
-(Helix must find it on `PATH`).
+(the editor must find it on `PATH`).
 
 `mod.json` has `"place": "none"`, so Herdr doesn't dock it anywhere by itself. The
 `herdr-factory` layout puts it in the side panel's Files slot, in place of Herdr's `files` mod:
@@ -52,7 +48,16 @@ id `files`, so the tab bar's **Files** button still opens it.
 Herdr doesn't see edits inside a symlinked folder: keep the repo's `watch.sh` running, or run
 `touch -h ~/.config/herdr-app/mods/herdr-explorer` after a change.
 
-Then add to `~/.config/helix/config.toml`:
+### Neovim
+
+For existing panes, bind F12 in normal, insert and visual modes to run `herdr-explorer take`.
+Open the returned path and use `setcursorcharpos()` for an optional `:line` or `:line:column`
+suffix. Lines and character columns start at 1. Bind `Space e` to run `herdr-explorer reveal`
+with the current buffer's absolute path. New panes receive the location on the command line.
+
+### Helix
+
+Add to `~/.config/helix/config.toml`
 
 ```toml
 [keys.normal]
@@ -72,7 +77,9 @@ F12 = ["normal_mode", ":open %sh{herdr-explorer take}"]
 F12 = ["normal_mode", ":open %sh{herdr-explorer take}"]
 ```
 
-And a Herdr key to jump to the explorer and back, in `~/.config/herdr-app/keys.json`:
+## Optional Herdr shortcuts
+
+To toggle explorer focus, add this binding in `~/.config/herdr-app/keys.json`
 
 ```json
 { "global": { "alt-e": "herdr-explorer.toggle-focus" },
@@ -99,13 +106,13 @@ Herdr keys can start them too, while the panel is shown (`keys.json` actions onl
 ## Ctrl+click a path in a terminal
 
 `link.js` takes Herdr's Ctrl+clicks on file paths in terminals (compiler errors, `rg` output, an
-agent's `src/foo.rs:42:7`) and opens them in that tab's Helix the same way the explorer does, at
-the line and column when the path has them. With no Helix in the tab, a new `hx` pane opens beside
+agent's `src/foo.rs:42:7`) and opens them in that tab's editor the same way the explorer does, at
+the line and column when the path has them. With no editor in the tab, a new Neovim pane opens beside
 the clicked terminal. Folders, pictures, PDFs, media, archives and binaries, and remote paths, go
 to Herdr's usual opener. `mod.json` declares the link rule; Herdr then adds
 `"link_handlers": ["herdr-explorer"]` to the layout's root (remove it there to turn this off).
 
-The Helix picked (paired, else last focused, else any in the tab) is kept in the mod's
+The chosen editor (paired, else last focused, else any in the tab) is kept in the mod's
 `localStorage`, so clicks and the explorer agree on it.
 
 ## Keys (explorer focused)
@@ -113,10 +120,10 @@ The Helix picked (paired, else last focused, else any in the tab) is kept in the
 | Key | Action |
 |---|---|
 | `j` `k` / arrows | Move |
-| `l` / `→` | Expand folder, or open file in Helix and focus it |
+| `l` / `→` | Expand folder, or open file in the editor and focus it |
 | `h` / `←` | Collapse folder, or go to its parent |
-| `enter` | Toggle folder, or open file in Helix and focus it |
-| `o` | Open file in Helix, keep the explorer focused |
+| `enter` | Toggle folder, or open file in the editor and focus it |
+| `o` | Open file in the editor, keep the explorer focused |
 | `p` | Markdown file: show it rendered in the tab's preview pane (as the row's eye does) |
 | `gg` / `ge` (also `G`), `ctrl-d` / `ctrl-u` | Top / end, half page |
 | `gw` | Jump: label the rows on screen, type a label to move there (like Helix's `gw`) |
@@ -127,15 +134,15 @@ The Helix picked (paired, else last focused, else any in the tab) is kept in the
 | `R` | Refresh |
 | `/` | Find files |
 | `?` | Search file contents |
-| `esc` / `q` | Back to the paired Helix |
+| `esc` / `q` | Back to the paired editor |
 
 In Find files and Search, letters type into the box and these keys work while typing:
 
 | Key | Action |
 |---|---|
 | `↑` `↓`, `ctrl-p` `ctrl-n` | Choose a result |
-| `enter` | Open in Helix and focus it (on a Search file row: fold it) |
-| `shift-enter` | Open in Helix, keep the explorer focused |
+| `enter` | Open in the editor and focus it (on a Search file row: fold it) |
+| `shift-enter` | Open in the editor, keep the explorer focused |
 | `alt-c` / `alt-w` / `alt-r` | Search: match case / whole word / regex |
 | `esc` | Find files: clear it. Search: back to the tree |
 
@@ -149,7 +156,7 @@ runs `sh` through `exec`, so they work on remote spaces too.
 
 - **New** (`a`): a name row opens at the top of the selected folder (opening it), or of the selected
   file's folder; with no row selected, at the root. `a/b/c.ts` makes the missing folders on the way;
-  a trailing `/` makes a folder. A new file opens in Helix, the way `l` opens one.
+  a trailing `/` makes a folder. A new file opens in the editor, the way `l` opens one.
 - **Rename** (`r`): the row turns into its name, with the part before the extension selected. A path
   such as `../` is refused, but `sub/name` moves the entry into `sub` (made if missing). An open
   folder keeps its open subfolders. Only the case may change (`readme.md` → `README.md`).
@@ -166,11 +173,11 @@ Helix keeps a renamed or deleted file's buffer under the old path.
 
 At the top of `router.js`:
 
-- `EDITORS`: program keys treated as Helix (Herdr names Helix panes `hx`; evil-helix's binary is also `hx`).
-- `OPEN_KEY`: the key pressed to open (`f12`). Change it here and in Helix if F12 is taken.
-- `FALLBACK_AFTER`: `hc keys` takes ~32 ms per key, so the key goes alone first; if Helix hasn't
+- `EDITORS`: program keys for existing editor panes (`hx` and `nvim`).
+- `OPEN_KEY`: the key pressed to open (`f12`). Change it here and in the editor if F12 is taken.
+- `FALLBACK_AFTER`: `hc keys` takes ~32 ms per key, so the key goes alone first; if the editor hasn't
   taken the file after this many ms (a picker or prompt is open), `esc` and the key follow.
-- `EDITOR_ARGV`: what a new editor pane runs.
+- `EDITOR_ARGV`: what a new editor pane runs. Use `["hx"]` to default to Helix.
 
 ## Development
 
@@ -190,7 +197,7 @@ seeded work is over the host's budget.
 
 ## Limits
 
-- Remote spaces are untested. A Helix on another machine needs `herdr-explorer` on that
+- Remote spaces are untested. An editor on another machine needs `herdr-explorer` on that
   machine's `PATH` to receive files, and can't reveal (Herdr's folder watch is local only).
 - Up to 500 entries per folder and 5,000 rows in the tree. The tree and Find files build only the
   rows on screen, so a long list scrolls smoothly.

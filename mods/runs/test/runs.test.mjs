@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec, findRepos, projectKey, slugOf } from "../helper/repos.mjs";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { answer, finishWords, fold, launch, listRuns, options, paths, report, runDiff, runStages, start, startWords, stop } from "../helper/runs.mjs";
+import { answer, finishWords, fold, launch, listRuns, options, paths, report, runDiff, runStages, slug, start, startWords, stop } from "../helper/runs.mjs";
 import { condition, duration, word } from "../run-state.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -39,6 +39,22 @@ test("runbooks: every one loads, and its brief has no gaps", async () => {
 test("runbooks: a stage without its section is refused", () => {
   assert.throws(() => parseRunbook("---\nname: x\nstages: a, b\n---\n## a\n"), /must match/);
   assert.throws(() => parseRunbook("## a\n"), /header/);
+});
+
+test("runbooks: what a branch starts with", async () => {
+  assert.deepEqual((await loadRunbooks()).map((r) => [r.name, r.branch]), [["bug", "fix"], ["docs", "docs"], ["feature", "feat"], ["investigate", "chore"]]);
+  const parse = (line) => parseRunbook(`---\nname: x\n${line}stages: a\n---\n## a\n`).branch;
+  assert.equal(parse(""), "feat");
+  assert.equal(parse("branch: perf\n"), "perf");
+  for (const bad of ["-x", "a/b", "a b", "Fix"]) assert.throws(() => parse(`branch: ${bad}\n`), /"branch" must be/);
+});
+
+test("slug: cut between words, and inside one only when it is too long by itself", () => {
+  assert.equal(slug("Show factory runs inside their space instead", 40), "show-factory-runs-inside-their-space");
+  assert.equal(slug("One two", 3), "one");
+  assert.equal(slug("One two", 7), "one-two");
+  assert.equal(slug("Extraordinary", 5), "extra");
+  assert.equal(slug("?!", 5), "");
 });
 
 test("runbooks: each stage's own text", () => {
@@ -73,7 +89,7 @@ test("start: fetched base, own branch and worktree, a brief, and a safe command"
   const w = await world(t);
   const run = await start({ key: ISSUE.key, repo: w.repo }, w.deps);
   assert.equal(run.runbook, "bug");
-  assert.equal(run.branch, "factory/shop-7-checkout-fails-it-s-a-touch-pwned-crash");
+  assert.equal(run.branch, "fix/shop-7-checkout-fails-it-s-a-touch-pwned-crash");
   assert.equal(run.base, git(w.origin, "rev-parse", "HEAD"));
   assert.equal(git(run.worktree, "branch", "--show-current"), run.branch);
   assert.throws(() => git(run.worktree, "rev-parse", "@{u}")); // nothing to push to by accident
@@ -93,7 +109,7 @@ test("start: fetched base, own branch and worktree, a brief, and a safe command"
 test("start: a failed launch leaves nothing behind", async (t) => {
   const w = await world(t);
   await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, { ...w.deps, open: async () => { throw new Error("no window"); } }), /no window/);
-  assert.equal(git(w.repo, "branch", "--list", "factory/*"), "");
+  assert.equal(git(w.repo, "branch", "--list", "fix/*"), "");
   assert.equal(git(w.repo, "worktree", "list").split("\n").length, 1);
   assert.deepEqual(await listRuns(w.at), []);
   assert.ok(!existsSync(w.deps.config));

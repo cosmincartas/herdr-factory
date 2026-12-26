@@ -1,5 +1,5 @@
-// Ctrl+click on a file path in a terminal: open it in that tab's Helix, the way the explorer
-// does (router.js), at the clicked :line:column. With no Helix in the tab, a new hx pane opens
+// Ctrl+click on a file path in a terminal: open it in that tab's editor, the way the explorer
+// does (router.js), at the clicked :line:column. With no editor in the tab, a new Neovim pane opens
 // beside the clicked terminal. The layout turns this on with "link_handlers": ["herdr-explorer"].
 import { exec, notify } from "herdr";
 import { Router } from "./router.js";
@@ -17,7 +17,7 @@ export async function handleLink({ link, source }) {
     await new Router().open(link.path + at, { folder: source.cwd ?? undefined, tab: source.tab, beside: source.pane });
     return "handled";
   } catch (e) {
-    notify({ level: "error", title: "Couldn't open in Helix", body: String(e?.message ?? e) });
+    notify({ level: "error", title: "Couldn't open in the editor", body: String(e?.message ?? e) });
     return "pass";  // the file still opens the usual way
   }
 }

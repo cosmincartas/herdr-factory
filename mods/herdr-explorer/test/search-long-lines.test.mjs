@@ -127,12 +127,12 @@ function seededExplorer(result) {
   return { explorer, cx };
 }
 
-/** The path opening the selected search row hands Helix. */
-async function openedPath(result) {
+/** The command used to open the selected search row in a new editor. */
+async function openedArgs(result) {
   const { explorer, cx } = seededExplorer(result);
   explorer.activate("search", true, cx);
   await flush();
-  return calls.run.find(call => call.name === "terminal.open")?.args.argv[1] ?? null;
+  return calls.run.find(call => call.name === "terminal.open")?.args.argv ?? null;
 }
 
 // ---- resultRow's rendered text (the UI stubs record it) ----
@@ -239,8 +239,8 @@ test("parseMatches: a late first match in a 3.7 MB non-ASCII line does not walk 
 
   // The exact column counts the characters before the match, and is worked out on opening.
   const expected = blocks * CHARS_PER_WIDE + 1;
-  assert.equal(await openedPath(result), `/repo/late.txt:7:${expected}`);
-  assert.equal(await openedPath(result), `/repo/late.txt:7:${expected}`, "opening a row twice should be stable");
+  assert.deepEqual(await openedArgs(result), ["nvim", `+call setcursorcharpos(7,${expected})`, "--", "/repo/late.txt"]);
+  assert.deepEqual(await openedArgs(result), ["nvim", `+call setcursorcharpos(7,${expected})`, "--", "/repo/late.txt"], "opening a row twice should be stable");
 });
 
 test("parseMatches: an early match with a distant second match walks only the preview", () => {
@@ -287,7 +287,7 @@ test("parseMatches: the eager cutoff — a prefix of thousands of ASCII characte
   assert.ok(bulk.count < 200 * 2048, `200 such lines read ${bulk.count} code points`);
 
   // Opening the row still gives rg's exact column, computed there.
-  assert.equal(await openedPath(result), `/repo/cut.txt:7:${first + 1}`);
+  assert.deepEqual(await openedArgs(result), ["nvim", `+call setcursorcharpos(7,${first + 1})`, "--", "/repo/cut.txt"]);
 });
 
 test("parseMatches: a deep row keeps its source context and every highlight in the window", async () => {
@@ -313,7 +313,7 @@ test("parseMatches: a deep row keeps its source context and every highlight in t
 
   // The plan's rendering rule still holds on this window, and the column is exact on opening.
   assert.ok(rendered(m).startsWith("…" + line.slice(first - 26, first) + NEEDLE));
-  assert.equal(await openedPath(result), `/repo/deep.txt:1:${first + 1}`);
+  assert.deepEqual(await openedArgs(result), ["nvim", `+call setcursorcharpos(1,${first + 1})`, "--", "/repo/deep.txt"]);
 });
 
 test("opening a deep row releases the full line it held for the column", async () => {
@@ -322,7 +322,7 @@ test("opening a deep row releases the full line it held for the column", async (
   const result = parse(rgMatch("deep.txt", line, [needleAt(9_002)]));
   const m = result.files[0].matches[0];
 
-  assert.equal(await openedPath(result), `/repo/deep.txt:7:${head.length + 1}`);
+  assert.deepEqual(await openedArgs(result), ["nvim", `+call setcursorcharpos(7,${head.length + 1})`, "--", "/repo/deep.txt"]);
   // Only the stored preview is left: the 9,000-character source the column needed is gone.
   assert.ok(longestString(m) <= 500, `the parsed row still holds a string of ${longestString(m)} characters`);
 });

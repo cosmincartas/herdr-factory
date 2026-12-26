@@ -1,31 +1,35 @@
-// Which Helix pane a file goes to, and how it gets there.
-//
-// Helix has no remote-control API, and `hc keys` can't type ":" into it (Helix asks
-// for detailed key reports, so Shift+; arrives as Shift+;, not ":"). So the router
-// leaves the path in a per-terminal file and presses one key that Helix binds to
-//   F12 = ":open %sh{herdr-explorer take}"
-// `herdr-explorer take` prints that file and deletes it (see bin/herdr-explorer).
+// Neovim and Helix share the same per-terminal queue. F12 in either editor
+// runs `herdr-explorer take`, which prints the queued path and deletes it.
 //
 // herdr-core holds `hc keys` until about 3 s after a person last typed or clicked in that
-// terminal, so a press can wait seconds after you touch Helix. Opens made meanwhile don't press
+// terminal, so a press can wait seconds after you touch the editor. Opens made meanwhile don't press
 // again: they replace the queued path, and the press already waiting opens the newest file, once.
 import { panes, focused, exec, hc, run, readTextFile, writeTextFile } from "herdr";
 
-/** Program keys Herdr gives Helix panes (evil-helix's binary is also `hx`). */
-export const EDITORS = new Set(["hx"]);
-/** The key Helix binds to `:open %sh{herdr-explorer take}`. */
+/** Program keys for panes with the F12 binding. */
+export const EDITORS = new Set(["hx", "nvim"]);
+/** The key both editors bind to the queue reader. */
 export const OPEN_KEY = "f12";
-/** `hc keys` takes about 32 ms per key, so OPEN_KEY goes alone first. If Helix hasn't taken
+/** `hc keys` takes about 32 ms per key, so OPEN_KEY goes alone first. If the editor hasn't taken
  *  the file within this many ms (a picker or prompt is open, or insert mode without the
- *  binding), Esc then OPEN_KEY follow. Remote Helix panes always get both at once. */
+ *  binding), Esc then OPEN_KEY follow. Remote editor panes always get both at once. */
 export const FALLBACK_AFTER = 150;
-/** What a new editor pane runs when no Helix pane is open. */
-export const EDITOR_ARGV = ["hx"];
+/** What a new editor pane runs when no editor pane is open. */
+export const EDITOR_ARGV = ["nvim"];
+
+// Only numeric positions enter the Ex command. A filename is always one
+// separate argument, even with spaces or Ex metacharacters.
+function editorArgs(path) {
+  if (EDITOR_ARGV[0] !== "nvim") return [...EDITOR_ARGV, path];
+  const at = /^(.+?):(\d+)(?::(\d+))?$/.exec(path);
+  if (!at) return [...EDITOR_ARGV, "--", path];
+  return [...EDITOR_ARGV, `+call setcursorcharpos(${at[2]},${at[3] ?? 1})`, "--", at[1]];
+}
 
 // $1: the terminal's id, $2: the path. Written whole, then renamed, so `take` never reads half.
 const QUEUE = 'd="${XDG_RUNTIME_DIR:-/tmp}/herdr-explorer"; mkdir -p "$d" && printf "%s" "$2" > "$d/$1.tmp" && mv -f "$d/$1.tmp" "$d/$1" && printf "%s" "$d/$1"';
 
-/** localStorage key: the paired and last focused Helix per tab, shared with link.js (Ctrl+clicks). */
+/** localStorage key: the paired and last focused editor per tab, shared with link.js (Ctrl+clicks). */
 const STORE = "router";
 
 /** terminal -> its hand-over still being pressed. Module-wide, so every Router (link.js makes its
@@ -37,10 +41,10 @@ const idOf = address => address.split("/").pop();
 export const isEditor = p => Boolean(p?.terminal) && EDITORS.has(p.program?.key);
 
 export class Router {
-  // Everything is kept per tab: a file only ever goes to a Helix in the tab you're in.
+  // Everything is kept per tab: a file only ever goes to an editor in the tab you're in.
   // `paired` (tab -> the editor files go to: the last one opened into, or the one that asked
-  // to reveal) and `lastEditor` (tab -> the last focused Helix) live in localStorage, so the
-  // explorer and link.js (a separate copy of this class) pick the same Helix.
+  // to reveal) and `lastEditor` (tab -> the last focused editor) live in localStorage, so the
+  // explorer and link.js (a separate copy of this class) pick the same editor.
   constructor() {
     /** tab -> the last focused terminal pane (to split beside). */
     this.lastPane = new Map();
@@ -76,14 +80,14 @@ export class Router {
     }
   }
 
-  /** Pairs a Helix (one that asked to reveal) for its own tab. */
+  /** Pairs an editor (one that asked to reveal) for its own tab. */
   pair(terminal) {
     const tab = panes().find(p => p.terminal === terminal)?.tab ?? focused()?.tab;
     if (tab) this.remember("paired", tab, terminal);
   }
 
-  /** The Helix pane in `tab` (default: the current one) to open in: the paired one, else the
-   *  last focused one, else any. Null: that tab has none (a Helix in another tab doesn't count). */
+  /** The editor pane in `tab` (default: the current one) to open in: the paired one, else the
+   *  last focused one, else any. Null: that tab has none (an editor in another tab doesn't count). */
   target(tab = focused()?.tab) {
     if (!tab) return null;
     const editors = panes().filter(p => p.tab === tab && isEditor(p)), s = this.stored();
@@ -91,10 +95,10 @@ export class Router {
     return live(s.paired[tab]) ?? live(s.lastEditor[tab]) ?? editors[0] ?? null;
   }
 
-  /** Opens `path` in the target editor, or in a new Helix pane. Resolves with
+  /** Opens `path` in the target editor, or in a new editor pane. Resolves with
    *  { terminal, queued, on } for a handed-over file, or null for a new pane. */
   /** `sleep(ms)`: the caller's cx.sleep (scripts have no setTimeout); without one, Esc and
-   *  OPEN_KEY go together. `tab`: open in that tab's Helix; `beside`: the pane a new one splits from. */
+   *  OPEN_KEY go together. `tab`: open in that tab's editor; `beside`: the pane a new one splits from. */
   async open(path, { folder, focus = true, sleep, tab, beside } = {}) {
     const p = this.target(tab);
     if (!p) { this.spawn(path, folder, beside); return null; }
@@ -120,9 +124,9 @@ export class Router {
     return { terminal: p.terminal, queued, on };
   }
 
-  /** Presses OPEN_KEY until Helix has taken `queued`: Esc then OPEN_KEY if it hasn't within
-   *  FALLBACK_AFTER, and once more if a newer path landed after Helix took the last one (an open
-   *  that came while this press was held, but just after Helix ran `take`). Resolves once Helix
+  /** Presses OPEN_KEY until the editor has taken `queued`: Esc then OPEN_KEY if it hasn't within
+   *  FALLBACK_AFTER, and once more if a newer path landed after the editor took the last one (an open
+   *  that came while this press was held, but just after the editor ran `take`). Resolves once the editor
    *  has taken the path or the fallback has had FALLBACK_AFTER to work. */
   async deliver(terminal, queued, sleep) {
     for (let round = 0; round < 2; round++) {
@@ -141,13 +145,13 @@ export class Router {
   async queue(id, path, on) {
     if (!on && this.runtime) {
       const file = `${this.runtime}/${id}`;
-      // A file Helix never took gets replaced; `take` may delete it under us, so try again.
+      // A file the editor never took gets replaced; `take` may delete it under us, so try again.
       for (let i = 0; i < 3; i++) {
         try { await writeTextFile(file, path, await readTextFile(file)); return file; } catch {}
       }
     }
     const q = await exec("sh", ["-c", QUEUE, "herdr-explorer", id, path], { on });
-    if (q.code !== 0) throw new Error(q.stderr.trim() || "Cannot queue the file for Helix");
+    if (q.code !== 0) throw new Error(q.stderr.trim() || "Cannot queue the file for the editor");
     return q.stdout;
   }
 
@@ -156,7 +160,7 @@ export class Router {
     if (k.code !== 0) throw new Error(k.stderr.trim() || `hc keys ${terminal} failed`);
   }
 
-  /** True once Helix has taken the queued file (`take` deletes it), false after `ms`. */
+  /** True once the editor has taken the queued file (`take` deletes it), false after `ms`. */
   async taken(file, ms, sleep) {
     for (const end = Date.now() + ms; Date.now() < end;) {
       if ((await readTextFile(file).catch(() => "")) === null) return true;
@@ -173,7 +177,7 @@ export class Router {
   }
 
   spawn(path, folder, beside) {
-    const args = { argv: [...EDITOR_ARGV, path], folder };
+    const args = { argv: editorArgs(path), folder };
     // A split goes beside the focused pane; start from this tab's last terminal pane, not the explorer.
     const tab = focused()?.tab, last = beside ?? (tab ? this.lastPane.get(tab) : null);
     if (last && panes().some(p => p.pane === last)) run("pane.focus", { pane: last });

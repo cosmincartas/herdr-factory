@@ -82,3 +82,37 @@ test("a Ctrl+click Router (no sleep) still presses Esc and F12 itself", async ()
   assert.deepEqual(calls.hc.map(c => c.args.slice(2)), [["esc", OPEN_KEY]]);
   assert.deepEqual(h.opened, ["/repo/a.ts"]);
 });
+
+test("Neovim consumes the same F12 queue, with positions and spaces intact", async () => {
+  const h = helix();
+  state.panes = () => [{ pane: "p1", terminal: HX, tab: TAB, program: { key: "nvim" } }];
+  h.release();
+  await router().open("/repo/my file.tsx:9:4", { sleep });
+  assert.deepEqual(h.opened, ["/repo/my file.tsx:9:4"]);
+  assert.deepEqual(calls.hc.map(c => c.args.slice(2)), [[OPEN_KEY]]);
+});
+
+test("pairing can switch between Helix and Neovim without crossing tabs", () => {
+  const r = router();
+  state.panes = () => [
+    { terminal: "remote", tab: "elsewhere", program: { key: "nvim" } },
+    { terminal: HX, tab: TAB, program: { key: "hx" } },
+    { terminal: "n", tab: TAB, program: { key: "nvim" } },
+  ];
+  r.pair("n");
+  assert.equal(r.target(TAB).terminal, "n");
+  r.pair(HX);
+  assert.equal(r.target(TAB).terminal, HX);
+});
+
+test("new tabs open Neovim with a separate filename argument and optional cursor position", async () => {
+  const r = router();
+  await r.open("/repo/a b.js");
+  await r.open("/repo/a b.js:32");
+  await r.open("/repo/x:y #1.js:3:8");
+  assert.deepEqual(calls.run.filter(c => c.name === "terminal.open").map(c => c.args.argv), [
+    ["nvim", "--", "/repo/a b.js"],
+    ["nvim", "+call setcursorcharpos(32,1)", "--", "/repo/a b.js"],
+    ["nvim", "+call setcursorcharpos(3,8)", "--", "/repo/x:y #1.js"],
+  ]);
+});

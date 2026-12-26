@@ -61,7 +61,7 @@ const left = async (w) => (existsSync(w.at.runs) ? readdir(w.at.runs) : []);
 test("goal: runs in the person's checkout, on their branch, in their space", async (t) => {
   const w = await world(t), before = await snapshot(w.repo);
   const run = await w.goal({ worktree: join(w.repo, ".") }), dir = join(w.at.runs, run.id), head = git(w.repo, "rev-parse", "HEAD");
-  assert.match(run.id, /^goal-add-a-dark-mode-it-s-tou-\d{4}-\d{6}$/);
+  assert.match(run.id, /^goal-add-a-dark-mode-it-s-\d{4}-\d{6}$/);
   const { issue, goal, machine, repo, worktree, branch, base, from, adopted, existing, runbook } = JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
   assert.deepEqual({ issue, goal, machine, repo, worktree, branch, base, from, adopted, existing, runbook }, {
     issue: null, goal: GOAL, machine: null, repo: w.repo, worktree: w.repo, branch: "feat", base: head, from: w.from, adopted: true, existing: "draft", runbook: "feature",

@@ -36,6 +36,9 @@ Herdr's `main` layout plus:
   terminals shows the stages and the question, with a button per answer; its **Run** and
   **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes
   and in a space's menu, has agents go on from what you committed there, with a goal you write.
+- **Factory**, in front of Files and Changes: a screen over the whole window, with a side
+  menu: Dashboard and Issues, both empty for now. The X or Escape closes it
+  (`factory`).
 
 ## Contents
 
@@ -44,7 +47,8 @@ Herdr's `main` layout plus:
 | `layouts/herdr-factory.json` | The window, a clone of Herdr 0.1.20's `main` (tabs joined to one sheet with the panes, `sheet-pane` headers): sidebar (spaces, agents), tab bar with the panel's toggles, the run strip (in a space with a factory run; Settings > Look, Run stages, moves it to the Run tab), panes, and the panel: Files, Changes, and Run and Issue in a space with a factory run |
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
 | `themes/saffron-nightfall.json` | Rex's Saffron Nightfall theme, from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes); pick it in Herdr's theme picker |
-| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; offers Run and Issue and shows the run strip in a space with a factory run, and the hand-over band above Changes in one without; also keeps the factory runs up to date for the other mods (copies of `run-state.js` and `run-store.js` from `mods/runs/`) |
+| `mods/factory/` | The Factory screen, over the whole window: a side menu with Dashboard and Issues, both empty for now |
+| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; the **Factory** button opens `factory`; offers Run and Issue and shows the run strip in a space with a factory run, and the hand-over band above Changes in one without; also keeps the factory runs up to date for the other mods (copies of `run-state.js` and `run-store.js` from `mods/runs/`) |
 | `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (same copies as `factory-tabs`); New space and a machine's + open the New space dialog; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
 | `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New space opens the New space dialog, New and Open worktree open `factory-worktree` |
 | `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from, or checks out an existing one; see its README |

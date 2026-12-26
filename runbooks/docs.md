@@ -3,6 +3,7 @@ name: docs
 title: Write or update docs
 description: Collect the facts from the source, write, and check every claim.
 match: docs, documentation, content, readme, guide, typo, article, page
+branch: docs
 stages: prepare, research, write, review, deliver
 ---
 

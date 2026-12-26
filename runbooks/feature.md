@@ -4,6 +4,7 @@ title: Build a feature
 description: Agree what done means, design if needed, build with tests, review and verify.
 match: feature, story, enhancement, improvement, add, support, implement, allow
 default: true
+branch: feat
 stages: prepare, scope, design, build, review, verify, deliver
 ---
 

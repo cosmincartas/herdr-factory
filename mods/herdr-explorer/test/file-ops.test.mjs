@@ -152,10 +152,10 @@ test("a on a folder types the name at the top of that folder; Enter creates the 
   assert.ok(explorer.rows().some(r => r.path === "src/new.js"), "the new file has a row");
   await until(() => calls.run.some(c => c.name === "terminal.open"), "the file opening");
   assert.equal(calls.run.find(c => c.name === "terminal.open").args.argv.at(-1), join(root, "src", "new.js"),
-    "the new file opens in Helix (a new hx pane, as none is open)");
+    "the new file opens in Neovim (a new nvim pane, as none is open)");
 });
 
-test("a on a file creates beside it; a trailing / makes a folder, which is not opened in Helix", async () => {
+test("a on a file creates beside it; a trailing / makes a folder, which is not opened in the editor", async () => {
   const { explorer, cx, root } = await seeded(["src"]);
   explorer.cursor = "src/main.js";
   key(explorer, cx, "a");

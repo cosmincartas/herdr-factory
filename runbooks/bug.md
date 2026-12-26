@@ -3,6 +3,7 @@ name: bug
 title: Fix a bug
 description: Reproduce it, find the root cause, fix it with a test, review and verify.
 match: bug, defect, regression, incident, error, crash, broken, fails, failing, wrong, fix
+branch: fix
 stages: prepare, reproduce, diagnose, fix, review, verify, deliver
 ---
 

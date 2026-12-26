@@ -1,8 +1,8 @@
-// Explorer: a keyboard-driven file tree that opens files in a Helix pane beside it,
+// Explorer: a keyboard-driven file tree that opens files in an editor pane beside it,
 // with Find files (fuzzy, by name) and Search (file contents, ripgrep), like Orca's.
 //
 // The tree is rooted at the git checkout (else folder) of the terminal last focused.
-// Files open in the paired Helix pane (see router.js); Helix can ask the explorer to
+// Files open in the paired editor pane (see router.js). The editor can ask the explorer to
 // reveal its current file with `herdr-explorer reveal` (see bin/herdr-explorer).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle, InputState, Input, Popover } from "gpui-base";
@@ -22,7 +22,7 @@ const clamp = (n, max) => Math.max(0, Math.min(max, n));
 /** A theme color at some opacity (theme colors are #rrggbb). */
 const alpha = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? c + Math.round(a * 255).toString(16).padStart(2, "0") : c);
 const CLEAR = "#00000000";
-/** How long Helix gets to take a queued file before the explorer says the binding is missing. */
+/** How long the editor gets to take a queued file before the explorer says the binding is missing. */
 const TAKE_TIMEOUT = 5000;
 /** A Find files / Search request older than this (bin/herdr-explorer) is a leftover, not a wish. */
 const PENDING_MAX_AGE = 5000;
@@ -709,9 +709,9 @@ export default class Explorer extends View {
     cx.notify();
   }
 
-  // ---- talking to Helix ----
+  // ---- talking to the editor ----
 
-  /** Opens `rel` in Helix, at `at.line`/`at.col` when given (Helix's :open takes path:line:col).
+  /** Opens `rel` in the editor, at `at.line`/`at.col` when given (Helix's :open takes path:line:col).
    *  A search row from far into a long non-ASCII line carries its column unresolved; opening it
    *  is where that exact column is computed. */
   openFile(rel, focus, cx, at) {
@@ -722,14 +722,14 @@ export default class Explorer extends View {
         if (!sent) return;
         await cx.sleep(TAKE_TIMEOUT);
         const left = await exec("sh", ["-c", 'test -e "$1"', "sh", sent.queued], { on: sent.on }).catch(() => null);
-        if (left?.code === 0) notify({ level: "warning", title: "Helix didn't open the file",
-          body: `Bind F12 in Helix: [keys.normal] F12 = ":open %sh{herdr-explorer take}" (see the herdr-explorer README).` });
+        if (left?.code === 0) notify({ level: "warning", title: "The editor didn't open the file",
+          body: `Bind F12 to read the path from herdr-explorer take. See the herdr-explorer README.` });
       } catch (e) { notify({ level: "error", title: "Explorer", body: message(e) }); }
       cx.notify();
     });
   }
 
-  /** Shows the Markdown file `rel` in this tab's preview pane, beside the tab's Helix (else its
+  /** Shows the Markdown file `rel` in this tab's preview pane, beside the tab's editor (else its
    *  last terminal) when one opens. */
   preview(rel) {
     const tab = focused()?.tab;
@@ -795,7 +795,7 @@ export default class Explorer extends View {
     }
   }
 
-  /** Shows the file a Helix asked for (bin/herdr-explorer reveal) and pairs with that Helix. */
+  /** Shows the file an editor asked for (bin/herdr-explorer reveal) and pairs with that editor. */
   async reveal(cx) {
     const text = await this.readRequest("reveal", this.lastReveal);
     if (!text) return;
@@ -1230,7 +1230,7 @@ export default class Explorer extends View {
 
   toolbar(t, focusLine = false) {
     const target = this.router.target();
-    const where = target ? `Opens in ${target.name || "Helix"} · ${target.terminal}` : "No Helix pane: opening a file starts one";
+    const where = target ? `Opens in ${target.name || target.program?.key || "editor"} · ${target.terminal}` : "Opening a file starts Neovim";
     const more = Popover.new("explorer-more").anchor("top_right").open(this.menuOpen)
       .on_open_change((v, cx) => { this.menuOpen = v; cx.notify(); })
       .trigger(h_flex().id("explorer-more-button").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()

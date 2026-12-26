@@ -1,7 +1,8 @@
 // herdr-factory: clone of Herdr's sheet-tabs. + opens factory-new-menu (it has
 // Claude (ACP)). A space with a factory run also gets the Run and Issue panels, and the strip above
 // the terminals: a hidden block may not have started, so it can't show itself. The same goes for the
-// band above Changes that hands a plain space to the factory.
+// band above Changes that hands a plain space to the factory. The Factory button, before the panels',
+// opens the Factory screen (mods/factory) over the whole window.
 
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
@@ -21,6 +22,7 @@ const PANELS = {
   files: { label: "Files", icon: "mods/files/file.svg", width: 64 },
   changes: { label: "Changes", icon: "mods/changes/changes.svg", width: 86 },
 };
+const FACTORY = { label: "Factory", icon: "mods/factory-tabs/factory.svg", width: 82 }; // opens a screen, not a panel
 const ICON_WIDTH = 32;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
@@ -242,8 +244,8 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = buttons.reduce((sum, id) => sum + PANELS[id].width, 0);
-    const iconWidths = buttons.length * ICON_WIDTH;
+    const panelWidths = buttons.reduce((sum, id) => sum + PANELS[id].width, FACTORY.width);
+    const iconWidths = (buttons.length + 1) * ICON_WIDTH;
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -298,14 +300,15 @@ export default class Tabs extends View {
         .when(c.active && !compact, el => el.child(foot("right").right(0)));
     };
     this.syncPanel(space, foundRun, panel, body, offered, cx);
+    const rightButton = (id, { label, icon }, on, action) => h_flex().id(id).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+      .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
+      .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+      .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+      .on_click(action).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+    const factoryButton = () => rightButton("factory", FACTORY, false, () => run("mod.open", { name: "factory" }));
     const panelButton = id => {
-      const { label, icon } = PANELS[id];
       const on = panel && !panel.hidden && body?.active === id;
-      return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-        .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
-        .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+      return rightButton(`panel-${id}`, PANELS[id], on, (_e, cx) => this.choosePanel(space, on ? null : id, cx));
     };
     const windowIcon = name => svg(`mods/factory-tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
@@ -332,7 +335,7 @@ export default class Tabs extends View {
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "factory-new-menu", kind: "popup", width: 250, height: 543 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .when(panelIcons, el => el.children(buttons.map(panelButton)))
+        .when(panelIcons, el => el.child(factoryButton()).children(buttons.map(panelButton)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))

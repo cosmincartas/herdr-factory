@@ -6,7 +6,8 @@ runbook and a repository, then **Start**. For a goal, see [Hand over a space](#h
 
 ## What a start does
 
-1. Makes a branch `factory/<issue>-<title>` and a worktree from the remote's default branch, in Herdr's worktrees folder.
+1. Makes a branch and a worktree from the remote's default branch, in Herdr's worktrees folder. The branch is
+   `feat/<issue>-<title>`, or `fix/`, `docs/` or `chore/`: the runbook's `branch` says which.
    When that branch isn't known, it starts from what is checked out in the repository, and the run has a note that says so.
 2. Opens it as a space with an orchestrator (Claude Code). The space's **Run** tab opens beside it, once per run.
 3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers

@@ -3,6 +3,7 @@ name: investigate
 title: Investigate only
 description: Answer a question or assess an issue with evidence. Changes no code.
 match: spike, question, research, investigate, investigation, analysis, epic, discovery
+branch: chore
 stages: prepare, gather, analyze, report
 ---
 
