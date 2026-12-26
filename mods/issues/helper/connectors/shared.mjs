@@ -2,7 +2,8 @@
 //   validate(source)            throws when the source's settings are wrong
 //   host(source)                the address its login belongs to
 //   token(source)               a login without OAuth: a token, or an error saying what to do
-//   list(source, { token, oauth, cloudId, get }) → { issues, truncated, warning? }
+//   list(source, { token, oauth, cloudId, get, me }) → { issues, truncated, warning? }
+//   whoami(source, { token, oauth, cloudId, get }) → `me`, the login's identity (for projects.mjs)
 // where each issue has the shape made by issue() below.
 
 import { execFile } from "node:child_process";
@@ -31,6 +32,8 @@ export function issue(source, fields) {
     labels: fields.labels ?? [],
     updated: fields.updated ? Date.parse(fields.updated) || null : null,
     body: fields.body ?? "",
+    // Only a project's issues have it: true, false, or null when the identity couldn't be read.
+    ...(fields.assignedToMe === undefined ? {} : { assignedToMe: fields.assignedToMe }),
   };
 }
 

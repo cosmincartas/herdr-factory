@@ -2,12 +2,16 @@
 // projects and the suggested ones, and Connections at its foot (connections.js); a project has the
 // tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs) opens it
 // with mod.open. The X and Escape close it; Escape first leaves a text field, the choice list or the
-// remove question.
+// remove question, or clears the issue search.
+// The Issues tab is in issue-tab.js, and takes keys of its own.
 
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, InputState } from "gpui-base";
+import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, closeOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
+import { IssueStore } from "./issue-store.js";
+import { issueKey, issueTab } from "./issue-tab.js";
+import { counts } from "./issues.js";
 import { add, addSource, mainGithub, remove, removeSource, rename, setRoot, suggestions } from "./projects.js";
 import { placeOf } from "./run-state.js";
 import { setup } from "./setup.js";
@@ -32,7 +36,7 @@ export default class Factory extends View {
     this.tab = "issues";
     this.places = []; // the folders of the open spaces
     this.remembered = []; // factory.json's [{ key, folder }]
-    this.editing = null; // the name of the text field that has the keyboard
+    this.editing = null; // the name (in `fields`) of the text field that has the keyboard
     this.choosing = null; // the open choice list: { kind: "add" | "root", id, error }
     this.removing = false; // the remove question is open
     this.note = null; // { page, text }: why the last action failed
@@ -40,11 +44,18 @@ export default class Factory extends View {
     this.named = null; // the shown project's name as the name field last saw it
     this.fields = {
       name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
+      search: this.textField("search", "Search title, reference, label, person…"),
       site: this.textField("site", "https://acme.atlassian.net"), email: this.textField("email", "you@example.com"), token: this.textField("token", "API token"),
     };
     this.fields.token.set_masked(true);
     this.logins = new Logins(this);
     this.closed = false;
+    this.issues = new IssueStore();
+    this.filters = { provider: null, sort: "recent", mine: false };
+    this.selected = null; // the selected issue's key
+    this.listScroll = ScrollHandle.new();
+    this.detailScroll = ScrollHandle.new();
+    this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
     cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
     if (checking()) return;
@@ -75,11 +86,32 @@ export default class Factory extends View {
     this.places = places;
     if (changed) this.sync();
     if (changed || moved) cx.notify();
+    cx.spawn(async (cx) => this.syncIssues(cx)); // beside git, which can be slow
     const folders = [...this.store.projects.map((p) => p.root), ...places, ...this.remembered.map((r) => r.folder)];
     await Promise.all([...new Set(folders)].filter((f) => !this.store.seen.has(f)).map(async (f) => {
       await this.store.known(f);
       cx.notify();
     }));
+  }
+
+  /** Shows what the issues file holds now, then fetches when that is too old. */
+  async syncIssues(cx) {
+    if (!this.store.loaded || this.store.error) return;
+    const changed = await this.issues.load();
+    if (changed || (this.page && this.tab === "issues")) cx.notify(); // the ages move on
+    if (this.issues.due(this.store.projects)) await this.issues.refresh(this.store.projects, () => cx.notify());
+  }
+
+  fetchIssues(cx) {
+    if (this.store.error) return;
+    cx.spawn(async (cx) => this.issues.refresh(this.store.projects, () => cx.notify()));
+  }
+
+  reconnect(unit, cx) {
+    cx.spawn(async (cx) => {
+      if (await this.issues.reconnect(unit)) this.dismiss(); // the screen covers the terminal
+      else cx.notify();
+    });
   }
 
   project() { return this.store.projects.find((p) => p.id === this.page) ?? null; }
@@ -114,7 +146,13 @@ export default class Factory extends View {
 
   go(page, tab = "issues") {
     this.leave();
-    if (page !== this.page) this.named = null; // another project: its own name fills the field
+    if (page !== this.page) {
+      this.named = null; // another project: its own name fills the field
+      this.fields.search.set_value("");
+      this.filters.provider = null;
+      this.selected = null;
+      this.listScroll.scroll_to_item(0);
+    }
     this.page = page;
     this.tab = tab;
     this.choosing = null;
@@ -157,7 +195,7 @@ export default class Factory extends View {
 
   keepProject(cx) { this.removing = false; this.leave(); cx.notify(); }
 
-  /** Escape: leaves the text field, the choice list or the remove question; else closes the screen. */
+  /** Escape: leaves the text field, the choice list or the remove question, or clears the search; else closes the screen. */
   escape(cx) {
     this.fields.token.set_value("");
     if (this.editing) {
@@ -165,8 +203,16 @@ export default class Factory extends View {
       this.leave();
     } else if (this.choosing) return this.cancelChoice(cx);
     else if (this.removing) return this.keepProject(cx);
+    else if (this.tab === "issues" && this.project() && this.fields.search.value()) this.fields.search.set_value("");
     else return this.dismiss();
     cx.notify();
+  }
+
+  key(e, cx) {
+    const project = this.project(), m = e.modifiers ?? {};
+    if (!project || this.tab !== "issues" || this.editing || this.choosing || this.removing) return;
+    if (m.control || m.alt || m.platform || (m.shift && e.key !== "/")) return; // some layouts type / with shift
+    issueKey(this, project, e, cx);
   }
 
   // ---------- changes ----------
@@ -181,11 +227,13 @@ export default class Factory extends View {
       this.sync();
       if (!r.error) done?.();
       cx.notify();
+      await this.syncIssues(cx); // other sources: another list
     });
   }
 
   submit(name, cx) {
     if (LOGIN_FIELDS.includes(name)) return this.logins.connect(cx);
+    if (name === "search") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
     // A field is changed after saving only when it still shows what was submitted, in the same project.
     const unchanged = () => this.page === id && field.value() === text;
@@ -225,6 +273,7 @@ export default class Factory extends View {
     cx.spawn(async (cx) => {
       try { await this.take(ask, page, picked); }
       finally { this.picking = false; cx.notify(); }
+      await this.syncIssues(cx);
     });
     cx.notify();
   }
@@ -284,6 +333,7 @@ export default class Factory extends View {
   }
 
   menu(t, suggested) {
+    const open = counts(this.issues.data, this.store.projects);
     const list = v_flex().id("factory-menu").flex_1().min_h(0).px(8).pb(8).gap(2)
       .overflow_y_scrollbar()
       .child(h_flex().h(46).flex_none().px(8).items_center().font_semibold().child("Factory"))
@@ -293,7 +343,8 @@ export default class Factory extends View {
         .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Projects"))
         .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => this.choose("add", cx)))))
       .children(this.store.projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
-        .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))))
+        .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))
+        .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(11).text_color(t.dim).child(String(open.get(p.id)))))))
       .children(suggested.map((s) => this.offer(t, s, "suggest")));
     return v_flex().w(240).flex_none().min_h(0).bg(t.chrome).border_r(1).border_color(t.border)
       .child(list)
@@ -314,7 +365,7 @@ export default class Factory extends View {
     if (this.page === CONNECTIONS) return connectionsPage(this, t);
     if (!project) return this.dashboard(t, suggested);
     if (this.tab === "setup") return setup(this, t, project);
-    return div().id("issues").py(14).text_color(t.muted).child("Empty for now.");
+    return issueTab(this, t, project);
   }
 
   render() {
@@ -326,6 +377,7 @@ export default class Factory extends View {
     const connections = this.page === CONNECTIONS;
     return h_flex().id("factory").size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
+      .on_key_down((e, cx) => this.key(e, cx))
       .child(this.menu(t, suggested))
       .child(v_flex().id(project ? `page-project-${project.id}` : connections ? "page-connections" : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()

@@ -5,6 +5,8 @@
 // never written out.
 //
 // Usage: node issues.mjs [--print] [--repo <host/owner/repo>] [--config <file>] [--out <file>]
+//        node issues.mjs --projects <projects.json> [--print] [--config <file>] [--out <file>]
+//   --projects  the Factory's projects' issues instead, in project-issues.json (projects.mjs)
 //   --repo   also read every open issue of this repository, if a GitHub source has its host
 //   --print  write the JSON to stdout, not to the file
 
@@ -68,10 +70,27 @@ export function addRepo(sources, repo) {
   return s?.id ?? null;
 }
 
-function explain(e) {
+export function explain(e) {
   if (e?.status === 401) return "Login rejected (401): connect again or check the token" + (e.message.includes(": ") ? ". " + e.message : "");
   if (e?.status === 429) return "Rate limited (429): try again later";
   return message(e);
+}
+
+/** An unused source id: the provider's name, else the address. */
+export function freeId(sources, provider, host) {
+  const ids = new Set(sources.map((s) => s.id));
+  const wanted = ids.has(provider) ? new URL(host).host : provider;
+  let id = wanted;
+  for (let n = 2; ids.has(id); n++) id = wanted + "-" + n;
+  return id;
+}
+
+/** What `list` logs in with: the source's own token setting wins, then the stored login, then the provider's usual one. */
+export async function signIn(source, connector, store) {
+  const saved = source.tokenCommand || source.tokenEnv ? null : await connection(store, connectionKey(source));
+  if (!saved) return { token: await connector.token(source) };
+  return saved.kind === "token" ? { token: saved.token, email: saved.email, cloudId: saved.cloudId }
+    : { oauth: true, token: saved.accessToken, cloudId: saved.cloudId };
 }
 
 /** Every source at once. One that fails keeps its issues from `previous`, marked stale. */
@@ -81,11 +100,7 @@ export async function collect(sources, previous, { get = getJson, connectors = C
     try {
       if (s.invalid) throw new Error(s.invalid);
       const c = connectors[s.provider];
-      // The source's own token setting wins, then the stored login, then the provider's usual one.
-      const saved = s.tokenCommand || s.tokenEnv ? null : await connection(store, connectionKey(s));
-      const login = !saved ? { token: await c.token(s) }
-        : saved.kind === "token" ? { token: saved.token, email: saved.email, cloudId: saved.cloudId }
-        : { oauth: true, token: saved.accessToken, cloudId: saved.cloudId };
+      const login = await signIn(s, c, store);
       const { issues, truncated, warning } = await c.list(s, { ...login, get });
       const unique = [...new Map(issues.map((x) => [x.key, x])).values()];
       return { info: { ...info, fetched: Date.now(), truncated, warning: warning ?? null, error: null }, issues: unique };
@@ -122,20 +137,31 @@ async function fetchAll({ config, repo, previous, store }) {
 export async function refreshFile({ config = CONFIG, out = STATE, repo = null, store } = {}) {
   const previous = await readFile(out, "utf8").then(JSON.parse).catch(() => null);
   const data = await fetchAll({ config, repo, previous, store });
+  await writeWhole(out, data);
+  return data;
+}
+
+export async function writeWhole(out, data) {
   await mkdir(dirname(out), { recursive: true, mode: 0o700 });
   const tmp = out + ".tmp-" + process.pid;
   try {
     await writeFile(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 }); // private issues: for this user only
     await rename(tmp, out); // the view watches the folder: never let it see half a file
   } catch (e) { await rm(tmp, { force: true }); throw e; }
-  return data;
 }
 
 async function main() {
   const argv = process.argv.slice(2);
   const arg = (k, fallback) => { const i = argv.indexOf(k); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
   const config = arg("--config", CONFIG), repo = arg("--repo", null);
-  if (argv.includes("--print")) process.stdout.write(JSON.stringify(await fetchAll({ config, repo }), null, 2) + "\n");
+  const print = (data) => process.stdout.write(JSON.stringify(data, null, 2) + "\n");
+  if (argv.includes("--projects")) {
+    const projects = arg("--projects", null);
+    if (!projects) throw new Error("--projects needs the path of projects.json");
+    const { projectIssues, refreshProjects } = await import("./projects.mjs"); // it imports this file
+    if (argv.includes("--print")) print(await projectIssues({ projects, config }));
+    else await refreshProjects({ projects, config, out: arg("--out", undefined) });
+  } else if (argv.includes("--print")) print(await fetchAll({ config, repo }));
   else await refreshFile({ config, repo, out: arg("--out", STATE) });
 }
 

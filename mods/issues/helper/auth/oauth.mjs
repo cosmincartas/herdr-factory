@@ -131,6 +131,8 @@ const REFRESH = {
   jira: (c, at) => post(at.auth + "/oauth/token", { grant_type: "refresh_token", client_id: c.clientId, client_secret: c.clientSecret, refresh_token: c.refreshToken }, true),
 };
 
+const expired = () => Object.assign(new Error("the login expired: connect again"), { kind: "login" });
+
 /** The stored connection with a token that is still good, or null when there is none. */
 export async function connection(store, key, at = ATLASSIAN) {
   const good = (c) => !c.expiresAt || c.expiresAt - 60e3 > Date.now();
@@ -139,10 +141,10 @@ export async function connection(store, key, at = ATLASSIAN) {
   return store.lock(key, async () => {
     const now = await store.load(key); // someone else may have refreshed it meanwhile
     if (!now || good(now)) return now;
-    if (!now.refreshToken) throw new Error("the login expired: connect again");
+    if (!now.refreshToken) throw expired();
     let body;
     try { body = await REFRESH[now.provider](now, at); }
-    catch (e) { throw EXPIRED.has(e.code) ? new Error("the login expired: connect again") : e; }
+    catch (e) { throw EXPIRED.has(e.code) ? expired() : e; }
     const next = { ...now, ...tokens(body, now) };
     await store.save(key, next);
     return next;

@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { LOGIN, REDIRECT } from "./auth/oauth.mjs";
 import { createStore } from "./auth/store.mjs";
 import { baseUrl, message } from "./connectors/shared.mjs";
-import { CONFIG, CONNECTORS, NAMES, connectionKey, parseConfig, readConfig, refreshFile } from "./issues.mjs";
+import { CONFIG, CONNECTORS, NAMES, connectionKey, freeId, parseConfig, readConfig, refreshFile } from "./issues.mjs";
 
 const HOSTS = { github: "https://github.com", gitlab: "https://gitlab.com" };
 
@@ -57,10 +57,7 @@ async function append(provider, host, path) {
   const sources = parseConfig(config);
   const key = provider + ":" + new URL(host).host;
   if (sources.some((s) => !s.invalid && connectionKey(s) === key)) return false;
-  const ids = new Set(sources.map((s) => s.id));
-  const wanted = ids.has(provider) ? new URL(host).host : provider;
-  let id = wanted;
-  for (let n = 2; ids.has(id); n++) id = wanted + "-" + n;
+  const id = freeId(sources, provider, host);
   const source = { id, provider, ...(provider === "jira" ? { site: host } : host === HOSTS[provider] ? {} : { host }) };
   await mkdir(dirname(path), { recursive: true });
   const tmp = path + ".tmp-" + process.pid;

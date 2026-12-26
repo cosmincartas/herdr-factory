@@ -21,12 +21,12 @@ export const host = (source) => new URL(source.site).host;
 
 export async function token(source) {
   const t = await sourceToken(source, ["JIRA_API_TOKEN"]);
-  if (!t) throw new Error("not connected: use Connect, or set email and tokenCommand (an Atlassian API token)");
+  if (!t) throw Object.assign(new Error("not connected: use Connect, or set email and tokenCommand (an Atlassian API token)"), { kind: "login" });
   if (!source.email) throw new Error('"email" is missing: the Atlassian account the token belongs to');
   return t;
 }
 
-export function toIssue(source, x) {
+export function toIssue(source, x, me) {
   const f = x.fields ?? {};
   return issue(source, {
     ref: x.key,
@@ -41,12 +41,37 @@ export function toIssue(source, x) {
     labels: f.labels,
     updated: f.updated,
     body: adfToMarkdown(f.description),
+    // "" is a login that has nothing assigned: false for every issue, not unknown.
+    assignedToMe: me == null ? me : f.assignee?.accountId === me,
   });
 }
 
-export async function list(source, { token, oauth, email = source.email, cloudId = source.cloudId, get }) {
+function endpoint(source, { token, oauth, email = source.email, cloudId = source.cloudId }) {
   const base = cloudId ? "https://api.atlassian.com/ex/jira/" + cloudId : baseUrl(source.site, "site");
-  const headers = { Authorization: oauth ? "Bearer " + token : "Basic " + Buffer.from(email + ":" + token).toString("base64") };
+  return { base, headers: { Authorization: oauth ? "Bearer " + token : "Basic " + Buffer.from(email + ":" + token).toString("base64") } };
+}
+
+/** The accountId, read from an issue assigned to this login: /myself would need another scope. */
+export async function whoami(source, login) {
+  const { base, headers } = endpoint(source, login);
+  const [x] = (await login.get(base + "/rest/api/3/search/jql", { jql: "assignee = currentUser()", maxResults: 1, fields: "assignee" }, headers, { redirect: "manual" })).json.issues ?? [];
+  return x ? x.fields?.assignee?.accountId ?? null : "";
+}
+
+/** Whether this login can see the project. */
+export async function hasProject(source, key, login) {
+  const { base, headers } = endpoint(source, login);
+  try { await login.get(base + "/rest/api/3/project/" + key, {}, headers, { redirect: "manual" }); }
+  catch (e) {
+    if (e?.status === 404) return false;
+    throw e;
+  }
+  return true;
+}
+
+export async function list(source, login) {
+  const { get, me, oauth } = login;
+  const { base, headers } = endpoint(source, login);
   const found = [];
   const seen = new Set();
   let truncated = false;
@@ -62,5 +87,5 @@ export async function list(source, { token, oauth, email = source.email, cloudId
     if (found.length >= source.limit) { truncated = true; break; }
     seen.add(next);
   }
-  return { issues: found.map((x) => toIssue(source, x)), truncated };
+  return { issues: found.map((x) => toIssue(source, x, me)), truncated };
 }
