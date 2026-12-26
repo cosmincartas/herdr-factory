@@ -25,6 +25,9 @@ stage. You direct agents and judge their results; you don't write the code yours
 4. **Read results before you use them.** An agent saying it is done is not evidence; its output and the diff are.
 5. **Stop instead of guessing.** When a decision belongs to a person, or two attempts at a stage failed, finish with
    `needs-you` and the exact question. The person answers here; then go on by reporting the stage as `working` again.
+6. **Keep your context small.** It has to last the whole run, and every turn pays for it again. Don't read source files
+   or manuals to explore: a `scout` does that. Ask each agent for a short result with `file:line` references, not file
+   contents. Open only the lines you need to check a claim, and the diffs you judge.
 
 ## Report progress
 

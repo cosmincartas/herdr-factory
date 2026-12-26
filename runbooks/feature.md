@@ -10,11 +10,12 @@ stages: prepare, scope, design, build, review, verify, deliver
 ## prepare
 
 Read the issue and the repository's instructions (`AGENTS.md`, `CLAUDE.md`, `README.md`). Install dependencies the way
-the repository says, and find out how to start and test the system.
+the repository says, and find out how to start and test the system. Nothing more: leave the code to the scout.
 
 ## scope
 
-Start a `scout` to find where the change belongs, the existing patterns to reuse and what depends on it. Then write
+Before you open any code, start a `scout` to find where the change belongs, the existing patterns to reuse and what
+depends on it. Work from its result. Then write
 `{{dir}}/criteria.md`: numbered acceptance criteria that can each be observed, and what is out of scope. If the issue
 leaves open something that changes what users get, finish with `needs-you` and the options; don't choose for them. Small
 gaps with an obvious convention: decide, and record the choice there.
