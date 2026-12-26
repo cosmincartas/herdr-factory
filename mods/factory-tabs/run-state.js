@@ -1,6 +1,6 @@
 // What a run looks like right now: what its orchestrator reported, checked against
 // the terminals Herdr sees, and which space it belongs to. Pure, so node can test it.
-// Edit it in mods/runs. mods/factory-side, mods/factory-tabs and mods/issues hold exact copies,
+// Edit it in mods/runs. mods/factory, mods/factory-side and mods/factory-tabs hold exact copies,
 // because a mod can't import another mod's files; test/copies.test.mjs compares them.
 
 const STARTING_MS = 45e3; // an agent reports no status until it has started

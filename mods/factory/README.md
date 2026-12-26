@@ -1,9 +1,15 @@
 # Factory
 
-A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`).
-Its side menu has the Dashboard (empty for now), your projects, suggested ones, and **Connections**
-at its foot. The X or Escape closes it; Escape first closes the Start work dialog, leaves a text
-field, the choice list or the remove question, or clears the issue search.
+A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`), which shows the
+Dashboard, or by **From an issue…** in New space (`../issues`), which shows the Issues tab of the current space's
+project: the one whose root workspace is in the same git repository as the space's folder (a worktree counts). Else,
+also for a space on another machine, it shows the first project's, and without projects the Dashboard. A page you choose
+before git has answered stays.
+
+Its side menu has the Dashboard (**Past runs…**, which closes the screen and lists the factory runs, see
+[`../runs/README.md`](../runs/README.md)), your projects, suggested ones, and **Connections** at its foot. The X or
+Escape closes it; Escape first closes the Start work dialog, leaves a text field, the choice list or the remove question,
+or clears the issue search.
 
 ## Projects
 
@@ -40,10 +46,10 @@ an issue shows them at once; when it was updated since, also while it is selecte
 again. A failure says why, with **Try again**, and keeps the older comments; it isn't retried until
 you try again, select the issue again, or the issue is updated.
 
-The filters combine: All, GitHub or Jira; **Recently updated** or **By status** (doing, then todo,
-then the rest); **Assigned to me**; and a search over title, reference, labels and people that wants
-every word. An issue whose tracker didn't say who you are is left out of Assigned to me, and the tab
-says so. At most 200 rows are drawn.
+The filters combine: All, GitHub or Jira; **Recently updated** or **By status** (doing, then todo, then the rest);
+**Assigned to me**; and a search over title, reference, labels, people, status, type and priority that wants every word.
+An issue whose tracker didn't say who you are is left out of Assigned to me, and the tab says so. At most 200 rows are
+drawn.
 
 | Key | What it does |
 |---|---|

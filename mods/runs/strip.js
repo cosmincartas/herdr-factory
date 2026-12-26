@@ -1,5 +1,5 @@
-// The strip above the terminals: the active space's run, its stages, and its question with the
-// answers. Always 64 px high: a question that comes while someone types mustn't move the terminal.
+// The strip above the terminals: the active space's run, its stages, and its question with
+// Answer. Always 64 px high: a question that comes while someone types mustn't move the terminal.
 // mods/factory-tabs shows it in spaces with a run and hides it in the others.
 
 import { div } from "gpui-kit";
@@ -7,7 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, terminals } from "herdr";
 import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "./run-state.js";
 import { runsError, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerNote, button, color, dot, hold, inPane, openTerminal, pickStage, replies } from "./ui.js";
+import { Stopper, activeRun, answerButton, button, color, dot, hold, inPane, openTerminal, pickStage } from "./ui.js";
 
 const GOING = ["running", "needs-you"];
 
@@ -37,11 +37,11 @@ export class StripView {
     // Without a background of its own: the layout rounds the block when panes have gaps.
     const root = v_flex().id("run-strip").size_full().overflow_hidden().px(12).py(6).gap(4).text_color(t.foreground).text_size(13);
     if (!r) return root; // for the moment until it is hidden
-    const now = Date.now(), c = condition(r, terminals(), now), note = answerNote(r);
-    const states = bars(r, c.kind), asks = c.kind === "needs", over = !GOING.includes(r.status);
-    const error = (note?.failed && note.text) || this.stopper.error(r) || runsError();
+    const now = Date.now(), c = condition(r, terminals(), now);
+    const states = bars(r, c.kind), asks = c.kind === "needs", over = !GOING.includes(r.status), answer = answerButton(t, c);
+    const error = this.stopper.error(r) || runsError();
     const about = [r.runbookTitle, over || c.kind === "failed" ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
-    const says = (error || note?.text || c.text).replace(/\s+/g, " ");
+    const says = (error || c.text).replace(/\s+/g, " ");
     // Its pane was closed, and no answer button leads there.
     const lead = over ? null : orchestratorOf(r, terminals());
     const hidden = lead?.state === "live" && lead.address !== c.terminal && !inPane(lead.address);
@@ -59,7 +59,7 @@ export class StripView {
         ? h_flex().h(26).flex_none().gap(8).items_center()
           .child(div().id("strip-says").flex_1().min_w(120).truncate().cursor_pointer().text_color(error || asks ? t.blocked : t.muted)
             .tooltip(error || "Open the Run tab").on_mouse_down("left", hold).on_click(openRunTab).child(says))
-          .children(asks ? replies(t, r, c, true) : [])
+          .when(!!answer, (el) => el.child(answer))
         : h_flex().h(26).flex_none().gap(6).items_center().children(stages(true)));
   }
 }

@@ -1,7 +1,5 @@
-// What the New space dialog decides: which projects, places and programs it offers, and the command
+// What the New space dialog decides: which repositories, places and programs it offers, and the command
 // that results. Pure, tested by node. A machine is its name, or null for this computer.
-
-import { goTo } from "./run-state.js";
 
 const base = (path) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 const absolute = (path) => /^(\/|[A-Za-z]:[\\/])/.test(path);
@@ -111,14 +109,4 @@ export function plan({ machine, folder, where, what }) {
   return { overlay: { mod: "factory-worktree", kind: "dialog", width: 460, height: 420, props: {
     folder, machine: machine ?? null, action: "new", ...argv, ...(what.id === "acp" ? { acp: true } : {}), ...(where.id === "branch" ? { existing: true } : {}),
   } } };
-}
-
-/** The newest run that is working on an issue or waits for the person, or null. */
-export const goingRun = (runs, key) => (runs ?? []).filter((r) => r.issue?.key === key && ["running", "needs-you"].includes(r.status))
-  .reduce((best, r) => (!best || r.created > best.created ? r : best), null);
-
-/** The command that goes to an issue's going run, or null. */
-export function goToIssueRun(runs, key, spaces) {
-  const run = goingRun(runs, key);
-  return run && goTo(run, spaces);
 }

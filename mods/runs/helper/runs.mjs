@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // Factory runs: an issue or a person's goal, a runbook, a worktree and an orchestrator that works through them.
 //
-//   node runs.mjs options --issue <key> [--near <folder>]...      what a start would use (JSON)
-//   node runs.mjs start --issue <key> --runbook <name> [--repo <folder>] [--again]
-//   node runs.mjs options --issue <key> --root <folder>           the same for an issue of a project with that root workspace
+//   node runs.mjs options --issue <key> --root <folder>           what a start on an issue of a project with that root workspace would use (JSON)
 //   node runs.mjs start --issue <key> --runbook <name> --root <folder> --branch <name> --folder <folder> [--again]   --branch, --folder: the ones shown
 //   node runs.mjs options --worktree <folder> [--space <id>] [--goal <text>]     the same for a goal in the person's own checkout
 //   node runs.mjs start --worktree <folder> --space <id> --existing draft|keep [--runbook <name>] [--on-default] --goal <text>
@@ -27,8 +25,8 @@ import { access, appendFile, mkdir, open, readFile, readdir, rm, stat, writeFile
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG, addWorktree, diffStat, exec, findRepos, freeName, mainCheckout, readJson, rememberRepo, treeProblem, treeState, worktreeRoot } from "./repos.mjs";
-import { FOLDER, brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
+import { CONFIG, addWorktree, diffStat, exec, freeName, mainCheckout, readJson, treeProblem, treeState, worktreeRoot } from "./repos.mjs";
+import { brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
 
 // A run's progress script names the state folder it was started from.
 const STATE = process.env.HERDR_FACTORY_STATE || join(homedir(), ".local/state/herdr-factory");
@@ -61,7 +59,7 @@ export function slug(s, max) {
 }
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 
-export function paths(state = STATE) { return { state, runs: join(state, "runs"), issues: join(state, "issues.json"), projectIssues: join(state, "project-issues.json") }; }
+export function paths(state = STATE) { return { state, runs: join(state, "runs"), projectIssues: join(state, "project-issues.json") }; }
 function folder(at, id) {
   if (!/^[a-z0-9-]+$/.test(id ?? "")) throw new Error(`"${id ?? ""}" is not a run`);
   return join(at.runs, id);
@@ -314,11 +312,11 @@ export async function answer(id, { asked, option }, at = paths(), run = exec, wa
 
 // ---------- start and stop ----------
 
-/** From the New space dialog's list, or with `project` from the Factory's projects' issues. */
-async function findIssue(key, at, project = false) {
-  const data = await readJson(project ? at.projectIssues : at.issues, null);
-  const issue = (project ? data?.units?.flatMap((u) => u.issues ?? []) : data?.issues)?.find((x) => x.key === key);
-  if (!issue) throw new Error(`issue ${key ?? ""} isn't in ${project ? "the project's issues" : "the last fetched list"}: refresh the issues`);
+/** An issue of the Factory's projects. */
+async function findIssue(key, at) {
+  const data = await readJson(at.projectIssues, null);
+  const issue = data?.units?.flatMap((u) => u.issues ?? []).find((x) => x.key === key);
+  if (!issue) throw new Error(`issue ${key ?? ""} isn't in the project's issues: refresh the issues`);
   return issue;
 }
 
@@ -351,16 +349,6 @@ async function firstAlive(runs, alive) {
   return null;
 }
 
-export async function options(key, near, { at = paths(), config = CONFIG, check = preflight, alive = leadAlive } = {}) {
-  const issue = await findIssue(key, at);
-  const runbooks = await loadRunbooks();
-  const [repos, missing, runs] = await Promise.all([findRepos(issue, [...near, FOLDER], await readJson(config, {})), check(), goingRuns(at)]);
-  const going = await firstAlive(runs.filter((r) => r.issue?.key === key), alive);
-  return {
-    issue: { key, ref: issue.ref, title: issue.title }, repos, missing, going: going?.id ?? null, suggested: suggest(issue, runbooks),
-    runbooks: runbooks.map(offer),
-  };
-}
 const offer = ({ name, title, description, stages, error }) => ({ name, title, description, stages, error });
 
 const issueSlug = (issue) => slug(issue.ref.split("/").pop(), 32);
@@ -376,7 +364,8 @@ async function projectRoot(folder) {
 
 /** What a start on a project's issue would use. The root decides the repository: none is searched for. */
 export async function projectOptions({ key, root }, { at = paths(), check = preflight, trees, alive = leadAlive } = {}) {
-  const issue = await findIssue(key, at, true);
+  if (root === undefined) throw new Error("usage: runs.mjs options|start --issue <key> --root <folder> …: an issue needs its project's root workspace");
+  const issue = await findIssue(key, at);
   const [runbooks, found, missing, runs, parent] = await Promise.all([loadRunbooks(), projectRoot(root), check(), goingRuns(at), trees ?? worktreeRoot()]);
   const going = await firstAlive(runs.filter((r) => r.issue?.key === key), alive);
   return {
@@ -527,16 +516,13 @@ export async function reap(id, at = paths(), run = exec) {
 /** As an argument, the first message survives Claude's question about trusting a new folder. */
 const firstMessage = (run) => `Read ${join(run.dir, "brief.md")} and follow it: you are the orchestrator of factory run ${run.id}.`;
 
-/** What an issue run works on, and how it gets its folder. With `root` it is a project's issue. */
-async function issueJob({ key, runbook, repo: chosen, root, branch: shownBranch, folder: shownFolder, again }, { at, config, check, trees, alive }) {
-  const project = root !== undefined;
-  const found = project ? await projectOptions({ key, root }, { at, check, trees, alive }) : await options(key, [], { at, config, check, alive });
+/** What an issue run works on, and how it gets its folder. */
+async function issueJob({ key, runbook, root, branch: shownBranch, folder: shownFolder, again }, { at, check, trees, alive }) {
+  const found = await projectOptions({ key, root }, { at, check, trees, alive });
   if (found.missing.length) throw new Error(found.missing.join(" "));
   if (found.going && !again) throw new Error(`run ${found.going} is already working on this issue`);
-  if (found.root?.problem) throw new Error(found.root.problem);
-  const repo = project ? found.root.folder : chosen ? await mainCheckout(chosen) : found.repos[0];
-  if (!repo) throw new Error(chosen ? `${chosen} is not in a git repository` : "no local repository found for this issue: choose its folder");
-  const issue = await findIssue(key, at, project);
+  if (found.root.problem) throw new Error(found.root.problem);
+  const repo = found.root.folder, issue = await findIssue(key, at);
   return {
     name: issueSlug(issue), runbook: runbook ?? found.suggested, space: null,
     task: { issue: { key, ref: issue.ref, title: issue.title, url: issue.url }, goal: null },
@@ -547,8 +533,6 @@ async function issueJob({ key, runbook, repo: chosen, root, branch: shownBranch,
       return { ...tree, where: { repo, worktree: tree.path, branch: tree.branch, base: tree.base, from: null, adopted: false, existing: null } };
     },
     ready: async () => {},
-    // Remembered only once it worked, and only when it wasn't found by itself.
-    started: async () => { if (chosen && repo !== found.repos[0]) await rememberRepo(issue, repo, config); },
   };
 }
 
@@ -572,18 +556,17 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
       const now = await freeTree(tree.top, space, onDefault, (await goingRuns(at)).filter((r) => r.id !== run.id), alive);
       if (now.head !== tree.head || now.branch !== tree.branch) throw new Error("The branch changed meanwhile: start again.");
     },
-    started: async () => {},
   };
 }
 
 /**
- * Starts a run: on an issue ({ key, repo, again }) in a new worktree, or on a goal ({ goal, worktree,
- * space, existing: "draft" | "keep", onDefault }) in the person's own checkout and space. An issue of a
- * project comes with its `root` workspace and the `branch` and `folder` that were shown. `trees`: where worktrees go.
+ * Starts a run: on a project's issue ({ key, root, again }, with the `branch` and `folder` that were shown)
+ * in a new worktree of its `root` workspace, or on a goal ({ goal, worktree, space, existing: "draft" |
+ * "keep", onDefault }) in the person's own checkout and space. `trees`: where worktrees go.
  */
 export async function start(wanted, { at = paths(), config = CONFIG, check = preflight, open = launch, end = endStarted, trees, alive = leadAlive } = {}) {
   checkWords(wanted);
-  const job = await (wanted.goal == null ? issueJob : goalJob)(wanted, { at, config, check, trees, alive });
+  const job = await (wanted.goal == null ? issueJob : goalJob)(wanted, { at, check, trees, alive });
   const runbook = (await loadRunbooks()).find((r) => r.name === job.runbook);
   if (!runbook) throw new Error(`no runbook "${job.runbook}"`);
   if (runbook.error) throw new Error(`runbook ${runbook.name}: ${runbook.error}`);
@@ -615,7 +598,6 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     opening = true;
     const made = opened = await open({ ...run, dir }, argv, { space: job.space });
     await append(dir, { type: "launched", ...made });
-    await job.started();
     return run;
   } catch (e) {
     // No orchestrator without a run: Herdr can have opened it and failed after that. While it may live, the run stays and is going.
@@ -655,24 +637,24 @@ export async function stop(id, at = paths(), run = exec, wait = END_WAIT) {
 
 // ---------- CLI ----------
 
-const VALUES = { "--issue": "key", "--repo": "repo", "--runbook": "runbook", "--goal": "goal", "--worktree": "worktree", "--space": "space", "--existing": "existing", "--near": "near", "--root": "root", "--branch": "branch", "--folder": "folder" };
+const VALUES = { "--issue": "key", "--runbook": "runbook", "--goal": "goal", "--worktree": "worktree", "--space": "space", "--existing": "existing", "--root": "root", "--branch": "branch", "--folder": "folder" };
 const SWITCHES = { "--again": "again", "--on-default": "onDefault" };
 
 /** The words after `options` and `start`, from left to right: a value belongs to the option before it, also when it looks like one. */
 export function startWords(words) {
-  const out = { near: [] };
+  const out = {};
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (Object.hasOwn(SWITCHES, w)) { out[SWITCHES[w]] = true; continue; }
     if (!Object.hasOwn(VALUES, w)) throw new Error(`there is no option "${w}"`);
     if (++i === words.length) throw new Error(w + " needs a value");
-    if (w === "--near") out.near.push(words[i]); else out[VALUES[w]] = words[i];
+    out[VALUES[w]] = words[i];
   }
   return out;
 }
 
-function checkWords({ root, repo, worktree, branch, folder }) {
-  if (root !== undefined && (repo !== undefined || worktree !== undefined)) throw new Error("--root doesn't go with --repo or --worktree");
+function checkWords({ root, worktree, branch, folder }) {
+  if (root !== undefined && worktree !== undefined) throw new Error("--root doesn't go with --worktree");
   if (branch !== undefined && root === undefined) throw new Error("--branch needs --root");
   if (folder !== undefined && root === undefined) throw new Error("--folder needs --root");
 }
@@ -686,8 +668,7 @@ async function main() {
     case "options": {
       const wanted = startWords(rest);
       checkWords(wanted);
-      if (wanted.root !== undefined) return print(await projectOptions(wanted));
-      return print(await (wanted.worktree ? handOptions({ ...wanted, goal: wanted.goal ?? "" }) : options(wanted.key, wanted.near)));
+      return print(await (wanted.worktree ? handOptions({ ...wanted, goal: wanted.goal ?? "" }) : projectOptions(wanted)));
     }
     case "start": return print(await start(startWords(rest)));
     case "list": return print({ runs: await listRuns() });

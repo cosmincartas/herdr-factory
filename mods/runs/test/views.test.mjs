@@ -24,8 +24,6 @@ async function view(props, { runs = [RUN], terminals = [LEAD], stages = { prepar
       if (args[1] === "command -v node") return { code: 0, stdout: "/bin/node", stderr: "" };
       const [name, ...rest] = cmd === "/bin/node" ? args.slice(1) : [cmd, ...args];
       if (!["list", "mkdir"].includes(name)) w.calls.push([name, ...rest]);
-      const answer = name === "answer" && (await w.answers?.());
-      if (answer) return { code: 1, stdout: "", stderr: answer };
       return { code: 0, stdout: name === "list" ? JSON.stringify({ runs: w.runs }) : name === "stages" ? JSON.stringify({ stages }) : name === "diff" ? '{"diff":"1 file changed"}' : "", stderr: "" };
     },
   });
@@ -38,7 +36,6 @@ const lacks = (el, ...texts) => { for (const x of texts) assert.ok(!says(el).inc
 
 const ASKS = { ...RUN, status: "needs-you", text: "Keep the old\nbehavior? " + "Really? ".repeat(30), asked: 9, options: ["Keep it", "-rf $(x)"], answered: null };
 const WAITS = { ...LEAD, status: "done" };
-const relist = async (w) => { const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; w.cx.timers.find(([ms]) => ms === 2000)[1](w.cx); await settle(); };
 const sent = (w) => w.calls.filter(([name]) => name !== "stages");
 
 test("strip: the issue, the stages and Stop; a stage opens in the Run tab", async () => {
@@ -68,62 +65,21 @@ test("strip: empty without a run; a finished one says how it ended and has no St
 });
 
 for (const part of ["strip", "run"]) {
-  test(`${part}: a button per answer, sent once, then "Answer sent"`, async () => {
+  test(`${part}: a question shows with only Answer, which opens the terminal that waits`, async () => {
     const w = await view({ part }, { runs: [ASKS], terminals: [WAITS] });
-    let done; w.answers = () => new Promise((go) => { done = go; });
-    let el = await w.draw();
-    has(el, part === "strip" ? ASKS.text.replace(/\s+/g, " ") : ASKS.text, "Keep it", "-rf $(x)", "Terminal");
-    click(el, "answer", w.cx);
-    assert.deepEqual(w.commands.splice(0), [["pane.focus", { terminal: "t1" }]]);
-    click(el, "option-1", w.cx); click(el, "option-1", w.cx); click(el, "option-0", w.cx); await settle();
-    assert.deepEqual(w.commands, [["pane.focus", { terminal: "t1" }]]); // "done": it takes text once it was seen
-    assert.deepEqual(sent(w), [["answer", "a", "1", "--asked", "9"]]);
-    el = await w.draw();
-    has(el, 'Sending "-rf $(x)"'); assert.equal(byId(el, "option-0"), null);
-    w.runs = [{ ...ASKS, answered: { option: 1, text: "-rf $(x)", delivered: false, at: Date.now(), claimed: true } }]; await relist(w);
-    el = await w.draw(); // the list sees that it was begun
-    has(el, 'Sending "-rf $(x)"'); lacks(el, "Not sure");
-    w.runs = [ASKS]; await relist(w);
-    done(); await settle();
-    el = await w.draw(); // sent, but the list doesn't have it yet
-    assert.equal(byId(el, "option-0"), null);
-    w.runs = [{ ...ASKS, answered: { option: 1, text: "-rf $(x)", delivered: true, at: Date.now() } }];
-    await relist(w);
-    el = await w.draw();
-    lacks(el, "Sending", "Keep it");
-    assert.equal(byId(el, "answer"), null);
-    if (part === "run") has(el, "Answer sent"); else has(el, "prepare");
-  });
-
-  test(`${part}: a refused answer says why and can be given again; an uncertain one only opens the terminal`, async () => {
-    const w = await view({ part }, { runs: [ASKS], terminals: [WAITS] });
-    w.answers = async () => "The orchestrator is already working";
-    click(await w.draw(), "option-0", w.cx); await settle();
-    let el = await w.draw();
-    has(el, "The orchestrator is already working", "Keep it");
-    w.runs = [{ ...ASKS, asked: 10 }]; await relist(w); // another question
-    lacks(await w.draw(), "already working");
-    w.runs = [{ ...ASKS, answered: { option: 0, text: "Keep it", delivered: false, at: Date.now() } }]; await relist(w);
-    el = await w.draw();
-    has(el, "Not sure that your answer arrived", "Terminal"); assert.equal(byId(el, "option-0"), null);
-  });
-
-  test(`${part}: an answer that failed after it was begun shows as not confirmed; an idle orchestrator needs no look`, async () => {
-    const w = await view({ part }, { runs: [ASKS], terminals: [{ ...LEAD, status: "idle" }] });
-    w.answers = async () => "disk full";
-    click(await w.draw(), "option-0", w.cx); await settle();
-    assert.deepEqual(w.commands, []);
-    w.runs = [{ ...ASKS, answered: { option: 0, text: "Keep it", delivered: false, at: Date.now(), claimed: true } }]; await relist(w);
     const el = await w.draw();
-    has(el, "Not sure that your answer arrived", "Terminal"); lacks(el, "disk full"); assert.equal(byId(el, "option-0"), null);
-  });
-
-  test(`${part}: a question without options opens the terminal`, async () => {
-    const w = await view({ part }, { runs: [{ ...ASKS, options: [] }], terminals: [WAITS] });
-    const el = await w.draw();
-    assert.equal(byId(el, "option-0"), null);
-    click(el, "answer", w.cx);
+    has(el, part === "strip" ? ASKS.text.replace(/\s+/g, " ") : ASKS.text, "Answer"); lacks(el, "Keep it", "-rf $(x)");
+    click(el, "answer", w.cx); await settle();
     assert.deepEqual(w.commands, [["pane.focus", { terminal: "t1" }]]);
+    assert.deepEqual(sent(w), []); // nothing is typed for the person
+    host.panes = () => []; w.commands.length = 0;
+    click(await w.draw(), "answer", w.cx); await settle();
+    assert.deepEqual([w.commands, sent(w)], [[], [["show", "a", "--space", "s1"]]]); // its pane was closed: a viewer again
+  });
+
+  test(`${part}: no Answer once the run goes on`, async () => {
+    const w = await view({ part }, { runs: [{ ...ASKS, status: "running", text: null, asked: null, options: [] }] });
+    assert.equal(byId(await w.draw(), "answer"), null);
   });
 }
 
@@ -233,7 +189,7 @@ test("an older run that is going comes in short: its question and buttons are th
   const old = { ...ASKS, short: true, stages: RUN.stages.map((s) => ({ ...s, text: s.text && "Begins with…" })) };
   for (const part of ["strip", "run"]) {
     const w = await view({ part }, { runs: [old], terminals: [WAITS] }), el = await w.draw();
-    has(el, "Keep it", "-rf $(x)", "Really?"); assert.ok(byId(el, "stop"));
+    has(el, "Really?"); assert.ok(byId(el, "answer")); assert.ok(byId(el, "stop"));
   }
   const list = await (await view({ part: "list" }, { runs: [old] })).draw();
   has(list, "Begins with…", "Not listed for an older run that is still going"); lacks(list, "Nothing reported yet");

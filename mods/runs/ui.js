@@ -1,10 +1,10 @@
-// What the views of a run share: buttons, dots, stage rows, a run's files, answers and Stop.
+// What the views of a run share: buttons, dots, stage rows, a run's files, Answer and Stop.
 
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
 import { exec, notify, panes, readTextFile, run, spaces, terminals } from "herdr";
-import { currentStage, duration, openSpace, orchestratorOf, runOf, viewed } from "./run-state.js";
-import { answer, answerOf, command, refresh, runsNow, selectStage } from "./run-store.js";
+import { currentStage, duration, openSpace, runOf, viewed } from "./run-state.js";
+import { command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
 const STOP_MS = 5000; // how long Stop waits for its second press
@@ -86,33 +86,9 @@ export async function readRunFile(r, name) {
   return (text ?? "").slice(0, MAX_TEXT);
 }
 
-/** What happened to the answer the person pressed: { text, failed }, or null. */
-export function answerNote(r) {
-  const a = answerOf(r);
-  if (a?.error) return { text: a.error, failed: true };
-  return a?.sending ? { text: `Sending "${r.options[a.option]}"… It waits while someone types in that terminal.`, failed: false } : null;
-}
-
-/** An answer is typed only for an orchestrator that is "idle". A "done" one becomes that once its terminal was seen: show it. */
-function choose(r, option, c) {
-  if (answerOf(r)?.sending) return;
-  if (c.terminal && orchestratorOf(r, terminals())?.status === "done") openTerminal(c.terminal);
-  answer(r, option);
-}
-
-/**
- * The buttons for a run that waits for the person, `c` its condition: one per option of the question,
- * and the terminal to answer in. `clip`: one line, each cut to fit.
- */
-export function replies(t, r, c, clip = false) {
-  const options = r.answered || answerOf(r)?.sending ? [] : r.options ?? [], first = !r.options?.length;
-  const buttons = options.map((text, i) => {
-    const b = button("option-" + i, text, () => choose(r, i, c), t, true);
-    return clip ? b.flex_initial().min_w(0).max_w(180).truncate().tooltip(text) : b.max_w_full();
-  });
-  if (c.terminal) buttons.push(button("answer", first ? "Answer" : "Terminal", () => openTerminal(c.terminal), t, first).tooltip("Open the terminal that waits for you"));
-  return buttons;
-}
+/** Opens the terminal that waits for the person, `c` the run's condition; null when none does. */
+export const answerButton = (t, c) => c.kind === "needs" && c.terminal
+  ? button("answer", "Answer", () => openTerminal(c.terminal), t, true).tooltip("Open the terminal that waits for you") : null;
 
 /** Stop, which takes two presses. */
 export class Stopper {

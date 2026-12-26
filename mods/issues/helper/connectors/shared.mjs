@@ -2,7 +2,7 @@
 //   validate(source)            throws when the source's settings are wrong
 //   host(source)                the address its login belongs to
 //   token(source)               a login without OAuth: a token, or an error saying what to do
-//   list(source, { token, oauth, cloudId, get, me }) → { issues, truncated, warning? }
+//   list(source, { token, oauth, cloudId, get, me }) → { issues, truncated }
 //   comments(source, ref, { token, oauth, cloudId, get }) → { total, comments: [{ author, created, body }] }:
 //       the newest COMMENTS of one issue, oldest first; `created` in ms, `body` Markdown, other people's
 //   whoami(source, { token, oauth, cloudId, get }) → `me`, the login's identity (for projects.mjs)

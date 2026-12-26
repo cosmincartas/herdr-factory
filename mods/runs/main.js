@@ -5,8 +5,8 @@
 //   { part: "hand" }     the band above the Changes tab, with Hand to the factory… (hand.js)
 //   { part: "handover", space }    what that opens: a goal for the agents to work on in the space's folder (handover.js)
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
-//   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the New space
-//                        dialog (mods/issues) open it
+//   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the Factory
+//                        (mods/factory) open it
 // helper/runs.mjs keeps the runs and run-store.js shares them with the sidebar and the tab row;
 // agents' live status comes from Herdr itself.
 
@@ -152,7 +152,7 @@ export default class Runs extends View {
       .when(!!error, (el) => el.child(failure))
       .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", hold)
         .child(v_flex().id("list").w(340).flex_none().min_h(0).border_r(1).border_color(t.border).overflow_y_scrollbar()
-          .children(list.length ? list.map((r) => this.row(t, r, all)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one with New space, From an issue.")]))
+          .children(list.length ? list.map((r) => this.row(t, r, all)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one from a project's issue in the Factory.")]))
         .child(detail(this.shown())));
   }
 }
