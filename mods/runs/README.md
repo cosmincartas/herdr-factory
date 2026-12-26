@@ -1,9 +1,9 @@
 # Factory runs
 
-Works through an issue, or a goal you write, on its own, and shows what is happening. In **New space**
-([`issues`](../issues/README.md)), tab **From an issue**, select an issue and press **Start work…** (or `s`): pick a
-runbook and a repository, then **Start**. On a project's issue in [Factory](../factory/README.md) (**Start work…**) there is no
-repository to choose: the project's root workspace is the one. For a goal, see [Hand over a space](#hand-over-a-space).
+Works through an issue, or a goal you write, on its own, and shows what is happening. In the
+[Factory](../factory/README.md), select a project's issue and press **Start work…** (or `s`): pick a runbook, then
+**Start**. There is no repository to choose: the project's root workspace is the one. For a goal, see
+[Hand over a space](#hand-over-a-space).
 
 ## What a start does
 
@@ -15,8 +15,8 @@ repository to choose: the project's root workspace is the one. For a goal, see [
 3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
 
-On a project's issue the worktree is made from the repository of the project's root workspace, whatever its remote is,
-and nothing is remembered in `factory.json`. The dialog shows the branch and folder beforehand: when that name is taken
+The worktree of an issue's run is made from the repository of the project's root workspace, whatever its remote is.
+The dialog shows the branch and folder beforehand: when that name is taken
 or the folder would be another one by then, the start fails and the dialog shows the new ones. It also fails when the root is gone or isn't in a git repository.
 A start that fails leaves no run, worktree or branch, except when its orchestrator can't be ended (see below).
 
@@ -64,8 +64,8 @@ In the space's side panel (the tabs at the right end of the tab row, only in a s
   today's if the stages still match. For a run on a goal it also shows the goal.
 - **Issue:** the issue's text as it was at the start, and a button that opens it in the browser. Not for a goal.
 
-**Past runs…**, at the foot of the Run tab and in New space under From an issue, lists every run, also when its space is
-closed or its worktree is gone. For the selected one it shows:
+**Past runs…**, at the foot of the Run tab and on the Factory's Dashboard, lists the newest 200 runs and older ones that
+are still going, also when their space is closed or their worktree is gone. For the selected one it shows:
 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
@@ -90,9 +90,8 @@ Stop again. A start that fails after its terminal opened, and can't end it, also
 
 - `orchestrator`: the command, which gets the first message as its next argument. Don't use a mode that skips permissions:
   the run reads text that other people wrote.
-- `repos`: where an issue's code is. GitHub repositories are found by their remote beside your open spaces and this repo.
-  For a Jira project choose the folder once; it is remembered here under the project's key. Only for starts from New space:
-  a Factory project's starts use its root workspace.
+- `repos`: folders of your code, under a GitHub `owner/repo` or a Jira project's key. The Factory suggests projects from
+  them (see [its README](../factory/README.md)). Runs don't use them, and nothing here writes them.
 
 ## Needs
 
@@ -106,13 +105,13 @@ state is read from it), `issue.md` or `goal.md`, `brief.md`, `report.md`, `agent
 with, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
 whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
 
-`run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `issues`). One open copy
+`run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open copy
 leads: it lists the runs when their files change and sends the notifications, and the others read its result. When it
 closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like. A mod can't
 import another mod's files, so the other three have exact copies of both: edit them here, then copy them.
 
 ```sh
-for m in factory-side factory-tabs issues; do cp mods/runs/run-{state,store}.js mods/$m/; done
+for m in factory-side factory-tabs factory; do cp mods/runs/run-{state,store}.js mods/$m/; done
 ```
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
@@ -125,7 +124,6 @@ node mods/runs/helper/runs.mjs list
 node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs stages <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
-node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --repo <folder>
 node mods/runs/helper/runs.mjs options --issue <key> --root <folder>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed> --folder <its folder>
 node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>

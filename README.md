@@ -27,20 +27,19 @@ Herdr's `main` layout plus:
 - **Subagents** in the command palette: the `hc run` templates herdr-core offers,
   with their model, effort and how many are running; add one or change its
   harness, model, reasoning and instructions (`subagents`).
-- **New space…** in the sidebar, the + menu and the command palette (`issues`): a project on this
-  computer or another machine, as a new worktree, an existing branch or the folder itself, with
-  a terminal, an agent or Claude (ACP). Its second tab, From an issue, has your GitHub and Jira
-  issues in one list, connected with OAuth, or Jira with an API token: **Start work…** on one makes a worktree and has
-  agents work through it by a runbook (`runs`, `runbooks/`). In the
-  sidebar, a run's space shows its stages and whether it asks you something. A strip above its
-  terminals shows the stages and the question, with an **Answer** button that opens its terminal; its **Run** and
-  **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes
-  and in a space's menu, has agents go on from what you committed there, with a goal you write.
-- **Factory**, in front of Files and Changes: a screen over the whole window with your
-  projects, each a repository and the GitHub and Jira places its issues come from, plus
-  suggested ones and a Dashboard that is empty for now. A project's **Issues** tab lists its open
-  GitHub and Jira issues in one list, with filters, details and keys; **Start work…** on one starts
-  a factory run from the project's root workspace. The X or Escape closes it
+- **New space…** in the sidebar, the + menu and the command palette (`issues`): a repository on this computer
+  or another machine, as a new worktree, an existing branch or the folder itself, with a terminal, an agent or
+  Claude (ACP). Its **From an issue…** button opens the Factory on the current space's project.
+- **Factory runs** (`runs`, `runbooks/`): agents work through an issue by a runbook, in a worktree of its own.
+  In the sidebar, a run's space shows its stages and whether it asks you something. A strip above its
+  terminals shows the stages and the question, with an **Answer** button that opens its terminal; its **Run**
+  and **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes and in a
+  space's menu, has agents go on from what you committed there, with a goal you write.
+- **Factory**, in front of Files and Changes: a screen over the whole window with your projects, each a
+  repository and the GitHub and Jira places its issues come from, plus suggested ones and a Dashboard with
+  **Past runs…**. A project's **Issues** tab lists its open GitHub and Jira issues (connected with OAuth, or
+  Jira with an API token) in one list, with filters, details and keys; **Start work…** on one starts a factory
+  run from the project's root workspace, with agents working by a runbook. The X or Escape closes it
   (`factory`; see [its README](mods/factory/README.md)).
 
 ## Contents
@@ -61,7 +60,7 @@ Herdr's `main` layout plus:
 | `mods/herdr-tui-prefix/` | `Ctrl+B` prefix popup, tmux-style; see its README |
 | `mods/agent-usage/` | **Agent Usage** window: plan limits for Claude, Codex and Copilot; see its README |
 | `mods/subagents/` | **Subagents** window: lists, adds and edits the templates `hc run` can start; see its README |
-| `mods/issues/` | **New space** dialog (a plain space, or work on an issue) and the issue connectors behind it: OAuth logins, one issue format for GitHub and Jira; see its README |
+| `mods/issues/` | **New space** dialog, and the issue connectors of the Factory: OAuth logins, one issue format for GitHub and Jira; see its README |
 | `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, the **Hand to the factory** window, and the helper that starts an orchestrator on an issue or a goal; see its README |
 | `runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |

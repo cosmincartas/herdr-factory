@@ -70,7 +70,6 @@ async function world(t, answers) {
   await mkdir(join(dir, "keyring"));
   await writeFile(join(dir, "secret-tool"), SECRET_TOOL);
   await chmod(join(dir, "secret-tool"), 0o700);
-  await writeFile(join(dir, "issues.json"), "{}\n");
   const server = await atlassian(t, answers);
   const w = { dir, ...server, secretTool: join(dir, "secret-tool"), config: join(dir, "connectors.json"), out: [], args: [] };
   w.store = createStore({ dir: join(dir, "store"), secretTool: w.secretTool });
@@ -141,7 +140,6 @@ async function nothingSaved(w) {
   assert.deepEqual(await readdir(join(w.dir, "keyring")), []);
   assert.equal(await exists(join(w.dir, "store", "credentials.json")), false);
   assert.equal(await readFile(w.config, "utf8").catch(() => null), w.configured ?? null);
-  assert.equal(await readFile(join(w.dir, "issues.json"), "utf8"), "{}\n");
 }
 const configure = async (w, ...sources) => { w.configured = JSON.stringify({ sources }); await writeFile(w.config, w.configured); };
 /** The collector's `get`, sent to the fake server. */
@@ -173,8 +171,8 @@ test("connect: checks, saves in the keyring, adds the source; collect reads with
   assert.equal(await exists(r.file), false);
   assert.deepEqual(await w.store.load(KEY), { provider: "jira", kind: "token", host: SITE, email: EMAIL, token: TOKEN });
   assert.deepEqual((await sourcesOf(w)).map((s) => [s.id, s.site]), [["github", undefined], ["jira", SITE]]);
-  const data = await collect((await sourcesOf(w)).filter((s) => s.provider === "jira"), null, { store: w.store, get: getFrom(w) });
-  assert.deepEqual([data.issues.map((x) => x.ref), data.sources[0].error], [["APP-1"], null]);
+  const data = await collect((await sourcesOf(w)).filter((s) => s.provider === "jira"), { store: w.store, get: getFrom(w) });
+  assert.deepEqual([data[0].count, data[0].error], [1, null]);
   assert.ok(w.calls.every((c) => !c.auth || /^(acme\.atlassian\.net|api\.atlassian\.com)\//.test(c.path)));
   await noToken(w);
 });
@@ -377,7 +375,7 @@ test("later rejection: status says rejected and collect records it", async (t) =
   const after = (await start(w, ["status"]).done).connections.find((c) => c.key === KEY);
   assert.deepEqual([after.state, after.removable, after.email], ["rejected", true, EMAIL]);
   const jira = (await sourcesOf(w)).filter((s) => s.provider === "jira");
-  assert.match((await collect(jira, null, { store: w.store, get: getFrom(w) })).sources[0].error, /Login rejected \(401\)/);
+  assert.match((await collect(jira, { store: w.store, get: getFrom(w) }))[0].error, /Login rejected \(401\)/);
   await noToken(w);
 });
 
@@ -451,6 +449,6 @@ test("precedence: a source's own token, then the stored login, then the usual on
   const used = [];
   const fake = { host: () => "h", token: async (s) => (s.tokenEnv ? "env" : s.tokenCommand ? "command" : "usual"), list: async (s, l) => { used.push([s.id, l.token, !!l.oauth]); return { issues: [], truncated: false }; } };
   const sources = parseConfig({ sources: [{ id: "a", provider: "jira", site: SITE }, { id: "b", provider: "jira", site: SITE, tokenEnv: "X" }, { id: "c", provider: "jira", site: SITE, tokenCommand: ["x"] }] });
-  for (const saved of [{ kind: "token", token: "stored", email: EMAIL }, { accessToken: "oauth" }, null]) await collect(sources, null, { connectors: { jira: fake }, store: { load: async () => saved } });
+  for (const saved of [{ kind: "token", token: "stored", email: EMAIL }, { accessToken: "oauth" }, null]) await collect(sources, { connectors: { jira: fake }, store: { load: async () => saved } });
   assert.deepEqual(used.sort(), [["a", "oauth", true], ["a", "stored", false], ["a", "usual", false], ...Array(3).fill(["b", "env", false]), ...Array(3).fill(["c", "command", false])]);
 });

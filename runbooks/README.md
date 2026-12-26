@@ -1,6 +1,6 @@
 # Runbooks
 
-How the factory works through an issue, or a goal you wrote, one file per scenario. **Start work…** in the New space dialog
+How the factory works through an issue, or a goal you wrote, one file per scenario. **Start work…** on a project's issue in the Factory
 and **Hand to the factory…** offer them, and the orchestrator follows the chosen one with the `shepherd` skill.
 
 | Runbook | For | Ends with |

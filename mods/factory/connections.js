@@ -15,7 +15,7 @@ const UNREACHED = { ok: false, message: "Couldn't reach the helper; if a proxy i
 const STATES = { works: "Connected.", rejected: "The login is rejected.", unchecked: "Couldn't check the login.", none: "No login." };
 
 let node = null;
-/** A mod can't import another's files: as nodePath() in mods/issues/run-store.js. */
+/** As nodePath() in run-store.js. */
 async function nodePath() {
   if (node) return node;
   for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {

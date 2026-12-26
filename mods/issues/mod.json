@@ -8,7 +8,7 @@
       "args": {
         "name": "issues"
       },
-      "words": "new space project folder worktree branch machine issues tickets tasks jira github backlog assigned factory runs issue runbook orchestrator shepherd agents progress"
+      "words": "new space project repository folder worktree branch machine issue issues tickets tasks jira github backlog factory"
     }
   ],
   "overlay": {

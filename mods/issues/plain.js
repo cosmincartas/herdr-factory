@@ -1,4 +1,4 @@
-// The Plain space tab: a project, where the space is, and what it starts with. logic.js decides what
+// The dialog's form: a repository, where the space is, and what it starts with. logic.js decides what
 // is possible and what Create does.
 
 import { div } from "gpui-kit";
@@ -37,7 +37,7 @@ async function look(folder, on) {
   }
 }
 
-export class PlainTab {
+export class PlainForm {
   /** `machine`: null is this computer, undefined the shown space's. `close` closes the dialog. */
   constructor({ machine, folder }, close) {
     this.close = close;
@@ -271,11 +271,11 @@ export class PlainTab {
     const wheres = whereChoices(c?.git), whats = whatChoices(c?.machine ?? null, c ? this.agents(c.machine) : []);
     const where = usable(wheres, this.where), what = usable(whats, this.what);
     const typed = c?.other && c.machine, target = groups.find((g) => g.machine === (this.picked?.machine ?? this.machine));
-    const none = target?.away ? "Choose a project on a machine that can be reached." : "Looking at your open spaces…";
+    const none = target?.away ? "Choose a repository on a machine that can be reached." : "Looking at your open spaces…";
     const error = this.error || c?.error;
     return h_flex().size_full().min_h(0).items_stretch()
       .child(v_flex().id("projects").w(380).flex_none().min_h(0).p(8).border_r(1).border_color(t.border).overflow_y_scrollbar()
-        .child(div().px(10).pt(4).child(heading(t, "Project", this.section === 0)))
+        .child(div().px(10).pt(4).child(heading(t, "Repository", this.section === 0)))
         .children(groups.map((g) => this.group(t, g, c))))
       .child(v_flex().flex_1().min_w(0).min_h(0).bg(t.background)
         .child(v_flex().id("choices").flex_1().min_h(0).p(16).gap(16).overflow_y_scrollbar()
