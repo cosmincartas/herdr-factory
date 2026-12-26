@@ -29,12 +29,12 @@ export function unitsOf(data, project) {
 /** One issue once, also when two units brought it. */
 export const issuesOf = (units) => [...new Map(units.flatMap((u) => u.issues).map((x) => [x.key, x])).values()];
 
-/** Project id → its number of open issues. A project of which nothing was fetched has none. */
+/** A Map of project id → its number of open issues. A project of which nothing was fetched has none. */
 export function counts(data, projects) {
-  const all = {};
+  const all = new Map(); // an id can be "constructor"
   for (const project of projects) {
     const units = unitsOf(data, project);
-    if (units.some((u) => u.fetched)) all[project.id] = issuesOf(units).length + (units.some((u) => u.truncated) ? "+" : "");
+    if (units.some((u) => u.fetched)) all.set(project.id, issuesOf(units).length + (units.some((u) => u.truncated) ? "+" : ""));
   }
   return all;
 }

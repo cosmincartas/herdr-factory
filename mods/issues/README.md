@@ -123,6 +123,7 @@ apply. A github.com repository takes the source that `--repo` would, else `gh`'s
 ```
 
 A unit is one repository or Jira project, read once for all the projects that name it; a project lists its units' ids.
+A run reads for 140 seconds at most: a unit without an answer by then fails as `other`, and the rest is written.
 `truncated` says that the limit cut the list off. Its issues have the fields below and `assignedToMe`: `true`, `false`, or
 `null` when the tracker didn't say who the login is. `error` is `null` or `{ "kind", "text" }`; a failed unit keeps the
 issues and the `fetched` time of its last good read. `kind` is `login` (connecting again helps), `missing` (not found, or

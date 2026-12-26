@@ -213,6 +213,7 @@ export default class Factory extends View {
   }
 
   submit(name, cx) {
+    if (name === "search") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
     // A field is changed after saving only when it still shows what was submitted, in the same project.
     const unchanged = () => this.page === id && field.value() === text;
@@ -323,7 +324,7 @@ export default class Factory extends View {
         .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => this.choose("add", cx)))))
       .children(this.store.projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
         .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))
-        .when(p.id in open, (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(11).text_color(t.dim).child(String(open[p.id]))))))
+        .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(11).text_color(t.dim).child(String(open.get(p.id)))))))
       .children(suggested.map((s) => this.offer(t, s, "suggest")));
   }
 

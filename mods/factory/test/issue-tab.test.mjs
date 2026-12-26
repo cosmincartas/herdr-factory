@@ -19,8 +19,8 @@ const usual = () => [
 ];
 
 /** `text`: the cache file, null for none. */
-async function open(text = cache(usual()), { helper, more } = {}) {
-  const w = world({ files: { [FILE]: file(APP, LIB, BARE), ...(text === null ? {} : { [ISSUES]: text }) }, folders: { "/code/app": repo("/code/app"), "/code/lib": repo("/code/lib"), "/code/bare": repo("/code/bare") }, more });
+async function open(text = cache(usual()), { helper, more, projects = [APP, LIB, BARE] } = {}) {
+  const w = world({ files: { [FILE]: file(...projects), ...(text === null ? {} : { [ISSUES]: text }) }, folders: { "/code/app": repo("/code/app"), "/code/lib": repo("/code/lib"), "/code/bare": repo("/code/bare") }, more });
   if (helper) w.helper = helper;
   const closed = [], ran = [];
   host.props = () => ({ overlay: "o1" });
@@ -234,6 +234,46 @@ test("a long list is capped, and says so; the list and the details scroll apart"
   assert.match(s.text("issue-cap"), /Showing 200 of 201/);
   const handle = (id) => called(byId(s.draw(), id), "track_scroll")[0];
   assert.notEqual(handle("issue-list"), handle("issue-detail"));
+});
+
+test("Enter in the search only leaves it: the text stays, nothing is stored, the keys work", async () => {
+  const s = await open();
+  s.search().focus();
+  s.search().set_value("APP");
+  s.search().tell("submit");
+  await settle();
+  assert.deepEqual([s.search().value(), s.view.editing, s.w.writes, s.text("note")], ["APP", null, [], null]);
+  await s.key("j");
+  assert.equal(s.view.selected, "jira:APP-2");
+});
+
+test("a cache over 1 MiB is read", async () => {
+  const s = await open(cache([unit("github", "me/app", [issue("github", "me/app#1", { body: "x".repeat(2 << 20) })])]));
+  assert.deepEqual(s.rows(), ["github:me/app#1"]);
+  assert.equal(s.text("issues-error-0"), null);
+});
+
+test("a cache that isn't whole, or can't be read, says so and keeps the list; a missing one is no error", async () => {
+  const s = await open();
+  const whole = s.w.files.get(ISSUES);
+  for (const broken of [whole.slice(0, 100), "", "x".repeat(9 << 20)]) {
+    s.w.files.set(ISSUES, broken);
+    await s.tick();
+    assert.match(s.text("issues-error-0"), /Couldn't read .*project-issues\.json/);
+    assert.equal(s.rows().length, 2);
+    s.w.files.set(ISSUES, whole);
+    await s.tick();
+    assert.equal(s.text("issues-error-0"), null);
+  }
+  s.w.files.delete(ISSUES);
+  await s.tick();
+  assert.deepEqual([s.rows(), s.text("issues-error-0")], [[], null]);
+});
+
+test("a project named like a property of every object has no count before a fetch", async () => {
+  const s = await open(null, { projects: [APP, project("constructor", { github: ["me/constructor"] })] });
+  assert.ok(byId(s.draw(), "project-constructor"));
+  assert.equal(byId(s.draw(), "count-constructor"), null);
 });
 
 test("its icons exist", async () => {

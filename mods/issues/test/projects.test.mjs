@@ -175,6 +175,40 @@ test("without an identity asked for, an issue has no assignedToMe (issues.json i
   assert.equal("assignedToMe" in jira.toIssue({ id: "j", site: SITE }, jr("A-1", "x")), false);
 });
 
+const LATE = { kind: "other", text: "the tracker didn't answer in time" };
+const hang = () => new Promise(() => {});
+
+test("budget: a slow unit keeps its older issues while the finished one is written", async (t) => {
+  const { run } = await setup(t, [{ github: ["me/app"], jira: ["APP"] }]);
+  const before = await run();
+  const after = await run(trackers((path) => (path === "/search/issues" ? hang() : undefined)), { budget: 200 });
+  const slow = unit(after, GH);
+  assert.deepEqual([slow.error, slow.issues, slow.fetched], [LATE, unit(before, GH).issues, unit(before, GH).fetched]);
+  assert.deepEqual([unit(after, JR).error, unit(after, JR).issues.length], [null, 2]);
+  assert.ok(unit(after, JR).fetched >= unit(before, JR).fetched);
+});
+
+test("budget: a hanging sign-in or identity call holds no other source up", async (t) => {
+  const { run } = await setup(t, [{ github: ["me/app"], jira: ["APP"] }]);
+  const connectors = { github: { ...github, token: hang }, jira: { ...jira, token: async () => "test-token" } };
+  const signIn = await run(trackers(), { connectors, budget: 200 });
+  assert.deepEqual([unit(signIn, GH).error, unit(signIn, JR).error], [LATE, null]);
+  const identity = await run(trackers((path) => (path === "/user" ? hang() : undefined)), { budget: 200 });
+  assert.deepEqual([unit(identity, GH).error, unit(identity, JR).error], [LATE, null]);
+});
+
+test("budget: after it, queued units and further pages start no request", async (t) => {
+  const { run } = await setup(t, [{ github: ["me/app", "me/lib", "me/web"] }]);
+  let answer;
+  const tracker = trackers((path) => (path === "/search/issues" ? new Promise((r) => (answer = r)) : undefined));
+  const data = await run(tracker, { budget: 200 });
+  assert.deepEqual(data.units.map((u) => u.error), [LATE, LATE, LATE]);
+  const made = tracker.calls.length;
+  answer({ total_count: 200, items: [gh("me/app", 1)] }); // the abandoned search would ask for page 2
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([made, tracker.calls.length], [2, 2]); // /user and the first search
+});
+
 test("overlap: a record another run fetched since this one started wins whole", async (t) => {
   const { run, out } = await setup(t, [{ github: ["me/app"] }]);
   const first = await run();

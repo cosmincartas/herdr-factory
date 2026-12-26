@@ -1,7 +1,7 @@
 // Where the Issues tab's list comes from: project-issues.json, and the helper of mods/issues that
 // writes it. Also what leaves the screen: a web page, or a terminal for a new login.
 
-import { appHome, exec, home, readTextFile, run, spaces } from "herdr";
+import { appHome, exec, home, run, spaces } from "herdr";
 import { PROVIDERS, isWeb, signature, stale } from "./issues.js";
 import { nodePath } from "./run-store.js";
 import { fileOf as projectsFile } from "./store.js";
@@ -10,6 +10,15 @@ const RUN_MS = 180000;
 export const issuesFile = () => home() + "/.local/state/herdr-factory/project-issues.json";
 const helper = (name) => appHome() + "/mods/issues/helper/" + name;
 const why = (e) => String(e?.message ?? e).trim().slice(0, 300);
+
+/** A file's text, or null when there is none. With cat: readTextFile stops at 1 MiB, and every project's issues pass that. */
+async function read(path) {
+  const r = await exec("cat", [path], { timeout: 10000 });
+  if (r.code === 0) return r.stdout;
+  // cat's own words are translated, so the file is asked about instead.
+  if ((await exec("test", ["-e", path])).code !== 0) return null;
+  throw new Error(r.stderr || "cat failed");
+}
 
 export class IssueStore {
   constructor() {
@@ -27,8 +36,8 @@ export class IssueStore {
   async load() {
     let text, data = null, error = "";
     try {
-      text = await readTextFile(issuesFile());
-      if (text) {
+      text = await read(issuesFile());
+      if (text !== null) {
         data = JSON.parse(text);
         if (!Array.isArray(data?.projects) || !Array.isArray(data?.units)) throw new Error("it isn't a list of issues");
       }

@@ -21,8 +21,9 @@ test("a project has its own units' issues, each once; a removed source's are gon
 test("counts: nothing while never fetched; + when cut off", () => {
   const app = project("app", ["me/app"]), lib = project("lib", ["me/lib"]), off = project("off", ["me/off"]);
   const data = file([app, lib, off], [unit("github", "me/app", [issue("a")]), unit("github", "me/lib", [], { truncated: true }), unit("github", "me/off", [], { fetched: null })]);
-  assert.deepEqual(counts(data, [app, lib, off, project("new")]), { app: "1", lib: "0+" });
-  assert.deepEqual(counts(null, [app]), {});
+  assert.deepEqual([...counts(data, [app, lib, off, project("new")])], [["app", "1"], ["lib", "0+"]]);
+  assert.deepEqual([...counts(null, [app])], []);
+  assert.equal(counts(null, [project("constructor")]).has("constructor"), false);
 });
 
 test("filters combine; the search matches every word over title, reference, labels and people", () => {

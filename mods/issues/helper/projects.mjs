@@ -13,6 +13,8 @@ export const PROJECT_STATE = join(dirname(STATE), "project-issues.json");
 // Checked before a name becomes part of a search or an address.
 const NAME = { github: /^[\w.-]+\/[\w.-]+$/, jira: /^[A-Z][A-Z0-9_]{1,9}$/ };
 const WHAT = { github: "a GitHub repository name", jira: "a Jira project key" };
+// Factory stops the helper after 180 s: what has arrived by now is written while there is time.
+const BUDGET_MS = 140e3;
 
 async function readProjects(path) {
   let data;
@@ -98,15 +100,28 @@ function failure(e, source, name, token) {
   return { kind, text };
 }
 
-async function fetchUnit(unit, { connectors, get, signedIn, identity }) {
+/** The run's time: `over` rejects when it is up, and from then on `check` refuses to start anything. */
+function deadline(ms) {
+  const late = () => new Error("the tracker didn't answer in time");
+  let up = false, timer;
+  const over = new Promise((_, reject) => { timer = setTimeout(() => { up = true; reject(late()); }, ms); });
+  over.catch(() => {});
+  return { over, check: () => { if (up) throw late(); }, stop: () => clearTimeout(timer) };
+}
+
+async function fetchUnit(unit, { connectors, get, signedIn, identity, time }) {
   const { source, name } = unit;
   if (!source) return record(unit, { error: unit.error });
   let token;
-  try {
+  const read = async () => {
+    time.check(); // a queued unit's turn may come too late
     const login = { ...(await signedIn(source)), get };
     token = login.token;
     const me = await identity(source, login);
-    const { issues, truncated } = await search(connectors[source.provider], source, name, { ...login, me });
+    return search(connectors[source.provider], source, name, { ...login, me });
+  };
+  try {
+    const { issues, truncated } = await Promise.race([read(), time.over]);
     return record(unit, { fetched: Date.now(), truncated, issues: [...new Map(issues.map((x) => [x.key, x])).values()] });
   } catch (e) {
     return record(unit, { error: failure(e, source, name, token) });
@@ -119,12 +134,14 @@ function once(make) {
   return (source, ...rest) => made.get(source.id) ?? made.set(source.id, make(source, ...rest)).get(source.id);
 }
 
-async function fetchProjects({ projects, config = CONFIG, store = createStore(), get = getJson, connectors = CONNECTORS }) {
+async function fetchProjects({ projects, config = CONFIG, store = createStore(), get = getJson, connectors = CONNECTORS, budget = BUDGET_MS }) {
   const started = Date.now();
   const list = await readProjects(projects);
   const { units, groups } = plan(list, parseConfig(await readConfig(config)));
+  const time = deadline(budget);
   const deps = {
-    connectors, get,
+    connectors, time,
+    get: async (...request) => { time.check(); return get(...request); }, // also the next page of a given-up unit
     signedIn: once((s) => signIn(s, connectors[s.provider], store)),
     identity: once((s, login) => connectors[s.provider].whoami(s, login).catch(() => null)),
   };
@@ -134,7 +151,7 @@ async function fetchProjects({ projects, config = CONFIG, store = createStore(),
     const next = (queues.get(u.source.id) ?? Promise.resolve()).then(() => fetchUnit(u, deps));
     queues.set(u.source.id, next);
     return next;
-  }));
+  })).finally(time.stop);
   return { started, list, groups, fresh };
 }
 
