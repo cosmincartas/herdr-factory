@@ -6,6 +6,7 @@ import { byId, called, click, fakeCx, host, resetHost, says, settle } from "./fa
 
 const { default: Runs } = await import("../main.js");
 const { SidebarMenu } = await import("../../factory-side/menus.js");
+const { SpaceList } = await import("../../factory-side/spaces.js");
 const STORE = Symbol.for("herdr-factory.runs.v1"), DRAFTS = Symbol.for("herdr-factory.handover.v1");
 const TREE = { top: "/home/me/shop", repo: "/home/me/shop", branch: "feat", head: "c1", isDefault: false, from: "c0", busy: null, changed: 0, files: [], conflicted: 0 };
 const BOOKS = [{ name: "bug", title: "Fix a bug", description: "Something is broken" }, { name: "feature", title: "Build a feature", description: "Something new" }, { name: "own", title: "Mine", error: "no stages" }];
@@ -132,6 +133,16 @@ test("menu: only for a local space in git without a run that is going", async ()
   for (const o of [{ runs: [run("running")] }, { runs: [run("needs-you")] }, { runs: null }, { machine: "vps" }, { git: false }]) assert.equal((await items(o)).hand, undefined, JSON.stringify(o));
   const { hand, done } = await items(); hand.action();
   assert.deepEqual(done, [["close", "o1"], ["open", { part: "handover", space: "s1" }]]);
+});
+
+test("menu: higher only where the space can be handed over", () => {
+  const height = (machine, runs) => {
+    let opened; resetHost({ spaces: () => [{ id: "s1", folder: "/w", machine, tabs: [] }], openOverlay: (o) => { opened = o; } });
+    globalThis[STORE] = { runs };
+    SpaceList.prototype.menu({ id: "s1" }); return opened.height;
+  };
+  const run = (status) => [{ id: "a", created: 1, status, space: "s1", worktree: "/w", machine: null }];
+  assert.deepEqual([height(null, []), height(null, run("done")), height(null, run("running")), height(null, run("needs-you")), height("vps", []), height(null, null)], [292, 292, 260, 260, 260, 260]);
 });
 
 test("Run tab: a goal in full, as text, and whose folder it is", async () => {

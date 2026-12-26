@@ -38,6 +38,7 @@ const MAX_OPTIONS = 4, MAX_OPTION = 80, MAX_GOAL = 4000, MAX_TITLE = 200;
 const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
 // hc waits up to 60 s while someone types in the terminal. All three stay under run-store.js's ANSWER_TIMEOUT.
 const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
+const END_WAIT = 8000, END_EVERY = 400; // how long a killed terminal may take to end
 const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to become "idle" once its terminal is shown
 // What a run.json made before these fields existed means.
 const NO_QUESTION = { options: [], asked: null, answered: null };
@@ -90,18 +91,29 @@ async function append(dir, event) {
   return line;
 }
 
-/** The newest runs, newest first. `gone`: its worktree was removed. `reportAt`: when its report was written, or null. */
-export async function listRuns(at = paths()) {
+/** Every run there is, newest first: { dir, events, run }. */
+async function everyRun(at) {
   const ids = await readdir(at.runs).catch(() => []);
   const made = await Promise.all(ids.map(async (id) => {
     const dir = join(at.runs, id);
-    try { return { dir, run: await readMade(dir) }; } catch { return null; } // not a run, or one being made
+    try { const events = await readEvents(dir); return { dir, events, run: fold(await readMade(dir), events) }; } catch { return null; } // not a run, or one being made
   }));
-  const newest = made.filter((m) => Array.isArray(m?.run?.stages)).sort((a, b) => b.run.created - a.run.created).slice(0, MAX_RUNS);
-  const runs = await Promise.all(newest.map(async ({ dir, run }) => {
+  return made.filter(Boolean).sort((a, b) => b.run.created - a.run.created);
+}
+
+/** Every run that is going, however old: what decides whether another may start. */
+const goingRuns = async (at) => (await everyRun(at)).map((x) => x.run).filter((r) => GOING.includes(r.status));
+
+/**
+ * What the views show: the newest runs and any older one that is still going, newest first.
+ * `gone`: its worktree was removed. `reportAt`: when its report was written, or null.
+ */
+export async function listRuns(at = paths()) {
+  const shown = (await everyRun(at)).filter(({ run }, i) => i < MAX_RUNS || GOING.includes(run.status));
+  const runs = await Promise.all(shown.map(async ({ dir, events, run }) => {
     try {
-      const events = await readEvents(dir), written = await stat(join(dir, "report.md")).catch(() => null);
-      const { stageInfo, ...lean } = await withClaim(dir, fold(run, events)); // `stages` gives a run's texts
+      const written = await stat(join(dir, "report.md")).catch(() => null);
+      const { stageInfo, ...lean } = await withClaim(dir, run); // `stages` gives a run's texts
       return {
         ...lean, goal: run.goal?.split("\n")[0].slice(0, MAX_TITLE) ?? null, // goal.md has all of it
         dir, reportAt: written?.size ? written.mtimeMs : null,
@@ -303,8 +315,8 @@ async function preflight() {
 export async function options(key, near, { at = paths(), config = CONFIG, check = preflight } = {}) {
   const issue = await findIssue(key, at);
   const runbooks = await loadRunbooks();
-  const [repos, missing, runs] = await Promise.all([findRepos(issue, [...near, FOLDER], await readJson(config, {})), check(), listRuns(at)]);
-  const going = runs.find((r) => r.issue?.key === key && GOING.includes(r.status));
+  const [repos, missing, runs] = await Promise.all([findRepos(issue, [...near, FOLDER], await readJson(config, {})), check(), goingRuns(at)]);
+  const going = runs.find((r) => r.issue?.key === key);
   return {
     issue: { key, ref: issue.ref, title: issue.title }, repos, missing, going: going?.id ?? null, suggested: suggest(issue, runbooks),
     runbooks: runbooks.map(offer),
@@ -312,15 +324,15 @@ export async function options(key, near, { at = paths(), config = CONFIG, check 
 }
 const offer = ({ name, title, description, stages, error }) => ({ name, title, description, stages, error });
 
-/** The run that is going in a checkout or a space, or null. */
-const goingIn = (runs, top, space) => runs.find((r) => GOING.includes(r.status) && (r.worktree === top || (space && r.space === space))) ?? null;
+/** Of the runs that are going, the one in a checkout or a space, or null. */
+const goingIn = (runs, top, space) => runs.find((r) => r.worktree === top || (space && r.space === space)) ?? null;
 
 /**
  * What the hand-over dialog needs to know. Only reads the folder.
  * `problem`: why it can't start there whatever the person answers; `tree` is null outside git.
  */
 export async function handOptions({ goal, worktree, space }, { at = paths(), check = preflight } = {}) {
-  const [runbooks, tree, missing, runs] = await Promise.all([loadRunbooks(), treeState(worktree), check(), listRuns(at)]);
+  const [runbooks, tree, missing, runs] = await Promise.all([loadRunbooks(), treeState(worktree), check(), goingRuns(at)]);
   const going = tree && goingIn(runs, tree.top, space);
   return { runbooks: runbooks.map(offer), suggested: suggest({ title: goal }, runbooks), missing, tree, problem: going ? stillGoing(going) : treeProblem(tree) };
 }
@@ -336,17 +348,48 @@ async function freeTree(worktree, space, onDefault, runs) {
   return tree;
 }
 
-/** The orchestrator's terminal, found by the first message it was started with, or null. */
-async function startedBy(run) {
-  const ls = await exec("hc", ["ls", "--json"], { timeout: LS_TIMEOUT });
-  let live = [];
-  try { live = (JSON.parse(ls.out).terminals ?? []).filter((t) => t.state === "live"); } catch {}
-  const all = await Promise.all(live.map((t) => exec("hc", ["get", t.address, "--json"], { timeout: LS_TIMEOUT })));
-  const mine = all.findIndex((r) => { try { return JSON.parse(r.out).argv.includes(firstMessage(run)); } catch { return false; } });
-  return live[mine]?.address ?? null;
+/** The addresses of the live terminals, all or those with a label. Throws when hc can't tell. */
+async function live(run, ...label) {
+  const ls = await run("hc", ["ls", "--json", ...label], { timeout: LS_TIMEOUT });
+  if (!ls.ok) throw new Error("hc ls failed: " + ls.err.slice(0, 200));
+  return (JSON.parse(ls.out).terminals ?? []).filter((t) => t.state === "live").map((t) => t.address);
 }
 
-const endTerminal = (terminal) => exec("hc", ["kill", terminal]);
+/** The orchestrator's terminals, found by the first message it was started with: it needs no label. Throws when hc can't tell. */
+async function startedBy(made, run = exec) {
+  const mine = await Promise.all((await live(run)).map(async (address) => {
+    const r = await run("hc", ["get", address, "--json"], { timeout: LS_TIMEOUT });
+    if (!r.ok && r.code !== 3) throw new Error(`hc get ${address} failed: ${r.err.slice(0, 200)}`); // 3: it just ended
+    return r.ok && JSON.parse(r.out).argv?.includes(firstMessage(made)) ? address : null;
+  }));
+  return mine.filter(Boolean);
+}
+
+/**
+ * Ends what `find` gives, until it gives nothing any more: only then is it sure. A kill that failed can
+ * mean that the terminal had ended already. Throws while some are left; `left` has their addresses.
+ */
+async function endAll(find, run, wait) {
+  let why = "";
+  for (let until = null; ; until ??= Date.now() + wait) {
+    const left = await find();
+    if (!left.length) return;
+    if (until !== null) {
+      if (Date.now() >= until) throw Object.assign(new Error(`couldn't end ${left.join(", ")}${why && ": " + why}`), { left });
+      await new Promise((go) => setTimeout(go, END_EVERY));
+    }
+    for (const address of left) {
+      const r = await run("hc", ["kill", address]);
+      if (!r.ok) why = r.err.slice(0, 200);
+    }
+  }
+}
+
+/** Ends the orchestrator of a start that failed. `made.terminal`: what Herdr said it opened, or null. */
+export const endStarted = (made, wait = END_WAIT) => endAll(async () => {
+  const named = made.terminal ? (await live(exec)).filter((x) => x === made.terminal) : [];
+  return named.length ? named : startedBy(made);
+}, exec, wait);
 
 /** Opens the orchestrator in a tab of `space`, or without one opens the worktree as a space → { terminal, space, warning }. */
 export async function launch(run, argv, { space: existing = null, focus = true } = {}) {
@@ -354,15 +397,11 @@ export async function launch(run, argv, { space: existing = null, focus = true }
   const r = await exec("herdr-app", ["do", command, JSON.stringify(args)], { timeout: 60000 });
   let made = {};
   try { made = JSON.parse(r.out) ?? {}; } catch {}
-  if (!r.ok || made.error) {
-    const left = await startedBy(run); // Herdr can have opened it and failed after that
-    const still = left && !(await endTerminal(left)).ok ? ` Its orchestrator is still in terminal ${left}: end it.` : "";
-    throw new Error(`Herdr couldn't run ${command}: ${made.error ?? r.err}`.slice(0, 300) + still);
-  }
-  // From here on the run exists: a missing label is no reason to undo it, but Stop finds the orchestrator by it.
-  const terminal = made.terminal ?? (await startedBy(run)), space = existing ?? made.space ?? null;
+  if (!r.ok || made.error) throw new Error(`Herdr couldn't run ${command}: ${made.error ?? r.err}`.slice(0, 300));
+  // From here on the run exists: a missing label is no reason to undo it, but the views find the orchestrator by it.
+  const terminal = made.terminal ?? (await startedBy(run).catch(() => []))[0] ?? null, space = existing ?? made.space ?? null;
   const label = terminal ? await exec("hc", ["label", terminal, "factory.run=" + run.id]) : { err: "Herdr didn't name its terminal" };
-  return { terminal, space, warning: label.ok ? null : `The orchestrator has no factory.run label, so Stop can't end it: ${label.err}`.slice(0, 300) };
+  return { terminal, space, warning: label.ok ? null : `The orchestrator has no factory.run label: ${label.err}`.slice(0, 300) };
 }
 
 /** As an argument, the first message survives Claude's question about trusting a new folder. */
@@ -400,7 +439,7 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
   if (!EXISTING.includes(existing)) throw new Error("--existing is draft or keep");
   const missing = await check();
   if (missing.length) throw new Error(missing.join(" "));
-  const tree = await freeTree(worktree, space, onDefault, await listRuns(at));
+  const tree = await freeTree(worktree, space, onDefault, await goingRuns(at));
   return {
     name: ["goal", slug(text.split("\n")[0], 24)].filter(Boolean).join("-"), runbook: runbook ?? suggest({ title: text }, await loadRunbooks()), space,
     task: { issue: null, goal: text }, file: ["goal.md", text + "\n"],
@@ -408,7 +447,7 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
     // Just before the orchestrator opens: the person may have gone on working, or started another run.
     // This run is written down already, so of two starts at once the later look sees the other: both may give up, never both go.
     async ready(run) {
-      const now = await freeTree(tree.top, space, onDefault, (await listRuns(at)).filter((r) => r.id !== run.id));
+      const now = await freeTree(tree.top, space, onDefault, (await goingRuns(at)).filter((r) => r.id !== run.id));
       if (now.head !== tree.head || now.branch !== tree.branch) throw new Error("The branch changed meanwhile: start again.");
     },
     started: async () => {},
@@ -419,7 +458,7 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
  * Starts a run: on an issue ({ key, repo, again }) in a new worktree, or on a goal ({ goal, worktree,
  * space, existing: "draft" | "keep", onDefault }) in the person's own checkout and space.
  */
-export async function start(wanted, { at = paths(), config = CONFIG, check = preflight, open = launch, end = endTerminal, root } = {}) {
+export async function start(wanted, { at = paths(), config = CONFIG, check = preflight, open = launch, end = endStarted, root } = {}) {
   const job = await (wanted.goal == null ? issueJob : goalJob)(wanted, { at, config, check, root });
   const runbook = (await loadRunbooks()).find((r) => r.name === job.runbook);
   if (!runbook) throw new Error(`no runbook "${job.runbook}"`);
@@ -434,7 +473,7 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
   await mkdir(at.runs, { recursive: true, mode: 0o700 });
   // Not recursive: of two starts in the same second the later one fails here, and touches nothing.
   await mkdir(dir, { mode: 0o700 }).catch((e) => { throw e.code === "EEXIST" ? new Error(`run ${id} exists already: try again`) : e; });
-  let tree = null, opened = null;
+  let tree = null, opening = false, opened = null;
   try {
     tree = await job.place();
     const run = { id, created: Date.now(), runbook: runbook.name, runbookTitle: runbook.title, stages: runbook.stages, ...job.task, ...tree.where, machine: null };
@@ -449,37 +488,62 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     const argv = [...base, firstMessage({ id, dir })];
     if (base[0].split("/").pop() === "claude") argv.push("--name", id, "--add-dir", dir, "--allowedTools", `Bash(${progress}:*)`);
     await job.ready(run);
+    opening = true;
     const { warning, ...made } = opened = await open({ ...run, dir }, argv, { space: job.space });
     await append(dir, { type: "launched", ...made });
     if (warning) await append(dir, { type: "note", text: warning });
     await job.started();
     return run;
   } catch (e) {
-    // No orchestrator without a run. The run's folder is ours; a worktree only when this start made it.
-    if (opened?.terminal && !(await end(opened.terminal)).ok) e.message += ` The orchestrator is still in terminal ${opened.terminal}: end it.`;
+    // No orchestrator without a run: Herdr can have opened it and failed after that. While it may live, the run stays and is going.
+    if (opening) {
+      let terminal = opened?.terminal ?? null, unsure = opened && !terminal; // it is there, and nobody knows where
+      try { await end({ id, dir, terminal }); } catch (x) { unsure = true; terminal = x.left?.[0] ?? terminal; e.message += ` (${x.message})`; }
+      if (unsure) {
+        const text = `The start failed, but its orchestrator may still run in ${terminal ? "terminal " + terminal : "a terminal that wasn't found"}. Stop ends it.`;
+        for (const event of [{ type: "launched", terminal, space: opened?.space ?? job.space }, { type: "note", text }]) await append(dir, event).catch(() => {}); // what failed can be this
+        e.message += `. ${text}`;
+        throw e;
+      }
+    }
+    // The run's folder is ours; a worktree only when this start made it.
     await rm(dir, { recursive: true, force: true });
     await tree?.undo?.();
     throw e;
   }
 }
 
-/** Ends the run's own agents, then its orchestrator. The worktree, branch and files stay. */
-export async function stop(id, at = paths(), run = exec) {
+/**
+ * Ends the run's own agents, then its orchestrator. The worktree, branch and files stay. It is stopped
+ * only once all of them have ended: until then it is going, and Stop can be tried again.
+ */
+export async function stop(id, at = paths(), run = exec, wait = END_WAIT) {
   const dir = folder(at, id);
   await known(dir, id);
-  const mine = [];
-  for (const label of ["shepherd", "factory.run"]) { // its agents first
-    const ls = await run("hc", ["ls", "--json", "--label", `${label}=${id}`]);
-    if (!ls.ok) throw new Error("hc ls failed: " + ls.err.slice(0, 200));
-    mine.push(...(JSON.parse(ls.out).terminals ?? []).filter((t) => t.state === "live"));
-  }
-  const failed = [];
-  for (const t of mine) if (!(await run("hc", ["kill", t.address])).ok) failed.push(t.address);
+  await endAll(async () => {
+    const agents = await live(run, "--label", "shepherd=" + id), leads = await live(run, "--label", "factory.run=" + id);
+    return agents.length || leads.length ? [...agents, ...leads] : startedBy({ id, dir }, run);
+  }, run, wait);
   await append(dir, { type: "stop" });
-  if (failed.length) throw new Error("couldn't end " + failed.join(", "));
 }
 
 // ---------- CLI ----------
+
+const VALUES = { "--issue": "key", "--repo": "repo", "--runbook": "runbook", "--goal": "goal", "--worktree": "worktree", "--space": "space", "--existing": "existing", "--near": "near" };
+const SWITCHES = { "--again": "again", "--on-default": "onDefault" };
+
+/** The words after `options` and `start`, from left to right: a value belongs to the option before it, also when it looks like one. */
+export function startWords(words) {
+  const out = { near: [] };
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (Object.hasOwn(SWITCHES, w)) { out[SWITCHES[w]] = true; continue; }
+    if (!Object.hasOwn(VALUES, w)) throw new Error(`there is no option "${w}"`);
+    if (++i === words.length) throw new Error(w + " needs a value");
+    if (w === "--near") out.near.push(words[i]); else out[VALUES[w]] = words[i];
+  }
+  return out;
+}
 
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
@@ -487,12 +551,11 @@ async function main() {
   const print = (x) => process.stdout.write(JSON.stringify(x) + "\n");
   const [id, a, b, ...more] = rest;
   switch (command) {
-    case "options": if (flag("--worktree")) return print(await handOptions({ goal: flag("--goal") ?? "", worktree: flag("--worktree"), space: flag("--space") }));
-      return print(await options(flag("--issue"), rest.flatMap((x, i) => (rest[i - 1] === "--near" ? [x] : []))));
-    case "start": return print(await start({
-      key: flag("--issue"), repo: flag("--repo"), again: rest.includes("--again"), runbook: flag("--runbook"),
-      goal: flag("--goal"), worktree: flag("--worktree"), space: flag("--space"), existing: flag("--existing"), onDefault: rest.includes("--on-default"),
-    }));
+    case "options": {
+      const wanted = startWords(rest);
+      return print(await (wanted.worktree ? handOptions({ ...wanted, goal: wanted.goal ?? "" }) : options(wanted.key, wanted.near)));
+    }
+    case "start": return print(await start(startWords(rest)));
     case "list": return print({ runs: await listRuns() });
     case "diff": return print({ diff: await runDiff(id) });
     case "stages": return print({ stages: await runStages(id) });

@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, terminals, window, checking, layoutOptions } from "herdr";
-import { asking, bars, condition, runOf, titleOf, word } from "./run-state.js";
+import { asking, bars, canHandOver, condition, runOf, titleOf, word } from "./run-state.js";
 import { runsNow } from "./run-store.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -357,7 +357,9 @@ export class SpaceList {
   }
 
   menu(w) {
-    openOverlay({ mod: "factory-side", kind: "popup", width: 216, height: 292, props: { menu: "space", space: w.id } });
+    // Room for Hand to the factory…, where the menu can have it.
+    const height = canHandOver(spaces().find((s) => s.id === w.id), runsNow(), spaces()) ? 292 : 260;
+    openOverlay({ mod: "factory-side", kind: "popup", width: 216, height, props: { menu: "space", space: w.id } });
   }
 
   orderingDue(now, ms) {

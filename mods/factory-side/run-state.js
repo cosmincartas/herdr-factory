@@ -67,16 +67,17 @@ const inside = (folder, root) => {
 
 /**
  * The run a space shows, or null. A run belongs to the space it was launched in; once that space is
- * closed, to a space on this computer that is open in its worktree. The newest run wins.
+ * closed, to a space on this computer that is open in its worktree. The newest run decides: when that
+ * is a stopped one the space was handed over for, it is a plain space again, whatever ran there before.
  * `spaces`: every open space.
  */
 export function runOf(space, runs, spaces) {
   const mine = (runs ?? []).filter((r) => {
-    if (r.adopted && r.status === "stopped") return false; // handed back: a plain space again
     if (r.space === space.id) return true;
     return !space.machine && !spaces.some((s) => s.id === r.space) && inside(space.folder, r.worktree);
   });
-  return mine.reduce((best, r) => (!best || r.created > best.created ? r : best), null);
+  const newest = mine.reduce((best, r) => (!best || r.created > best.created ? r : best), null);
+  return newest?.adopted && newest.status === "stopped" ? null : newest;
 }
 
 /** Where a space is now: its first terminal's live folder, else where it was made. */

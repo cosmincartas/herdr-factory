@@ -42,6 +42,14 @@ test("runOf: the newest run wins; a stopped one that was handed over is a plain 
   assert.equal(runOf(s1, [run("a", { status: "stopped" })], [s1]).id, "a");
 });
 
+test("runOf: after a handed-over run was stopped, nothing that ran there before comes back", () => {
+  const s1 = space("s1", "/w/shop"), old = [run("issue", { created: 1, status: "done" }), run("goal", { created: 2, adopted: true, status: "done" })];
+  const last = (more) => runOf(s1, [...old, run("last", { created: 3, adopted: true, ...more })], [s1])?.id ?? null;
+  assert.deepEqual([last({ status: "stopped" }), last({ status: "done" })], [null, "last"]);
+  assert.equal(last({ status: "stopped", space: "closed" }), null); // attached by its worktree
+  assert.equal(runOf(s1, [...old, run("last", { created: 3, adopted: true, status: "stopped" }), run("next", { created: 4 })], [s1]).id, "next");
+});
+
 test("canHandOver: a space of this computer without a run that is going, once the runs are known", () => {
   const s1 = space("s1"), can = (more, s = s1) => canHandOver(s, [run("a", more)], [s]);
   assert.deepEqual(["running", "needs-you", "done", "failed", "stopped"].map((status) => can({ status })), [false, false, true, true, true]);

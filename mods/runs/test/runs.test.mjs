@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec, findRepos, projectKey, slugOf } from "../helper/repos.mjs";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { answer, finishWords, fold, launch, listRuns, options, paths, report, runDiff, runStages, start, stop } from "../helper/runs.mjs";
+import { answer, finishWords, fold, launch, listRuns, options, paths, report, runDiff, runStages, start, startWords, stop } from "../helper/runs.mjs";
 import { condition, duration, word } from "../run-state.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -23,7 +23,7 @@ async function world(t) {
   git(origin, "commit", "-q", "--allow-empty", "-m", "two"); // only a fetch sees this
   const at = paths(join(dir, "state")); await mkdir(at.state); await writeFile(at.issues, JSON.stringify({ issues: [ISSUE] }));
   const opened = [];
-  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; } };
+  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, end: async () => {} };
   return { dir, origin, repo, at, deps, opened };
 }
 
@@ -140,11 +140,21 @@ test("list: the newest 200 runs, and folders that aren't runs don't matter", asy
   const w = await world(t);
   for (let i = 0; i < 205; i++) {
     await mkdir(join(w.at.runs, "r" + i), { recursive: true });
-    await writeFile(join(w.at.runs, "r" + i, "run.json"), JSON.stringify({ id: "r" + i, created: i, stages: ["fix"] }));
+    await writeFile(join(w.at.runs, "r" + i, "run.json"), JSON.stringify({ id: "r" + i, created: i, stages: ["fix"], issue: { key: ISSUE.key }, worktree: "/w" + i }));
+    if (i !== 3) await writeFile(join(w.at.runs, "r" + i, "events.jsonl"), '{"type":"finish","state":"done","at":1}\n');
   }
   await mkdir(join(w.at.runs, "empty")); await mkdir(join(w.at.runs, "odd")); await writeFile(join(w.at.runs, "odd", "run.json"), "null");
   const list = await listRuns(w.at);
-  assert.deepEqual([list.length, list[0].id, list.at(-1).id], [200, "r204", "r5"]);
+  assert.deepEqual([list.length, list[0].id, list.at(-2).id, list.at(-1).id], [201, "r204", "r5", "r3"]); // r3 is still going
+  await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, w.deps), /r3 is already working/);
+});
+
+test("options and start: a value belongs to the option before it, whatever it looks like", () => {
+  assert.deepEqual(startWords(["--worktree", "/w", "--goal", "--on-default"]), { near: [], worktree: "/w", goal: "--on-default" });
+  assert.deepEqual(startWords(["--goal", "--worktree", "--worktree", "/w", "--on-default"]), { near: [], goal: "--worktree", worktree: "/w", onDefault: true });
+  assert.deepEqual(startWords(["--issue", "k", "--near", "/a", "--near", "--issue", "--again"]), { near: ["/a", "--issue"], key: "k", again: true });
+  assert.throws(() => startWords(["--goal"]), /--goal needs a value/);
+  assert.throws(() => startWords(["--goal", "a", "b"]), /no option "b"/);
 });
 
 test("fold: a run.json from before the new fields gets their defaults", () => {
@@ -371,17 +381,68 @@ test("condition: after an answer the run works, until the orchestrator doesn't g
   assert.equal(word(ask(false), [], 2000), "asks you");
 });
 
+/** hc for one run: `live` maps the terminals to a label, or to null for one that has none. kill gives its exit code. */
+function fakeHc(id, live, kill = () => 0) {
+  const calls = [];
+  return Object.assign(async (_c, [name, a, , label]) => {
+    if (name === "kill") { calls.push(a); const code = kill(a); if (!code) delete live[a]; return { ok: !code, code, out: "", err: code ? "no answer" : "" }; }
+    if (name === "get") return { ok: true, code: 0, err: "", out: JSON.stringify({ argv: ["bash", ...(live[a] === null ? [`Read /elsewhere/${id}/brief.md`] : []), ...(live[a] === "unlabelled" ? [fakeHc.first] : [])] }) };
+    const all = Object.keys(live).filter((x) => !label || label === `${live[x]}=${id}`).map((address) => ({ address, state: "live" }));
+    return { ok: true, code: 0, err: "", out: JSON.stringify({ terminals: [...all, { address: "t0", state: "finished" }] }) };
+  }, { calls });
+}
+
 test("stop: ends this run's agents, then the orchestrator; late reports don't revive it", async (t) => {
-  const w = await world(t), { id, worktree } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), calls = [];
-  await stop(id, w.at, async (_c, args) => {
-    calls.push(args.join(" "));
-    const label = args[3];
-    return { ok: true, out: JSON.stringify({ terminals: label === "shepherd=" + id ? [{ address: "t5", state: "live" }, { address: "t6", state: "finished" }] : label === "factory.run=" + id ? [{ address: "t1", state: "live" }] : [] }) };
-  });
-  assert.deepEqual(calls.filter((c) => c.startsWith("kill")), ["kill t5", "kill t1"]);
+  const w = await world(t), { id, worktree } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), hc = fakeHc(id, { t1: "factory.run", t5: "shepherd", t6: null });
+  await stop(id, w.at, hc);
+  assert.deepEqual(hc.calls, ["t5", "t1"]);
   await report(id, { type: "stage", stage: "fix", state: "working" }, w.at);
   assert.equal((await listRuns(w.at))[0].status, "stopped");
   assert.ok(existsSync(worktree));
+});
+
+test("stop: while a terminal lives the run goes on, and Stop can be tried again", async (t) => {
+  const w = await world(t), { id } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), live = { t1: "factory.run", t5: "shepherd" };
+  const status = async () => (await listRuns(w.at))[0].status;
+  await assert.rejects(stop(id, w.at, fakeHc(id, live, (x) => (x === "t1" ? 1 : 0)), 0), /couldn't end t1: no answer/);
+  assert.deepEqual([await status(), Object.keys(live)], ["running", ["t1"]]);
+  await assert.rejects(stop(id, w.at, async () => ({ ok: false, code: 1, out: "", err: "no core" }), 0), /hc ls failed: no core/);
+  assert.equal(await status(), "running");
+  // A kill that says it worked isn't enough, and one that failed can mean that the terminal had ended.
+  const stays = fakeHc(id, live); await assert.rejects(stop(id, w.at, async (c, args) => (args[0] === "kill" ? { ok: true, err: "" } : stays(c, args)), 0), /couldn't end t1/);
+  assert.equal(await status(), "running");
+  await stop(id, w.at, fakeHc(id, live, (x) => { delete live[x]; return 3; }), 0);
+  assert.equal(await status(), "stopped");
+});
+
+test("stop: finds an orchestrator without a label by its first message", async (t) => {
+  const w = await world(t), { id } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), hc = fakeHc(id, { t1: "unlabelled", t2: null });
+  fakeHc.first = w.opened[0].argv.find((x) => x.startsWith("Read "));
+  await stop(id, w.at, hc);
+  assert.deepEqual(hc.calls, ["t1"]);
+  assert.equal((await listRuns(w.at))[0].status, "stopped");
+});
+
+test("start: when its terminal may still run, the run and its worktree stay, going", async (t) => {
+  const broken = async (run) => { await mkdir(join(run.dir, "events.jsonl")); return { terminal: "t9", space: "sp1" }; };
+  const unsure = Object.assign(new Error("couldn't end t9"), { left: ["t9"] });
+  const cases = {
+    "Herdr failed after opening it": { open: async () => { throw new Error("no window"); }, end: async () => { throw unsure; } },
+    "the run couldn't be written down": { open: broken, end: async ({ dir }) => { await rm(join(dir, "events.jsonl"), { recursive: true }); throw unsure; } },
+  };
+  for (const [name, more] of Object.entries(cases)) {
+    const w = await world(t);
+    await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, { ...w.deps, ...more }), /may still run in terminal t9\. Stop ends it/, name);
+    const [r] = await listRuns(w.at);
+    assert.deepEqual([r.status, r.terminal, r.gone], ["running", "t9", false], name);
+    assert.match(r.events.at(-1).text, /terminal t9\. Stop ends it/);
+    assert.ok(existsSync(join(r.dir, "brief.md")) && existsSync(r.worktree));
+    await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, w.deps), /already working/);
+  }
+  // Herdr opened it and nobody knows where: not being found isn't having ended.
+  const w = await world(t), made = await start({ key: ISSUE.key, repo: w.repo }, { ...w.deps, open: async (run) => { await mkdir(join(run.dir, "events.jsonl")); return { terminal: null, space: "sp1" }; } }).catch((e) => e);
+  assert.match(made.message, /a terminal that wasn't found/);
+  assert.equal((await listRuns(w.at))[0].status, "running"); // also when nothing could be noted down
 });
 
 test("condition: live terminals correct what was reported", () => {

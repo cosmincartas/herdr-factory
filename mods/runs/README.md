@@ -7,6 +7,7 @@ runbook and a repository, then **Start**. For a goal, see [Hand over a space](#h
 ## What a start does
 
 1. Makes a branch `factory/<issue>-<title>` and a worktree from the remote's default branch, in Herdr's worktrees folder.
+   When that branch isn't known, it starts from what is checked out in the repository, and the run has a note that says so.
 2. Opens it as a space with an orchestrator (Claude Code). The space's **Run** tab opens beside it, once per run.
 3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
@@ -70,7 +71,8 @@ closed or its worktree is gone. For the selected one it shows:
 - **Go to its space** selects the space, or opens the run's worktree as a space again.
 
 **Stop** (press twice) ends the run's agents and keeps the worktree, branch and files. Remove the worktree from the
-space's menu when you no longer need it.
+space's menu when you no longer need it. While one of its terminals can't be ended, the run goes on and says why: press
+Stop again. A start that fails after its terminal opened, and can't end it, also stays as a run that you can stop.
 
 ## Settings
 
@@ -109,8 +111,8 @@ import another mod's files, so the other three have exact copies of both: edit t
 for m in factory-side factory-tabs issues; do cp mods/runs/run-{state,store}.js mods/$m/; done
 ```
 
-`list` gives the newest 200 runs with their last 20 events, without reports or diffs; `diff` gives the size of one run's
-changes, and `stages` what its runbook says per stage.
+`list` gives the newest 200 runs, and older ones that are still going, with their last 20 events, without reports or
+diffs; `diff` gives the size of one run's changes, and `stages` what its runbook says per stage.
 
 ```sh
 node mods/runs/helper/runs.mjs list
