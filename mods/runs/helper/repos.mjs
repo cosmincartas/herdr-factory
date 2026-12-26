@@ -92,6 +92,13 @@ async function findBranch(repo, wanted) {
   throw new Error(`There is no branch ${shortRef(wanted)} in this repository: pick another one.`);
 }
 
+/** What the one * of a refspec's side stands for in `ref` ("" without a *), or null when `ref` doesn't fit. */
+function starred(side, ref) {
+  const [before, after] = side.split("*");
+  if (after === undefined) return side === ref ? "" : null;
+  return ref.length >= before.length + after.length && ref.startsWith(before) && ref.endsWith(after) ? ref.slice(before.length, ref.length - after.length) : null;
+}
+
 /**
  * Where a remote-tracking ref is fetched from → { remote, source }: by the configured refspecs, the most specific
  * one first; when none has it, by its name. Right before anything is written to it, or null.
@@ -101,12 +108,14 @@ async function trackedFrom(repo, ref) {
   const remotes = (await git(repo, ["remote"])).out.split("\n").filter(Boolean).sort((a, b) => b.length - a.length);
   const found = [];
   for (const remote of remotes) {
-    for (const spec of (await git(repo, ["config", "--get-all", `remote.${remote}.fetch`])).out.split("\n")) {
-      const [source, to] = spec.replace(/^\+/, "").split(":");
-      if (!to || source.startsWith("^")) continue;
-      const [before, after] = to.split("*");
-      const fits = after === undefined ? to === ref : ref.startsWith(before) && ref.endsWith(after) && ref.length > before.length + after.length;
-      if (fits) found.push({ remote, source: after === undefined ? source : source.replace("*", ref.slice(before.length, ref.length - after.length)), weight: to.replace("*", "").length });
+    const specs = (await git(repo, ["config", "--get-all", `remote.${remote}.fetch`])).out.split("\n");
+    const excluded = specs.filter((x) => x.startsWith("^")).map((x) => x.slice(1));
+    for (const spec of specs) {
+      const [from, to] = spec.replace(/^\+/, "").split(":");
+      const part = to ? starred(to, ref) : null;
+      if (part === null) continue;
+      const source = from.replace("*", () => part); // a function: a name can hold "$$"
+      if (!excluded.some((x) => starred(x, source) !== null)) found.push({ remote, source, weight: to.replace("*", "").length });
     }
   }
   if (found.length) return found.sort((a, b) => b.weight - a.weight)[0];

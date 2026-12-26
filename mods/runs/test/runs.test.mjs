@@ -372,6 +372,31 @@ test("base: a remapped remote branch is fetched from where its refspec says", as
   await w.nothing();
 });
 
+test("base: a $ in a name is taken as it is", async (t) => {
+  const w = await project(t), tips = {};
+  for (const name of ["topic$", "topic$$"]) {
+    git(w.origin, "switch", "-q", "-c", name, "trunk"); tips[name] = commit(w.origin, "f" + name.length);
+  }
+  git(w.origin, "switch", "-q", "trunk"); git(w.repo, "fetch", "-q", "origin");
+  await startFrom(w, "origin/topic$$", (run) => assert.equal(run.base, tips["topic$$"]));
+  assert.equal(git(w.repo, "rev-parse", "origin/topic$$"), tips["topic$$"]);
+});
+
+test("base: a source that the remote's refspecs exclude isn't fetched", async (t) => {
+  const w = await project(t);
+  originBranch(w, "pr/5"); // no pull ref 5
+  git(w.repo, "config", "--add", "remote.origin.fetch", "+refs/pull/*/head:refs/remotes/origin/pr/*");
+  for (const not of ["^refs/pull/5/head", "^refs/pull/*"]) {
+    git(w.repo, "config", "--add", "remote.origin.fetch", not);
+    git(w.origin, "switch", "-q", "pr/5"); const latest = commit(w.origin, "late" + not.length); git(w.origin, "switch", "-q", "trunk");
+    await startFrom(w, "origin/pr/5", async (run) => {
+      assert.equal(run.base, latest);
+      assert.deepEqual(await notes(w), []);
+    });
+    git(w.repo, "config", "--unset", "remote.origin.fetch", "^\\^");
+  }
+});
+
 test("base: a short name can begin with refs/; a missing full ref is no short name", async (t) => {
   const w = await project(t), one = git(w.repo, "rev-parse", "HEAD");
   git(w.repo, "branch", "refs/release"); git(w.repo, "branch", "refs/heads/dev");
