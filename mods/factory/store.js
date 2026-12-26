@@ -106,7 +106,11 @@ export class Store {
   /** Asks git about a folder now. → { repo } or { problem, why } */
   look(folder) {
     const found = this.ask(folder).catch((e) => ({ problem: "git", why: `Git couldn't be run: ${why(e)}` }))
-      .then((result) => { this.seen.set(folder, result); return result; });
+      .then((result) => {
+        // A look that a newer one, or keep(), has overtaken doesn't undo what that found.
+        if (this.looking.get(folder) === found || !this.seen.has(folder)) this.seen.set(folder, result);
+        return result;
+      });
     this.looking.set(folder, found);
     return found;
   }

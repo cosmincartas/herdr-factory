@@ -190,7 +190,13 @@ export default class Factory extends View {
     if (chosen && !this.store.error && !this.store.projects.some((p) => p.id === chosen)) this.runFilters.project = null;
     keepRun(this);
     const project = this.project();
-    if (!project) { if (this.page !== null && this.page !== CONNECTIONS) this.go(null); return; }
+    if (!project) {
+      if (this.page === null || this.page === CONNECTIONS) return;
+      const { dialog } = this;
+      this.go(null); // closes the dialog: Start work was for that project
+      if (dialog?.anyPage) this.dialog = dialog;
+      return;
+    }
     if (project.name === this.named) return;
     if (this.named === null || this.fields.name.value() === this.named) this.fields.name.set_value(project.name);
     this.named = project.name;

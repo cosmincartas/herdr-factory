@@ -12,6 +12,8 @@ import { button, stop, tilde } from "./ui.js";
 export function addProject(view, cx) {
   view.landing = false;
   view.leave();
+  // Change…'s list stays, as a new one: a pick that git is still looking at is dropped.
+  if (view.choosing) view.choosing = { ...view.choosing };
   view.dialog = new AddProject(view);
   cx.notify();
 }
@@ -19,6 +21,7 @@ export function addProject(view, cx) {
 class AddProject {
   constructor(view) {
     this.view = view;
+    this.anyPage = true; // it isn't the page's project's: it stays when that goes
     this.folder = null; // the chosen one
     this.repo = null; // its repository, once it can be added
     this.error = "";
@@ -112,7 +115,8 @@ class AddProject {
   render(t) {
     const checking = !!this.looking || this.adding;
     const github = this.repo && mainGithub(this.repo.remotes);
-    const line = (id, text, color = t.blocked) => div().id(id).flex_none().min_w(0).text_size(12).text_color(color).child(text);
+    // The one part that gives way: a long message scrolls, and the buttons stay.
+    const line = (id, text, color = t.blocked) => div().id(id).flex_initial().min_h(0).min_w(0).overflow_y_scroll().text_size(12).text_color(color).child(text);
     const panel = v_flex().id("add-project").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(15).font_semibold().child("Add a project"))
       .child(v_flex().flex_none().gap(6)

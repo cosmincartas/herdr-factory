@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
-import { FILE, file, hold, host, project, repo, world } from "./world.mjs";
+import { FILE, ISSUES, file, hold, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
 
@@ -15,14 +15,15 @@ const folders = () => ({
 const taken = 'This repository is already in the Factory, as the project "app".';
 
 /** `s.picks` is what the folder picker answers next; `s.asked` how often it was opened. */
-async function open({ projects = [project("app")], props, more } = {}) {
-  const w = world({ files: { [FILE]: file(...projects) }, folders: folders(), open: ["/code/lib"], more });
+async function open({ projects = [project("app")], files, props, more } = {}) {
+  const w = world({ files: { [FILE]: file(...projects), ...files }, folders: folders(), open: ["/code/lib"], more });
   const s = { w, picks: "/code/lib", asked: 0, closed: [], focused: 0 };
   host.props = () => ({ overlay: "o1", ...props });
   host.closeOverlay = (id) => s.closed.push(id);
   host.pickFolder = async () => { s.asked++; return s.picks; };
   const cx = fakeCx(), view = new Factory();
   cx.bind_keys = () => {};
+  cx.timer.after = () => ({ cancel() {} }); // the wait before an issue's comments are fetched
   cx.timer.every = (ms, f) => { cx.timers.push([ms, f]); return { cancel() {} }; };
   cx.focus_handle = () => ({ focus: () => { s.focused++; } });
   view.init({}, cx);
@@ -167,13 +168,71 @@ test("a save that fails shows in the dialog, which stays open and can try again"
   assert.equal(s.w.saved().length, 2);
 });
 
-test("a broken file at Add shows in the dialog and is not written", async () => {
+/** A project's page with the dialog open on a good folder. */
+async function onProject() {
   const s = await open();
+  await s.tap("project-app");
   await s.choose("/code/lib");
+  return s;
+}
+
+test("from a project's page, a broken file at Add shows in the dialog and is not written", async () => {
+  const s = await onProject();
   s.w.files.set(FILE, "{");
   await s.tap("add-go-ahead");
   assert.match(s.text("add-error"), /projects\.json can't be used/);
-  assert.deepEqual(s.w.writes, []);
+  assert.deepEqual([s.text("add-folder"), !!byId(s.draw(), "page-dashboard"), s.w.writes], ["/code/lib", true, []]);
+});
+
+test("the page's project removed elsewhere: the page falls back, the dialog and its folder stay", async () => {
+  const s = await onProject();
+  elsewhere(s);
+  s.cx.timers[0][1](s.cx);
+  await settle();
+  assert.ok(byId(s.draw(), "page-dashboard"));
+  assert.deepEqual([s.text("add-folder"), s.off("add-go-ahead")], ["/code/lib", false]);
+  await s.tap("add-go-ahead");
+  assert.ok(byId(s.draw(), "page-project-lib") && !s.shown());
+});
+
+test("a cancelled add that then finds a broken file leaves the reopened dialog", async () => {
+  const s = await onProject();
+  s.w.files.set(FILE, "{");
+  const release = hold("readTextFile");
+  await s.tap("add-go-ahead");
+  await s.escape();
+  await s.tap("projects-add");
+  release();
+  await settle();
+  assert.ok(byId(s.draw(), "page-dashboard"));
+  assert.deepEqual([s.shown(), s.text("add-error"), s.w.writes], [true, null, []]);
+});
+
+test("opening it drops a Change… pick that git is still looking at; the list stays", async () => {
+  for (const cancel of [false, true]) {
+    const s = await open();
+    await s.tap("project-app");
+    await s.tap("tab-setup");
+    await s.tap("root-change");
+    const release = hold("exec", gitOf("/code/lib"));
+    await s.tap("choice-/code/lib");
+    await s.tap("projects-add");
+    if (cancel) await s.escape();
+    release();
+    await settle();
+    assert.deepEqual([s.w.writes, !!byId(s.draw(), "choices"), s.shown()], [[], true, !cancel]);
+  }
+});
+
+test("a long refusal scrolls, and everything else keeps its size", async () => {
+  const s = await open({ projects: [project("app", { name: "word ".repeat(3000) })] });
+  await s.choose("/code/app");
+  const parts = byId(s.draw(), "add-project").fake.calls.filter(([k]) => k === "child").map(([, el]) => el);
+  const message = parts.find((el) => called(el, "id")?.[0] === "add-error");
+  for (const name of ["flex_initial", "min_h", "overflow_y_scroll"]) assert.ok(called(message, name), name);
+  assert.equal(called(message, "flex_none"), undefined);
+  assert.equal(parts.length, 4, "title, folder, message, buttons");
+  for (const el of parts.filter((x) => x !== message)) assert.ok(called(el, "flex_none"));
 });
 
 const closers = [["Escape", (s) => s.escape()], ["Cancel", (s) => s.tap("add-cancel")]];
@@ -276,17 +335,32 @@ test("an error of an earlier dialog doesn't come back", async () => {
   assert.deepEqual([s.text("add-error"), s.text("add-folder")], [null, "No folder chosen"]);
 });
 
+const issue = (ref) => ({ key: `jira:${ref}`, source: "jira", provider: "jira", ref, title: "Title " + ref, url: "https://x.test/" + ref,
+  status: "Open", category: "todo", type: null, priority: null, assignees: [], labels: [], updated: Date.now() - 3600e3, body: "", assignedToMe: false });
+const issues = () => JSON.stringify({ version: 1, generated: Date.now(), projects: [{ id: "app", github: [], jira: ["APP"], units: ["jira:APP"] }],
+  units: [{ id: "jira:APP", provider: "jira", name: "APP", source: "jira", host: "https://jira.test", limit: 100, fetched: Date.now(), truncated: false, error: null,
+    issues: [issue("APP-1"), issue("APP-2"), issue("APP-3")] }] });
+
 test("keys, a press and the wheel don't reach the page behind; the text field loses the keyboard", async () => {
-  const s = await open();
+  const s = await open({ projects: [project("app", { jira: ["APP"] })], files: { [ISSUES]: issues() } });
   await s.tap("project-app");
+  await s.key("j");
+  await s.key("j"); // the middle row: up and down both have somewhere to go
   s.view.fields.search.focus();
   const before = s.focused;
   await s.tap("projects-add");
   assert.ok(s.focused > before);
   assert.equal(s.view.editing, null);
-  let pageKeys = 0;
-  for (const k of ["j", "k", "down", "/", "r", "o", "s"]) { await s.key(k); pageKeys += s.view.selected ? 1 : 0; }
-  assert.deepEqual([pageKeys, s.view.editing, !!byId(s.draw(), "start-work"), s.shown()], [0, null, false, true]);
+  const page = () => ({
+    selected: s.view.selected, editing: s.view.editing, startWork: !!byId(s.draw(), "start-work"), dialog: s.shown(),
+    ran: s.w.commands.filter(([c, script]) => c === "xdg-open" || script?.endsWith("issues.mjs")).length,
+  });
+  const still = page();
+  assert.deepEqual([still.selected, still.ran], ["jira:APP-2", 0]);
+  for (const k of ["j", "k", "down", "up", "/", "r", "o", "s"]) {
+    await s.key(k);
+    assert.deepEqual(page(), still, k);
+  }
   called(byId(s.draw(), "factory"), "on_key_up")[0]({}, s.cx);
   const backdrop = byId(s.draw(), "add-backdrop");
   assert.equal(called(backdrop, "on_click"), undefined);
@@ -295,6 +369,21 @@ test("keys, a press and the wheel don't reach the page behind; the text field lo
     called(backdrop, event).at(-1)({}, { stop_propagation: () => { stopped++; } });
     assert.equal(stopped, 1, event);
   }
+});
+
+test("while a second picker is open, Enter and Add project write nothing", async () => {
+  const s = await open();
+  await s.choose("/code/lib");
+  let give;
+  host.pickFolder = () => new Promise((done) => { give = done; });
+  await s.tap("add-choose");
+  assert.ok(s.off("add-go-ahead"));
+  await s.key("enter");
+  await s.tap("add-go-ahead");
+  assert.deepEqual(s.w.writes, []);
+  give(null);
+  await settle();
+  assert.ok(!s.off("add-go-ahead"));
 });
 
 test("Enter presses Add project once; a held Enter and a modified one do nothing", async () => {

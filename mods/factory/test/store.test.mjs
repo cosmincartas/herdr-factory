@@ -113,3 +113,18 @@ test("store: git tells a repository, a folder outside git, no folder and no git 
   assert.equal(none.problem, "git");
   assert.match(none.why, /couldn't be run: git: not found/i);
 });
+
+test("store: an older look that fails late doesn't undo a newer one, or keep()", async () => {
+  for (const newer of [(store) => store.look("/code/app"), (store) => store.keep({ key: "/code/app/.git", folder: "/code/app", name: "app", remotes: [] })]) {
+    world({ folders: { "/code/app": repo("/code/app") } });
+    const exec = host.exec;
+    let fail;
+    host.exec = () => new Promise((_done, no) => { fail = no; });
+    const store = new Store(), old = store.look("/code/app");
+    host.exec = exec;
+    await newer(store);
+    fail(new Error("timed out"));
+    assert.equal((await old).problem, "git", "its caller still hears of it");
+    assert.equal(store.keyOf("/code/app"), "/code/app/.git");
+  }
+});

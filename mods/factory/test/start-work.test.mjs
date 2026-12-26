@@ -464,3 +464,12 @@ test("the choice is not kept for the next dialog", async () => {
   assert.match(s.text("start-from"), /^origin\/main\ndefault/);
   assert.deepEqual(s.w.writes, []);
 });
+
+test("the dialog's project removed elsewhere: it closes and the Dashboard shows", async () => {
+  const s = await open();
+  await s.key("s");
+  s.w.files.set(FILE, file());
+  s.cx.timers[0][1](s.cx);
+  await settle();
+  assert.deepEqual([byId(s.draw(), "start-work"), !!byId(s.draw(), "page-dashboard")], [null, true]);
+});
