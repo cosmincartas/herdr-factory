@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { createStore } from "../helper/auth/store.mjs";
 import * as github from "../helper/connectors/github.mjs";
 import * as jira from "../helper/connectors/jira.mjs";
-import { HttpError } from "../helper/connectors/shared.mjs";
+import { HttpError, getJson } from "../helper/connectors/shared.mjs";
 import { issueComments } from "../helper/projects.mjs";
 
 delete process.env.JIRA_API_TOKEN;
@@ -45,6 +45,22 @@ function jiraWith(count, most = 100, headers = {}) {
     return { json: { total: count, startAt: params.startAt, comments: all.slice(params.startAt, params.startAt + Math.min(most, params.maxResults)) }, headers: new Headers(headers) };
   };
   return { get, calls };
+}
+
+/** A server on this computer that answers with a fake `get`, its params read from the request URL → its address and the requests. */
+async function serve(t, { get }) {
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const params = Object.fromEntries([...url.searchParams].map(([k, v]) => [k, /^\d+$/.test(v) ? Number(v) : v]));
+    seen.push({ path: url.pathname, params, auth: req.headers.authorization });
+    const { json, headers } = await get(url.href, params);
+    res.writeHead(200, Object.fromEntries(headers));
+    res.end(JSON.stringify(json));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  return { base: "http://127.0.0.1:" + server.address().port, seen };
 }
 
 /** A temporary folder with projects.json and connectors.json → `ask`, one --comments run on them. */
@@ -149,4 +165,24 @@ test("CLI: --comments prints one JSON object and writes nothing", async (t) => {
   assert.deepEqual(await readdir(dir), before);
   await assert.rejects(node("--comments", "nope", "--unit", `jira:${host}/APP`, "--projects", projects, "--config", config), (e) => e.code === 1 && /isn't a Jira issue reference/.test(e.stderr) && !e.stdout);
   await assert.rejects(node("--comments", "APP-3", "--projects", projects), /needs --unit and --projects/);
+});
+
+// The production getJson from here on: a real query string, real headers.
+
+test("github over HTTP: the page of the Link header, then the one before it", async (t) => {
+  const { base, seen } = await serve(t, githubWith(210));
+  const { total, comments } = await github.comments({ host: base }, "me/app#7", { token: "test-token", get: getJson });
+  assert.equal(total, 210);
+  assert.deepEqual(comments.map((c) => c.body), range(161, 210).map((n) => "c" + n));
+  assert.deepEqual(seen, [1, 3, 2].map((page) => ({ path: "/api/v3/repos/me/app/issues/7/comments", params: { per_page: 100, page }, auth: "Bearer test-token" })));
+});
+
+test("jira over HTTP: shorter pages than asked, from startAt on", async (t) => {
+  const { base, seen } = await serve(t, jiraWith(130, 20));
+  const { ask } = await setup(t, [{ id: "jira", provider: "jira", site: base, email: "me@x.test" }]);
+  const { total, comments } = await ask(`jira:${new URL(base).host}/APP`, "APP-3");
+  assert.equal(total, 130);
+  assert.deepEqual(comments.map((c) => c.body), range(81, 130).map((n) => `**c${n}**`));
+  const auth = "Basic " + Buffer.from("me@x.test:test-token").toString("base64");
+  assert.deepEqual(seen, [0, 20, 40].map((startAt) => ({ path: "/rest/api/3/issue/APP-3/comment", params: { orderBy: "-created", maxResults: 50, startAt }, auth })));
 });

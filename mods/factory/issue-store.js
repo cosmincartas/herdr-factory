@@ -128,7 +128,7 @@ export class CommentStore {
     if (entry && opened) this.keep(key, entry); // used again
     if (this.running.has(key) || !wantsComments(entry, updated, opened)) return;
     this.stop();
-    if (entry) entry.error = "";
+    delete entry?.tried; // a wait that is stopped starts again when the issue is back
     this.waiting = key;
     this.timer = cx.timer.after(DEBOUNCE_MS, (cx) => {
       this.stop();

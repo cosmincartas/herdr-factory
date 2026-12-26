@@ -118,7 +118,7 @@ const markdown = (view, id, text) => TextView.markdown(id, text).raw_html(false)
 
 /** The issue's comments below its description: what is kept, and whether more is on the way or failed. */
 function comments(view, t, x) {
-  const kept = view.comments.of(x.key), shown = kept?.comments ?? [];
+  const kept = view.comments.of(x.key), shown = kept?.comments ?? [], busy = view.comments.busy(x.key);
   const line = (id, text) => div().id(id).text_color(t.muted).child(text);
   const earlier = kept?.comments ? leftOut(kept.total, shown.length) : "";
   const retry = (_e, cx) => cx.spawn(async (cx) => view.comments.fetch(x, unitOf(view, x), redrawn(view), cx));
@@ -134,10 +134,10 @@ function comments(view, t, x) {
           .when(!!c.created, (el) => el.child(div().flex_none().child(age(c.created)))))
         .child(markdown(view, `comment-body-${x.key}-${n}`, c.body));
     }))
-    .when(!!kept?.error, (el) => el.child(h_flex().id("comments-error").gap(8).items_center()
+    .when(!!kept?.error && !busy, (el) => el.child(h_flex().id("comments-error").gap(8).items_center()
       .child(div().flex_1().min_w(0).text_color(t.blocked).child(kept.error))
       .child(button(t, "comments-retry", "Try again", retry))))
-    .when(view.comments.busy(x.key) || (!kept?.comments && !kept?.error), (el) => el.child(line("comments-loading", "Loading comments…")));
+    .when(busy || (!kept?.comments && !kept?.error), (el) => el.child(line("comments-loading", "Loading comments…")));
 }
 
 function details(view, t, x) {

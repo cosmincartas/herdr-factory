@@ -499,3 +499,48 @@ test("comments: the memory is bounded", async () => {
   await s.wait();
   assert.equal(s.asked.length, 53, "the oldest was dropped and is fetched again");
 });
+
+// Both ways back: the tab itself, and the project in the side menu.
+for (const back of ["tab-issues", "project-app"]) {
+  test(`comments: leaving the tab within the delay starts nothing; back by ${back}, the wait starts again`, async () => {
+    const s = await talk(() => answer(1));
+    await s.tap(A);
+    await s.tap("tab-setup");
+    await s.wait();
+    assert.deepEqual(s.asked, []);
+    await s.tap(back);
+    assert.equal(s.panel(), "Loading comments…");
+    assert.deepEqual(s.asked, [], "after the delay, not at once");
+    await s.wait();
+    assert.deepEqual(s.asked, ["me/app#1"]);
+    assert.match(s.panel(), /^1 comment\n/);
+  });
+
+  test(`comments: a failed one selected again and left within the delay is fetched after ${back}`, async () => {
+    let say = () => ({ code: 1, stderr: "HTTP 500" });
+    const s = await talk(() => say());
+    for (const id of [A, J]) { await s.tap(id); await s.wait(); }
+    await s.tap(A);
+    assert.equal(s.panel(), "Loading comments…", "not the old failure while it waits");
+    await s.tap("tab-setup");
+    await s.wait();
+    assert.equal(s.asked.length, 2);
+    say = () => answer(1);
+    await s.tap(back);
+    assert.equal(s.panel(), "Loading comments…");
+    await s.wait();
+    assert.deepEqual(s.asked, ["me/app#1", "APP-2", "me/app#1"]);
+    assert.match(s.panel(), /^1 comment\n/);
+  });
+}
+
+test("comments: a failure that no wait was pending for stays after leaving and returning", async () => {
+  const s = await talk(() => ({ code: 1, stderr: "HTTP 500" }));
+  await s.tap(A);
+  await s.wait();
+  await s.tap("tab-setup");
+  await s.tap("tab-issues");
+  await s.wait();
+  assert.equal(s.asked.length, 1);
+  assert.equal(s.panel(), "Couldn't load the comments: HTTP 500\nTry again");
+});

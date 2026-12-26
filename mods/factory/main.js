@@ -164,6 +164,7 @@ export default class Factory extends View {
     }
     this.page = page;
     this.tab = tab;
+    if (tab !== "issues") this.comments.stop(); // nobody looks at the issue
     this.choosing = null;
     this.removing = false;
     this.fields.github.set_value("");
@@ -176,7 +177,7 @@ export default class Factory extends View {
   show(page, cx) {
     this.go(page);
     if (page === CONNECTIONS) this.logins.check(cx);
-    cx.notify();
+    this.redrawIssues(cx); // also the way back from a project's Setup
   }
 
   showTab(tab, cx) { this.go(this.page, tab); this.redrawIssues(cx); }
