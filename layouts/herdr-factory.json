@@ -37,6 +37,14 @@
             "gap": 4,
             "divider": null
           },
+          "sheet-body": {
+            "gap": 4,
+            "divider": null
+          },
+          "run-strip": {
+            "background": "background",
+            "radius": 11
+          },
           "main": {
             "background": "chrome",
             "content": {
@@ -79,6 +87,14 @@
             "gap": 8,
             "divider": null
           },
+          "sheet-body": {
+            "gap": 8,
+            "divider": null
+          },
+          "run-strip": {
+            "background": "background",
+            "radius": 11
+          },
           "main": {
             "background": "chrome",
             "content": {
@@ -120,6 +136,14 @@
             "corners": null,
             "gap": 12,
             "divider": null
+          },
+          "sheet-body": {
+            "gap": 12,
+            "divider": null
+          },
+          "run-strip": {
+            "background": "background",
+            "radius": 11
           },
           "main": {
             "background": "chrome",
@@ -193,18 +217,41 @@
     "helpers": {
       "kind": "choice",
       "label": "Helpers",
-      "description": "How an agent's helpers start in the agents list. Your own folds are kept.",
+      "description": "Whose helpers show in the agents list. Your own folds are kept.",
       "default": "show",
       "choices": [
         {
           "value": "show",
-          "label": "Show"
+          "label": "Active space"
         },
         {
           "value": "folded",
-          "label": "Folded"
+          "label": "None"
         }
       ]
+    },
+    "run_strip": {
+      "kind": "choice",
+      "label": "Run stages",
+      "description": "Where a factory run's stages and question show.",
+      "default": "strip",
+      "choices": [
+        {
+          "value": "strip",
+          "label": "Strip above the terminals"
+        },
+        {
+          "value": "tab",
+          "label": "Run tab only"
+        }
+      ],
+      "set": {
+        "tab": {
+          "run-strip": {
+            "hidden": true
+          }
+        }
+      }
     }
   },
   "preview": "layouts/herdr-factory.svg",
@@ -330,7 +377,7 @@
             },
             {
               "id": "sheet",
-              "type": "row",
+              "type": "column",
               "background": "background",
               "corners": {
                 "radii": [
@@ -343,83 +390,142 @@
               },
               "children": [
                 {
-                  "id": "main",
+                  "id": "run-strip",
                   "type": "block",
-                  "background": "border",
+                  "size": {
+                    "px": 64
+                  },
+                  "hidden": true,
                   "content": {
-                    "tab": "active",
-                    "pane": {
-                      "gap": 1,
-                      "background": "background",
-                      "border": {
-                        "width": 1,
-                        "color": "background"
-                      },
-                      "focus": {
-                        "width": 1,
-                        "color": "accent"
-                      },
-                      "focus_lone": false,
-                      "veil": 0.15,
-                      "lone": true,
-                      "header": {
-                        "content": {
-                          "mod": "sheet-pane"
-                        },
-                        "program_background": true,
-                        "height": 32
-                      }
+                    "mod": "runs",
+                    "props": {
+                      "part": "strip"
                     }
                   }
                 },
                 {
-                  "id": "panel",
-                  "type": "column",
-                  "hidden": true,
-                  "size": {
-                    "px": 368
-                  },
-                  "min": 280,
-                  "max": 900,
+                  "id": "sheet-body",
+                  "type": "row",
                   "children": [
                     {
-                      "id": "panel-body",
-                      "type": "stack",
-                      "active": "files",
+                      "id": "main",
+                      "type": "block",
+                      "background": "border",
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "gap": 1,
+                          "background": "background",
+                          "border": {
+                            "width": 1,
+                            "color": "background"
+                          },
+                          "focus": {
+                            "width": 1,
+                            "color": "accent"
+                          },
+                          "focus_lone": false,
+                          "veil": 0.15,
+                          "lone": true,
+                          "header": {
+                            "content": {
+                              "mod": "sheet-pane"
+                            },
+                            "program_background": true,
+                            "height": 32
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "id": "panel",
+                      "type": "column",
+                      "hidden": true,
+                      "size": {
+                        "px": 368
+                      },
+                      "min": 280,
+                      "max": 900,
                       "children": [
                         {
-                          "id": "files",
+                          "id": "panel-hand",
                           "type": "block",
+                          "size": {
+                            "px": 38
+                          },
+                          "hidden": true,
                           "content": {
-                            "mod": "herdr-explorer",
+                            "mod": "runs",
                             "props": {
-                              "bare": true
+                              "part": "hand"
                             }
                           }
                         },
                         {
-                          "id": "changes",
-                          "type": "block",
-                          "content": {
-                            "mod": "changes",
-                            "props": {
-                              "bare": true
+                          "id": "panel-body",
+                          "type": "stack",
+                          "active": "files",
+                          "children": [
+                            {
+                              "id": "files",
+                              "type": "block",
+                              "content": {
+                                "mod": "herdr-explorer",
+                                "props": {
+                                  "bare": true
+                                }
+                              }
+                            },
+                            {
+                              "id": "changes",
+                              "type": "block",
+                              "content": {
+                                "mod": "changes",
+                                "props": {
+                                  "bare": true
+                                }
+                              }
+                            },
+                            {
+                              "id": "run",
+                              "type": "block",
+                              "content": {
+                                "mod": "runs",
+                                "props": {
+                                  "part": "run"
+                                }
+                              }
+                            },
+                            {
+                              "id": "issue",
+                              "type": "block",
+                              "content": {
+                                "mod": "runs",
+                                "props": {
+                                  "part": "issue"
+                                }
+                              }
                             }
-                          }
+                          ]
                         }
+                      ],
+                      "padding": [
+                        1,
+                        0
                       ]
                     }
                   ],
-                  "padding": [
-                    1,
-                    0
-                  ]
+                  "divider": {
+                    "width": 1,
+                    "color": "border"
+                  }
                 }
               ],
               "divider": {
                 "width": 1,
                 "color": "border"
-              }
+              },
+              "resizable": false
             },
             {
               "id": "sheet-right-margin",

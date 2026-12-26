@@ -1,7 +1,7 @@
 # Runbooks
 
-How the factory works through an issue, one file per scenario. **Start work…** in the Issues window offers them, and the
-orchestrator follows the chosen one with the `shepherd` skill.
+How the factory works through an issue, or a goal you wrote, one file per scenario. **Start work…** in the New space dialog
+and **Hand to the factory…** offer them, and the orchestrator follows the chosen one with the `shepherd` skill.
 
 | Runbook | For | Ends with |
 |---|---|---|
@@ -29,8 +29,10 @@ stages: prepare, upgrade, verify, deliver
 …one section per stage, in the same order…
 ```
 
-- `match`: words that suggest this runbook. In the issue's type or labels they count 3, in its title 1.
-- `stages`: what the Runs view shows. They must equal the `##` sections, or the runbook can't be used.
-- `{{run}}`, `{{dir}}`, `{{ref}}`, `{{url}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` are filled in.
+- `match`: words that suggest this runbook. In the issue's type or labels they count 3, in its title or the goal 1.
+- `stages`: what Herdr shows for a run. They must equal the `##` sections, or the runbook can't be used.
+- `{{run}}`, `{{dir}}`, `{{ref}}`, `{{url}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` are filled in. For a goal, `{{ref}}`
+  is "the goal" and `{{url}}` is "none". `common.md` also uses `{{task}}` (where to read the issue or the goal) and
+  `{{code}}` (what the code in the person's own folder is; empty for an issue).
 
 A run keeps the brief it started with, so editing a runbook changes only later runs.

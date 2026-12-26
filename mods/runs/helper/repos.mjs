@@ -1,7 +1,7 @@
 // Which local repository an issue belongs to, and a worktree for it.
 
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -10,7 +10,7 @@ export const CONFIG = join(homedir(), ".config/herdr-factory/factory.json");
 export function exec(cmd, args, { cwd, timeout = 30000 } = {}) {
   return new Promise((resolve) => {
     execFile(cmd, args, { cwd, timeout, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) =>
-      resolve({ ok: !err, out: String(stdout ?? "").trim(), err: String(stderr || err?.message || "").trim() }));
+      resolve({ ok: !err, code: err ? err.code ?? null : 0, out: String(stdout ?? "").trim(), err: String(stderr || err?.message || "").trim() }));
   });
 }
 const git = (cwd, args, timeout) => exec("git", args, { cwd, timeout });
@@ -89,6 +89,65 @@ export async function addWorktree(repo, wanted, root) {
   const base = (await git(path, ["rev-parse", "HEAD"])).out;
   const undo = async () => { await git(repo, ["worktree", "remove", "--force", path]); await git(repo, ["branch", "-D", branch]); };
   return { path: await realpath(path), branch, base, warning: from.warning, undo };
+}
+
+// What git keeps in its folder while something isn't finished.
+const BUSY = { MERGE_HEAD: "merge", "rebase-merge": "rebase", "rebase-apply": "rebase", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert" };
+const SHOWN_FILES = 5;
+
+/** `git status --porcelain=v2 -z` → { changed, files: the first few names, conflicted }. */
+export function readStatus(out) {
+  const names = [], parts = out.split("\0");
+  let conflicted = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const kind = parts[i][0], before = { 1: 8, 2: 9, u: 10, "?": 1 }[kind]; // the fields before the name
+    if (!before) continue;
+    names.push(parts[i].split(" ").slice(before).join(" "));
+    if (kind === "2") i++; // a renamed file's old name follows
+    if (kind === "u") conflicted++;
+  }
+  return { changed: names.length, files: names.slice(0, SHOWN_FILES), conflicted };
+}
+
+/**
+ * The checkout a folder is in, or null outside git:
+ *   { top, repo, branch (null: detached), head (null: no commits), isDefault, from, busy, changed, files, conflicted }
+ * `from`: where the branch left the default one, or null. Only reads. Throws when git can't tell.
+ */
+export async function treeState(folder) {
+  const found = await git(folder, ["rev-parse", "--path-format=absolute", "--show-toplevel"]);
+  if (!found.ok) return null;
+  const top = await realpath(found.out), read = (...args) => git(top, args);
+  const [repo, branch, head, remote, status, ...marks] = await Promise.all([
+    mainCheckout(top), read("symbolic-ref", "--short", "-q", "HEAD"), read("rev-parse", "--verify", "-q", "HEAD"),
+    read("symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"),
+    // Neither writes the index nor starts the file monitor that the repository's settings name. Untracked files count whatever its settings say.
+    read("--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--untracked-files=all"),
+    ...Object.entries(BUSY).map(async ([file, what]) => {
+      const r = await read("rev-parse", "--path-format=absolute", "--git-path", file);
+      if (!r.ok) throw new Error("git couldn't tell what is going on in " + top);
+      return access(r.out).then(() => what, () => null);
+    }),
+  ]);
+  if (!repo || !status.ok) throw new Error(`git couldn't tell what is uncommitted in ${top}: ${status.err}`.slice(0, 300));
+  const name = branch.ok ? branch.out : null;
+  const defaults = remote.ok ? [remote.out.replace(/^origin\//, "")] : ["main", "master"];
+  let from = null;
+  for (const ref of head.ok ? (remote.ok ? [remote.out] : defaults) : []) {
+    const r = await read("merge-base", "HEAD", ref);
+    if (r.ok && r.out) { from = r.out; break; }
+  }
+  return { top, repo, branch: name, head: head.ok ? head.out : null, isDefault: defaults.includes(name), from, busy: marks.find(Boolean) ?? null, ...readStatus(status.out) };
+}
+
+/** Why nobody can be let loose on a checkout, or null. Uncommitted files are apart: see `changed`. */
+export function treeProblem(tree) {
+  if (!tree) return "This folder isn't in a git repository.";
+  if (tree.busy) return `A ${tree.busy} is going on here: finish or abort it first.`;
+  if (tree.conflicted) return "Some files have conflicts: solve them first.";
+  if (!tree.head) return "This branch has no commits yet: make the first one.";
+  if (!tree.branch) return "No branch is checked out here (detached HEAD): switch to one first.";
+  return null;
 }
 
 /** "3 files changed, …" since the base, uncommitted changes included; null when the worktree is gone. */

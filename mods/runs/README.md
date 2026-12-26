@@ -1,27 +1,78 @@
 # Factory runs
 
-Works through an issue on its own, and shows what is happening. In **Issues**, select an issue and press **Start work…**
-(or `s`): pick a runbook and a repository, then **Start**. All runs are in the command palette under **Factory runs**.
+Works through an issue, or a goal you write, on its own, and shows what is happening. In **New space**
+([`issues`](../issues/README.md)), tab **From an issue**, select an issue and press **Start work…** (or `s`): pick a
+runbook and a repository, then **Start**. For a goal, see [Hand over a space](#hand-over-a-space).
 
 ## What a start does
 
 1. Makes a branch `factory/<issue>-<title>` and a worktree from the remote's default branch, in Herdr's worktrees folder.
-2. Opens it as a space with an orchestrator (Claude Code), and a Runs pane beside it.
+   When that branch isn't known, it starts from what is checked out in the repository, and the run has a note that says so.
+2. Opens it as a space with an orchestrator (Claude Code). The space's **Run** tab opens beside it, once per run.
 3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
 
 It stops at local commits and a report with a proposed pull request text: it is told never to push, open a pull request
 or touch the issue.
 
+## Hand over a space
+
+When you have started something yourself, agents can go on from there: press **Hand to the factory…** above the Changes tab
+or in the space's right-click menu. It is there for a space on this computer, in a git repository, without a run that is
+going. No issue is needed, and none is made.
+
+Write the goal, choose a runbook, and say what the code that is already there is: a **draft** that the agents may rewrite
+or drop, or **code to keep** that they build on. The run then works in that folder and on that branch, with the
+orchestrator in a new tab. On the default branch you have to tick that the run commits there.
+
+**Commit your changes first.** It doesn't start while files are uncommitted, new ones included (ignored ones don't count),
+and it never commits them for you. The window names them, and looks again when you come back to it from another window or
+press **Look again**. It also refuses on a detached HEAD, on conflicts, and during a merge, rebase, cherry-pick or revert.
+
+A start that fails, and **Stop**, leave the folder, its branch and your changes as they are. Stop ends only the run's own
+terminals, and the space is a plain one again. Commits that the agents made stay.
+
 ## What you see
+
+In the sidebar, the run's space shows the issue's title (unless you named the space) and, under it, a bar per stage and
+the run's state in words: the current stage, `asks you`, `ready to push` (`done` when the runbook has no `deliver` stage),
+`failed` or `stopped`. A folded machine group says how many of its runs ask you. When one of a run's agents needs you,
+a notification opens its terminal, also with the sidebar folded or hidden.
+
+A run belongs to the space it was started in. When that space is closed, it belongs to a space on this computer that is
+open in its worktree. With several runs, the newest shows.
+
+Above the terminals of a space with a run, a **strip** shows the issue, the runbook, the time, the stages and **Stop**
+(press twice). Click a stage to see it in the Run tab. When the run asks you something, the question takes the place of
+the stages, with a button per answer when the orchestrator gave options, and one that opens its terminal. Click the
+question to read it in full in the Run tab. To do without the strip, choose **Run tab only** under Settings > Look >
+Run stages.
+
+An answer goes to the orchestrator once, as text. When its last message hasn't been looked at, the button shows its
+terminal first. Herdr waits up to a minute while someone types in that terminal. The answer isn't sent when the
+orchestrator is working, has ended, or waits at a prompt of its own: the strip says so. When it isn't sure that the
+answer arrived, look at the terminal; it can't be sent again with the button.
+
+In the space's side panel (the tabs at the right end of the tab row, only in a space with a run):
+
+- **Run:** the state, the question in full with the same answer buttons, buttons that open the terminals, **Stop**, the
+  stages, and the report. Click a stage to read what the runbook asks of it and what came out; click the current one to
+  follow the run again. The runbook's text is the one the run started with. For a run from before that was kept, it is
+  today's if the stages still match. For a run on a goal it also shows the goal.
+- **Issue:** the issue's text as it was at the start, and a button that opens it in the browser. Not for a goal.
+
+**Past runs…**, at the foot of the Run tab and in New space under From an issue, lists every run, also when its space is
+closed or its worktree is gone. For the selected one it shows:
 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
 - **Needs you:** a question, a permission prompt, or an orchestrator that stopped early. **Answer** opens the right terminal.
 - The branch with the size of its changes, the report, and an activity log.
+- **Go to its space** selects the space, or opens the run's worktree as a space again.
 
 **Stop** (press twice) ends the run's agents and keeps the worktree, branch and files. Remove the worktree from the
-space's menu when you no longer need it.
+space's menu when you no longer need it. While one of its terminals can't be ended, the run goes on and says why: press
+Stop again. A start that fails after its terminal opened, and can't end it, also stays as a run that you can stop.
 
 ## Settings
 
@@ -47,12 +98,32 @@ The roles run with the command in their own template. One without a permission m
 ## How it works
 
 `helper/runs.mjs` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
-state is read from it), `issue.md`, `brief.md`, `report.md`, `agents/`, and the `progress` script the orchestrator reports
-with. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
+state is read from it), `issue.md` or `goal.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
+with, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
+whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
+
+`run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `issues`). One open copy
+leads: it lists the runs when their files change and sends the notifications, and the others read its result. When it
+closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like. A mod can't
+import another mod's files, so the other three have exact copies of both: edit them here, then copy them.
+
+```sh
+for m in factory-side factory-tabs issues; do cp mods/runs/run-{state,store}.js mods/$m/; done
+```
+
+`list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
+follow in short: without events, and with the start of each stage's text. The oldest of those are left out when the list
+would pass 6 MiB, because Herdr reads at most 8. `diff` gives the size of one run's changes, and `stages` what its
+runbook says per stage.
 
 ```sh
 node mods/runs/helper/runs.mjs list
+node mods/runs/helper/runs.mjs diff <run>
+node mods/runs/helper/runs.mjs stages <run>
+node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --repo <folder>
+node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
+node mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
 node --test mods/runs/test/*.test.mjs
 ```
 
@@ -60,4 +131,7 @@ node --test mods/runs/test/*.test.mjs
 
 - Stages are what the orchestrator reports; only the agents' status is observed.
 - The no-push rule is an instruction checked by Claude's auto mode, not a technical block.
+- In a space you handed over, nothing but the brief stops an agent from running a destructive git command in your folder.
+- Blocked agents are only announced while a layout with `factory-tabs` or `factory-side`, or one of the dialogs here, is open.
+- An agent that was already waiting is announced again after Herdr restarts.
 - Runs are on this computer only, one repository each, and old run folders aren't cleaned up.

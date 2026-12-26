@@ -1,0 +1,91 @@
+// The Run tab: the active space's run, stage by stage. With an id it shows that run instead: a Runs
+// pane that was opened before the tab existed.
+
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, openOverlay, terminals } from "herdr";
+import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
+import { command, runsError, runsNow, selectedStage } from "./run-store.js";
+import { Stopper, activeRun, answerNote, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, replies, stageRow } from "./ui.js";
+
+const STATES = { waiting: "not started", working: "in progress", done: "done", skipped: "skipped", failed: "failed" };
+
+const pastRuns = (t) => div().id("past-runs").text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+  .on_click(() => openOverlay({ mod: "runs", kind: "dialog", width: 0.8, height: 0.8, props: { part: "list" } })).child("Past runs…");
+
+export class RunView {
+  constructor(id = null) {
+    this.id = id;
+    this.stopper = new Stopper();
+    this.read = {}; // the shown run's { id, stages, problem, goal, report, reportAt }
+  }
+
+  run() { return this.id ? runsNow()?.find((r) => r.id === this.id) ?? null : activeRun(); }
+
+  /** What the list of runs leaves out: the runbook's text per stage and the goal, once, and the report when it changes. */
+  load(r, cx) {
+    if (checking()) return;
+    if (this.read.id !== r.id) {
+      const read = (this.read = { id: r.id, stages: undefined, problem: "", goal: "", report: "", reportAt: null });
+      if (!r.issue) cx.spawn(async (cx) => { read.goal = await readRunFile(r, "goal.md"); cx.notify(); });
+      cx.spawn(async (cx) => {
+        try { read.stages = (await command(["stages", r.id])).stages; } catch (e) { read.stages = null; read.problem = e.message; }
+        cx.notify();
+      });
+    }
+    const read = this.read;
+    if (read.reportAt === r.reportAt) return;
+    read.reportAt = r.reportAt;
+    cx.spawn(async (cx) => { read.report = r.reportAt ? await readRunFile(r, "report.md") : ""; cx.notify(); });
+  }
+
+  stage(t, r) {
+    const s = r.stages.find((x) => x.id === selectedStage(r)), { stages, problem } = this.read;
+    if (!s) return div();
+    const text = stages?.[s.id];
+    const none = stages === undefined ? "Loading…" : problem || "The runbook's text wasn't kept for this run.";
+    return v_flex().gap(8)
+      .child(h_flex().gap(8).items_center().child(div().font_semibold().child(s.id))
+        .child(div().text_size(12).text_color(color(t, s.state)).child(STATES[s.state] ?? s.state)))
+      .when(!!s.text, (el) => el.child(v_flex().gap(3).child(heading(t, s.state === "working" ? "Now" : "Result")).child(div().text_size(12.5).child(s.text))))
+      .child(v_flex().gap(3).child(heading(t, "Runbook"))
+        .child(text ? markdown(`runbook-${r.id}-${s.id}`, text) : div().text_size(12).text_color(t.dim).child(none)));
+  }
+
+  render(t, cx) {
+    const r = this.run(), error = this.stopper.error(r) || runsError();
+    const root = div().id("run-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar();
+    const failure = div().text_size(12).text_color(t.blocked).child(error);
+    if (!r) return root.child(v_flex().p(12).gap(10).when(!!error, (el) => el.child(failure))
+      .child(div().text_color(t.muted).child(!runsNow() ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
+      .child(pastRuns(t)));
+    this.load(r, cx);
+    const goal = r.issue ? "" : this.read.goal?.trim();
+    const now = Date.now(), all = terminals(), c = condition(r, all, now), lead = orchestratorOf(r, all);
+    const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
+    const going = ["running", "needs-you"].includes(r.status), { report } = this.read;
+    const leadOpens = lead?.state === "live" && lead.address !== c.terminal;
+    const asks = c.kind === "needs" ? replies(t, r, c) : [], note = answerNote(r);
+    const says = r.answered?.claimed && note ? r.text ?? "" : c.text; // still on its way: the question, not "not sure"
+    return root.child(v_flex().p(12).gap(14)
+      .when(!!error, (el) => el.child(failure))
+      .when(!!this.id, (el) => el.child(div().text_size(12).text_color(t.muted).child("Runs now show in their space's Run tab. You can close this pane.")))
+      .child(v_flex().gap(3)
+        .child(div().text_size(15).font_semibold().child(titleOf(r)))
+        .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle} · ${duration((r.ended ?? now) - r.created)}`)))
+      .when(!!goal, (el) => el.child(v_flex().gap(3).child(heading(t, "Goal")).child(div().text_size(12.5).child(goal))))
+      .when(r.adopted, (el) => el.child(div().text_size(12).text_color(t.muted).child(`Works in your own folder, on ${r.branch}. It started at commit ${r.base.slice(0, 8)}.`)))
+      .child(v_flex().gap(9).px(10).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
+        .child(h_flex().gap(9).items_start().child(dot(t, c.kind).mt(5)).child(div().flex_1().min_w(0).child(says)))
+        .when(!!note, (el) => el.child(div().text_size(12).text_color(note.failed ? t.blocked : t.muted).child(note.text)))
+        .when(asks.length > 0 || leadOpens || going, (el) => el.child(h_flex().flex_wrap().gap(8).children(asks)
+          .when(leadOpens, (x) => x.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).tooltip("Open the orchestrator's terminal")))
+          .when(going, (x) => x.child(this.stopper.button(r, t))))))
+      .child(v_flex().gap(1).child(heading(t, "Stages").mb(4)).children(r.stages.map((s) => stageRow(t, r, s, over, true)
+        .px(6).py(4).mx(-6).rounded(5).cursor_pointer().bg(s.id === selectedStage(r) ? t.selected : t.background)
+        .hover((x) => x.bg(t.hover)).on_click(() => pickStage(r, s)))))
+      .child(this.stage(t, r))
+      .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("run-report-" + r.id, report))))
+      .child(pastRuns(t)));
+  }
+}

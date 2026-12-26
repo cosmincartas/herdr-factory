@@ -1,7 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
-import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import { handOverWindow } from "./run-state.js";
+import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, newSpace, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
   const labels = mac
@@ -100,7 +101,7 @@ export class SidebarMenu {
         action: () => {
           close();
           if (space) run("space.select", { id: space.id });
-          else run("space.new", { machine: name ?? "" });
+          else newSpace(name);
         },
       })),
       { label: "Add machine", icon: "plus", action: () => { close(); run("mod.open", { name: "machine-add" }); } },
@@ -109,7 +110,7 @@ export class SidebarMenu {
   }
 
   spaceItems() {
-    const { space: id } = this.options;
+    const { space: id, hand } = this.options;
     const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
       && (b.action === name || b.action === `${name}:${id}`))?.keys, window()?.platform === "macos"), action: () => {
       closeOverlay(props().overlay);
@@ -126,6 +127,10 @@ export class SidebarMenu {
       command("Rename", "square-pen", "space.rename"),
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
+      ...(hand ? [{ label: "Hand to the factory…", icon: "layers", action: () => {
+        closeOverlay(props().overlay);
+        openOverlay(handOverWindow(id));
+      } }] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
       { ...command("Close", "x", "space.close"), separated: true },
     ];

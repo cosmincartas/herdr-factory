@@ -1,15 +1,27 @@
 // herdr-factory: clone of Herdr's sheet-tabs. + opens factory-new-menu (it has
-// Claude (ACP)).
+// Claude (ACP)). A space with a factory run also gets the Run and Issue panels, and the strip above
+// the terminals: a hidden block may not have started, so it can't show itself. The same goes for the
+// band above Changes that hands a plain space to the factory.
 
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
+import { spaces, panes, checking, exec, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
-
+import { offeredPanels, planNode, planPanel, wantsStrip } from "./panels.js";
+import { canHandOver, placeOf, runOf } from "./run-state.js";
+import { join, runsNow } from "./run-store.js";
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+// `width`: its button with a label. Without one a button takes ICON_WIDTH.
+const PANELS = {
+  run: { label: "Run", icon: "mods/factory-tabs/run.svg", width: 54 },
+  issue: { label: "Issue", icon: "mods/factory-tabs/issue.svg", width: 60 },
+  files: { label: "Files", icon: "mods/files/file.svg", width: 64 },
+  changes: { label: "Changes", icon: "mods/changes/changes.svg", width: 86 },
+};
+const ICON_WIDTH = 32;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -52,11 +64,24 @@ function savedPanels() {
   return {};
 }
 
+// The runs whose Run tab has opened by itself, oldest first.
+function openedRuns() {
+  try {
+    const ids = JSON.parse(localStorage.getItem("runs.opened") ?? "[]");
+    if (Array.isArray(ids)) return ids;
+  } catch {}
+  return [];
+}
+
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
+    this.inGit = new Map(); // folder -> whether git knows it, as last asked
+    this.asking = null; // the folder asked for since the band was last out of the question
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    // The only block that always shows: with the sidebar hidden it is what announces blocked agents.
+    if (!checking()) join(cx);
   }
 
   savePanel(space, value) {
@@ -128,33 +153,59 @@ export default class Tabs extends View {
     run(e.delta.y > 0 ? "tab.prev" : "tab.next");
   }
 
-  // The first space follows the saved layout clicks. Only a space switch
-  // restores a panel from the tab row's own store.
-  syncPanel(space, panel, body, enabled, cx) {
+  // Opens, closes and remembers the space's panel; panels.js decides.
+  syncPanel(space, foundRun, panel, body, offered, cx) {
     if (!space || !panel) return;
-    const now = shownPanel(panel, body);
-    const stored = savedPanels()[space.id];
-    if (space.id !== this.space) {
-      const switching = this.space !== undefined;
-      this.space = space.id;
-      this.pending = null;
-      const want = enabled.includes(stored) ? stored : null;
-      if (switching && want !== now) {
-        this.showPanel(want, cx);
-        return;
-      }
+    const now = shownPanel(panel, body), opened = openedRuns();
+    const plan = planPanel({
+      space: space.id, before: this.space, now, stored: savedPanels()[space.id], loaded: runsNow() !== null, run: foundRun, offered, opened,
+      waiting: Boolean(this.pending) && this.pending.want !== now, dropped: this.dropped,
+    });
+    this.space = plan.space;
+    this.dropped = plan.dropped;
+    if (!plan.waiting) this.pending = null;
+    if (plan.opened && !checking()) localStorage.setItem("runs.opened", JSON.stringify([...opened, plan.opened].slice(-100)));
+    if (plan.save !== undefined) this.savePanel(space.id, plan.save);
+    if (plan.show !== undefined) this.showPanel(plan.show, cx);
+  }
+
+  // Shows the run strip in spaces with a run. → whether it shows now.
+  syncStrip(strip, foundRun) {
+    if (!strip) return false;
+    const option = layoutOptions().run_strip, shown = !strip.hidden;
+    const { asked, send } = planNode({ want: wantsStrip({ loaded: runsNow() !== null, run: foundRun, option }), shown, asked: this.stripAsked });
+    this.stripAsked = asked;
+    if (send !== undefined) run(send ? "layout.show" : "layout.hide", { id: strip.id });
+    return shown && option !== "tab"; // layout() doesn't tell what an option hides
+  }
+
+  // Shows the band above Changes in a plain space that the factory can take over.
+  syncHand(band, space, allSpaces, panel, body, cx) {
+    if (!band) return;
+    const free = shownPanel(panel, body) === "changes" && canHandOver(space, runsNow(), allSpaces);
+    const folder = free ? placeOf(space, panes()) : null;
+    if (folder !== this.asking) {
+      this.asking = folder;
+      if (folder) this.askGit(folder, cx);
     }
-    if (this.pending && this.pending.want !== now) return;
-    this.pending = null;
-    // Keep choices for panels available in a different composition.
-    if (now !== null || typeof stored !== "string" || enabled.includes(stored)) {
-      this.savePanel(space.id, now);
-    }
+    // Until git has answered it stays away: it may never show elsewhere.
+    const { asked, send } = planNode({ want: free && this.inGit.get(folder) === true, shown: !band.hidden, asked: this.handAsked });
+    this.handAsked = asked;
+    if (send !== undefined) run(send ? "layout.show" : "layout.hide", { id: band.id });
+  }
+
+  askGit(folder, cx) {
+    if (checking()) return;
+    cx.spawn(async cx => {
+      const r = await exec("git", ["rev-parse", "--is-inside-work-tree"], { cwd: folder, timeout: 10000 }).catch(() => null);
+      this.inGit.set(folder, r?.code === 0 && r.stdout.trim() === "true");
+      cx.notify();
+    });
   }
 
   render(cx) {
     const t = theme();
-    const space = spaces().find(p => p.active);
+    const allSpaces = spaces(), space = allSpaces.find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
@@ -175,7 +226,12 @@ export default class Tabs extends View {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
-    const enabled = shared("workspace.panels") ?? ["files", "changes"];
+    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    const foundRun = space ? runOf(space, runsNow(), allSpaces) : null;
+    const offered = offeredPanels(foundRun, shared("workspace.panels") ?? ["files", "changes"], (body?.children ?? []).map(child => child.id));
+    const buttons = Object.keys(PANELS).filter(id => offered.includes(id));
+    const stripShows = this.syncStrip(findNode(root, "run-strip"), foundRun);
+    this.syncHand(findNode(root, "panel-hand"), space, allSpaces, panel, body, cx);
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -186,8 +242,8 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);
-    const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;
+    const panelWidths = buttons.reduce((sum, id) => sum + PANELS[id].width, 0);
+    const iconWidths = buttons.length * ICON_WIDTH;
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -198,9 +254,10 @@ export default class Tabs extends View {
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     // A full-screen program that paints its own background (black, say) fills the sheet under the
-    // active tab: the tab takes that color too, so it still reads as part of the sheet.
+    // active tab: the tab takes that color too, so it still reads as part of the sheet. Not when the
+    // run strip lies between them.
     const onSheet = allPanes.filter(p => p.tab === selected);
-    const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
+    const sheetColor = stripShows ? null : (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
     const sheetInk = sheetColor && inkOn(sheetColor);
     const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
     const foot = side => svg(`mods/factory-tabs/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
@@ -240,9 +297,9 @@ export default class Tabs extends View {
         .when(c.active && !compact, el => el.child(foot("left").left(0)))
         .when(c.active && !compact, el => el.child(foot("right").right(0)));
     };
-    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
-    this.syncPanel(space, panel, body, enabled, cx);
-    const panelButton = (id, label, icon) => {
+    this.syncPanel(space, foundRun, panel, body, offered, cx);
+    const panelButton = id => {
+      const { label, icon } = PANELS[id];
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
         .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
@@ -275,8 +332,7 @@ export default class Tabs extends View {
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "factory-new-menu", kind: "popup", width: 250, height: 543 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+        .when(panelIcons, el => el.children(buttons.map(panelButton)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))
