@@ -1,12 +1,16 @@
 // Where the Issues tab's list comes from: project-issues.json, and the helper of mods/issues that
-// writes it. Also what leaves the screen: a web page, or a terminal for a new login.
+// writes it. The same helper answers an open issue's comments, which are kept in memory only. Also what
+// leaves the screen: a web page, or a terminal for a new login.
 
 import { appHome, exec, home, run, spaces } from "herdr";
-import { PROVIDERS, isWeb, signature, stale } from "./issues.js";
+import { PROVIDERS, isWeb, signature, stale, wantsComments } from "./issues.js";
 import { nodePath } from "./run-store.js";
 import { fileOf as projectsFile } from "./store.js";
 
 const RUN_MS = 180000;
+const COMMENTS_MS = 60000;
+const DEBOUNCE_MS = 300;
+const KEPT = 50; // issues whose comments stay in memory
 export const issuesFile = () => home() + "/.local/state/herdr-factory/project-issues.json";
 const helper = (name) => appHome() + "/mods/issues/helper/" + name;
 const why = (e) => String(e?.message ?? e).trim().slice(0, 300);
@@ -86,5 +90,69 @@ export class IssueStore {
       else await run("space.new", { name, folder: home(), machine: "", argv });
       return true;
     } catch (e) { this.error = "Couldn't open a terminal: " + why(e); return false; }
+  }
+}
+
+export class CommentStore {
+  constructor() {
+    this.cache = new Map(); // issue key → { tried, updated, total, comments, error }, the oldest use first
+    this.running = new Set(); // the keys being fetched
+    this.waiting = null; // the key the timer is for
+    this.timer = null;
+  }
+
+  of(key) { return this.cache.get(key); }
+
+  busy(key) { return this.waiting === key || this.running.has(key); }
+
+  keep(key, entry) {
+    this.cache.delete(key);
+    this.cache.set(key, entry);
+    if (this.cache.size > KEPT) this.cache.delete(this.cache.keys().next().value);
+  }
+
+  /** Ends the wait for the delay: nothing starts for the issue that was left. */
+  stop() {
+    this.timer?.cancel();
+    this.timer = null;
+    this.waiting = null;
+  }
+
+  /**
+   * The shown issue of `unit`: just `opened`, or maybe changed by a new list. Fetches after a short
+   * delay, so that moving through the list asks only for the issue it stops at.
+   */
+  see(issue, unit, opened, redraw, cx) {
+    const { key, updated } = issue, entry = this.of(key);
+    if (opened) this.stop();
+    if (entry && opened) this.keep(key, entry); // used again
+    if (this.running.has(key) || !wantsComments(entry, updated, opened)) return;
+    this.stop();
+    delete entry?.tried; // a wait that is stopped starts again when the issue is back
+    this.waiting = key;
+    this.timer = cx.timer.after(DEBOUNCE_MS, (cx) => {
+      this.stop();
+      cx.spawn(async (cx) => this.fetch(issue, unit, redraw, cx));
+    });
+  }
+
+  /** Asks the helper now; one run per issue. The answer is kept for this issue, whatever is shown by then. */
+  async fetch(issue, unit, redraw, cx) {
+    const { key, updated, ref } = issue;
+    if (this.running.has(key)) return;
+    this.running.add(key);
+    this.keep(key, { ...this.of(key), tried: updated, error: "" });
+    redraw(cx);
+    try {
+      const r = await exec(await nodePath(), [helper("issues.mjs"), "--comments", ref, "--unit", unit, "--projects", projectsFile()], { timeout: COMMENTS_MS });
+      if (r.code) throw new Error(r.stderr || r.stdout || "exit " + r.code);
+      const { total, comments } = JSON.parse(r.stdout);
+      if (!Array.isArray(comments)) throw new Error("the helper didn't answer with comments");
+      this.keep(key, { tried: updated, updated, total, comments, error: "" });
+    } catch (e) {
+      this.keep(key, { ...this.of(key), tried: updated, error: "Couldn't load the comments: " + why(e) });
+    }
+    this.running.delete(key);
+    redraw(cx);
   }
 }

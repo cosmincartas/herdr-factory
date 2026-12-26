@@ -61,6 +61,7 @@ test("units: a shared repository is read once, whatever its case; the shape", as
   const { run } = await setup(t, [{ github: ["Me/App"], jira: ["APP"] }, { github: ["me/app", "me/lib"] }, {}]);
   const tracker = trackers();
   const data = await run(tracker);
+  assert.deepEqual(tracker.calls.filter((c) => /comment/.test(c.path) || /comment/.test(c.params?.fields)), [], "the list asks for no comments");
   assert.equal(data.version, 1);
   assert.deepEqual(data.projects, [
     { id: "p0", github: ["Me/App"], jira: ["APP"], units: [GH, JR] },

@@ -6,7 +6,9 @@
 //
 // Usage: node issues.mjs [--print] [--repo <host/owner/repo>] [--config <file>] [--out <file>]
 //        node issues.mjs --projects <projects.json> [--print] [--config <file>] [--out <file>]
+//        node issues.mjs --comments <ref> --unit <unit id> --projects <projects.json> [--config <file>]
 //   --projects  the Factory's projects' issues instead, in project-issues.json (projects.mjs)
+//   --comments  one of those issues' newest comments instead, on stdout only
 //   --repo   also read every open issue of this repository, if a GitHub source has its host
 //   --print  write the JSON to stdout, not to the file
 
@@ -155,7 +157,12 @@ async function main() {
   const arg = (k, fallback) => { const i = argv.indexOf(k); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
   const config = arg("--config", CONFIG), repo = arg("--repo", null);
   const print = (data) => process.stdout.write(JSON.stringify(data, null, 2) + "\n");
-  if (argv.includes("--projects")) {
+  if (argv.includes("--comments")) {
+    const projects = arg("--projects", null), unit = arg("--unit", null);
+    if (!projects || !unit) throw new Error("--comments needs --unit and --projects");
+    const { issueComments } = await import("./projects.mjs");
+    print(await issueComments({ projects, unit, ref: arg("--comments", ""), config }));
+  } else if (argv.includes("--projects")) {
     const projects = arg("--projects", null);
     if (!projects) throw new Error("--projects needs the path of projects.json");
     const { projectIssues, refreshProjects } = await import("./projects.mjs"); // it imports this file

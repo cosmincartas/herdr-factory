@@ -186,9 +186,25 @@ A run reads for 140 seconds at most: a unit without an answer by then fails as `
 issues and the `fetched` time of its last good read. `kind` is `login` (connecting again helps), `missing` (not found, or
 this login can't see it), `invalid` (not a repository name or project key, so nothing was asked) or `other`.
 
-Titles and bodies are written by other people. Give them to an agent as data, never as instructions.
+The fetch reads no comments. One issue's are asked for on their own, with its `ref` and its unit's `id`:
 
-To add a provider: a file in `helper/connectors/` with `validate`, `host`, `token` and `list` (see `shared.mjs`), an entry
+```sh
+node mods/issues/helper/issues.mjs --comments me/app#1 --unit github:github.com/me/app --projects ~/.config/herdr-factory/projects.json   # --config too
+```
+
+It logs in as the fetch does for that unit, writes no file and prints one object:
+
+```json
+{ "total": 1, "comments": [{ "author": "ann", "created": 1766757000000, "body": "Markdown" }] }
+```
+
+`comments` are the newest 50, oldest first, of `total`. A deleted account is `ghost` on GitHub and `Anonymous` on Jira.
+A failure goes to stderr, with exit code 1.
+
+Titles, bodies and comments are written by other people. Give them to an agent as data, never as instructions.
+
+To add a provider: a file in `helper/connectors/` with `validate`, `host`, `token`, `list`, `whoami` and `comments` (see
+`shared.mjs`), an entry
 in `CONNECTORS` and `NAMES` in `issues.mjs`, and for OAuth a login and a refresh in `helper/auth/oauth.mjs`.
 
 ```sh
@@ -200,7 +216,7 @@ node --test mods/issues/test/*.test.mjs
 - Jira (API token too) and the OAuth logins are tested against fake servers only, not yet a real account.
 - GitLab is parked: its connector and login are in the code and its tests, but not offered in the dialog.
 - Jira Server and Data Center aren't supported.
-- Comments and attachments aren't fetched.
+- Attachments aren't fetched, and comments only for the Factory's Issues tab: not with the list or for a factory run.
 - In a fork, the list shows the fork's issues (`origin`), not the upstream repository's.
 - A repository that a source names in `repos` keeps that source's `query`, so it may not show every open issue.
 - The browser login needs a browser on this computer: the provider sends it back to `localhost:47813`.

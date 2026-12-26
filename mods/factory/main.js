@@ -9,8 +9,8 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, closeOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
-import { IssueStore } from "./issue-store.js";
-import { issueKey, issueTab } from "./issue-tab.js";
+import { CommentStore, IssueStore } from "./issue-store.js";
+import { issueKey, issueTab, readComments } from "./issue-tab.js";
 import { counts } from "./issues.js";
 import { add, addSource, mainGithub, remove, removeSource, rename, setRoot, suggestions } from "./projects.js";
 import { placeOf } from "./run-state.js";
@@ -51,6 +51,7 @@ export default class Factory extends View {
     this.logins = new Logins(this);
     this.closed = false;
     this.issues = new IssueStore();
+    this.comments = new CommentStore();
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
     this.listScroll = ScrollHandle.new();
@@ -98,13 +99,20 @@ export default class Factory extends View {
   async syncIssues(cx) {
     if (!this.store.loaded || this.store.error) return;
     const changed = await this.issues.load();
+    readComments(this, cx);
     if (changed || (this.page && this.tab === "issues")) cx.notify(); // the ages move on
-    if (this.issues.due(this.store.projects)) await this.issues.refresh(this.store.projects, () => cx.notify());
+    if (this.issues.due(this.store.projects)) await this.issues.refresh(this.store.projects, () => this.redrawIssues(cx));
+  }
+
+  /** After the list was or is being fetched, or a tab was chosen: the open issue may have changed. */
+  redrawIssues(cx) {
+    readComments(this, cx);
+    cx.notify();
   }
 
   fetchIssues(cx) {
     if (this.store.error) return;
-    cx.spawn(async (cx) => this.issues.refresh(this.store.projects, () => cx.notify()));
+    cx.spawn(async (cx) => this.issues.refresh(this.store.projects, () => this.redrawIssues(cx)));
   }
 
   reconnect(unit, cx) {
@@ -151,10 +159,12 @@ export default class Factory extends View {
       this.fields.search.set_value("");
       this.filters.provider = null;
       this.selected = null;
+      this.comments.stop();
       this.listScroll.scroll_to_item(0);
     }
     this.page = page;
     this.tab = tab;
+    if (tab !== "issues") this.comments.stop(); // nobody looks at the issue
     this.choosing = null;
     this.removing = false;
     this.fields.github.set_value("");
@@ -167,18 +177,19 @@ export default class Factory extends View {
   show(page, cx) {
     this.go(page);
     if (page === CONNECTIONS) this.logins.check(cx);
-    cx.notify();
+    this.redrawIssues(cx); // also the way back from a project's Setup
   }
 
-  showTab(tab, cx) { this.go(this.page, tab); cx.notify(); }
+  showTab(tab, cx) { this.go(this.page, tab); this.redrawIssues(cx); }
 
   dismiss() { const id = props()?.overlay; if (id) closeOverlay(id); }
 
-  /** Herdr calls this when the screen goes: the timer would go with it, so it ends here. */
+  /** Herdr calls this when the screen goes: the timers would go with it, so they end here. */
   close() {
     this.closed = true;
     this.fields.token.set_value("");
     this.poll?.cancel();
+    this.comments.stop();
   }
 
   choose(kind, cx) {
