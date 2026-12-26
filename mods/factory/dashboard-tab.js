@@ -54,6 +54,7 @@ export function loadRun(view, cx) {
 }
 
 function select(view, id, cx) {
+  view.landing = false; // the person is at work here: the current space's project no longer takes over
   view.leave();
   if (id !== view.runSelected) {
     view.runDetail.stopper.asked = null; // a first press of Stop goes with its run
@@ -87,6 +88,7 @@ function resized(view, width, cx) {
 
 /** After a filter or the search changed: a run that they leave out isn't shown beside the list either. */
 export function refilter(view, cx) {
+  view.landing = false;
   const shown = () => listed(view, runsOf(view)).groups.some((g) => g.entries.some((e) => e.run.id === view.runSelected));
   if (view.runSelected && !shown()) view.runSelected = null;
   view.runScroll.scroll_to_item(0);

@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { LOGIN, REDIRECT } from "./auth/oauth.mjs";
 import { createStore } from "./auth/store.mjs";
 import { baseUrl, message } from "./connectors/shared.mjs";
-import { CONFIG, CONNECTORS, NAMES, connectionKey, freeId, parseConfig, readConfig, refreshFile } from "./issues.mjs";
+import { CONFIG, CONNECTORS, NAMES, connectionKey, freeId, collect, parseConfig, readConfig } from "./issues.mjs";
 
 const HOSTS = { github: "https://github.com", gitlab: "https://gitlab.com" };
 
@@ -118,8 +118,7 @@ async function login(provider, hostArg, store) {
     const where = await store.lock(key, () => store.save(key, { provider, ...app, ...got }));
     console.log(`\nConnected to ${host}. ` + (where === "keyring" ? "The login is in your system keyring." : `No system keyring answered, so the login is in ${store.file} (readable only by you).`));
     if (await addSource(provider, host, CONFIG, { store })) console.log(`Added a source to ${CONFIG}.`);
-    const data = await refreshFile({ store });
-    for (const s of data.sources) console.log(`  ${s.name}: ${s.error ?? s.count + " issues"}`);
+    for (const s of await collect(parseConfig(await readConfig(CONFIG)), { store })) console.log(`  ${s.name}: ${s.error ?? s.count + " issues"}`);
   } finally { p.close(); }
 }
 

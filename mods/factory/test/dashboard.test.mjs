@@ -10,7 +10,7 @@ const NOW = Date.now(), MIN = 60e3, HOUR = 60 * MIN;
 const STAGES = (at = "working") => [{ id: "prepare", state: "done", started: 1, ended: 2, text: "Ready" }, { id: "review", state: at, started: 2, ended: null, text: null }, { id: "deliver", state: "waiting", started: null, ended: null, text: null }];
 const run = (id, more) => ({
   id, dir: "/runs/" + id, created: NOW - HOUR, status: "running", text: null, ended: null, space: "gone-" + id, worktree: "/w/" + id, repo: "/code/app", branch: "fix/" + id,
-  terminal: null, runbookTitle: "Fix a bug", reportAt: null, events: [], stages: STAGES(), issue: { ref: "A#" + id, title: "Title " + id, url: "https://example.com/" + id }, ...more,
+  terminal: "t-" + id, runbookTitle: "Fix a bug", reportAt: null, events: [], stages: STAGES(), issue: { ref: "A#" + id, title: "Title " + id, url: "https://example.com/" + id }, ...more,
 });
 const lead = (id, more) => ({ address: "t-" + id, state: "live", status: "working", labels: { "factory.run": id }, ...more });
 const QUESTION = "Remove it silently,\nor show a message? " + "Really? ".repeat(40);
@@ -67,7 +67,7 @@ const MIXED = () => ({
     run("s", { status: "stopped", ended: NOW - 5 * HOUR }),
     run("x", { created: NOW - 8 * HOUR, events: [{ type: "stage", stage: "review", state: "working", at: NOW - 30 * MIN }] }),
   ],
-  terminals: [lead("w"), lead("a", { status: "idle" })],
+  terminals: [lead("w"), lead("a", { status: "idle" }), lead("b", { status: "idle" })],
 });
 
 test("every run, in three groups with their counts, newest first: by start, ended ones by their end", async () => {
@@ -91,18 +91,19 @@ test("a card says the whole question; a row the state, the text behind it and ho
 
 test("Answer: only when a terminal waits; it closes the Factory, then opens that terminal", async () => {
   const s = await open(MIXED());
-  assert.equal(s.$("answer-b"), null, "its orchestrator's terminal ended");
+  assert.equal(s.$("answer-x"), null, "its orchestrator's terminal ended");
   assert.equal(s.$("answer-w"), null);
   await s.tap("answer-a");
   assert.deepEqual(s.did, ["close", ["pane.focus", { terminal: "t-a" }]]);
   host.panes = () => [];
   s.did.length = 0;
   await s.tap("answer-a");
-  assert.deepEqual(s.did, ["close", ["terminal.peek", { terminal: "t-a" }]]);
+  const shown = () => s.helped().filter(([c]) => c === "show");
+  assert.deepEqual([s.did, shown()], [["close"], [["show", "a"]]], "its pane was closed: a viewer again");
   await s.tap("card-a");
   s.did.length = 0;
   await s.tap("answer");
-  assert.deepEqual(s.did, ["close", ["terminal.peek", { terminal: "t-a" }]], "the details' Answer too");
+  assert.deepEqual([s.did, shown().length], [["close"], 2], "the details' Answer too");
   assert.deepEqual(s.helped().filter(([c]) => c === "answer"), [], "nothing is typed for the person");
 });
 
@@ -140,21 +141,23 @@ test("details: beside the list for the selected run only, which alone has its re
   assert.equal(s.$("run-detail"), null);
 });
 
-test("Stop: two presses, also with a dead orchestrator; a failure shows on the run and in its details", async () => {
+test("Stop: two presses, while the run is going; a failure shows on the run and in its details", async () => {
   const s = await open({ ...MIXED(), helper: (args) => (args[1] === "stop" ? { code: 1, stderr: "couldn't end t5" } : null) });
-  await s.tap("row-x");
+  await s.tap("row-w");
   await s.tap("stop");
   assert.match(s.text("stop"), /Press again/);
   assert.deepEqual(s.helped().filter(([c]) => c === "stop"), []);
-  await s.tap("row-w");
+  await s.tap("card-a");
   assert.equal(s.text("stop"), "Stop", "the first press went with its run");
-  await s.tap("row-x");
+  await s.tap("row-w");
   await s.tap("stop");
   await s.tap("stop");
-  assert.deepEqual(s.helped().filter(([c]) => c === "stop"), [["stop", "x"]]);
-  assert.match(s.text("row-x"), /couldn't end t5/);
+  assert.deepEqual(s.helped().filter(([c]) => c === "stop"), [["stop", "w"]]);
+  assert.match(s.text("row-w"), /couldn't end t5/);
   assert.match(s.text("run-side"), /couldn't end t5/);
-  assert.ok(!s.text("row-w").includes("couldn't"));
+  assert.ok(!s.text("card-a").includes("couldn't"));
+  await s.tap("row-x");
+  assert.equal(s.$("stop"), null, "one whose orchestrator ended is over");
 });
 
 test("state chips and the search combine; counts follow the search; each empty result says why", async () => {
@@ -397,7 +400,7 @@ test("keys: j, k and arrows select, / searches, Escape closes the details, the s
 
 test("loading says so; a failed list says why and keeps the runs; no runs says how to start one", async () => {
   const s = await open();
-  assert.match(s.text("run-empty"), /No runs yet\. Start one with New space, From an issue/);
+  assert.match(s.text("run-empty"), /No runs yet\. Start one with Start work…/);
   assert.equal(s.$("run-filters"), null);
 
   const real = host.exec;
@@ -434,4 +437,23 @@ test("200 runs are all there, and drawing them starts no process and reads no fi
   assert.equal(s.ids(/^row-/).length, 200);
   await settle();
   assert.deepEqual(touched(), before);
+});
+
+test("Past runs…: closes the screen and opens the dialog; only on the Dashboard", async () => {
+  const s = await open(MIXED());
+  host.openOverlay = (o) => s.did.push([o.mod, o.props.part]);
+  await s.tap("past-runs");
+  assert.deepEqual(s.did, ["close", ["runs", "list"]]);
+  s.view.show("app", s.cx);
+  assert.equal(s.$("past-runs"), null);
+});
+
+test("From an issue…: a run selected or a filter used before git has answered keeps the Dashboard", async () => {
+  for (const act of [(s) => s.tap("row-w"), (s) => s.tap("state-ended"), (s) => s.find("title")]) {
+    const s = await open(MIXED());
+    s.view.landing = true; // the current space's project is still to be shown
+    await act(s);
+    await s.view.openHere(s.cx);
+    assert.equal(s.view.page, null);
+  }
 });

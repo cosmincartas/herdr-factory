@@ -45,7 +45,7 @@ export function matches(issues, { provider = null, mine = false, words = "" }) {
   return issues.filter((x) => {
     if (provider && x.provider !== provider) return false;
     if (mine && x.assignedToMe !== true) return false;
-    const text = [x.title, x.ref, ...(x.labels ?? []), ...(x.assignees ?? [])].join(" ").toLowerCase();
+    const text = [x.title, x.ref, x.status, x.type, x.priority, ...(x.labels ?? []), ...(x.assignees ?? [])].join(" ").toLowerCase();
     return wanted.every((w) => text.includes(w));
   });
 }

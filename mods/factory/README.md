@@ -1,9 +1,14 @@
 # Factory
 
-A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`).
-Its side menu has the Dashboard, your projects, suggested ones, and **Connections** at its foot.
-The X or Escape closes it; Escape first closes the Start work dialog, leaves a text field, the choice
-list or the remove question, closes a run's details, or clears the search.
+A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`), which shows the
+Dashboard, or by **From an issue…** in New space (`../issues`), which shows the Issues tab of the current space's
+project: the one whose root workspace is in the same git repository as the space's folder (a worktree counts). Else,
+also for a space on another machine, it shows the first project's, and without projects the Dashboard. A page you choose
+before git has answered stays.
+
+Its side menu has the Dashboard, your projects, suggested ones, and **Connections** at its foot. The X or Escape closes
+it; Escape first closes the branch list of the Start work dialog, then the dialog, leaves a text field, the choice list or
+the remove question, closes a run's details, or clears the search.
 
 ## Dashboard
 
@@ -20,7 +25,7 @@ Needs you and Working are newest first by start, Ended by end. The side menu say
 you. **Go to its space** isn't there when both the space and the worktree are gone.
 
 Selecting a run shows its details beside the list, as **Past runs** does: stages, agents, the branch
-and size of its changes, report, activity, **Open issue** and **Stop** (press twice). The size and the
+and size of its changes, report, activity, **Open issue** and, while it is going, **Stop** (press twice). The size and the
 report are read for the selected run only.
 
 A run belongs to the project whose root is in the same git repository as the run's repository, also
@@ -35,7 +40,8 @@ and project that wants every word.
 | `/` | search |
 | Escape | close the details, then clear the search, then close |
 
-The Dashboard shows the helper's list; see [Factory runs](../runs/README.md#how-it-works) for its limits.
+The Dashboard shows the helper's list; see [Factory runs](../runs/README.md#how-it-works) for its limits. **Past runs…**
+at the top closes the screen and lists them in a dialog.
 
 ## Projects
 
@@ -72,10 +78,10 @@ an issue shows them at once; when it was updated since, also while it is selecte
 again. A failure says why, with **Try again**, and keeps the older comments; it isn't retried until
 you try again, select the issue again, or the issue is updated.
 
-The filters combine: All, GitHub or Jira; **Recently updated** or **By status** (doing, then todo,
-then the rest); **Assigned to me**; and a search over title, reference, labels and people that wants
-every word. An issue whose tracker didn't say who you are is left out of Assigned to me, and the tab
-says so. At most 200 rows are drawn.
+The filters combine: All, GitHub or Jira; **Recently updated** or **By status** (doing, then todo, then the rest);
+**Assigned to me**; and a search over title, reference, labels, people, status, type and priority that wants every word.
+An issue whose tracker didn't say who you are is left out of Assigned to me, and the tab says so. At most 200 rows are
+drawn.
 
 | Key | What it does |
 |---|---|
@@ -97,10 +103,15 @@ login is the problem, and opens a terminal for it.
 ## Start work
 
 **Start work…** in an issue's details, or `s`, opens a dialog over the screen: pick a runbook (the
-suggested one is selected), then **Start**. It shows the worktree's folder and the branch before
-they are made. The run starts from the project's root workspace, whatever `factory.json` remembers
-and whatever remote the root has; `factory.json` isn't written. `../runs/helper/runs.mjs` does the
-work (see `../runs/README.md`).
+suggested one is selected), then **Start**. It shows the worktree's folder, the new branch and the
+branch it starts from before they are made. The run starts from the project's root workspace,
+whatever `factory.json` remembers and whatever remote the root has; `factory.json` isn't written.
+`../runs/helper/runs.mjs` does the work (see `../runs/README.md`).
+
+**Start from**, below the runbooks, is the branch the new one starts from. It shows the repository's
+default branch, marked "default", until you pick another. A click or `↓` opens the list of local and
+remote branches, most recently committed first, with a filter. The choice counts for this start only:
+it isn't remembered, and it stays when you pick another runbook or a start fails.
 
 - While a run on the issue is going, the dialog names it: **Go to its space** closes the screen and
   goes there, **Start another** makes a second run.
@@ -108,11 +119,14 @@ work (see `../runs/README.md`).
 - A root that is gone or no longer in a git repository is named, with **Open Setup**.
 - A failed start leaves the dialog open with the reason. A branch name taken meanwhile makes
   nothing, and the new name is shown.
+- While a start is going, the branch can't be changed.
 
 | Key | What it does in the dialog |
 |---|---|
-| Enter | the main button: **Start**, or with a run going **Go to its space** (never a second run) |
-| Escape | close the dialog only |
+| `↓` | open the branch list, on the selected branch |
+| `↑` `↓` | in the list: move |
+| Enter | in the list: pick the branch, never start. Else the main button: **Start**, or with a run going **Go to its space** (never a second run) |
+| Escape | close the list only, else the dialog |
 
 Nothing else reaches the screen behind, and Enter, Escape, Cancel and Start do nothing while a
 start is going. Afterwards the issue's details say **Handed to the factory**, with **Go to its

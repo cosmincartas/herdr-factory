@@ -79,7 +79,7 @@ test("units: a shared repository is read once, whatever its case; the shape", as
   assert.ok(tracker.calls.some((c) => c.params?.jql === 'project = "APP" AND statusCategory != Done ORDER BY updated DESC'));
 });
 
-test("login: addRepo's choice, without the source's own filters; an implicit one keeps its id", async (t) => {
+test("login: the source that names a repository, else one without filters; without the source's own filters; an implicit one keeps its id", async (t) => {
   const own = [{ id: "bugs", provider: "github", query: "label:bug", limit: 7 }, { id: "mine", provider: "github", limit: 5 }, { id: "named", provider: "github", repos: ["Me/Docs"], limit: 3 }];
   const a = await setup(t, [{ github: ["me/app", "me/docs"] }], own);
   const tracker = trackers();
@@ -90,6 +90,13 @@ test("login: addRepo's choice, without the source's own filters; an implicit one
   assert.equal((await b.run()).units[0].source, "github.com");
   const c = await setup(t, [{ github: ["me/app"] }], []);
   assert.equal((await c.run()).units[0].issues[0].key, "github:me/app#1");
+});
+
+test("login: a port in a github.com source's address doesn't hide it, and stays in its unit", async (t) => {
+  const own = [{ id: "plain", provider: "github" }, { id: "ported", provider: "github", host: "https://github.com:8443", repos: ["me/app"], limit: 3 }];
+  const { run } = await setup(t, [{ github: ["me/app"] }], own);
+  const [u] = (await run()).units;
+  assert.deepEqual([u.id, u.source, u.limit], ["github:github.com:8443/me/app", "ported", 3]);
 });
 
 test("jira: no site, and several sites", async (t) => {
@@ -186,7 +193,7 @@ test("assignedToMe is null when the identity can't be read, and the issues still
   assert.deepEqual(unit(nobody, JR).issues.map((x) => x.assignedToMe), [false, false]);
 });
 
-test("without an identity asked for, an issue has no assignedToMe (issues.json is as before)", async () => {
+test("without an identity asked for, an issue has no assignedToMe", async () => {
   assert.equal("assignedToMe" in github.toIssue({ id: "g" }, gh("o/r", 1)), false);
   assert.equal("assignedToMe" in jira.toIssue({ id: "j", site: SITE }, jr("A-1", "x")), false);
 });

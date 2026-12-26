@@ -3,8 +3,8 @@
 
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
-import { exec, panes, readTextFile, run, spaces } from "herdr";
-import { currentStage, duration, runOf } from "./run-state.js";
+import { exec, notify, panes, readTextFile, run, spaces, terminals } from "herdr";
+import { currentStage, duration, openSpace, runOf, viewed } from "./run-state.js";
 import { command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
@@ -19,8 +19,28 @@ export function activeRun() {
 /** Shows a stage in every view. The current one again: follow the run. */
 export const pickStage = (r, s) => selectStage(r.id, s.id === currentStage(r)?.id ? null : s.id);
 
-/** Opens a terminal: one without a pane opens over the tab. */
-export const openTerminal = (address) => run(panes().some((p) => p.terminal === address) ? "pane.focus" : "terminal.peek", { terminal: address });
+/** The terminal of a pane that shows `address`: itself, or a viewer of that orchestrator. null when none does. */
+export function inPane(address) {
+  const has = (a) => panes().some((p) => p.terminal === a);
+  return has(address) ? address : [...viewed(terminals())].find(([viewer, lead]) => lead === address && has(viewer))?.[0] ?? null;
+}
+
+const opening = new Set(); // the runs whose viewer is being opened
+
+/** Opens a terminal: an orchestrator without a pane gets a viewer again, any other opens over the tab. */
+export function openTerminal(address) {
+  const there = inPane(address);
+  if (there) return run("pane.focus", { terminal: there });
+  const id = terminals().find((t) => t.address === address)?.labels?.["factory.run"];
+  if (!id) return run("terminal.peek", { terminal: address });
+  if (opening.has(id)) return;
+  opening.add(id);
+  const r = runsNow()?.find((x) => x.id === id), space = r && openSpace(r, spaces());
+  command(["show", id, ...(space ? ["--space", space.id] : [])])
+    // Never the peek here: its Keep button gives the orchestrator a pane that a close ends.
+    .catch((e) => notify({ title: "Couldn't open the orchestrator", body: e.message, level: "warning" }))
+    .finally(() => opening.delete(id));
+}
 
 /** For on_mouse_down: a press on a control doesn't also press what is behind it. */
 export const hold = (_e, cx) => cx.stop_propagation();

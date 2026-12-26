@@ -78,7 +78,7 @@ export const timeOf = (e, now) => (e.group === "working" ? duration(now - e.run.
 /** Why the list has no runs. `total`: all of them, null before the first list; `project`: the chosen one's name. */
 export function emptyText({ total, error, state = null, project = null, words = "" }) {
   if (total === null) return error ? "" : "Loading…"; // the error has its own line
-  if (!total) return "No runs yet. Start one with New space, From an issue, or with Start work… on a project's issue.";
+  if (!total) return "No runs yet. Start one with Start work… on a project's issue, or with Hand to the factory… in a space.";
   const where = (project === null ? "" : ` in ${project}`) + (words.trim() ? ` matching “${words.trim()}”` : "");
   return { needs: `No run${where} needs you.`, working: `No run${where} is working.`, ended: `No run${where} has ended.` }[state] ?? `No runs${where}.`;
 }

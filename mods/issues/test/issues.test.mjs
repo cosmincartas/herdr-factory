@@ -7,8 +7,7 @@ import * as github from "../helper/connectors/github.mjs";
 import * as gitlab from "../helper/connectors/gitlab.mjs";
 import * as jira from "../helper/connectors/jira.mjs";
 import { getJson, sourceToken } from "../helper/connectors/shared.mjs";
-import { addRepo, collect, parseConfig } from "../helper/issues.mjs";
-import { projectsHere, projectsOf, repoOf, shownProjects } from "../projects.js";
+import { collect, parseConfig } from "../helper/issues.mjs";
 
 const one = (s) => parseConfig({ sources: [s] })[0];
 /** A fake `get` that answers from a list of pages and records each call. */
@@ -119,18 +118,15 @@ test("adf: Jira descriptions become Markdown", () => {
   assert.equal(adfToMarkdown(null), "");
 });
 
-test("collect: a failing source keeps its last issues, others refresh", async () => {
+test("collect: what each source answered, each issue once, a failure beside the others", async () => {
   const sources = parseConfig({ sources: [{ id: "a", provider: "github" }, { id: "b", provider: "gitlab" }] });
-  const previous = { sources: [{ id: "a", fetched: 5 }], issues: [{ key: "a:o/r#1", source: "a", provider: "github", updated: 1 }, { key: "gone:1", source: "gone", provider: "github", updated: 9 }] };
-  const none = { load: async () => null };
   const connectors = {
     github: { token: async () => "T", list: async () => { throw Object.assign(new Error("HTTP 401"), { status: 401 }); } },
-    gitlab: { token: async () => "T", list: async () => ({ issues: [{ key: "b:1", source: "b", updated: 2 }, { key: "b:1", source: "b", updated: 2 }], truncated: false }) },
+    gitlab: { token: async () => "T", list: async () => ({ issues: [{ key: "b:1" }, { key: "b:1" }], truncated: false }) },
   };
-  const r = await collect(sources, previous, { connectors, store: none });
-  assert.deepEqual(r.issues.map((x) => x.key), ["b:1", "a:o/r#1"]);
-  assert.match(r.sources[0].error, /Login rejected/);
-  assert.deepEqual([r.sources[0].fetched, r.sources[0].count, r.sources[1].error], [5, 1, null]);
+  const [a, b] = await collect(sources, { connectors, store: { load: async () => null } });
+  assert.match(a.error, /Login rejected/);
+  assert.deepEqual([a.name, a.count, b], ["a", 0, { name: "b", count: 1, error: null }]);
 });
 
 test("http: provider errors are explained, a login page isn't taken for data", async (t) => {
@@ -146,57 +142,4 @@ test("http: provider errors are explained, a login page isn't taken for data", a
   await assert.rejects(getJson(base + "/html"), /didn't answer with JSON/);
   const { json } = await getJson(base + "/ok", { q: "a b", skip: undefined }, { Authorization: "Bearer T" });
   assert.deepEqual(json, { url: "/ok?q=a+b", auth: "Bearer T", agent: "herdr-issues" });
-});
-
-test("projects: opens on the folder's own, a choice wins, unknown means all", () => {
-  const gh = (project, n) => ({ provider: "github", project, ref: `${project}#${n}` });
-  const list = projectsOf([gh("Acme/shop", 1), gh("Acme/docs", 1), gh("Acme/docs", 2), gh("me/shop", 1), { provider: "jira", ref: "APP-3", project: "The app" }]);
-  assert.deepEqual(list.map((p) => [p.key, p.label, p.count]), [["Acme/docs", "docs", 2], ["Acme/shop", "Acme/shop", 1], ["me/shop", "me/shop", 1], ["APP", "The app", 1]]);
-  const here = projectsHere("git@github.com:acme/Shop.git\n", "/code/shop", { APP: "/code/shop", OTHER: "/code/x" });
-  assert.deepEqual(here, ["acme/shop", "APP"]);
-  assert.deepEqual(shownProjects(undefined, here, list), ["Acme/shop", "APP"]);
-  assert.equal(shownProjects(null, here, list), null);
-  assert.deepEqual(shownProjects(["me/shop"], here, list), ["me/shop"]);
-  assert.equal(shownProjects(undefined, projectsHere("", "", undefined), list), null);
-  assert.equal(shownProjects(["gone/x"], here, list), null);
-});
-
-test("repo: read from the remote's address, without its login", () => {
-  for (const url of ["git@github.com:Acme/Shop.git\n", "https://github.com/acme/shop", "https://me:secret@github.com/acme/shop.git", "ssh://git@ssh.github.com:443/acme/shop.git", "git@github.com-work:acme/shop.git"])
-    assert.equal(repoOf(url), "github.com/acme/shop", url);
-  assert.equal(repoOf("git@gitlab.com:acme/shop.git"), "gitlab.com/acme/shop");
-  for (const url of ["", undefined, "/srv/git/shop.git", "../shop", "git@gitlab.com:group/sub/shop.git"]) assert.equal(repoOf(url), null, url);
-});
-
-test("repo: one GitHub source of its host reads all of it", () => {
-  const sources = () => parseConfig({ sources: [{ provider: "jira", site: "https://a.atlassian.net" }, { id: "bugs", provider: "github", query: "label:bug" }, { id: "mine", provider: "github" }, { id: "work", provider: "github", host: "https://git.acme.com" }, { id: "named", provider: "github", repos: ["Acme/Docs"] }] });
-  const s = sources();
-  assert.equal(addRepo(s, "github.com/acme/shop"), "mine");
-  assert.deepEqual(s.map((x) => x.here), [undefined, undefined, "acme/shop", undefined, undefined]);
-  assert.equal(addRepo(sources(), "git.acme.com/acme/shop"), "work");
-  const named = sources();
-  assert.equal(addRepo(named, "github.com/acme/docs"), "named");
-  assert.ok(named.every((x) => !x.here));
-  assert.equal(addRepo(sources(), "gitlab.com/acme/shop"), null);
-  assert.throws(() => addRepo(sources(), "github.com/a/b is:closed"), /host\/owner\/repo/);
-});
-
-test("repo: its issues join yours, and failing to read it keeps yours", async () => {
-  const s = { ...one({ provider: "github" }), here: "o/r" };
-  const get = (fail) => async (_url, { q }) => {
-    if (!q.includes("repo:o/r")) return { json: { total_count: 1, items: [ghItem(1)] } };
-    if (fail) throw new Error("HTTP 422: no access");
-    return { json: { total_count: 2, items: [ghItem(1), ghItem(2)] } };
-  };
-  const ask = (fail) => collect([s], null, { get: get(fail), connectors: { github: { ...github, token: async () => "T" } }, store: { load: async () => null } });
-  const ok = await ask(false), bad = await ask(true);
-  assert.deepEqual([ok.issues.map((x) => x.ref).sort(), ok.sources[0].warning], [["o/r#1", "o/r#2"], null]);
-  assert.deepEqual([bad.issues.map((x) => x.ref), bad.sources[0].warning, bad.sources[0].error], [["o/r#1"], "o/r: HTTP 422: no access", null]);
-});
-
-test("projects: the folder's repository is shown even without issues", () => {
-  const list = projectsOf([{ provider: "github", project: "Acme/docs", ref: "Acme/docs#1" }], "acme/shop");
-  assert.deepEqual(list.map((p) => [p.key, p.count]), [["Acme/docs", 1], ["acme/shop", 0]]);
-  assert.deepEqual(shownProjects(undefined, ["acme/shop"], list), ["acme/shop"]);
-  assert.equal(projectsOf([{ provider: "github", project: "Acme/docs", ref: "Acme/docs#1" }], "acme/docs").length, 1);
 });

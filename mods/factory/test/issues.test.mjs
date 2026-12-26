@@ -26,7 +26,7 @@ test("counts: nothing while never fetched; + when cut off", () => {
   assert.equal(counts(null, [project("constructor")]).has("constructor"), false);
 });
 
-test("filters combine; the search matches every word over title, reference, labels and people", () => {
+test("filters combine; the search matches every word over title, reference, labels, people, status, type and priority", () => {
   const all = [
     issue("o/r#1", { title: "Fix Login", labels: ["bug"], assignees: ["ann"], assignedToMe: true }),
     issue("APP-2", { provider: "jira", title: "Login page", assignedToMe: true }),
@@ -34,7 +34,10 @@ test("filters combine; the search matches every word over title, reference, labe
   ];
   assert.deepEqual(refs(matches(all, { words: "LOGIN" })), ["o/r#1", "APP-2"]);
   assert.deepEqual(refs(matches(all, { words: "login ann bug r#1" })), ["o/r#1"]);
-  assert.deepEqual(refs(matches(all, { words: "bug" })), ["o/r#1"], "status isn't searched");
+  assert.deepEqual(refs(matches(all, { words: "bug" })), ["o/r#1", "o/r#3"]);
+  const facts = [issue("a", { status: "In Review", type: "Story", priority: "High" }), issue("b", { type: null })];
+  for (const words of ["review", "story", "high", "review story high"]) assert.deepEqual(refs(matches(facts, { words })), ["a"], words);
+  assert.deepEqual(refs(matches(facts, { words: "null" })), []);
   assert.deepEqual(refs(matches(all, { provider: "jira", mine: true, words: "login" })), ["APP-2"]);
   assert.deepEqual(refs(matches(all, { mine: true })), ["o/r#1", "APP-2"]);
   assert.deepEqual([unknownMe(all), unknownMe(all.slice(0, 2))], [["GitHub"], []]);

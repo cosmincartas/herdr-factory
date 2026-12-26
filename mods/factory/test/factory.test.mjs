@@ -12,7 +12,7 @@ const LIB = repo("/code/lib", { origin: "git@github.com:own/lib" });
 
 async function open(setup) {
   const w = world(setup), closed = [];
-  host.props = () => ({ overlay: "o1" });
+  host.props = () => ({ overlay: "o1", ...setup?.props });
   host.closeOverlay = (id) => closed.push(id);
   const cx = fakeCx(), view = new Factory(), keys = [];
   cx.bind_keys = (list) => keys.push(...list);
@@ -43,7 +43,7 @@ test("menu: Dashboard, the Projects heading with +, the projects, then the sugge
   const s = await open(one());
   assert.equal(s.text("factory-menu"), ["Factory", "Dashboard", "Projects", "+", "A", "app", "lib", "/code/lib", "Add project"].join("\n"));
   assert.deepEqual(ids(s.draw(), "nav-"), ["nav-dashboard"]);
-  assert.match(s.text("page-dashboard"), /^Dashboard\nNo runs yet\./);
+  assert.match(s.text("page-dashboard"), /^Dashboard\nPast runs…\nNo runs yet\./);
 });
 
 test("empty screen: it says what a project is and offers the suggestions and +", async () => {
@@ -378,4 +378,104 @@ test("when the screen goes, its timer ends; nothing else is closed", async () =>
 test("its icons exist", async () => {
   const s = await open(one());
   for (const el of all(s.draw()).filter((x) => x.fake.tag === "svg")) assert.ok(existsSync(new URL("../../../" + el.fake.args[0], import.meta.url)), el.fake.args[0]);
+});
+
+// ---------- opened from New space ----------
+
+/** Two projects, app first; the active space is in `folder`. */
+const here = (folder, { space, folders, projects = [project("app"), project("lib")] } = {}) => ({
+  props: { project: "here" },
+  files: { [FILE]: file(...projects) },
+  folders: { "/code/app": APP, "/code/lib": LIB, "/trees/fix": { ...LIB, top: "/trees/fix" }, "/code/web": repo("/code/web"), "/plain": null, ...folders },
+  more: { spaces: () => [{ id: "s0", tabs: [], folder: "/code/app" }, { id: "s1", tabs: [], folder, active: true, ...space }] },
+});
+const shows = (s, page) => assert.ok(byId(s.draw(), page), "shows " + page);
+
+test("from New space: the Issues of the project of the current space's repository, a worktree counting", async () => {
+  for (const folder of ["/code/lib", "/trees/fix"]) {
+    const s = await open(here(folder));
+    shows(s, "page-project-lib");
+    shows(s, "issues");
+  }
+  const live = here("/code/app", { space: { tabs: [{ id: "t" }] } });
+  live.more.panes = () => [{ tab: "t", cwd: "/trees/fix" }];
+  shows(await open(live), "page-project-lib");
+});
+
+test("from New space: the first project when the current space has none", async () => {
+  const cases = [["/code/lib", { space: { machine: "vps" } }], [""], ["/plain"], ["/nowhere"], ["/code/web"]];
+  for (const [folder, more] of cases) shows(await open(here(folder, more)), "page-project-app");
+  const broken = here("/code/lib");
+  world(broken);
+  const exec = host.exec;
+  broken.more.exec = async (command, args) => { if (command === "git") throw new Error("couldn't start git"); return exec(command, args); };
+  shows(await open(broken), "page-project-app");
+});
+
+test("from New space without a project: the Dashboard; a project added later isn't jumped to", async () => {
+  const s = await open(here("/code/lib", { projects: [] }));
+  shows(s, "page-dashboard");
+  s.w.files.set(FILE, file(project("lib")));
+  s.cx.timers[0][1](s.cx);
+  await settle();
+  shows(s, "page-dashboard");
+});
+
+test("from New space: a page chosen before git answers stays", async () => {
+  for (const [nav, page] of [["menu-connections", "page-connections"], ["nav-dashboard", "page-dashboard"]]) {
+    const setup = here("/trees/fix");
+    world(setup);
+    const exec = host.exec;
+    let release;
+    const gate = new Promise((done) => { release = done; });
+    setup.more.exec = async (command, args) => { if (command === "git" && args[1] === "/trees/fix") await gate; return exec(command, args); };
+    const s = await open(setup);
+    await s.tap(nav);
+    release();
+    await settle();
+    shows(s, page);
+  }
+});
+
+/** As `here` in /trees/fix, with git waiting on these folders. → the screen, another window's write, and a release. */
+async function slow(folders, more) {
+  const setup = here("/trees/fix", more);
+  world(setup);
+  const exec = host.exec, held = {};
+  setup.more.exec = async (command, args) => {
+    if (command === "git" && folders.includes(args[1])) await new Promise((done) => (held[args[1]] ??= []).push(done));
+    return exec(command, args);
+  };
+  const s = await open(setup);
+  const poll = async (...projects) => { s.w.files.set(FILE, file(...projects)); s.cx.timers[0][1](s.cx); await settle(); };
+  const release = async (folder) => { for (const done of held[folder]) done(); await settle(); };
+  return { s, poll, release };
+}
+
+test("from New space: a root changed while git is slow is looked at before the choice", async () => {
+  const { s, poll, release } = await slow(["/trees/fix", "/code/lib2"], { folders: { "/code/lib2": { ...LIB, top: "/code/lib2" } } });
+  // Another window gives lib another checkout of the same repository as its root.
+  await poll(project("app"), project("lib", { root: "/code/lib2" }));
+  await release("/trees/fix");
+  shows(s, "page-dashboard");
+  await release("/code/lib2");
+  shows(s, "page-project-lib");
+});
+
+test("from New space: the current space's project removed while git is slow: the first one left", async () => {
+  const { s, poll, release } = await slow(["/trees/fix"]);
+  await poll(project("app"));
+  await release("/trees/fix");
+  shows(s, "page-project-app");
+  shows(s, "issues");
+});
+
+test("Past runs… is on the Dashboard with and without projects: closes the screen, then opens the list", async () => {
+  for (const setup of [one(), {}]) {
+    const s = await open(setup), log = [];
+    host.closeOverlay = (id) => log.push(["close", id]);
+    host.openOverlay = (o) => log.push(["open", o]);
+    await s.tap("past-runs");
+    assert.deepEqual(log, [["close", "o1"], ["open", { mod: "runs", kind: "dialog", width: 0.8, height: 0.8, props: { part: "list" } }]]);
+  }
 });
