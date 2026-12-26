@@ -8,7 +8,7 @@ import { appendFile, chmod, mkdir, mkdtemp, open, readFile, readdir, realpath, r
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readStatus, treeState } from "../helper/repos.mjs";
-import { endStarted, handOptions, launch, listRuns, options, paths, report, runStages, start, stop } from "../helper/runs.mjs";
+import { endStarted, handOptions, launch, listRuns, paths, projectOptions, report, runStages, start, stop } from "../helper/runs.mjs";
 import { runOf } from "../run-state.js";
 
 const ME = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
@@ -29,7 +29,7 @@ async function world(t) {
   await writeFile(join(repo, "a.txt"), "stashed\n"); git(repo, "stash", "push", "-q", "-m", "mine");
   await writeFile(join(repo, "debug.log"), "ignored\n");
   const at = paths(join(dir, "state")); await mkdir(at.state);
-  await writeFile(at.issues, JSON.stringify({ issues: [{ key: "k", ref: "A/B#1", project: "A/B", provider: "github", title: "T", labels: [], body: "" }] }));
+  await writeFile(at.projectIssues, JSON.stringify({ version: 1, units: [{ issues: [{ key: "k", ref: "A/B#1", project: "A/B", provider: "github", title: "T", labels: [], body: "" }] }] }));
   const opened = [], ended = [];
   const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv, where) => { opened.push({ run, argv, where }); return { terminal: "t1", space: where.space }; }, end: async ({ terminal }) => { ended.push(terminal); return terminal ? [terminal] : []; } };
   const goal = (more = {}, d = {}) => start({ goal: GOAL, worktree: repo, space: "sp1", existing: "draft", ...more }, { ...deps, ...d });
@@ -74,7 +74,7 @@ test("goal: runs in the person's checkout, on their branch, in their space", asy
   assert.deepEqual([r.space, r.terminal, r.goal, r.issue], ["sp1", "t1", GOAL.split("\n")[0], null]); // the list stays small
   assert.deepEqual(Object.keys(await runStages(run.id, w.at)), run.stages);
   assert.deepEqual(await snapshot(w.repo), before);
-  assert.equal((await options("k", [], w.deps)).going, null); // the issue list reads it too
+  assert.equal((await projectOptions({ key: "k", root: w.repo }, { ...w.deps, trees: w.deps.root })).going, null); // a start on an issue reads it too
 });
 
 test("goal: the brief says whose the task and the code are", async (t) => {
