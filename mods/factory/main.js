@@ -72,6 +72,7 @@ export default class Factory extends View {
     this.runFilters = { state: null, project: null }; // null: all
     this.runSelected = null; // the selected run's id
     this.projectsOpen = false; // the project choice is open
+    this.runLayout = ""; // by the run list's width: "narrow", "wide" or between
     this.runScroll = ScrollHandle.new();
     this.runDetailScroll = ScrollHandle.new();
     this.runDetail = new RunDetail(

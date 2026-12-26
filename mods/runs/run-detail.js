@@ -65,7 +65,9 @@ export class RunDetail {
     const now = Date.now(), c = condition(r, all, now), over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
     const lead = orchestratorOf(r, all), agents = agentsOf(r, all);
     const to = goTo(r, spaces()), { diff, report } = this.extra.id === r.id ? this.extra : {};
-    const time = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    // By hand: the app's engine ignores toLocaleTimeString's options, and a long time wraps.
+    const two = (n) => String(n).padStart(2, "0");
+    const time = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
     const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type);
     return v_flex().p(16).gap(16)
       .child(v_flex().gap(4)

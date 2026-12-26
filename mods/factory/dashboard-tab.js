@@ -12,6 +12,9 @@ import { color, dot } from "./run-ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
+// Logical px of the list: under NARROW a row's parts are stacked, from WIDE its state has room to be read.
+const NARROW = 700, WIDE = 900;
+
 /** Every run as the Dashboard sees it now. Once per draw: the side menu counts the same ones. */
 export const runsOf = (view) => entries(runsNow() ?? [], {
   terminals: terminals(), now: Date.now(), projects: view.store.projects, keyOf: (folder) => view.store.keyOf(folder),
@@ -61,6 +64,22 @@ function select(view, id, cx) {
   cx.notify();
 }
 
+/** Scrolls the list to the selected run. */
+function reveal(view) {
+  // With a run selected the cards are one to a block. The offer of a project, if any, comes first.
+  const i = blockOf(blocks(listed(view, runsOf(view)).groups, 1), view.runSelected);
+  if (i >= 0) view.runScroll.scroll_to_item(i + (view.noProjects() ? 1 : 0));
+}
+
+/** The list was laid out: its rows go by its width. */
+function resized(view, width, cx) {
+  const layout = width < NARROW ? "narrow" : width < WIDE ? "" : "wide";
+  if (layout === view.runLayout) return;
+  view.runLayout = layout;
+  if (view.runSelected) reveal(view); // the rows above it may have grown
+  cx.notify();
+}
+
 /** After a filter or the search changed: a run that they leave out isn't shown beside the list either. */
 export function refilter(view, cx) {
   const shown = () => listed(view, runsOf(view)).groups.some((g) => g.entries.some((e) => e.run.id === view.runSelected));
@@ -81,10 +100,8 @@ export function runKey(view, e, cx) {
   const at = order.findIndex((x) => x.run.id === view.runSelected);
   const go = (i) => {
     if (!order.length) return;
-    const { id } = order[Math.max(0, Math.min(order.length - 1, i))].run;
-    select(view, id, cx);
-    // With a run selected the cards are one to a block. The offer of a project, if any, comes first.
-    view.runScroll.scroll_to_item(blockOf(blocks(groups, 1), id) + (view.noProjects() ? 1 : 0));
+    select(view, order[Math.max(0, Math.min(order.length - 1, i))].run.id, cx);
+    reveal(view);
   };
   if (e.key === "down" || e.key === "j") go(at + 1);
   else if (e.key === "up" || e.key === "k") go(at - 1);
@@ -151,23 +168,30 @@ function card(view, t, e, open) {
       .when(!!go, (el) => el.child(go)));
 }
 
-/** A working or ended run. */
+/** A working or ended run: on one line, or stacked when the list is narrow. Every row has the same columns. */
 function row(view, t, e, open, now) {
   const { run: r, c } = e, on = r.id === view.runSelected, go = goButton(view, t, r, open), failed = failure(view, t, r);
-  return h_flex().id("row-" + r.id).flex_none().gap(10).items_center().px(8).py(6).border_b(1).border_color(t.border).cursor_pointer()
+  const narrow = view.runLayout === "narrow", said = stateOf(e);
+  const state = div().id("run-state:" + r.id).min_w(0).truncate().text_size(11.5).text_color(c.kind === "failed" ? t.blocked : t.muted).tooltip(said).child(said);
+  const time = div().flex_none().text_size(11.5).text_color(t.dim).child(timeOf(e, now));
+  const lines = v_flex().id("lines-" + r.id).flex_1().min_w(0).gap(narrow ? 3 : 0)
+    .child(div().truncate().child(titleOf(r)))
+    .child(div().truncate().text_size(11.5).text_color(t.muted).child(meta(e)))
+    .when(!!failed, (el) => el.child(failed))
+    .when(narrow, (el) => el
+      .child(h_flex().gap(8).items_center().child(state.flex_1()).child(time))
+      .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).child(stageBars(t, e))).when(!!go, (x) => x.child(go))));
+  const line = h_flex().id("row-" + r.id).flex_none().gap(10).items_center().px(8).py(6).border_b(1).border_color(t.border).cursor_pointer()
     .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
     .on_mouse_down("left", stop).on_click((_e, cx) => select(view, r.id, cx))
     .child(dot(t, c.kind))
-    .when(!!e.project, (el) => el.child(square(e.project)))
-    .child(v_flex().flex_1().min_w(0)
-      .child(div().truncate().child(titleOf(r)))
-      .child(div().truncate().text_size(11.5).text_color(t.muted).child(meta(e)))
-      .when(!!failed, (el) => el.child(failed)))
-    .child(v_flex().w(170).flex_none().gap(4)
-      .child(stageBars(t, e))
-      .child(div().truncate().text_size(11.5).text_color(c.kind === "failed" ? t.blocked : t.muted).child(stateOf(e))))
-    .child(div().w(70).flex_none().text_size(11.5).text_color(t.dim).child(timeOf(e, now)))
-    .when(!!go, (el) => el.child(go));
+    .child(e.project ? square(e.project) : div().size(18).flex_none())
+    .child(lines);
+  if (narrow) return line;
+  return line
+    .child(v_flex().w(view.runLayout === "wide" ? 340 : 170).flex_none().gap(4).child(stageBars(t, e)).child(state))
+    .child(time.w(70))
+    .child(h_flex().w(112).flex_none().justify_end().when(!!go, (el) => el.child(go))); // also empty: the columns line up
 }
 
 /** The cards or rows of the groups, one child each, so that the list can scroll to one. */
@@ -207,11 +231,12 @@ export function dashboardTab(view, t, all, offer) {
     .when(!!total, (el) => el.child(filterBar(view, t, all, found)))
     .when(!!error, (el) => el.child(div().id("runs-error").flex_none().pb(8).text_color(t.blocked).child("Couldn't list the runs: " + error)))
     .child(h_flex().flex_1().min_h(0).items_stretch()
-      .child(v_flex().id("run-list").flex_1().min_w(0).min_h(0).overflow_y_scrollbar().track_scroll(view.runScroll)
-        .children([
-          ...(offer ? [offer] : []),
-          ...list(view, t, groups),
-          ...(!groups.length && empty ? [div().id("run-empty").flex_none().py(16).text_color(t.muted).child(empty)] : []),
-        ]))
+      .child(v_flex().id("run-column").flex_1().min_w(0).min_h(0).on_size_change((size, cx) => resized(view, size.width, cx))
+        .child(v_flex().id("run-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.runScroll)
+          .children([
+            ...(offer ? [offer] : []),
+            ...list(view, t, groups),
+            ...(!groups.length && empty ? [div().id("run-empty").flex_none().py(16).text_color(t.muted).child(empty)] : []),
+          ])))
       .when(!!selected, (el) => el.child(side(view, t, selected.run))));
 }

@@ -47,11 +47,13 @@ async function open({ runs = [], terminals = [], projects = [project("app"), pro
   const search = () => all($("run-search-field")).find((x) => x.fake.tag === "input").fake.args[0];
   const find = async (words) => { search().set_value(words); await settle(); };
   const choose = async (option) => { called($("run-projects"), "on_open_change")[0](true, cx); await tap(option); };
+  /** The list was laid out this wide. */
+  const resize = async (width) => { called($("run-column"), "on_size_change")[0]({ width, height: 600 }, cx); await settle(); };
   const every = async (ms) => { for (const [n, f] of timers) if (n === ms) f(cx); await settle(); };
   /** The runs' files changed: the next list brings `next`. */
   const relist = async (next) => { w.runs = next; const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; await every(2000); };
   const helped = () => w.commands.filter((c) => c[0] === "/usr/bin/node" && c[2] !== "list").map((c) => c.slice(2));
-  return { w, cx, view, did, draw, $, tap, text, ids, listed, key, escape, search, find, choose, every, relist, helped };
+  return { w, cx, view, did, draw, $, tap, text, ids, listed, key, escape, search, find, choose, resize, every, relist, helped };
 }
 
 // One of each: needs (two), working, and ended by finishing, failing, stopping and a dead orchestrator.
@@ -298,6 +300,51 @@ test("a removed project is no longer chosen, also when a new one gets its id; Ot
   await s.choose("run-project-other");
   await write(project("app"));
   assert.match(s.text("run-project"), /Other folders/);
+});
+
+const kidsOf = (el) => el.fake.calls.filter(([k]) => k === "child").map(([, x]) => x).filter((x) => x?.fake);
+/** The widths of a row's columns, "rest" for the one that takes what is left. */
+const columns = (row) => kidsOf(row).map((x) => called(x, "w")?.[0] ?? called(x, "size")?.[0] ?? (called(x, "flex_1") ? "rest" : "fixed"));
+
+test("a narrow list stacks a row: title, project, state and Go to its space, one under the other", async () => {
+  const s = await open(MIXED());
+  const stacked = (id) => !!byId(s.$("lines-w"), id);
+  assert.ok(!stacked("go-w") && !stacked("run-state:w"));
+  await s.resize(320);
+  for (const x of ["Title w", "app · A#w · Fix a bug", "review · Working on review", "1 h 12 min", "Go to its space"]) assert.ok(s.text("lines-w").includes(x), x);
+  assert.ok(stacked("go-w") && stacked("run-state:w"));
+  await s.resize(720);
+  assert.ok(!stacked("go-w"));
+});
+
+test("a narrow list keeps the selected run in view when its rows grow", async () => {
+  const s = await open(MIXED()), shown = [];
+  s.view.runScroll.scroll_to_item = (i) => shown.push(i);
+  await s.tap("row-d");
+  await s.resize(320);
+  // the needs heading, two cards, the working heading, its row, the ended heading, x, f, d
+  assert.deepEqual(shown, [8]);
+  await s.resize(330);
+  assert.deepEqual(shown, [8], "only when the layout changes");
+});
+
+test("columns line up, also for a row without Go to its space or without a project", async () => {
+  const s = await open({ runs: [done("d", HOUR), done("g", HOUR, { gone: true }), done("o", HOUR, { repo: "/code/other" })] });
+  for (const width of [320, 720, 1300]) {
+    await s.resize(width);
+    assert.deepEqual(columns(s.$("row-g")), columns(s.$("row-d")), "no Go, " + width);
+    assert.deepEqual(columns(s.$("row-o")), columns(s.$("row-d")), "no project, " + width);
+  }
+});
+
+test("a wide list gives the state more room, and its tooltip has all of it", async () => {
+  const s = await open(MIXED());
+  const width = () => called(kidsOf(s.$("row-x")).find((x) => byId(x, "run-state:x")), "w")[0];
+  await s.resize(720);
+  const before = width();
+  await s.resize(1300);
+  assert.ok(width() > before, `${width()} > ${before}`);
+  assert.deepEqual(called(s.$("run-state:x"), "tooltip"), ["failed · The orchestrator's terminal ended before the run did"]);
 });
 
 test("keys: j, k and arrows select, / searches, Escape closes the details, the search, then the screen", async () => {

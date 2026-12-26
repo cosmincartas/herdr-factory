@@ -211,6 +211,16 @@ test("Past runs: a slow report or diff shows until a newer one has ended, and ne
   has(el, "Report D", "diff D"); lacks(el, "Report C", "diff C");
 });
 
+test("Activity: hours and minutes, two digits each, whatever the engine's locale times look like", async () => {
+  const real = Date.prototype.toLocaleTimeString;
+  Date.prototype.toLocaleTimeString = () => "6:05:09 PM"; // the app's engine ignores the options
+  try {
+    const events = [{ type: "stage", stage: "fix", state: "working", at: new Date(2026, 0, 2, 7, 4).getTime() }, { type: "finish", state: "done", at: new Date(2026, 0, 2, 18, 5, 9).getTime() }];
+    const el = await (await view({ part: "list" }, { runs: [{ ...RUN, events }] })).draw();
+    has(el, "07:04", "18:05"); lacks(el, "6:05:09");
+  } finally { Date.prototype.toLocaleTimeString = real; }
+});
+
 test("an older run that is going comes in short: its question and buttons are there, its activity says why not", async () => {
   const old = { ...ASKS, short: true, stages: RUN.stages.map((s) => ({ ...s, text: s.text && "Begins with…" })) };
   for (const part of ["strip", "run"]) {
