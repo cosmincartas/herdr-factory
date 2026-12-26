@@ -254,8 +254,8 @@ test("an orchestrator without a pane: its viewer is focused, else one is opened 
   const notes = [];
   host.notify = (n) => notes.push(n);
   host.exec = async () => ({ code: 1, stdout: "", stderr: "Herdr couldn't run tab.new" });
-  openTerminal("t1"); await settle();
-  assert.deepEqual([w.commands, notes.map((n) => n.body)], [[["terminal.peek", { terminal: "t1" }]], ["Herdr couldn't run tab.new"]]);
+  openTerminal("t1"); await settle(); // never the peek: its Keep button gives a pane that a close ends
+  assert.deepEqual([w.commands, notes.map((n) => n.body)], [[], ["Herdr couldn't run tab.new"]]);
 });
 
 test("strip: a button for an orchestrator that no pane shows", async () => {

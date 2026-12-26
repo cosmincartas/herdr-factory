@@ -256,7 +256,7 @@ test("launch: a tab in the person's space; a viewer of an orchestrator that is e
   // hc knows the person's terminal t1 and, once it has run it, the orchestrator t2. t2 ends when it is killed, unless kill fails.
   const gone = join(w.dir, "gone"), made = join(w.dir, "made");
   const hc = (kill = 0) => program("hc", `if (a[0] === "run") { fs.writeFileSync(${JSON.stringify(made)}, JSON.stringify(a.slice(a.indexOf("--") + 1))); console.log('{"address":"t2"}'); }
-if (a[0] === "ls") console.log(JSON.stringify({ terminals: ["t1", "t2"].filter((x) => !a.some((y) => y.startsWith("factory.view=")) && (x === "t1" || !fs.existsSync(${JSON.stringify(gone)}))).map((address) => ({ address, state: "live" })) }));
+if (a[0] === "ls") console.log(JSON.stringify({ terminals: ["t1", "t2"].filter((x) => x === "t1" || !fs.existsSync(${JSON.stringify(gone)})).map((address) => ({ address, state: "live" })) }));
 if (a[0] === "get") console.log(JSON.stringify({ argv: a[1] === "t1" ? ["claude", "Read brief.md"] : JSON.parse(fs.readFileSync(${JSON.stringify(made)}, "utf8")) }));
 if (a[0] === "kill") { if (!${kill}) fs.writeFileSync(${JSON.stringify(gone)}, ""); process.exit(${kill}); }`);
   const clear = async () => { for (const id of await left(w)) await rm(join(w.at.runs, id), { recursive: true }); };
@@ -273,17 +273,17 @@ if (a[0] === "kill") { if (!${kill}) fs.writeFileSync(${JSON.stringify(gone)}, "
   await rm(gone); await hc(1); // it can't be ended: the run stays, in this space, and is in the way of another
   await assert.rejects(w.goal({}, { open: launch, end: (made) => endStarted(made, 0) }), /no such space.*couldn't end t2.*may still run in terminal t2\. Stop ends it/);
   const [kept] = await listRuns(w.at), space = { id: "sp1", folder: w.repo, machine: null };
-  assert.deepEqual([kept.status, kept.terminal, runOf(space, [kept], [space])?.id], ["running", "t2", kept.id]);
+  assert.deepEqual([kept.status, kept.terminal, kept.detached, runOf(space, [kept], [space])?.id], ["running", "t2", true, kept.id]);
   assert.ok(existsSync(join(kept.dir, "goal.md")));
   await assert.rejects(w.goal(), /still going here/);
 
   await clear();
-  // A later write fails: the orchestrator and the viewer are ended. It can't be written once `launched` is a folder.
+  // A later write fails: the orchestrator is ended, and its viewer closes itself. It can't be written once `launched` is a folder.
   await hc(); await program("herdr-app", `console.log('{"terminal":"t7"}')`);
   const late = async (run, argv, o) => { const made = await launch(run, argv, o); await mkdir(join(run.dir, "events.jsonl")); return made; };
   await said();
   await assert.rejects(w.goal({}, { open: late, end: (made) => endStarted(made, 0) }), /EISDIR/);
-  assert.deepEqual([(await said()).filter((c) => c[1] === "kill").map((c) => c[2]), await left(w)], [["t2", "t7"], []]);
+  assert.deepEqual([(await said()).filter((c) => c[1] === "kill").map((c) => c[2]), await left(w)], [["t2"], []]);
   await w.goal().then((r) => rm(join(w.at.runs, r.id), { recursive: true })); // nothing in the way of another
 });
 

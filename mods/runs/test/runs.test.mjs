@@ -406,11 +406,19 @@ test("launch: the orchestrator gets a terminal without a pane, and the space a v
   const { argv } = JSON.parse(open[3]);
   assert.deepEqual([open.slice(0, 3), argv.slice(0, 2), argv.slice(3), more], [["herdr-app", "do", "space.new"], ["sh", "-c"], ["sh", one.id, "t7"], []]);
   const [r] = await listRuns(w.at);
-  assert.deepEqual([r.terminal, r.space, r.events], ["t7", "sp7", []]);
+  assert.deepEqual([r.terminal, r.space, r.detached, r.events], ["t7", "sp7", true, []]);
 
   // The viewer, run as Herdr would: named while it shows the orchestrator, and no longer after a detach.
-  execFileSync(argv[0], argv.slice(1), { env: { ...process.env, HC_TERMINAL_ID: "t8" } });
-  assert.deepEqual(await said(), [["hc", "label", "t8", "factory.view=" + one.id], ["hc", "attach", "t7"], ["hc", "label", "t8", "factory.view="]]);
+  const looks = () => execFileSync(argv[0], argv.slice(1), { env: { ...process.env, HC_TERMINAL_ID: "t8" } });
+  const shown = [["hc", "label", "t8", "factory.view=" + one.id], ["hc", "attach", "t7"], ["hc", "label", "t8", "factory.view="], ["hc", "get", "t7", "--json"]];
+  // A killed orchestrator takes its viewer with it, also one that opens afterwards. After a detach, when the
+  // program ended by itself, or when hc can't say (its record is gone), the shell stays.
+  for (const [got, closes] of [[{ state: "finished", reason: "killed" }, true], [{ state: "live", reason: null }], [{ state: "finished", reason: "exited" }], [null]]) {
+    await program("hc", got ? `if (a[0] === "get") console.log(${JSON.stringify(JSON.stringify(got))})` : `if (a[0] === "get") process.exit(3)`);
+    looks();
+    assert.deepEqual(await said(), closes ? [...shown, ["hc", "kill", "t8"]] : shown, JSON.stringify(got));
+  }
+  await program("hc", `if (a[0] === "run") console.log('{"address":"t7"}')`);
 
   await rm(join(w.at.runs, one.id), { recursive: true });
   await program("herdr-app", `console.log('{"error":"no window"}'); process.exit(1)`); // hc run worked, the pane can't open
@@ -420,17 +428,6 @@ test("launch: the orchestrator gets a terminal without a pane, and the space a v
   await said(); await program("hc", `console.error("core is down"); process.exit(1)`);
   await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, deps), /core is down/);
   assert.deepEqual([(await said()).map((c) => c[0]), await listRuns(w.at)], [["hc"], []]);
-});
-
-test("a failed start ends the orchestrator, then the viewers: the named ones and the one Herdr just opened", async (t) => {
-  const w = await world(t), { program, said } = await fakePrograms(t, w.dir), gone = join(w.dir, "gone");
-  // t8 loses its name once the orchestrator t7 has ended; t9 hasn't named itself yet.
-  await program("hc", `const over = fs.existsSync(${JSON.stringify(gone)}), named = a[3] === "factory.view=r";
-if (a[0] === "ls") console.log(JSON.stringify({ terminals: (named ? (over ? [] : ["t8"]) : over ? ["t8", "t9"] : ["t7", "t8", "t9"]).map((address) => ({ address, state: "live" })) }));
-if (a[0] === "get") console.log('{"argv":["bash"]}');
-if (a[0] === "kill" && a[1] === "t7") fs.writeFileSync(${JSON.stringify(gone)}, "");`);
-  assert.deepEqual(await helper.endStarted({ id: "r", dir: "/runs/r", terminal: "t7", viewer: "t9" }, 0), ["t7"]);
-  assert.deepEqual((await said()).filter((c) => c[1] === "kill").map((c) => c[2]), ["t7", "t8", "t9"]);
 });
 
 test("shelled: run by the person's shell, which gives way to the program", () => {
@@ -629,18 +626,6 @@ function fakeHc(id, live, kill = () => 0) {
   }, { calls });
 }
 
-test("stop: ends the viewers too, found before their orchestrator ends; one that can't be ended doesn't keep the run going", async (t) => {
-  const w = await world(t), { id } = await start({ key: ISSUE.key, repo: w.repo }, w.deps);
-  for (const stuck of [null, "t8"]) {
-    const live = { t1: "factory.run", t5: "shepherd", t8: "factory.view" };
-    // Its orchestrator ended, a viewer takes its name off.
-    const hc = fakeHc(id, live, (a) => { if (a === "t1") live.t8 = "none"; return a === stuck ? 1 : 0; });
-    await stop(id, w.at, hc, 0);
-    assert.deepEqual(hc.calls, ["t5", "t1", "t8"]);
-    assert.equal((await listRuns(w.at))[0].status, "stopped");
-  }
-});
-
 test("the orchestrator counts as live unless hc knows that it isn't", async () => {
   const hc = (labelled, all = labelled) => async (_c, args) => ({ ok: true, out: JSON.stringify({ terminals: (args.includes("--label") ? labelled : all).map((address) => ({ address, state: "live" })) }) });
   const run = { id: "r", terminal: "t7" };
@@ -675,9 +660,45 @@ test("show: a viewer in the run's open space, else in a space of its own; none f
   assert.equal(calls.length, 2);
 });
 
+test("reap: ends the hidden orchestrator of a run that is over, decided from what is there now", async (t) => {
+  const w = await world(t), open = (more) => async () => ({ terminal: "t1", space: "sp1", ...more });
+  const { id } = await start({ key: ISSUE.key, repo: w.repo }, { ...w.deps, open: open({ detached: true }) }), file = join(w.at.runs, id, "events.jsonl");
+  // Going: nothing to ask. Also the command the store runs.
+  execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "reap", id], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state } });
+  const launched = await readFile(file, "utf8"), line = (e) => JSON.stringify(e) + "\n";
+  const done = (ago = 60e3) => line({ type: "finish", state: "done", at: Date.now() - ago });
+  const lead = { state: "live", status: { state: "idle" }, labels: { "factory.run": id } };
+  const reaped = async ({ events = launched + done(), viewers = [], got = lead, fails = null } = {}) => {
+    const killed = [];
+    await writeFile(file, events);
+    await helper.reap(id, w.at, async (_c, [name, a, , label]) => {
+      if (name === fails) return { ok: false, out: "", err: "down" };
+      if (name === "kill") killed.push(a);
+      if (name === "ls") assert.equal(label, "factory.view=" + id);
+      return { ok: true, out: JSON.stringify(name === "get" ? got : { terminals: viewers }) };
+    }).catch((e) => { if (!fails) throw e; });
+    return killed;
+  };
+  assert.deepEqual(await reaped(), ["t1"]);
+  assert.deepEqual(await reaped({ viewers: [{ address: "t8", state: "finished" }], got: { ...lead, status: null } }), ["t1"]);
+  for (const [why, more] of Object.entries({
+    "resumed after finish": { events: launched + done() + line({ type: "stage", stage: "fix", state: "working", at: Date.now() }) },
+    "over only just now": { events: launched + done(5e3) },
+    "a viewer shows it": { viewers: [{ address: "t8", state: "live" }] },
+    "working": { got: { ...lead, status: { state: "working" } } },
+    "in a pane of its own": { got: { ...lead, labels: { ...lead.labels, "herdr.space": "sp1" } } },
+    "not this run's": { got: { ...lead, labels: {} } },
+    "ended": { got: { ...lead, state: "finished" } },
+    "launched in a pane, as before": { events: line({ type: "launched", terminal: "t1", space: "sp1" }) + done() },
+    "no events": { events: "" },
+    "hc ls fails": { fails: "ls" },
+    "hc get fails": { fails: "get" },
+  })) assert.deepEqual(await reaped(more), [], why);
+});
+
 test("stop: ends this run's agents, then the orchestrator; late reports don't revive it", async (t) => {
-  const w = await world(t), { id, worktree } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), hc = fakeHc(id, { t1: "factory.run", t5: "shepherd", t6: null });
-  await stop(id, w.at, hc);
+  const w = await world(t), { id, worktree } = await start({ key: ISSUE.key, repo: w.repo }, w.deps), hc = fakeHc(id, { t1: "factory.run", t5: "shepherd", t6: null, t8: "factory.view" });
+  await stop(id, w.at, hc); // a viewer closes itself
   assert.deepEqual(hc.calls, ["t5", "t1"]);
   await report(id, { type: "stage", stage: "fix", state: "working" }, w.at);
   assert.equal((await listRuns(w.at))[0].status, "stopped");

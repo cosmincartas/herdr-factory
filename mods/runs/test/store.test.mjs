@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
 const host = (globalThis.fakeHerdr = {});
-const NAMES = ["appHome", "exec", "hc", "home", "notify", "terminals", "watchFolder", "window"];
+const NAMES = ["appHome", "exec", "home", "notify", "terminals", "watchFolder", "window"];
 const source = NAMES.map((n) => `export const ${n} = (...a) => globalThis.fakeHerdr.${n}(...a);`).join("\n");
 registerHooks({ resolve: (name, context, next) => (name === "herdr" ? { url: "data:text/javascript," + encodeURIComponent(source), shortCircuit: true } : next(name, context)) });
 
@@ -16,13 +16,14 @@ let copies = 0;
 /** A clean store, a fake Herdr, and copy() for one mod's view that joined. */
 function world(t) {
   delete globalThis[Symbol.for("herdr-factory.runs.v1")];
-  const w = { now: 1e6, runs: [RUN], lists: 0, notes: [], terminals: [], killed: [], watches: [], fail: null, hold: null };
+  const w = { now: 1e6, runs: [RUN], lists: 0, notes: [], terminals: [], reaped: [], watches: [], fail: null, hold: null };
   t.mock.method(Date, "now", () => w.now);
   Object.assign(host, {
-    appHome: () => "/app", home: () => "/home/me", window: () => ({ visible: true }), terminals: () => w.terminals, hc: async (args) => { w.killed.push(args); return { code: 0 }; }, notify: (n) => w.notes.push(n),
+    appHome: () => "/app", home: () => "/home/me", window: () => ({ visible: true }), terminals: () => w.terminals, notify: (n) => w.notes.push(n),
     exec: async (cmd, args) => {
       if (args[1] === "command -v node") return { code: 0, stdout: "/usr/bin/node\n", stderr: "" };
       if (cmd === "mkdir") return { code: 0, stdout: "", stderr: "" };
+      if (args[1] === "reap") { w.reaped.push(args[2]); return { code: 0, stdout: "", stderr: "" }; }
       assert.deepEqual([cmd, ...args], ["/usr/bin/node", "/app/mods/runs/helper/runs.mjs", "list"]);
       w.lists++;
       const answer = JSON.stringify({ runs: w.runs });
@@ -140,17 +141,17 @@ test("store: a selected stage shows in every copy until it is given up", async (
 
 const lead = (more) => ({ address: "t7", state: "live", status: "idle", labels: { "factory.run": "a" }, ...more });
 
-test("store: the orchestrator of a run that is over is ended once, 10 s later and only while no viewer shows it", async (t) => {
+test("store: the helper is asked once to end the orchestrator of a run that is over, 10 s later and only while no viewer shows it", async (t) => {
   const w = world(t);
   w.runs = [{ ...RUN, status: "done", ended: w.now }];
   w.terminals = [lead(), { address: "t8", state: "live", labels: { "factory.view": "a" } }];
   const a = await w.copy(), b = await w.copy();
   await w.pass(20000, a, b);
-  assert.deepEqual(w.killed, []);
+  assert.deepEqual(w.reaped, []);
   w.terminals = [lead()]; await w.pass(10000, a, b);
-  assert.deepEqual(w.killed, [["kill", "t7"]]);
+  assert.deepEqual(w.reaped, ["a"]);
   await w.pass(30000, a, b); // it is still there: once more
-  assert.equal(w.killed.length, 2);
+  assert.equal(w.reaped.length, 2);
 });
 
 test("store: a run whose orchestrator ended without finishing shows as failed", async (t) => {

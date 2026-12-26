@@ -15,6 +15,7 @@
 //   node runs.mjs note <run> <text>
 //   node runs.mjs finish <run> done|needs-you|failed [text] [--option <answer>]…   (options: needs-you only, 1 to 4)
 //   node runs.mjs show <run> [--space <id>]                       opens a viewer of the orchestrator's terminal
+//   node runs.mjs reap <run>                                      ends the orchestrator of a run that is over and not shown
 //   node runs.mjs answer <run> <option's index> --asked <at>      sends the person's answer to the orchestrator
 //   node runs.mjs stop <run>                                      ends its agents, keeps its files
 //
@@ -44,6 +45,7 @@ const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
 const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
 const END_WAIT = 8000, END_EVERY = 400; // how long a killed terminal may take to end
 const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to become "idle" once its terminal is shown
+const ENDED_FOR = 10e3; // as END_MS in run-state.js: how long a run is over before reap ends its orchestrator
 // What a run.json made before these fields existed means.
 const NO_QUESTION = { options: [], asked: null, answered: null };
 const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, from: null, stageInfo: null, ...NO_QUESTION };
@@ -70,9 +72,9 @@ function folder(at, id) {
 /** run.json + its events → the run as the view shows it. */
 export function fold(run, events) {
   const stages = run.stages.map((id) => ({ id, state: "waiting", started: null, ended: null, text: null }));
-  const out = { ...DEFAULTS, ...run, status: "running", text: null, ended: null, terminal: null, space: null, stages };
+  const out = { ...DEFAULTS, ...run, status: "running", text: null, ended: null, terminal: null, space: null, detached: false, stages };
   for (const e of events) {
-    if (e.type === "launched") Object.assign(out, { terminal: e.terminal, space: e.space });
+    if (e.type === "launched") Object.assign(out, { terminal: e.terminal, space: e.space, detached: e.detached === true });
     else if (e.type === "stage") {
       const s = stages.find((x) => x.id === e.stage);
       if (!s) continue;
@@ -450,25 +452,11 @@ async function endAll(find, run, wait) {
   }
 }
 
-/** The terminals that show a run's orchestrator. Ask before it ends: a viewer then takes its name off. */
-const viewersOf = (id, run) => live(run, "--label", "factory.view=" + id).catch(() => []);
-/** Best effort: a viewer that stays is only a shell, and no reason for a run to go on. */
-async function endViewers(addresses, run) { for (const a of addresses) await run("hc", ["kill", a]); }
-
-/**
- * Ends the orchestrator of a start that failed, then its viewers. `made.terminal`: the orchestrator's, or
- * null when it isn't known. `made.viewer`: the pane Herdr opened, which may not have named itself yet.
- */
-export async function endStarted(made, wait = END_WAIT) {
-  const viewers = new Set(await viewersOf(made.id, exec));
-  if (made.viewer) viewers.add(made.viewer);
-  const ended = await endAll(async () => {
-    const named = made.terminal ? (await live(exec)).filter((x) => x === made.terminal) : [];
-    return named.length ? named : startedBy(made);
-  }, exec, wait);
-  await endViewers(viewers, exec);
-  return ended;
-}
+/** Ends the orchestrator of a start that failed. `made.terminal`: its address, or null when it isn't known. */
+export const endStarted = (made, wait = END_WAIT) => endAll(async () => {
+  const named = made.terminal ? (await live(exec)).filter((x) => x === made.terminal) : [];
+  return named.length ? named : startedBy(made);
+}, exec, wait);
 
 /**
  * `argv` as a terminal's program that has what the person's shell rc adds, as in a pane of Herdr's.
@@ -480,11 +468,15 @@ export function shelled(argv, shell) {
   return name === "fish" ? [shell, "-ic", "exec $argv", ...argv] : argv;
 }
 
-// A viewer names itself while it shows the orchestrator: after ctrl+\ a plain shell stays in its pane.
-// $1: the run, $2: the orchestrator's terminal.
-const VIEWER = 'hc label "$HC_TERMINAL_ID" "factory.view=$1"; hc attach "$2"; hc label "$HC_TERMINAL_ID" factory.view=';
+// A viewer names itself while it shows the orchestrator. Once that is killed it ends its own terminal, also
+// when it opens only then. After ctrl+\, when the program ended by itself or when hc can't say, a plain shell
+// stays in its pane. $1: the run, $2: the orchestrator's terminal.
+const VIEWER = [
+  'hc label "$HC_TERMINAL_ID" "factory.view=$1"', 'hc attach "$2"', 'hc label "$HC_TERMINAL_ID" factory.view=',
+  `if hc get "$2" --json | grep -q '"reason": *"killed"'; then hc kill "$HC_TERMINAL_ID"; fi`,
+].join("; ");
 
-/** Opens a viewer in a tab of `space`, or without one opens the worktree as a space with it → { space, viewer }. */
+/** Opens a viewer in a tab of `space`, or without one opens the worktree as a space with it → the space. */
 async function view(made, terminal, { space: existing = null, focus = true }, run = exec) {
   const argv = ["sh", "-c", VIEWER, "sh", made.id, terminal];
   const [command, args] = existing ? ["tab.new", { space: existing, name: "Factory", folder: made.worktree, argv, focus }] : ["space.new", { folder: made.worktree, machine: "", argv, focus }];
@@ -492,19 +484,20 @@ async function view(made, terminal, { space: existing = null, focus = true }, ru
   let opened = {};
   try { opened = JSON.parse(r.out) ?? {}; } catch {}
   if (!r.ok || opened.error) throw new Error(`Herdr couldn't run ${command}: ${opened.error ?? r.err}`.slice(0, 300));
-  return { space: existing ?? opened.space ?? null, viewer: opened.terminal ?? null };
+  return existing ?? opened.space ?? null;
 }
 
 /**
  * Starts the orchestrator in a terminal without a pane, so closing one can't end it, and opens a viewer
- * of it → { terminal, space, viewer }. When only the viewer fails, the error has the `terminal`.
+ * of it → { terminal, space, detached }. When only the viewer fails, the error has the `terminal`.
+ * `detached`: it has no pane of its own, so `reap` may end it.
  */
 export async function launch(run, argv, { space = null, focus = true } = {}) {
   const r = await exec("hc", ["run", "--json", "--bg", "--no-parent", "--cwd", run.worktree, "--label", "factory.run=" + run.id, "--", ...shelled(argv, process.env.SHELL)], { timeout: 60000 });
   let terminal = null;
   try { terminal = JSON.parse(r.out).address ?? null; } catch {}
   if (!r.ok || !terminal) throw new Error(`hc couldn't start the orchestrator: ${r.err || r.out}`.slice(0, 300));
-  try { return { terminal, ...(await view(run, terminal, { space, focus })) }; }
+  try { return { terminal, space: await view(run, terminal, { space, focus }), detached: true }; }
   catch (e) { throw Object.assign(e, { terminal }); }
 }
 
@@ -514,6 +507,21 @@ export async function show(id, { space = null } = {}, at = paths(), run = exec) 
   const [terminal] = await live(run, "--label", "factory.run=" + id);
   if (!terminal) throw new Error("The orchestrator has ended");
   await view(made, terminal, { space }, run);
+}
+
+/**
+ * Ends the orchestrator of a run that is over and that no viewer shows. The store asks from its list, which
+ * can be old, so this decides from what is there now. Only one that was launched without a pane of its own,
+ * and none when anything can't be read.
+ */
+export async function reap(id, at = paths(), run = exec) {
+  const dir = folder(at, id), r = fold(await known(dir, id), await readEvents(dir));
+  if (!r.detached || !r.terminal || GOING.includes(r.status) || !(Date.now() - r.ended > ENDED_FOR)) return;
+  if ((await live(run, "--label", "factory.view=" + id)).length) return;
+  const got = await run("hc", ["get", r.terminal, "--json"], { timeout: LS_TIMEOUT });
+  if (!got.ok) return;
+  const t = JSON.parse(got.out);
+  if (t.state === "live" && t.labels?.["factory.run"] === id && !t.labels["herdr.space"] && t.status?.state !== "working") await run("hc", ["kill", r.terminal]);
 }
 
 /** As an argument, the first message survives Claude's question about trusting a new folder. */
@@ -605,7 +613,7 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     if (base[0].split("/").pop() === "claude") argv.push("--name", id, "--add-dir", dir, "--allowedTools", `Bash(${progress}:*)`);
     await job.ready(run);
     opening = true;
-    const { viewer, ...made } = opened = await open({ ...run, dir }, argv, { space: job.space });
+    const made = opened = await open({ ...run, dir }, argv, { space: job.space });
     await append(dir, { type: "launched", ...made });
     await job.started();
     return run;
@@ -614,12 +622,12 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     if (opening) {
       let terminal = opened?.terminal ?? e.terminal ?? null, unsure = false;
       try {
-        const ended = await end({ id, dir, terminal, viewer: opened?.viewer });
+        const ended = await end({ id, dir, terminal });
         unsure = opened && !terminal && !ended.length; // it is there, and nobody knows where
       } catch (x) { unsure = true; terminal = x.left?.[0] ?? terminal; e.message += ` (${x.message})`; }
       if (unsure) {
         const text = `The start failed, but its orchestrator may still run in ${terminal ? "terminal " + terminal : "a terminal that wasn't found"}. Stop ends it.`;
-        for (const event of [{ type: "launched", terminal, space: opened?.space ?? job.space }, { type: "note", text }]) await append(dir, event).catch(() => {}); // what failed can be this
+        for (const event of [{ type: "launched", terminal, space: opened?.space ?? job.space, detached: true }, { type: "note", text }]) await append(dir, event).catch(() => {}); // what failed can be this
         e.message += `. ${text}`;
         throw e;
       }
@@ -632,18 +640,16 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
 }
 
 /**
- * Ends the run's own agents, then its orchestrator, then its viewers. The worktree, branch and files stay.
- * It is stopped only once agents and orchestrator have ended: until then it is going, and Stop can be tried again.
+ * Ends the run's own agents, then its orchestrator, whose viewers then close themselves. The worktree, branch
+ * and files stay. It is stopped only once all of them have ended: until then it is going, and Stop can be tried again.
  */
 export async function stop(id, at = paths(), run = exec, wait = END_WAIT) {
   const dir = folder(at, id);
   await known(dir, id);
-  const viewers = await viewersOf(id, run);
   await endAll(async () => {
     const agents = await live(run, "--label", "shepherd=" + id), leads = await live(run, "--label", "factory.run=" + id);
     return agents.length || leads.length ? [...agents, ...leads] : startedBy({ id, dir }, run);
   }, run, wait);
-  await endViewers(viewers, run);
   await append(dir, { type: "stop" });
 }
 
@@ -696,8 +702,9 @@ async function main() {
     }
     case "answer": return answer(id, { asked: Number(flag("--asked")), option: /^\d+$/.test(a ?? "") ? Number(a) : null });
     case "show": return show(id, { space: flag("--space") });
+    case "reap": return reap(id);
     case "stop": return stop(id);
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|stage|note|finish|show|answer|stop (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|stage|note|finish|show|reap|answer|stop (see the top of the file)");
   }
 }
 

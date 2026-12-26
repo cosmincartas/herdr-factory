@@ -2,7 +2,7 @@
 // blocked agents and ends the orchestrators of runs that are over; all copies read the result from one object on globalThis, because
 // mods run in one VM. Edit it in mods/runs: other mods hold exact copies (see run-state.js).
 
-import { appHome, exec, hc, home, notify, terminals, watchFolder, window } from "herdr";
+import { appHome, exec, home, notify, terminals, watchFolder, window } from "herdr";
 import { currentStage, settled, toEnd, toTell } from "./run-state.js";
 
 const FOLDER = () => home() + "/.local/state/herdr-factory/runs";
@@ -10,7 +10,7 @@ const TICK = 2000, LEADER_GONE = 6000; // ms: the leader's heartbeat, and how lo
 const LIST_EVERY = 60e3; // a folder watch can be reclaimed without a word
 const MAX_WAITERS = 50;
 const ANSWER_TIMEOUT = 115e3; // runs.mjs gives up before this
-const END_AGAIN = 30e3; // before an orchestrator that didn't end is killed again
+const END_AGAIN = 30e3; // before the helper is asked again to end an orchestrator
 
 // Data only: copies built from different versions share it. Another shape needs another name than v1.
 const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
@@ -20,7 +20,7 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   wanted: 0, loadedAt: 0, // when a list was last asked for, and which request the last one answered
   leader: null, beat: 0, // the leader's token and its last heartbeat
   told: {}, // terminal address -> run id: the blocked agents already announced
-  ending: {}, // terminal address -> when the orchestrator there was killed
+  ending: {}, // run id -> when the helper was asked to end its orchestrator
   waiters: [], // wakes the copies that wait for a change
   stage: {}, // run id -> the stage the person selected
   answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
@@ -147,10 +147,10 @@ function announce(s) {
 function reap(s, now) {
   if (!s.runs?.length) return;
   const ending = (s.ending ??= {}); // a store made by an older copy has none
-  for (const address of toEnd(s.runs, terminals() ?? [], now)) {
-    if (now - (ending[address] ?? 0) < END_AGAIN) continue;
-    ending[address] = now;
-    hc(["kill", address])?.catch(() => {});
+  for (const id of toEnd(s.runs, terminals() ?? [], now)) {
+    if (now - (ending[id] ?? 0) < END_AGAIN) continue;
+    ending[id] = now;
+    command(["reap", id]).catch(() => {}); // the list can be old: the helper looks again
   }
 }
 

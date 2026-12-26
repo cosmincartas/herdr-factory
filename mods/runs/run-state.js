@@ -132,26 +132,29 @@ export const asking = (some, runs, terminals, now, spaces = some) => some.filter
 
 /**
  * The runs as they are: a going one whose orchestrator ended without a finish event has failed. helper/runs.mjs
- * decides the same before a start (`leadAlive`). With no terminal at all Herdr can't tell, so it is left going.
+ * decides the same before a start (`leadAlive`). Only this computer's terminals count (another machine's are
+ * `machine/t7`): with none of them Herdr can't tell. One that isn't listed at all may still be starting.
  */
 export function settled(runs, terminals, now) {
-  if (!runs || !terminals?.length) return runs;
+  const here = terminals?.filter((t) => !t.address.includes("/"));
+  if (!runs || !here?.length) return runs;
   return runs.map((r) => {
-    if (!GOING.includes(r.status) || !r.terminal || now - r.created < STARTING_MS) return r;
-    const alive = terminals.some((t) => live(t) && (t.labels?.["factory.run"] === r.id || t.address === r.terminal));
-    return alive ? r : { ...r, status: "failed", text: LOST };
+    if (!GOING.includes(r.status) || !r.terminal) return r;
+    const its = here.filter((t) => t.labels?.["factory.run"] === r.id || t.address === r.terminal);
+    if (its.some(live) || (!its.length && now - r.created < STARTING_MS)) return r;
+    return { ...r, status: "failed", text: LOST };
   });
 }
 
 /**
- * The orchestrators to end: of runs that are over for 10 s, idle and shown by no viewer. One that has a pane
- * of its own (herdr.space), as before viewers, is the person's to close.
+ * The runs whose orchestrator may be ended: over for 10 s, idle and shown by no viewer. One that has a pane
+ * of its own (herdr.space), as before viewers, is the person's to close. helper/runs.mjs `reap` decides.
  */
 export function toEnd(runs, terminals, now) {
   return runs.flatMap((run) => {
     if (GOING.includes(run.status) || now - run.ended <= END_MS) return [];
     if (terminals.some((t) => live(t) && t.labels?.["factory.view"] === run.id)) return [];
-    return terminals.filter((t) => live(t) && t.labels?.["factory.run"] === run.id && !t.labels["herdr.space"] && t.status !== "working").map((t) => t.address);
+    return terminals.some((t) => live(t) && t.labels?.["factory.run"] === run.id && !t.labels["herdr.space"] && t.status !== "working") ? [run.id] : [];
   });
 }
 

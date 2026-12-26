@@ -28,15 +28,16 @@ const opening = new Set(); // the runs whose viewer is being opened
 
 /** Opens a terminal: an orchestrator without a pane gets a viewer again, any other opens over the tab. */
 export function openTerminal(address) {
-  const there = inPane(address), peek = () => run("terminal.peek", { terminal: address });
+  const there = inPane(address);
   if (there) return run("pane.focus", { terminal: there });
   const id = terminals().find((t) => t.address === address)?.labels?.["factory.run"];
-  if (!id) return peek();
+  if (!id) return run("terminal.peek", { terminal: address });
   if (opening.has(id)) return;
   opening.add(id);
   const r = runsNow()?.find((x) => x.id === id), space = r && openSpace(r, spaces());
   command(["show", id, ...(space ? ["--space", space.id] : [])])
-    .catch((e) => { peek(); notify({ title: "Couldn't open the orchestrator", body: e.message, level: "warning" }); })
+    // Never the peek here: its Keep button gives the orchestrator a pane that a close ends.
+    .catch((e) => notify({ title: "Couldn't open the orchestrator", body: e.message, level: "warning" }))
     .finally(() => opening.delete(id));
 }
 

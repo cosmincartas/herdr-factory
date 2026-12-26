@@ -166,8 +166,12 @@ test("settled: a going run whose orchestrator is known not to live has failed; a
   assert.equal(status(going, [LEAD]), "running");
   assert.equal(status(going, [{ ...OTHER, address: "t7" }]), "running");
   assert.equal(status(going, [OTHER], 30e3), "running"); // starting
+  assert.equal(status(going, [{ ...LEAD, state: "finished" }, OTHER], 30e3), "failed"); // listed as ended: no wait
   assert.equal(status({ ...going, terminal: null }, [OTHER]), "running");
-  assert.equal(status(going, []), "running"); // Herdr knows no terminal: it can't tell
+  const remote = { ...OTHER, address: "vps/t7", labels: { "factory.run": "a" } };
+  assert.equal(status(going, []), "running"); // Herdr knows no terminal of this computer: it can't tell
+  assert.equal(status(going, [remote]), "running");
+  assert.equal(status(going, [remote, OTHER]), "failed"); // another computer's says nothing
   assert.equal(status(OVER, [OTHER]), "done");
   assert.equal(state.settled(null, [OTHER], 0), null);
   const space = { id: "s", folder: "/w", machine: null }, run = { ...going, space: "s" };
@@ -176,8 +180,8 @@ test("settled: a going run whose orchestrator is known not to live has failed; a
 
 test("toEnd: the hidden, idle orchestrator of a run that is over for 10 s, and nothing else", () => {
   const to = (terminals, run = OVER, now = 12e3) => state.toEnd([run], terminals, now);
-  for (const status of ["done", "failed", "stopped"]) assert.deepEqual(to([LEAD], { ...OVER, status }), ["t7"]);
-  assert.deepEqual(to([LEAD, { ...VIEWER, state: "finished" }]), ["t7"]);
+  for (const status of ["done", "failed", "stopped"]) assert.deepEqual(to([LEAD], { ...OVER, status }), ["a"]);
+  assert.deepEqual(to([LEAD, { ...VIEWER, state: "finished" }]), ["a"]);
   assert.deepEqual(to([LEAD, VIEWER]), []);
   assert.deepEqual(to([LEAD], OVER, 10e3), []);
   assert.deepEqual(to([LEAD], { ...OVER, status: "running", ended: null }), []);
