@@ -4,6 +4,8 @@ import { host, resetHost } from "../../runs/test/fakes.mjs";
 
 export const FILE = "/home/me/.config/herdr-factory/projects.json";
 export const CONFIG = "/home/me/.config/herdr-factory/factory.json";
+export const ISSUES = "/home/me/.local/state/herdr-factory/project-issues.json";
+const NODE = "/usr/bin/node";
 
 /** A main checkout at `folder`, with `git remote -v`'s remotes. */
 export const repo = (folder, remotes = {}) => ({ top: folder, common: folder + "/.git", remotes });
@@ -12,10 +14,11 @@ export const file = (...projects) => JSON.stringify({ version: 1, projects });
 
 /**
  * folders: path -> repo(…), or null for a folder outside git; a path that isn't listed doesn't exist.
- * → { files, folders, ran: git commands, writes, saved() }
+ * `helper(args)`: what a run of the issue helper does and answers; as is, nothing.
+ * → { files, folders, ran: git commands, commands: the others, writes, saved() }
  */
 export function world({ files = {}, folders = {}, open = [], more = {} } = {}) {
-  const w = { files: new Map(Object.entries(files)), folders, ran: [], writes: [], saved: () => JSON.parse(w.files.get(FILE)).projects };
+  const w = { files: new Map(Object.entries(files)), folders, ran: [], commands: [], writes: [], helper: () => {}, saved: () => JSON.parse(w.files.get(FILE)).projects };
   resetHost({
     spaces: () => open.map((folder, i) => ({ id: "s" + i, tabs: [], folder })),
     readTextFile: async (path) => w.files.get(path) ?? null,
@@ -26,6 +29,9 @@ export function world({ files = {}, folders = {}, open = [], more = {} } = {}) {
     },
     exec: async (command, args) => {
       const out = (stdout, code = 0) => ({ code, stdout, stderr: "" });
+      if (command !== "git") w.commands.push([command, ...args]);
+      if (args[1] === "command -v node") return out(NODE + "\n");
+      if (command === NODE) return { ...out(""), ...(await w.helper(args)) };
       if (command === "test") return out("", args[1] in w.folders ? 0 : 1);
       if (command === "ln") { // a hard link: never over a file that is there
         const [from, to] = args;
