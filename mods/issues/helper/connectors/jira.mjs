@@ -4,10 +4,11 @@
 // brings it, for a token with scopes set "cloudId".
 
 import { adfToMarkdown } from "./adf.mjs";
-import { HttpError, baseUrl, issue, sourceToken } from "./shared.mjs";
+import { COMMENTS, HttpError, baseUrl, issue, sourceToken } from "./shared.mjs";
 
 export const DEFAULT_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 const FIELDS = "summary,status,issuetype,priority,assignee,labels,project,updated,description";
+const REF = /^[A-Z][A-Z0-9_]+-[1-9]\d*$/;
 const CATEGORY = { new: "todo", undefined: "todo", indeterminate: "doing", done: "done" };
 
 export function validate(source) {
@@ -51,6 +52,11 @@ function endpoint(source, { token, oauth, email = source.email, cloudId = source
   return { base, headers: { Authorization: oauth ? "Bearer " + token : "Basic " + Buffer.from(email + ":" + token).toString("base64") } };
 }
 
+// Jira answers a bad Basic login 200 with nothing in it; only this header tells.
+function rejected(oauth, headers) {
+  if (!oauth && headers?.get("x-seraph-loginreason")?.includes("AUTHENTICATED_FAILED")) throw new HttpError(401);
+}
+
 /** The accountId, read from an issue assigned to this login: /myself would need another scope. */
 export async function whoami(source, login) {
   const { base, headers } = endpoint(source, login);
@@ -69,6 +75,26 @@ export async function hasProject(source, key, login) {
   return true;
 }
 
+/** Asked newest first, so that only the newest are read; a server may answer fewer than asked. */
+export async function comments(source, ref, login) {
+  if (!REF.test(ref)) throw new Error(`"${ref}" isn't a Jira issue reference`);
+  const { base, headers } = endpoint(source, login);
+  const url = base + "/rest/api/3/issue/" + encodeURIComponent(ref) + "/comment";
+  const found = [];
+  let total, page;
+  do {
+    const { json, headers: answer } = await login.get(url, { orderBy: "-created", maxResults: COMMENTS, startAt: found.length }, headers, { redirect: "manual" });
+    rejected(login.oauth, answer);
+    page = json.comments ?? [];
+    found.push(...page);
+    total = json.total ?? found.length;
+  } while (page.length && found.length < Math.min(total, COMMENTS));
+  return {
+    total,
+    comments: found.slice(0, COMMENTS).reverse().map((x) => ({ author: x.author?.displayName ?? "Anonymous", created: Date.parse(x.created) || null, body: adfToMarkdown(x.body) })),
+  };
+}
+
 export async function list(source, login) {
   const { get, me, oauth } = login;
   const { base, headers } = endpoint(source, login);
@@ -78,8 +104,7 @@ export async function list(source, login) {
   for (let next; ; ) {
     const { json, headers: answer } = await get(base + "/rest/api/3/search/jql",
       { jql: source.jql ?? DEFAULT_JQL, fields: FIELDS, maxResults: Math.min(100, source.limit), nextPageToken: next }, headers, { redirect: "manual" });
-    // Jira answers a bad Basic login 200 with no issues; only this header tells.
-    if (!oauth && answer?.get("x-seraph-loginreason")?.includes("AUTHENTICATED_FAILED")) throw new HttpError(401);
+    rejected(oauth, answer);
     found.push(...(json.issues ?? []));
     next = json.nextPageToken;
     // Jira has returned the same token twice and never set isLast: stop on a token already used.

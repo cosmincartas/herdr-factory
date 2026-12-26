@@ -3,9 +3,11 @@
 // "query" replaces those filters with your own search terms.
 // `source.here` (owner/repo, set by issues.mjs --repo) adds every open issue of that repo.
 
-import { baseUrl, issue, message, run, sourceToken, strings } from "./shared.mjs";
+import { COMMENTS, baseUrl, issue, message, run, sourceToken, strings } from "./shared.mjs";
 
 const PAGE = 100;
+// No part may be "." or "..": a URL would resolve it away.
+const REF = /^(?!\.\.?\/)([\w.-]+)\/(?!\.\.?#)([\w.-]+)#([1-9]\d*)$/;
 
 export function validate(source) {
   baseUrl(source.host ?? "https://github.com", "host");
@@ -65,6 +67,34 @@ function endpoint(source, token) {
 export async function whoami(source, { token, get }) {
   const { api, headers } = endpoint(source, token);
   return (await get(api + "/user", {}, headers)).json.login || null;
+}
+
+/** The page number of a Link header's rel="last", or null. Only the number is read: the address is never asked. */
+function lastPage(link) {
+  const url = /<([^>]*)>\s*;\s*rel="last"/.exec(link ?? "")?.[1];
+  return url ? Number(new URL(url).searchParams.get("page")) || null : null;
+}
+
+/** GitHub lists them oldest first only: the first page says where the last one is. 3 requests at most. */
+export async function comments(source, ref, { token, get }) {
+  const [, owner, repo, number] = REF.exec(ref) ?? [];
+  if (!number) throw new Error(`"${ref}" isn't a GitHub issue reference`);
+  const { api, headers } = endpoint(source, token);
+  const url = `${api}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}/comments`;
+  const page = (n) => get(url, { per_page: PAGE, page: n }, headers, { redirect: "manual" });
+  const first = await page(1);
+  const last = lastPage(first.headers.get("link"));
+  let found = first.json, total = found.length;
+  if (last > 1) {
+    found = (await page(last)).json;
+    total = (last - 1) * PAGE + found.length;
+    if (found.length < COMMENTS) found = [...(last === 2 ? first : await page(last - 1)).json, ...found];
+  }
+  return {
+    total,
+    // "ghost" is what GitHub shows for a deleted account.
+    comments: found.slice(-COMMENTS).map((x) => ({ author: x.user?.login ?? "ghost", created: Date.parse(x.created_at) || null, body: x.body ?? "" })),
+  };
 }
 
 export async function list(source, { token, get, me }) {
