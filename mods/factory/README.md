@@ -6,9 +6,10 @@ project: the one whose root workspace is in the same git repository as the space
 also for a space on another machine, it shows the first project's, and without projects the Dashboard. A page you choose
 before git has answered stays.
 
-Its side menu has the Dashboard (**Past runs…**, which closes the screen and lists every factory run), your projects,
-suggested ones, and **Connections** at its foot. The X or Escape closes it; Escape first closes the Start work dialog,
-leaves a text field, the choice list or the remove question, or clears the issue search.
+Its side menu has the Dashboard (**Past runs…**, which closes the screen and lists the factory runs, see
+[`../runs/README.md`](../runs/README.md)), your projects, suggested ones, and **Connections** at its foot. The X or
+Escape closes it; Escape first closes the Start work dialog, leaves a text field, the choice list or the remove question,
+or clears the issue search.
 
 ## Projects
 

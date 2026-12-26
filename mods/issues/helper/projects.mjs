@@ -38,7 +38,7 @@ const borrow = ({ id, provider, host, site, email, cloudId, tokenCommand, tokenE
  * login under the id Connect would give it.
  */
 function githubSource(sources, repo) {
-  const mine = sources.filter((s) => !s.invalid && s.provider === "github" && CONNECTORS.github.host(s) === "github.com");
+  const mine = sources.filter((s) => !s.invalid && s.provider === "github" && CONNECTORS.github.host(s).replace(/:\d+$/, "") === "github.com");
   return mine.find((s) => s.repos?.some((r) => r.toLowerCase() === repo)) ?? mine.find((s) => !s.repos?.length && !s.query) ?? mine[0]
     ?? { id: freeId(sources, "github", "https://github.com"), provider: "github", limit: DEFAULT_LIMIT };
 }

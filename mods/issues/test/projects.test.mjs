@@ -92,6 +92,13 @@ test("login: the source that names a repository, else one without filters; witho
   assert.equal((await c.run()).units[0].issues[0].key, "github:me/app#1");
 });
 
+test("login: a port in a github.com source's address doesn't hide it, and stays in its unit", async (t) => {
+  const own = [{ id: "plain", provider: "github" }, { id: "ported", provider: "github", host: "https://github.com:8443", repos: ["me/app"], limit: 3 }];
+  const { run } = await setup(t, [{ github: ["me/app"] }], own);
+  const [u] = (await run()).units;
+  assert.deepEqual([u.id, u.source, u.limit], ["github:github.com:8443/me/app", "ported", 3]);
+});
+
 test("jira: no site, and several sites", async (t) => {
   const none = await setup(t, [{ jira: ["APP"] }], []);
   const tracker = trackers();

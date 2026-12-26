@@ -2,7 +2,7 @@
 // Without "repos": open issues assigned to you. With them: every open issue in each.
 // "query" replaces those filters with your own search terms.
 
-import { COMMENTS, baseUrl, issue, message, run, sourceToken, strings } from "./shared.mjs";
+import { COMMENTS, baseUrl, issue, run, sourceToken, strings } from "./shared.mjs";
 
 const PAGE = 100;
 // No part may be "." or "..": a URL would resolve it away.

@@ -69,8 +69,8 @@ In the space's side panel (the tabs at the right end of the tab row, only in a s
   today's if the stages still match. For a run on a goal it also shows the goal.
 - **Issue:** the issue's text as it was at the start, and a button that opens it in the browser. Not for a goal.
 
-**Past runs…**, at the foot of the Run tab and on the Factory's Dashboard, lists every run, also when its space is
-closed or its worktree is gone. For the selected one it shows:
+**Past runs…**, at the foot of the Run tab and on the Factory's Dashboard, lists the newest 200 runs and older ones that
+are still going, also when their space is closed or their worktree is gone. For the selected one it shows:
 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.

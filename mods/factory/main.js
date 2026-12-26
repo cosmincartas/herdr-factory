@@ -84,16 +84,16 @@ export default class Factory extends View {
 
   async load(cx) {
     this.remembered = await this.store.remembered();
-    await this.refresh(cx);
+    await this.refresh(cx, true);
   }
 
   /** Reads the projects again and has git look at the folders that are new. */
-  async refresh(cx) {
+  async refresh(cx, first = false) {
     const changed = await this.store.read(), places = openPlaces();
     const moved = places.join("\n") !== this.places.join("\n");
     this.places = places;
     if (changed) this.sync();
-    if (this.landing) cx.spawn(async (cx) => this.openHere(cx));
+    if (first && this.landing) cx.spawn(async (cx) => this.openHere(cx));
     if (changed || moved) cx.notify();
     cx.spawn(async (cx) => this.syncIssues(cx)); // beside git, which can be slow
     const folders = [...this.store.projects.map((p) => p.root), ...places, ...this.remembered.map((r) => r.folder)];
@@ -105,14 +105,14 @@ export default class Factory extends View {
 
   /** Shows the project whose root is in the current space's repository, else the first one. */
   async openHere(cx) {
-    const { store } = this, space = spaces().find((s) => s.active);
+    const { store } = this, { projects } = store, space = spaces().find((s) => s.active);
+    if (!projects.length) { this.landing = false; return; }
     const folder = space && !space.machine ? placeOf(space, panes()) : null;
-    if (folder) await Promise.all([folder, ...store.projects.map((p) => p.root)].map((f) => store.known(f)));
+    if (folder) await Promise.all([folder, ...projects.map((p) => p.root)].map((f) => store.known(f)));
     if (!this.landing) return; // the person went elsewhere meanwhile
     this.landing = false;
     const key = folder && store.keyOf(folder);
-    const project = (key && store.projects.find((p) => store.keyOf(p.root) === key)) || store.projects[0];
-    if (project) this.show(project.id, cx);
+    this.show(((key && projects.find((p) => store.keyOf(p.root) === key)) || projects[0]).id, cx);
   }
 
   /** Shows what the issues file holds now, then fetches when that is too old. */

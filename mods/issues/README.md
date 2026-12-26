@@ -115,10 +115,13 @@ Logins are kept in the system keyring through `secret-tool`. Without one (macOS 
 `~/.local/share/herdr-factory/credentials.json`, readable only by you. `logout` and **Remove** delete them from this computer;
 revoke the app's access in your account settings as well.
 
-## Choose what to show
+## Sources
 
-`~/.config/herdr-factory/connectors.json` lists the sources. Without it there is one: GitHub issues assigned to you.
-Connecting adds a source; edit the file to change what it fetches:
+What the Factory shows is decided in each project's **Setup**: its GitHub repositories and Jira projects.
+`~/.config/herdr-factory/connectors.json` lists the sources; of one, a project takes only the login and `limit` (see
+[For automations](#for-automations)). `repos`, `query` and `jql` filter nothing there: they are read by the check after a
+terminal login, which prints for each source its name and the number of issues it found, or its error. Without the file
+there is one source, GitHub through `gh`. Connecting adds a source; edit the file to change these settings:
 
 ```json
 {
@@ -132,10 +135,10 @@ Connecting adds a source; edit the file to change what it fetches:
 
 | Setting | For | Meaning |
 |---|---|---|
-| `id`, `name`, `limit` | all | Unique id, label in a login's output, most issues to fetch (per repo; default 100, up to 1000) |
-| `host` | GitHub | Your Enterprise server's address |
-| `repos`, `query` | GitHub | Repos to read (default: assigned to you); search terms that replace the default filters |
-| `site`, `jql` | Jira | Site address; JQL (default: assigned to you and not done) |
+| `id`, `name`, `limit` | all | Unique id (for `logout`), label in a login's check, most issues to fetch (per repository or Jira project; default 100, up to 1000) |
+| `host` | GitHub | Your Enterprise server's address. A project's repositories are read from github.com only |
+| `repos`, `query` | GitHub | Repos the check reads (default: assigned to you); its search terms. A project's repository takes the source that names it in `repos`, else one without `repos` and `query`, else any |
+| `site`, `jql` | Jira | Site address, asked for the projects' Jira keys; the check's JQL (default: assigned to you and not done) |
 | `tokenCommand`, `tokenEnv` | all | Use a token instead of OAuth: a command that prints it (`["secret-tool", "lookup", …]`) or a variable's name. Jira also needs `email`, and `cloudId` for a token with scopes |
 
 A source's own token setting wins, then the stored login (OAuth or API token), then the usual login (`gh`, `JIRA_API_TOKEN`). Tokens don't belong in this file.

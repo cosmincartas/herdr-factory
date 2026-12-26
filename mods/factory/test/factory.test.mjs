@@ -437,6 +437,26 @@ test("from New space: a page chosen before git answers stays", async () => {
   }
 });
 
+test("from New space: a poll that brings changed projects while git is slow starts no second look", async () => {
+  const setup = here("/trees/fix", { folders: { "/code/lib2": { ...LIB, top: "/code/lib2" } } });
+  world(setup);
+  const exec = host.exec, held = {};
+  setup.more.exec = async (command, args) => {
+    if (command === "git" && ["/trees/fix", "/code/lib2"].includes(args[1])) await new Promise((done) => (held[args[1]] ??= []).push(done));
+    return exec(command, args);
+  };
+  const release = async (folder) => { for (const done of held[folder]) done(); await settle(); };
+  const s = await open(setup);
+  // Another window gives lib another checkout of the same repository as its root.
+  s.w.files.set(FILE, file(project("app"), project("lib", { root: "/code/lib2" })));
+  s.cx.timers[0][1](s.cx);
+  await settle();
+  await release("/trees/fix");
+  shows(s, "page-project-lib");
+  await release("/code/lib2");
+  shows(s, "page-project-lib");
+});
+
 test("Past runs… is on the Dashboard with and without projects: closes the screen, then opens the list", async () => {
   for (const setup of [one(), {}]) {
     const s = await open(setup), log = [];
