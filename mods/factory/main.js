@@ -20,7 +20,7 @@ import { counts } from "./issues.js";
 import { add, addSource, mainGithub, remove, removeSource, rename, setRoot, suggestions } from "./projects.js";
 import { placeOf } from "./run-state.js";
 import { RunDetail } from "./run-detail.js";
-import { join, runsNow } from "./run-store.js";
+import { join, refresh, runsNow } from "./run-store.js";
 import { openTerminal } from "./run-ui.js";
 import { setup } from "./setup.js";
 import { goThere } from "./start-work.js";
@@ -91,6 +91,7 @@ export default class Factory extends View {
     if (checking()) return;
     this.focus.focus();
     cx.spawn(async (cx) => this.load(cx));
+    refresh(); // the Dashboard's runs, as in go()
     this.poll = cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) cx.spawn(async (cx) => this.refresh(cx)); });
     // Time passes without an event: how long a run has taken, one that turns out to wait, the size of its changes.
     this.tick = cx.timer.every(TICK_MS, (cx) => {
@@ -232,6 +233,8 @@ export default class Factory extends View {
       this.comments.stop();
       this.listScroll.scroll_to_item(0);
     }
+    // The Dashboard loads: removing a worktree changes no file of its run, so the store doesn't see it by itself.
+    if (page === null) refresh();
     this.page = page;
     this.tab = tab;
     if (tab !== "issues") this.comments.stop(); // nobody looks at the issue

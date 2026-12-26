@@ -118,6 +118,26 @@ test("Go to its space: goes there and closes; not offered when space and worktre
   assert.deepEqual(s.did, [["space.select", { id: "gone-d" }], "close"]);
 });
 
+test("Go to its space: whether the worktree is there is looked at when the Dashboard loads, not by the poll", async () => {
+  const s = await open({ runs: [done("d", HOUR)] });
+  assert.ok(s.$("go-d"));
+  s.w.runs = [done("d", HOUR, { gone: true })]; // removing a worktree changes none of the run's own files
+  await s.every(10000);
+  await s.every(2000);
+  assert.ok(s.$("go-d"));
+  await s.tap("project-app"); // away and back
+  await s.tap("nav-dashboard");
+  await s.every(2000);
+  assert.equal(s.$("go-d"), null);
+  s.w.runs = [done("d", HOUR)];
+  const later = fakeCx();
+  later.bind_keys = () => {};
+  later.timer.every = () => ({ cancel() {} });
+  new Factory().init({}, later); // the screen opens again; the first copy still leads and lists
+  await s.every(2000);
+  assert.ok(s.$("go-d"));
+});
+
 test("details: beside the list for the selected run only, which alone has its report and changes read", async () => {
   const read = [];
   const s = await open({ runs: [done("d", HOUR, { reportAt: 1 }), done("e", 2 * HOUR, { reportAt: 1, issue: { ref: "E#1", title: "E", url: "file:///etc/passwd" } })],

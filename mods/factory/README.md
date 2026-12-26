@@ -22,7 +22,8 @@ Every factory run, of all projects, also when its space is closed or its worktre
 - **Ended:** done, failed and stopped, also a run whose orchestrator died; with how long ago it ended.
 
 Needs you and Working are newest first by start, Ended by end. The side menu says how many runs need
-you. **Go to its space** isn't there when both the space and the worktree are gone.
+you. **Go to its space** isn't there when both the space and the worktree are gone, as of when
+the Dashboard was opened: a worktree removed while it shows can take a minute to count.
 
 Selecting a run shows its details beside the list, as **Past runs** does: stages, agents, the branch
 and size of its changes, report, activity, **Open issue** and, while it is going, **Stop** (press twice). The size and the
