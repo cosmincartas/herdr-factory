@@ -17,7 +17,7 @@ repository to choose: the project's root workspace is the one. For a goal, see [
 
 On a project's issue the worktree is made from the repository of the project's root workspace, whatever its remote is,
 and nothing is remembered in `factory.json`. The dialog shows the branch and folder beforehand: when that name is taken
-meanwhile, the start fails and shows the new one. It also fails when the root is gone or isn't in a git repository.
+or the folder would be another one by then, the start fails and the dialog shows the new ones. It also fails when the root is gone or isn't in a git repository.
 A start that fails leaves no run, worktree or branch, except when its orchestrator can't be ended (see below).
 
 It stops at local commits and a report with a proposed pull request text: it is told never to push, open a pull request
@@ -132,7 +132,7 @@ node mods/runs/helper/runs.mjs stages <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --repo <folder>
 node mods/runs/helper/runs.mjs options --issue <key> --root <folder>
-node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed>
+node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed> --folder <its folder>
 node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
 node mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
 node --test mods/runs/test/*.test.mjs

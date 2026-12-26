@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addWorktree, exec, findRepos, projectKey, slugOf } from "../helper/repos.mjs";
@@ -218,28 +218,37 @@ test("project: a failed git worktree add leaves no branch, worktree or run", asy
   await assert.rejects(start(wanted, w.deps), /git worktree add failed/);
   await w.nothing();
   assert.ok(!existsSync(shown.folder));
-  await rm(join(w.repo, ".git", "hooks", "post-checkout"));
-  // Someone else makes the folder just after its name was found free: it is theirs and stays.
-  await hook("reference-transaction", `[ "$1" = committed ] && grep -q ' refs/heads/fix/' && mkdir -p '${shown.folder}' && touch '${shown.folder}/theirs'\nexit 0\n`);
-  await assert.rejects(start(wanted, w.deps), /git worktree add failed/);
+  // Someone else makes the folder, still empty, just after its name was found free: it is theirs and stays.
+  await hook("reference-transaction", `[ "$1" = committed ] && grep -q ' refs/heads/fix/' && mkdir -p '${shown.folder}'\nexit 0\n`);
+  await assert.rejects(start(wanted, w.deps), /was taken meanwhile/);
   await w.nothing();
-  assert.ok(existsSync(join(shown.folder, "theirs")));
+  assert.deepEqual(await readdir(shown.folder), []);
+});
+
+test("project: a worktrees folder that changed since it was shown makes nothing", async (t) => {
+  const w = await project(t), shown = (await w.look()).runbooks[0], wanted = { key: ISSUE.key, runbook: "bug", root: w.repo, branch: shown.branch, folder: shown.folder };
+  await assert.rejects(start(wanted, { ...w.deps, trees: join(w.dir, "elsewhere") }), /folder for the worktree changed meanwhile/);
+  await w.nothing();
+  assert.ok(!existsSync(join(w.dir, "elsewhere")) && !existsSync(shown.folder));
+  assert.equal((await start(wanted, w.deps)).worktree, shown.folder);
 });
 
 test("worktree: of two at once for one name, one makes it and the other removes nothing", async (t) => {
   const w = await world(t);
-  const both = await Promise.allSettled([0, 1].map(() => addWorktree(w.repo, "feat/x", w.deps.trees, "feat/x")));
+  const both = await Promise.allSettled([0, 1].map(() => addWorktree(w.repo, "feat/x", w.deps.trees, { branch: "feat/x" })));
   const [made, failed] = ["fulfilled", "rejected"].map((s) => both.filter((x) => x.status === s));
   assert.deepEqual([made.length, failed.length], [1, 1]);
   assert.match(failed[0].reason.message, /was taken meanwhile/);
   assert.equal(git(made[0].value.path, "branch", "--show-current"), "feat/x");
 });
 
-test("project: --root goes without --repo and --worktree, --branch only with it", async (t) => {
+test("project: --root goes without --repo and --worktree, --branch and --folder only with it", async (t) => {
   const w = await project(t), wanted = { key: ISSUE.key, root: w.repo };
   await assert.rejects(start({ ...wanted, repo: w.repo }, w.deps), /--root doesn't go with --repo/);
   await assert.rejects(start({ ...wanted, worktree: w.repo, goal: "g" }, w.deps), /--root doesn't go with/);
   await assert.rejects(start({ key: ISSUE.key, repo: w.repo, branch: "x" }, w.deps), /--branch needs --root/);
+  await assert.rejects(start({ key: ISSUE.key, repo: w.repo, folder: "/x" }, w.deps), /--folder needs --root/);
+  assert.deepEqual(startWords(["--folder", "/f"]), { near: [], folder: "/f" });
   await w.nothing();
 });
 

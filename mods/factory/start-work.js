@@ -67,14 +67,14 @@ class StartWork {
 
   async start(cx) {
     if (!this.ready()) return;
-    const { info } = this, { branch } = this.chosen();
+    const { info } = this, { branch, folder } = this.chosen();
     this.busy = true;
     this.error = "";
     cx.notify();
     let started = null, error = "";
     try {
       // --again: the dialog already says when a run is going, and starting is then the person's choice.
-      started = await command(["start", "--issue", this.issue.key, "--runbook", this.runbook, "--root", info.root.folder, "--branch", branch, ...(info.going ? ["--again"] : [])], START_MS);
+      started = await command(["start", "--issue", this.issue.key, "--runbook", this.runbook, "--root", info.root.folder, "--branch", branch, "--folder", folder, ...(info.going ? ["--again"] : [])], START_MS);
     } catch (e) { error = e.message; }
     refresh(); // the list of runs
     if (!this.shown()) return;
@@ -116,7 +116,7 @@ class StartWork {
         .when(!!chosen?.branch, (el) => el.child(line("start-where",
           `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted)))
         .when(!!i.root.problem, (el) => el
-          .child(line("start-root", `${tilde(i.root.folder)}: ${i.root.problem}`))
+          .child(line("start-root", i.root.problem))
           .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))
         .when(!!going, (el) => el.child(line("start-going", `Run ${going} is already working on this issue. Starting makes a second one.`)))
         .children(i.missing.map((text, k) => line("start-missing-" + k, text))))

@@ -1,7 +1,7 @@
 // Which local repository an issue belongs to, and a worktree for it.
 
 import { execFile } from "node:child_process";
-import { access, lstat, mkdir, readFile, readdir, realpath, rename, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -93,21 +93,28 @@ export async function freeName(repo, wanted, trees) {
   }
 }
 
-/** A new worktree on a new branch → { path, branch, base, warning, undo() }. `shown`: the only name it may get. */
-export async function addWorktree(repo, wanted, trees, shown) {
+/** A new worktree on a new branch → { path, branch, base, warning, undo() }. `shown`: the only branch and folder it may get. */
+export async function addWorktree(repo, wanted, trees, shown = {}) {
   const from = await startPoint(repo);
   const { branch, path } = await freeName(repo, wanted, trees);
   const meanwhile = (name) => new Error(`The branch ${name} was taken meanwhile: start again.`);
-  if (shown !== undefined && branch !== shown) throw meanwhile(shown);
+  if (shown.branch !== undefined && branch !== shown.branch) throw meanwhile(shown.branch);
+  if (shown.folder !== undefined && path !== shown.folder) throw new Error(`The folder for the worktree changed meanwhile, it would be ${path} now: start again.`);
   // The branch first: that fails when it exists, so from here on it is this call's to remove.
   const made = await git(repo, ["branch", "--no-track", branch, from.ref]);
   if (!made.ok) throw (await hasBranch(repo, branch)) ? meanwhile(branch) : new Error("git branch failed: " + made.err.slice(0, 300));
+  const drop = () => git(repo, ["branch", "-D", branch]);
+  // Then the folder, the same way: git would also take an empty one that someone else made meanwhile.
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await mkdir(path).catch((e) => { throw e.code === "EEXIST" ? meanwhile(branch) : e; });
+  } catch (e) { await drop(); throw e; }
   const r = await git(repo, ["worktree", "add", path, branch], 300000);
   if (!r.ok) {
-    // A failing hook leaves the worktree. It is ours only when it has our branch: a folder of someone else stays.
-    const at = (await git(repo, ["for-each-ref", "--format=%(worktreepath)", "refs/heads/" + branch])).out;
-    if (at === path) await git(repo, ["worktree", "remove", "--force", path]);
-    await git(repo, ["branch", "-D", branch]);
+    // A failing hook leaves the worktree. git may have none here, and may have removed the folder already.
+    await git(repo, ["worktree", "remove", "--force", path]);
+    await rm(path, { recursive: true, force: true }).catch(() => {});
+    await drop();
     throw new Error("git worktree add failed: " + r.err.slice(0, 300));
   }
   const base = (await git(path, ["rev-parse", "HEAD"])).out;

@@ -54,7 +54,7 @@ function later() {
   const answer = new Promise((done) => { give = done; });
   return { answer, give: async (value) => { give(value); await settle(); } };
 }
-const START = ["--issue", "jira:APP-1", "--runbook", "fix", "--root", "/code/app", "--branch", "fix/app-1"];
+const START = ["--issue", "jira:APP-1", "--runbook", "fix", "--root", "/code/app", "--branch", "fix/app-1", "--folder", TREES + "fix-app-1"];
 
 test("the button and s open it; s does nothing with no issue, in the search or with a modifier", async () => {
   const s = await open();
@@ -94,7 +94,7 @@ test("it says it is looking, then shows the issue, the suggested runbook, and wh
   assert.match(s.text("start-where"), /feature-app-1 on branch feature\/app-1,/);
 });
 
-test("Start uses the root and the shown branch, writes no file, and leaves the message in the details", async () => {
+test("Start uses the root and the shown branch and folder, writes no file, and leaves the message in the details", async () => {
   const s = await open();
   await s.key("s");
   await s.tap("start-go-ahead");
@@ -176,14 +176,14 @@ test("a failed start keeps the reason, shows the new name, and can start again",
   const s = await open();
   await s.key("s");
   s.started = new Error("the branch was taken meanwhile");
-  s.options = options({ runbooks: [runbook("fix", { branch: "fix/app-1-2" })] });
+  s.options = options({ runbooks: [runbook("fix", { branch: "fix/app-1-2", folder: "/trees/fix-app-1-2" })] });
   await s.key("enter");
   assert.equal(s.text("start-error"), "the branch was taken meanwhile");
   assert.match(s.text("start-where"), /on branch fix\/app-1-2,/);
   assert.equal(byId(s.draw(), "handed"), null);
   s.started = { id: "r2", worktree: TREES + "x", stages: [] };
   await s.key("enter");
-  assert.deepEqual(s.starts().map((c) => c.at(-1)), ["fix/app-1", "fix/app-1-2"]);
+  assert.deepEqual(s.starts().map((c) => c.slice(-4)), [["--branch", "fix/app-1", "--folder", TREES + "fix-app-1"], ["--branch", "fix/app-1-2", "--folder", "/trees/fix-app-1-2"]]);
   assert.equal(byId(s.draw(), "start-work"), null);
 });
 
@@ -218,9 +218,9 @@ test("a run with no space to go to has no button, and Enter starts nothing", asy
 });
 
 test("a gone root says so, offers Setup, and Start is disabled", async () => {
-  const s = await open({ answer: options({ root: { folder: "/code/app", problem: "There is no such folder." }, runbooks: [runbook("fix", { branch: null, folder: null })] }) });
+  const s = await open({ answer: options({ root: { folder: "/code/app", problem: "The project's root folder /code/app is gone." }, runbooks: [runbook("fix", { branch: null, folder: null })] }) });
   await s.key("s");
-  assert.equal(s.text("start-root"), "/code/app: There is no such folder.");
+  assert.equal(s.text("start-root"), "The project's root folder /code/app is gone.");
   assert.equal(byId(s.draw(), "start-where"), null);
   assert.ok(s.off("start-go-ahead"));
   await s.key("enter");
