@@ -34,8 +34,8 @@ export default class Factory extends View {
     this.choosing = null; // the open choice list: { kind: "add" | "root", id, error }
     this.removing = false; // the remove question is open
     this.note = null; // { page, text }: why the last action failed
-    this.adding = false;
-    this.named = null; // the name that the name field was filled with
+    this.picking = false; // a picked repository or folder is being looked at or saved
+    this.named = null; // the shown project's name as the name field last saw it
     this.fields = { name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY") };
     if (checking()) return;
     this.focus.focus();
@@ -74,12 +74,14 @@ export default class Factory extends View {
 
   project() { return this.store.projects.find((p) => p.id === this.page) ?? null; }
 
-  /** After the projects changed: the shown one may be gone, or have another name. */
+  /** After the projects changed: the shown one may be gone, or have another name. A typed name stays. */
   sync() {
     if (this.store.error) this.choosing = null;
     const project = this.project();
     if (!project) { if (this.page !== null) this.go(null); return; }
-    if (project.name !== this.named) { this.named = project.name; this.fields.name.set_value(project.name); }
+    if (project.name === this.named) return;
+    if (this.named === null || this.fields.name.value() === this.named) this.fields.name.set_value(project.name);
+    this.named = project.name;
   }
 
   repos(folders) { return folders.map((f) => this.store.seen.get(f)?.repo).filter(Boolean); }
@@ -102,11 +104,11 @@ export default class Factory extends View {
 
   go(page, tab = "issues") {
     this.leave();
+    if (page !== this.page) this.named = null; // another project: its own name fills the field
     this.page = page;
     this.tab = tab;
     this.choosing = null;
     this.removing = false;
-    this.named = null;
     this.fields.github.set_value("");
     this.fields.jira.set_value("");
     this.sync();
@@ -161,8 +163,10 @@ export default class Factory extends View {
 
   submit(name, cx) {
     const id = this.page, field = this.fields[name], text = field.value();
-    if (name === "name") return this.apply(rename(id, text), cx, () => { this.named = null; this.sync(); });
-    this.apply(addSource(id, name, text), cx, () => { if (this.page === id && field.value() === text) field.set_value(""); });
+    // A field is changed after saving only when it still shows what was submitted, in the same project.
+    const unchanged = () => this.page === id && field.value() === text;
+    if (name === "name") return this.apply(rename(id, text), cx, () => { if (unchanged()) field.set_value(this.project().name); });
+    this.apply(addSource(id, name, text), cx, () => { if (unchanged()) field.set_value(""); });
   }
 
   drop(kind, name, cx) { this.apply(removeSource(this.page, kind, name), cx); }
@@ -172,62 +176,58 @@ export default class Factory extends View {
     this.apply(remove(this.page), cx);
   }
 
-  /** Makes a project; `ask`: the choice list it was picked in, or null for a suggestion. */
-  async addProject(pick, ask, cx) {
-    if (this.adding) return;
-    this.adding = true;
-    const page = this.page;
-    this.note = null;
-    this.store.keep(pick.repo);
-    const r = await this.store.change(add(pick), { roots: true });
-    this.adding = false;
-    if (r.error) this.refuse(ask, page, r.error);
-    this.sync();
-    // To the new project, unless the person moved on meanwhile.
-    if (!r.error && this.page === page && this.choosing === ask) this.go(r.id, "setup");
-    cx.notify();
-  }
-
   refuse(ask, page, text) {
     if (ask && this.choosing === ask) ask.error = text;
     else this.note = { page, text };
   }
 
-  suggestion(s, cx) { cx.spawn(async (cx) => this.addProject(s, null, cx)); }
+  suggestion(s, cx) { this.select(null, s, cx); }
 
-  /** A repository picked in the choice list: a new project, or another root for one. */
-  pick(repo, cx) {
-    const ask = this.choosing;
-    cx.spawn(async (cx) => this.take(ask, repo, cx));
-  }
+  pick(repo, cx) { this.select(this.choosing, { repo, jira: [] }, cx); }
 
-  async take(ask, repo, cx) {
-    if (ask.kind === "add") {
-      const github = mainGithub(repo.remotes);
-      return this.addProject({ repo, github: github ? [github] : [], jira: [] }, ask, cx);
-    }
+  browse(cx) { this.select(this.choosing, null, cx); }
+
+  /**
+   * One choice at a time: another one is refused until this one is saved.
+   * `ask`: the choice list it was made in, null for a suggestion. `picked`: { repo, jira }, or null
+   * for Choose folder….
+   */
+  select(ask, picked, cx) {
+    if (this.picking) return;
+    this.picking = true;
+    if (ask) ask.error = "";
     this.note = null;
-    this.store.keep(repo);
-    const r = await this.store.change(setRoot(ask.id, repo), { roots: true });
-    if (r.error) this.refuse(ask, ask.id, r.error);
-    else if (this.choosing === ask) this.choosing = null;
-    this.sync();
+    const page = this.page;
+    cx.spawn(async (cx) => {
+      try { await this.take(ask, page, picked); }
+      finally { this.picking = false; cx.notify(); }
+    });
     cx.notify();
   }
 
-  /** Choose folder…: the system's picker. */
-  browse(cx) {
-    const ask = this.choosing;
-    ask.error = "";
-    cx.spawn(async (cx) => {
-      const folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
+  /** Has git look at the choice now, then makes a project of it or makes it a root. */
+  async take(ask, page, picked) {
+    let folder = picked?.repo.folder;
+    if (!picked) {
+      folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
       this.leave();
-      if (!folder || this.choosing !== ask) return cx.notify();
-      const found = await this.store.chosen(folder);
-      if (this.choosing !== ask) return;
-      if (!found.repo) { ask.error = `${tilde(folder)}: ${found.why}`; return cx.notify(); }
-      await this.take(ask, found.repo, cx);
-    });
+      if (!folder) return;
+    }
+    const cancelled = () => ask && this.choosing !== ask;
+    if (cancelled()) return;
+    const { repo, why } = await this.store.chosen(folder);
+    if (cancelled()) return;
+    if (!repo) return this.refuse(ask, page, `${tilde(folder)}: ${why}`);
+    // Without its own .git, a listed folder may answer with a repository around it.
+    if (picked && repo.key !== picked.repo.key) return this.refuse(ask, page, `${tilde(folder)}: It is no longer a repository of its own.`);
+    this.store.keep(repo);
+    const root = ask?.kind === "root", github = mainGithub(repo.remotes);
+    const r = await this.store.change(root ? setRoot(ask.id, repo) : add({ repo, github: github ? [github] : [], jira: picked?.jira ?? [] }), { roots: true });
+    if (r.error) this.refuse(ask, page, r.error);
+    else if (root && this.choosing === ask) this.choosing = null;
+    this.sync();
+    // To the new project, unless the person moved on meanwhile.
+    if (!root && !r.error && this.page === page && this.choosing === ask) this.go(r.id, "setup");
   }
 
   // ---------- drawing ----------
@@ -238,6 +238,7 @@ export default class Factory extends View {
       title: this.choosing.kind === "add" ? "Add a project" : "Change the root workspace",
       repos: [...unique.values()].sort((a, b) => a.name.localeCompare(b.name)),
       error: this.choosing.error,
+      busy: this.picking,
       onPick: (repo, cx) => this.pick(repo, cx),
       onFolder: (cx) => this.browse(cx),
       onCancel: (_e, cx) => this.cancelChoice(cx),
@@ -255,7 +256,7 @@ export default class Factory extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_color(t.muted).child(s.repo.name))
         .child(div().truncate().text_size(11).text_color(t.dim).child(tilde(s.repo.folder))))
-      .child(button(t, `${prefix}-add-${s.repo.folder}`, "Add project", (_e, cx) => this.suggestion(s, cx)));
+      .child(button(t, `${prefix}-add-${s.repo.folder}`, this.picking ? "Checking…" : "Add project", (_e, cx) => this.suggestion(s, cx)));
   }
 
   menu(t, suggested) {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
-import { CONFIG, FILE, file, host, project, repo, world } from "./world.mjs";
+import { CONFIG, FILE, file, hold, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
 
@@ -69,7 +69,7 @@ test("+: a repository of an open space or a chosen folder; no git after its own 
   await s.tap("choice-/code/lib");
   assert.deepEqual(s.w.saved()[1].github, ["own/lib"]);
   assert.equal(byId(s.draw(), "choices"), null);
-  assert.equal(s.w.ran.filter(([c, f]) => c === "rev-parse" && f === "/code/lib").length, 1);
+  assert.equal(s.w.ran.filter(([c, f]) => c === "rev-parse" && f === "/code/lib").length, 2, "when found, and when picked: none after the change");
 
   s.w.folders["/code/web"] = repo("/code/web");
   host.pickFolder = async () => "/code/web";
@@ -241,6 +241,121 @@ test("Escape: first the text field, the choice list or the question; then the sc
   assert.deepEqual(s.closed, []);
   s.escape();
   assert.deepEqual(s.closed, ["o1"]);
+});
+
+const setupOf = async (s, id) => { await s.tap("project-" + id); await s.tap("tab-setup"); };
+const two = () => ({ ...one(), files: { [FILE]: file(project("app"), project("lib")) } });
+
+test("a name typed while a rename is saved stays; one that wasn't touched is trimmed", async () => {
+  const s = await open(one());
+  await setupOf(s, "app");
+  await s.type("name", " Spaced ");
+  assert.equal(s.state("name").value(), "Spaced");
+  const release = hold("writeTextFile");
+  await s.type("name", "A");
+  s.state("name").set_value("B");
+  release();
+  await settle();
+  assert.equal(s.w.saved()[0].name, "A");
+  assert.equal(s.state("name").value(), "B");
+});
+
+test("a finished rename leaves another project's draft alone", async () => {
+  const s = await open(two());
+  await setupOf(s, "app");
+  const release = hold("writeTextFile");
+  await s.type("name", "A");
+  await setupOf(s, "lib");
+  s.state("name").set_value("draft");
+  release();
+  await settle();
+  assert.equal(s.w.saved()[0].name, "A");
+  assert.equal(s.state("name").value(), "draft");
+});
+
+test("a name draft survives another change, the tabs and the timer, until another project is shown", async () => {
+  const s = await open(two());
+  const theirs = async (name) => { s.w.files.set(FILE, file(project("app", { name }), project("lib"))); s.cx.timers[0][1](s.cx); await settle(); };
+  await setupOf(s, "app");
+  await theirs("Theirs");
+  assert.equal(s.state("name").value(), "Theirs", "without a draft it follows the file");
+  s.state("name").set_value("draft");
+  await s.type("jira", "APP");
+  await s.tap("tab-issues");
+  await s.tap("tab-setup");
+  await theirs("Theirs again");
+  assert.equal(s.state("name").value(), "draft");
+  await setupOf(s, "lib");
+  await setupOf(s, "app");
+  assert.equal(s.state("name").value(), "Theirs again");
+});
+
+const gitOf = (folder) => (command, args) => command === "git" && args[1] === folder;
+
+test("one choice at a time: a second pick, folder or suggestion is refused while one is looked at", async () => {
+  const s = await open({ folders: { "/code/app": APP, "/code/lib": LIB }, open: ["/code/app", "/code/lib"] });
+  let asked = 0;
+  host.pickFolder = async () => { asked++; return "/code/lib"; };
+  await s.tap("projects-add");
+  const release = hold("exec", gitOf("/code/app"));
+  await s.tap("choice-/code/app");
+  await s.tap("choice-/code/lib");
+  await s.tap("choose-folder");
+  await s.tap("suggest-add-/code/lib");
+  assert.match(s.text("choices"), /Checking/);
+  release();
+  await settle();
+  assert.deepEqual([s.w.saved().map((p) => p.root), asked], [["/code/app"], 0]);
+  await s.tap("suggest-add-/code/lib");
+  assert.deepEqual(s.w.saved().map((p) => p.root), ["/code/app", "/code/lib"], "free again");
+});
+
+test("one choice at a time in Change…: no listed pick while the folder picker is open", async () => {
+  const s = await open({ ...one(), folders: { "/code/app": APP, "/code/lib": LIB, "/code/web": repo("/code/web") } });
+  let chosen;
+  host.pickFolder = () => new Promise((done) => { chosen = done; });
+  await setupOf(s, "app");
+  await s.tap("root-change");
+  await s.tap("choose-folder");
+  await s.tap("choice-/code/lib");
+  chosen("/code/web");
+  await settle();
+  assert.equal(s.w.saved()[0].root, "/code/web");
+  assert.equal(s.w.writes.length, 1);
+});
+
+test("a choice list that was cancelled changes nothing", async () => {
+  const s = await open(one());
+  await setupOf(s, "app");
+  await s.tap("root-change");
+  const release = hold("exec", gitOf("/code/lib"));
+  await s.tap("choice-/code/lib");
+  await s.tap("choices-cancel");
+  release();
+  await settle();
+  assert.deepEqual(s.w.writes, []);
+});
+
+test("a repository that changed since it was found is refused where it was picked", async () => {
+  const gone = [[undefined, /no such folder/], [null, /isn't in a git repository/], [{ top: "/code", common: "/code/.git", remotes: {} }, /no longer a repository of its own/]];
+  for (const [now, why] of gone) {
+    const s = await open({ folders: { "/code/lib": LIB }, open: ["/code/lib"] });
+    const change = () => (now === undefined ? delete s.w.folders["/code/lib"] : (s.w.folders["/code/lib"] = now));
+    change();
+    await s.tap("suggest-add-/code/lib");
+    assert.match(s.text("note"), why);
+    assert.deepEqual(s.w.writes, []);
+
+    for (const list of ["add", "root"]) {
+      const t = await open({ ...one(), folders: { "/code/app": APP, "/code/lib": LIB } });
+      if (list === "add") await t.tap("projects-add");
+      else { await setupOf(t, "app"); await t.tap("root-change"); }
+      now === undefined ? delete t.w.folders["/code/lib"] : (t.w.folders["/code/lib"] = now);
+      await t.tap("choice-/code/lib");
+      assert.match(t.text("choices-error"), why, list);
+      assert.deepEqual(t.w.writes, [], list);
+    }
+  }
 });
 
 test("its icons exist", async () => {

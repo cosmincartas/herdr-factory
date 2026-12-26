@@ -9,8 +9,9 @@ const project = (id, more) => ({ id, name: id, root: "/code/" + id, color: "ansi
 const data = (...projects) => ({ version: 1, projects });
 const keyOf = (root) => root + "/.git";
 
-test("file: no file and an empty one mean no projects", () => {
-  for (const text of [null, "", "  \n"]) assert.deepEqual(parse(text).data.projects, []);
+test("file: only a missing file means no projects", () => {
+  assert.deepEqual(parse(null).data.projects, []);
+  for (const text of ["", "  \n"]) assert.ok(parse(text).error, "an empty or blank file is broken");
 });
 
 test("file: anything else than version 1 with whole projects is broken", () => {
@@ -82,6 +83,15 @@ test("sources: added, removed, and refused with the reason", () => {
     ["jira", "1AB", /Jira project key/], ["jira", "A", /Jira project key/], ["jira", "A-1", /Jira project key/], ["jira", " ", /Type a name/]])
     assert.match(addSource("a", kind, text)(all).error, why, text);
   assert.deepEqual(removeSource("a", "github", "Own/Repo")(all).data.projects[0].github, []);
+});
+
+test("a project's own field named error isn't a failure", () => {
+  const all = data(project("a", { error: "import note", github: ["o/a"] }));
+  for (const op of [rename("a", "B"), setRoot("a", repo("/code/x")), addSource("a", "jira", "APP"), removeSource("a", "github", "o/a")]) {
+    const done = op(all, keyOf);
+    assert.equal(done.error, undefined);
+    assert.equal(done.data.projects[0].error, "import note");
+  }
 });
 
 test("color: the stored one, else one that the id picks", () => {

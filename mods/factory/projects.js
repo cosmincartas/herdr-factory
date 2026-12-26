@@ -14,7 +14,7 @@ const isList = (x) => x === undefined || (Array.isArray(x) && x.every((y) => typ
 
 /** projects.json's text (null: no file) → { data } or { error }: what is wrong with it. Unknown fields are kept. */
 export function parse(text) {
-  if (!text?.trim()) return { data: NONE };
+  if (text === null) return { data: NONE };
   let data;
   try { data = JSON.parse(text); } catch (e) { return { error: `it isn't JSON (${e.message})` }; }
   if (!isObject(data)) return { error: "it doesn't hold a list of projects" };
@@ -118,19 +118,19 @@ export const add = ({ repo, github, jira }) => (data, keyOf) => {
   return { data: { ...data, projects: [...data.projects, project] }, id };
 };
 
-/** A change to one project: `edit(project)` → the new one, or { error }. */
+/** A change to one project: `edit(project)` → { project }, the new one, or { error }. */
 const change = (id, edit) => (data, keyOf) => {
   const project = data.projects.find((p) => p.id === id);
   if (!project) return { error: "That project was removed meanwhile." };
-  const next = edit(project, data.projects, keyOf);
-  return next.error ? next : { data: { ...data, projects: data.projects.map((p) => (p === project ? next : p)) }, id };
+  const edited = edit(project, data.projects, keyOf);
+  return edited.error ? edited : { data: { ...data, projects: data.projects.map((p) => (p === project ? edited.project : p)) }, id };
 };
 
-export const rename = (id, text) => change(id, (p) => (text.trim() ? { ...p, name: text.trim() } : { error: "A project needs a name." }));
+export const rename = (id, text) => change(id, (p) => (text.trim() ? { project: { ...p, name: text.trim() } } : { error: "A project needs a name." }));
 
 export const setRoot = (id, repo) => change(id, (p, projects, keyOf) => {
   const other = taken(projects, keyOf, repo, id);
-  return other ? { error: refusal(other) } : { ...p, root: repo.folder };
+  return other ? { error: refusal(other) } : { project: { ...p, root: repo.folder } };
 });
 
 /** `kind`: "github" or "jira". */
@@ -138,10 +138,10 @@ export const addSource = (id, kind, text) => change(id, (p) => {
   const { read, shape } = SOURCES[kind], typed = text.trim(), name = read(typed);
   if (!name) return { error: typed ? `"${typed}" ${shape}` : "Type a name first." };
   if (p[kind].some((x) => x.toLowerCase() === name.toLowerCase())) return { error: `${name} is already in this project.` };
-  return { ...p, [kind]: [...p[kind], name] };
+  return { project: { ...p, [kind]: [...p[kind], name] } };
 });
 
-export const removeSource = (id, kind, name) => change(id, (p) => ({ ...p, [kind]: p[kind].filter((x) => x !== name) }));
+export const removeSource = (id, kind, name) => change(id, (p) => ({ project: { ...p, [kind]: p[kind].filter((x) => x !== name) } }));
 
 export const remove = (id) => (data) => ({ data: { ...data, projects: data.projects.filter((p) => p.id !== id) }, id });
 

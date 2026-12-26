@@ -12,7 +12,8 @@ for now; **Setup** renames it, changes the root, adds and removes issue sources,
 Removing only forgets the project: no folder, space or login is touched.
 
 **+** and **Change…** offer the repositories of the open spaces on this computer, and **Choose
-folder…**. A new project is named after the repository's folder, with the root's GitHub repository,
+folder…**. Git looks at what you pick again before it is saved, and only one pick is taken at a
+time. A new project is named after the repository's folder, with the root's GitHub repository,
 if it has one, as its first issue source.
 
 Suggested, with **Add project**:
@@ -40,8 +41,9 @@ Suggested, with **Add project**:
 ```
 
 `id` never changes. `color` is `ansi1` to `ansi6`. A missing file means no projects. A file that
-isn't JSON of this shape, or has another version, is shown as an error and never written to; fields
-the Factory doesn't know are kept.
+isn't JSON of this shape (an empty one too), or has another version, is shown as an error and never
+written to; fields the Factory doesn't know are kept. The first save writes a temporary file beside
+it and links that into place with `ln`, so the file is never half written.
 
 ## Tests
 

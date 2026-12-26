@@ -67,8 +67,8 @@ export class Store {
         if (next.error) { this.take(text, parsed); return next; }
         const written = serialize(next.data), before = text;
         try {
-          if (before === null) await exec("mkdir", ["-p", folderOf()]).catch(() => {});
-          await writeTextFile(fileOf(), written, before);
+          if (before === null) await this.create(written);
+          else await writeTextFile(fileOf(), written, before);
         } catch (e) {
           // Another window may have written it meanwhile: apply the change to that, once.
           await read().catch(() => {});
@@ -79,6 +79,22 @@ export class Store {
         return next;
       }
     });
+  }
+
+  /**
+   * The first write. writeTextFile replaces a file in one step but doesn't create it in one, so the
+   * text goes to a file beside it, which is then linked into place: never over a file that appeared.
+   */
+  async create(text) {
+    const temp = `${fileOf()}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await exec("mkdir", ["-p", folderOf()]).catch(() => {});
+    try {
+      await writeTextFile(temp, text, null);
+      const linked = await exec("ln", [temp, fileOf()]);
+      if (linked.code !== 0) throw new Error(linked.stderr.trim() || "the file couldn't be created");
+    } finally {
+      await exec("rm", ["-f", temp]).catch(() => {});
+    }
   }
 
   /** factory.json's repos: [{ key, folder }]. It is another tool's file: what can't be read counts as none. */
@@ -125,7 +141,7 @@ export class Store {
     return this.look(folder);
   }
 
-  /** A repository that was just made a root: nothing more to ask git about it. */
+  /** A repository git has just looked at, about to be a root: nothing more to ask git about it. */
   keep(repo) {
     this.seen.set(repo.folder, { repo });
     this.looking.set(repo.folder, Promise.resolve({ repo }));

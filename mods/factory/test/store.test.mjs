@@ -15,10 +15,46 @@ test("store: no file is no projects, and the first change creates it", async () 
   assert.equal(await store.read(), true);
   assert.deepEqual([store.projects, store.error], [[], ""]);
   await store.change(adding("/code/app"));
-  assert.deepEqual(ran, [["mkdir", "-p", "/home/me/.config/herdr-factory"]]);
+  assert.deepEqual(ran.map((r) => r[0]), ["mkdir", "ln", "rm"]);
+  assert.deepEqual([...w.files.keys()], [FILE], "the temporary file is gone");
   assert.deepEqual(w.saved().map((p) => p.root), ["/code/app"]);
   assert.equal(await new Store().read(), true, "it survives a restart");
   assert.equal(await store.read(), false, "nothing changed");
+});
+
+test("store: an empty or blank file is broken and never written", async () => {
+  for (const text of ["", " \n"]) {
+    const w = world({ files: { [FILE]: text } }), store = new Store();
+    await store.read();
+    assert.match(store.error, /projects\.json can't be used/);
+    assert.equal((await store.change(adding("/code/a"))).error, store.error);
+    assert.deepEqual([w.writes, w.files.get(FILE)], [[], text]);
+  }
+});
+
+test("store: a first write that stops halfway leaves no file, and says why", async () => {
+  const w = world();
+  host.writeTextFile = async (path, text) => { w.files.set(path, text.slice(0, 5)); throw new Error("disk full"); };
+  assert.match((await new Store().change(adding("/code/a"))).error, /Couldn't save .*disk full/);
+  assert.deepEqual([...w.files.keys()], []);
+});
+
+test("store: a file that appears during the first write is kept, and the change applied to it", async () => {
+  const w = world(), write = host.writeTextFile;
+  host.writeTextFile = async (...args) => { w.files.set(FILE, file(project("theirs"))); return write(...args); };
+  assert.equal((await new Store().change(adding("/code/a"))).error, undefined);
+  assert.deepEqual(w.saved().map((p) => p.name), ["theirs", "a"]);
+  assert.deepEqual([...w.files.keys()], [FILE]);
+});
+
+test("store: a link that can't be made is an error, and the temporary file goes", async () => {
+  for (const ln of [async () => ({ code: 1, stdout: "", stderr: "ln: not permitted\n" }), async () => { throw new Error("ln: not permitted"); }]) {
+    const w = world(), exec = host.exec;
+    host.exec = async (command, args) => (command === "ln" ? ln() : exec(command, args));
+    const store = new Store();
+    assert.match((await store.change(adding("/code/a"))).error, /Couldn't save .*not permitted/);
+    assert.deepEqual([[...w.files.keys()], store.projects], [[], []]);
+  }
 });
 
 test("store: changes started together are all written", async () => {

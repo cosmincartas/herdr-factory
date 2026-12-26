@@ -21,12 +21,20 @@ export function world({ files = {}, folders = {}, open = [], more = {} } = {}) {
     readTextFile: async (path) => w.files.get(path) ?? null,
     writeTextFile: async (path, text, expected) => {
       if ((w.files.get(path) ?? null) !== expected) throw new Error("stale");
-      w.writes.push(path);
+      if (!path.includes(".tmp-")) w.writes.push(path); // a temporary file isn't one a person has
       w.files.set(path, text);
     },
     exec: async (command, args) => {
       const out = (stdout, code = 0) => ({ code, stdout, stderr: "" });
       if (command === "test") return out("", args[1] in w.folders ? 0 : 1);
+      if (command === "ln") { // a hard link: never over a file that is there
+        const [from, to] = args;
+        if (w.files.has(to)) return out("", 1);
+        w.files.set(to, w.files.get(from));
+        w.writes.push(to);
+        return out("");
+      }
+      if (command === "rm") w.files.delete(args.at(-1));
       if (command !== "git") return out("");
       const [, folder, ...rest] = args, found = w.folders[folder];
       w.ran.push([rest[0], folder]);
@@ -37,5 +45,13 @@ export function world({ files = {}, folders = {}, open = [], more = {} } = {}) {
     ...more,
   });
   return w;
+}
+/** Makes a `herdr` call wait, when `only` says so. → releases it. */
+export function hold(name, only = () => true) {
+  const real = host[name];
+  let release;
+  const gate = new Promise((done) => { release = done; });
+  host[name] = async (...args) => { if (only(...args)) await gate; return real(...args); };
+  return release;
 }
 export { host };

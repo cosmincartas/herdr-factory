@@ -25,8 +25,8 @@ export const square = (project) => h_flex().size(18).flex_none().rounded(5).bg(f
 export const field = (t, id, state, on) => div().id(id).flex_1().min_w(0).on_mouse_down("left", stop)
   .child(Input.new(state).w_full().h(30).px(8).items_center().rounded(6).border(1).border_color(on ? t.accent : t.input).bg(t.background).text_color(t.foreground));
 
-/** The repositories of the open spaces, then Choose folder…. `error`: why the last one was refused. */
-export function choiceList(t, { title, repos, error, onPick, onFolder, onCancel }) {
+/** The repositories of the open spaces, then Choose folder…. `busy`: one is being looked at; `error`: why the last one was refused. */
+export function choiceList(t, { title, repos, busy, error, onPick, onFolder, onCancel }) {
   const row = (id, label, about, onClick) => h_flex().id(id).flex_none().gap(8).px(10).py(6).rounded(6).items_center().cursor_pointer()
     .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(onClick)
     .child(div().flex_none().child(label)).child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(about));
@@ -35,5 +35,6 @@ export function choiceList(t, { title, repos, error, onPick, onFolder, onCancel 
       .child(div().font_semibold().child(title)).child(button(t, "choices-cancel", "Cancel", onCancel)))
     .children(repos.map((r) => row(`choice-${r.folder}`, r.name, tilde(r.folder), (_e, cx) => onPick(r, cx))))
     .child(row("choose-folder", "Choose folder…", "", (_e, cx) => onFolder(cx)))
+    .when(busy, (el) => el.child(div().px(10).pt(4).text_size(12).text_color(t.muted).child("Checking…")))
     .when(!!error, (el) => el.child(div().id("choices-error").px(10).pt(4).text_size(12).text_color(t.blocked).child(error)));
 }
