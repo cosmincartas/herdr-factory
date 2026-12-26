@@ -13,31 +13,38 @@ the remove question, closes a run's details, or clears the search.
 ## Dashboard
 
 Every factory run, of all projects, also when its space is closed or its worktree is gone (see
-[Factory runs](../runs/README.md)), in three groups:
+[Factory runs](../runs/README.md)), on a board with four columns, each with its count and its own scroll:
 
-- **Needs you:** a card per run with the question in full, **Answer** when a terminal waits, and
-  **Go to its space**. Answer closes the screen and opens that terminal: you answer there.
-- **Working:** a row with the project, title, reference, runbook, a bar per stage, the state in words
-  and how long it has been going.
-- **Ended:** done, failed and stopped, also a run whose orchestrator died; with how long ago it ended.
+- **Needs you:** the question in full, **Answer** when a terminal waits, and **Go to its space**. Answer closes
+  the screen and opens that terminal: you answer there.
+- **Working:** the runs that are going, with how long they have been.
+- **Ready to push:** done, with a deliver stage (an investigation has none) and the worktree still there.
+- **Ended:** all else that is over: done without a deliver stage or without its worktree, failed and stopped, also
+  a run whose orchestrator died. It shows the 10 latest; **Show all** shows the rest until you leave the Dashboard.
 
-Needs you and Working are newest first by start, Ended by end. The side menu says how many runs need
-you. **Go to its space** isn't there when both the space and the worktree are gone, as of when
-the Dashboard was opened: a worktree removed while it shows can take a minute to count.
+A card has the project, reference, runbook, time, title, a bar per stage, the state in words and its button.
+A run moves to another column by itself. Needs you and Working are newest first by start, Ready to push and Ended
+by end. The side menu says how many runs need you. **Go to its space** isn't there when both the space and the
+worktree are gone. Whether a worktree is there is as of when the Dashboard was opened: one removed while it shows
+can take a minute to count, and then its run goes from Ready to push to Ended.
 
-Selecting a run shows its details beside the list, as **Past runs** does: stages, agents, the branch
+The columns share the width and don't get narrower than their cards need: in a narrow window or with the details
+open, the board scrolls sideways.
+
+Selecting a run shows its details beside the board, as **Past runs** does: stages, agents, the branch
 and size of its changes, report, activity, **Open issue** and, while it is going, **Stop** (press twice). The size and the
 report are read for the selected run only.
 
 A run belongs to the project whose root is in the same git repository as the run's repository, also
 when the root is a subfolder or a linked worktree. A run of no project is under **Other folders**.
 
-The filters combine: All, Needs you, Working or Ended; a project; and a search over title, reference
-and project that wants every word.
+The filters combine: a runbook; a project; and a search over title, reference and project that wants every word.
+The counts are of what they keep, also of the runs that Ended doesn't show.
 
 | Key | What it does |
 |---|---|
-| `j` `k`, arrows | select the next or previous run |
+| `j` `k`, up, down | select the next or previous run of the column |
+| `h` `l`, left, right | go to the next column that has runs |
 | `/` | search |
 | Escape | close the details, then clear the search, then close |
 

@@ -1,4 +1,5 @@
-// The Dashboard: every run in three groups, its filters and search, Answer, and the selected run's details.
+// The Dashboard: every run on a board with a column per state, its filters, search and keys, Answer, and
+// the selected run's details.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
@@ -10,7 +11,7 @@ const NOW = Date.now(), MIN = 60e3, HOUR = 60 * MIN;
 const STAGES = (at = "working") => [{ id: "prepare", state: "done", started: 1, ended: 2, text: "Ready" }, { id: "review", state: at, started: 2, ended: null, text: null }, { id: "deliver", state: "waiting", started: null, ended: null, text: null }];
 const run = (id, more) => ({
   id, dir: "/runs/" + id, created: NOW - HOUR, status: "running", text: null, ended: null, space: "gone-" + id, worktree: "/w/" + id, repo: "/code/app", branch: "fix/" + id,
-  terminal: "t-" + id, runbookTitle: "Fix a bug", reportAt: null, events: [], stages: STAGES(), issue: { ref: "A#" + id, title: "Title " + id, url: "https://example.com/" + id }, ...more,
+  terminal: "t-" + id, runbook: "bug", runbookTitle: "Fix a bug", reportAt: null, events: [], stages: STAGES(), issue: { ref: "A#" + id, title: "Title " + id, url: "https://example.com/" + id }, ...more,
 });
 const lead = (id, more) => ({ address: "t-" + id, state: "live", status: "working", labels: { "factory.run": id }, ...more });
 const QUESTION = "Remove it silently,\nor show a message? " + "Really? ".repeat(40);
@@ -40,28 +41,39 @@ async function open({ runs = [], terminals = [], projects = [project("app"), pro
   const $ = (id) => byId(draw(), id);
   const tap = async (id) => { assert.ok($(id), "no " + id); click(draw(), id, cx); await settle(); };
   const text = (id) => ($(id) ? says($(id)) : null);
-  const ids = (re) => all($("run-list")).map((x) => called(x, "id")?.[0]).filter((id) => re.test(id ?? ""));
-  const listed = () => ids(/^(group|card|row)-/);
+  const ids = (re, within = "dashboard") => ($(within) ? all($(within)) : []).map((x) => called(x, "id")?.[0]).filter((id) => re.test(id ?? ""));
+  /** The cards of each column, by run id, top down. */
+  const board = () => Object.fromEntries(["needs", "working", "ready", "ended"].map((c) => [c, ids(/^card-/, "column-" + c).map((id) => id.slice(5))]));
+  const heads = () => ids(/^head-/).map(text);
+  const selected = () => text("run-detail")?.split("\n")[0] ?? null;
   const key = async (name) => { called($("factory"), "on_key_down")[0]({ key: name }, cx); await settle(); };
   const escape = async () => { view.escape(cx); await settle(); };
   const search = () => all($("run-search-field")).find((x) => x.fake.tag === "input").fake.args[0];
   const find = async (words) => { search().set_value(words); await settle(); };
   const choose = async (option) => { called($("run-projects"), "on_open_change")[0](true, cx); await tap(option); };
-  /** The list was laid out this wide. */
+  /** What the board and each column were told to scroll to, from now on. */
+  const scrolls = () => {
+    const seen = [];
+    view.runBoardScroll.scroll_to_item = (i) => seen.push(["board", i]);
+    for (const [id, handle] of Object.entries(view.runScrolls)) handle.scroll_to_item = (i) => seen.push([id, i]);
+    return seen;
+  };
+  /** The board's column was laid out this wide. */
   const resize = async (width) => { called($("run-column"), "on_size_change")[0]({ width, height: 600 }, cx); await settle(); };
   const every = async (ms) => { for (const [n, f] of timers) if (n === ms) f(cx); await settle(); };
   /** The runs' files changed: the next list brings `next`. */
   const relist = async (next) => { w.runs = next; const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; await every(2000); };
   const helped = () => w.commands.filter((c) => c[0] === "/usr/bin/node" && c[2] !== "list").map((c) => c.slice(2));
-  return { w, cx, view, did, draw, $, tap, text, ids, listed, key, escape, search, find, choose, resize, every, relist, helped };
+  return { w, cx, view, did, draw, $, tap, text, ids, board, heads, selected, scrolls, key, escape, search, find, choose, resize, every, relist, helped };
 }
 
-// One of each: needs (two), working, and ended by finishing, failing, stopping and a dead orchestrator.
+// Needs you (two), working, ready to push, and ended by finishing, failing, stopping and a dead orchestrator.
 const MIXED = () => ({
   runs: [
     run("w", { created: NOW - 72 * MIN }),
     asks("a", { created: NOW - 2 * HOUR }),
     asks("b", { created: NOW - HOUR, repo: "/code/lib" }),
+    done("p", 4 * HOUR, { created: NOW - 5 * HOUR }),
     done("d", 3 * HOUR, { created: NOW - 4 * HOUR, gone: true }),
     run("f", { status: "failed", text: "Tests fail", ended: NOW - 2 * HOUR, created: NOW - 9 * HOUR }),
     run("s", { status: "stopped", ended: NOW - 5 * HOUR }),
@@ -70,23 +82,69 @@ const MIXED = () => ({
   terminals: [lead("w"), lead("a", { status: "idle" }), lead("b", { status: "idle" })],
 });
 
-test("every run, in three groups with their counts, newest first: by start, ended ones by their end", async () => {
+/** A list of `n` ended runs, e0 the latest. */
+const ended = (n, more) => Array.from({ length: n }, (_, i) => run("e" + i, { status: "stopped", ended: NOW - (i + 1) * MIN, ...more }));
+
+test("four columns with their counts, each its own scroll; Ready to push is done, with a deliver stage and a worktree", async () => {
   const s = await open(MIXED());
-  assert.deepEqual(s.listed(), ["group-needs", "card-b", "card-a", "group-working", "row-w", "group-ended", "row-x", "row-f", "row-d", "row-s"]);
-  assert.deepEqual(["needs", "working", "ended"].map((g) => s.text("group-" + g)), ["Needs you 2", "Working 1", "Ended 4"]);
-  assert.match(s.text("row-x"), /failed · The orchestrator's terminal ended before the run did\n30 min ago/);
-  assert.match(s.text("row-d"), /ready to push · Fixed\n3 h ago/);
-  assert.match(s.text("row-s"), /(^|\n)stopped\n5 h ago/);
-  const only = await open({ runs: [done("d", HOUR)] });
-  assert.deepEqual(only.listed(), ["group-ended", "row-d"], "an empty group has no heading");
+  assert.deepEqual(s.heads(), ["Needs you 2", "Working 1", "Ready to push 1", "Ended 4"]);
+  assert.deepEqual(s.board(), { needs: ["b", "a"], working: ["w"], ready: ["p"], ended: ["x", "f", "d", "s"] });
+  for (const c of ["needs", "working", "ready", "ended"]) assert.ok(called(s.$("cards-" + c), "overflow_y_scrollbar"), c);
+  const noDeliver = STAGES().slice(0, 2);
+  const only = await open({ runs: [done("i", HOUR, { stages: noDeliver }), done("p", HOUR), done("g", 2 * HOUR, { gone: true })] });
+  assert.deepEqual(only.board(), { needs: [], working: [], ready: ["p"], ended: ["i", "g"] });
+  assert.match(only.text("card-i"), /(^|\n)done · Fixed/);
+  assert.match(only.text("card-g"), /(^|\n)done · Fixed/);
 });
 
-test("a card says the whole question; a row the state, the text behind it and how long", async () => {
+test("Needs you and Working are newest first by start, Ready to push and Ended by end", async () => {
+  const s = await open({ runs: [done("p", 2 * HOUR, { created: NOW }), done("q", HOUR, { created: NOW - 9 * HOUR }), run("v", { created: NOW - 2 * HOUR }), run("w")], terminals: [lead("v"), lead("w")] });
+  assert.deepEqual(s.board(), { needs: [], working: ["w", "v"], ready: ["q", "p"], ended: [] });
+});
+
+test("a card: project, reference, runbook, time, title, a bar per stage, the state and its button; the question in full", async () => {
   const s = await open(MIXED());
   const card = s.text("card-a");
-  for (const x of ["Title a", "app · A#a · Fix a bug", QUESTION, "Answer", "Go to its space"]) assert.ok(card.includes(x), x);
-  assert.match(s.text("row-w"), /Title w\napp · A#w · Fix a bug\nreview · Working on review\n1 h 12 min\nGo to its space/);
-  assert.equal(all(s.$("row-w")).filter((x) => called(x, "h")?.[0] === 4).length, 3, "a bar per stage");
+  for (const x of ["Title a", "app · A#a · Fix a bug", "2 h 0 min", "review · " + QUESTION, "Answer", "Go to its space"]) assert.ok(card.includes(x), x);
+  assert.match(s.text("card-w"), /app · A#w · Fix a bug\n1 h 12 min\nTitle w\nreview · Working on review\nGo to its space/);
+  assert.match(s.text("card-p"), /4 h ago\nTitle p\nready to push · Fixed\n/);
+  assert.match(s.text("card-x"), /30 min ago\nTitle x\nfailed · The orchestrator's terminal ended before the run did/);
+  assert.match(s.text("card-s"), /(^|\n)stopped(\n|$)/);
+  assert.equal(all(s.$("card-w")).filter((x) => called(x, "h")?.[0] === 4).length, 3, "a bar per stage");
+  assert.ok(!called(s.$("run-state:a"), "truncate"), "the question is wrapped");
+  assert.ok(called(s.$("run-state:x"), "truncate"));
+  assert.deepEqual(called(s.$("run-state:x"), "tooltip"), ["failed · The orchestrator's terminal ended before the run did"]);
+  assert.notDeepEqual(called(s.$("card-a"), "border_color"), called(s.$("card-w"), "border_color"), "Needs you stands out");
+});
+
+test("columns keep a minimum width and the board scrolls sideways; cards are not squeezed", async () => {
+  const s = await open(MIXED());
+  assert.ok(called(s.$("run-board"), "overflow_x_scroll") && called(s.$("run-board"), "track_scroll"));
+  for (const c of ["needs", "working", "ready", "ended"]) assert.ok(called(s.$("column-" + c), "min_w")[0] >= 240, c);
+  assert.ok(called(s.$("card-w"), "flex_none"));
+});
+
+test("Ended shows 10, the count is of all, Show all shows the rest until the Dashboard is left", async () => {
+  const s = await open({ runs: ended(13) });
+  assert.equal(s.board().ended.length, 10);
+  assert.equal(s.text("head-ended"), "Ended 13");
+  assert.equal(s.text("show-all"), "Show all 13");
+  await s.find("title e12");
+  assert.deepEqual(s.board().ended, ["e12"], "the search looks at all runs");
+  assert.equal(s.$("show-all"), null);
+  await s.find("");
+  await s.tap("show-all");
+  assert.equal(s.board().ended.length, 13);
+  assert.equal(s.$("show-all"), null);
+  await s.find("title");
+  assert.equal(s.board().ended.length, 13, "a filter keeps it");
+  await s.tap("nav-dashboard");
+  assert.equal(s.board().ended.length, 13);
+  await s.tap("project-app");
+  await s.tap("nav-dashboard");
+  assert.equal(s.board().ended.length, 10);
+  const ten = await open({ runs: ended(10) });
+  assert.equal(ten.$("show-all"), null);
 });
 
 test("Answer: only when a terminal waits; it closes the Factory, then opens that terminal", async () => {
@@ -138,7 +196,7 @@ test("Go to its space: whether the worktree is there is looked at when the Dashb
   assert.ok(s.$("go-d"));
 });
 
-test("details: beside the list for the selected run only, which alone has its report and changes read", async () => {
+test("details: beside the board for the selected run only, which alone has its report and changes read", async () => {
   const read = [];
   const s = await open({ runs: [done("d", HOUR, { reportAt: 1 }), done("e", 2 * HOUR, { reportAt: 1, issue: { ref: "E#1", title: "E", url: "file:///etc/passwd" } })],
     files: { "/runs/d/report.md": "Report of d", "/runs/e/report.md": "Report of e" },
@@ -149,12 +207,12 @@ test("details: beside the list for the selected run only, which alone has its re
     } });
   assert.equal(s.$("run-detail"), null);
   assert.deepEqual([s.helped(), read], [[], []]);
-  await s.tap("row-d");
+  await s.tap("card-d");
   const detail = s.text("run-detail");
   for (const x of ["Title d", "Stages", "fix/d", "2 files changed", "Report of d", "Activity", "Open issue", "Go to its space"]) assert.ok(detail.includes(x), x);
   assert.equal(s.$("stop"), null, "it has ended");
   assert.deepEqual([s.helped(), read], [[["diff", "d"]], ["/runs/d/report.md"]]);
-  await s.tap("row-e");
+  await s.tap("card-e");
   assert.equal(s.$("issue"), null, "no web address");
   assert.deepEqual(s.helped(), [["diff", "d"], ["diff", "e"]]);
   await s.tap("run-detail-close");
@@ -163,52 +221,77 @@ test("details: beside the list for the selected run only, which alone has its re
 
 test("Stop: two presses, while the run is going; a failure shows on the run and in its details", async () => {
   const s = await open({ ...MIXED(), helper: (args) => (args[1] === "stop" ? { code: 1, stderr: "couldn't end t5" } : null) });
-  await s.tap("row-w");
+  await s.tap("card-w");
   await s.tap("stop");
   assert.match(s.text("stop"), /Press again/);
   assert.deepEqual(s.helped().filter(([c]) => c === "stop"), []);
   await s.tap("card-a");
   assert.equal(s.text("stop"), "Stop", "the first press went with its run");
-  await s.tap("row-w");
+  await s.tap("card-w");
   await s.tap("stop");
   await s.tap("stop");
   assert.deepEqual(s.helped().filter(([c]) => c === "stop"), [["stop", "w"]]);
-  assert.match(s.text("row-w"), /couldn't end t5/);
+  assert.match(s.text("card-w"), /couldn't end t5/);
   assert.match(s.text("run-side"), /couldn't end t5/);
   assert.ok(!s.text("card-a").includes("couldn't"));
-  await s.tap("row-x");
+  await s.tap("card-x");
   assert.equal(s.$("stop"), null, "one whose orchestrator ended is over");
 });
 
-test("state chips and the search combine; counts follow the search; each empty result says why", async () => {
-  const s = await open(MIXED());
-  const chips = () => ["all", "needs", "working", "ended"].map((x) => s.text("state-" + x));
-  assert.deepEqual(chips(), ["All 7", "Needs you 2", "Working 1", "Ended 4"]);
-  await s.tap("state-ended");
-  assert.deepEqual(s.listed(), ["group-ended", "row-x", "row-f", "row-d", "row-s"]);
-  await s.find("title F");
-  assert.deepEqual(chips(), ["All 1", "Needs you 0", "Working 0", "Ended 1"]);
-  await s.find("a#b lib");
-  assert.equal(s.text("run-empty"), "No run matching “a#b lib” has ended.");
-  await s.tap("state-all");
-  assert.deepEqual(s.listed(), ["group-needs", "card-b"], "title, reference and project");
+const FEATURE = { runbook: "feature", runbookTitle: "Build a feature" };
+
+test("runbook buttons, project and search combine; counts follow them; the state filter is gone", async () => {
+  const mixed = MIXED();
+  const s = await open({ ...mixed, runs: mixed.runs.map((r) => (["b", "f"].includes(r.id) ? { ...r, ...FEATURE } : r)) });
+  assert.deepEqual(s.ids(/^(state-|runbook)/), ["runbook-all", "runbook:feature", "runbook:bug"]);
+  assert.deepEqual(["runbook-all", "runbook:feature", "runbook:bug"].map(s.text), ["All runbooks", "Build a feature", "Fix a bug"]);
+  assert.ok(called(s.$("run-runbooks"), "flex_wrap"));
+  await s.tap("runbook:feature");
+  assert.deepEqual(s.board(), { needs: ["b"], working: [], ready: [], ended: ["f"] });
+  assert.deepEqual(s.heads(), ["Needs you 1", "Working 0", "Ready to push 0", "Ended 1"]);
+  assert.equal(s.text("none-working"), "Nothing matches.");
+  await s.choose("run-project:app");
+  assert.deepEqual(s.board().needs, []);
+  await s.find("title f");
+  assert.deepEqual(s.board().ended, ["f"]);
   await s.find("nothing");
-  assert.equal(s.text("run-empty"), "No runs matching “nothing”.");
+  assert.equal(s.text("run-empty"), "No runs in app with the runbook “Build a feature” matching “nothing”.");
+  assert.deepEqual(s.heads(), ["Needs you 0", "Working 0", "Ready to push 0", "Ended 0"], "the columns stay");
+  await s.tap("runbook-all");
+  await s.find("a#b lib");
+  assert.equal(s.text("run-empty"), "No runs in app matching “a#b lib”.");
+  await s.choose("run-project-all");
+  assert.deepEqual(s.board().needs, ["b"], "title, reference and project");
+  assert.equal(s.$("run-empty"), null);
+});
+
+test("a runbook's button has the newest run's title, else its name; one that no run has is let go", async () => {
+  const runs = [done("d", HOUR, { created: NOW - HOUR, runbookTitle: "New title" }), done("e", HOUR, { created: NOW - 2 * HOUR }), done("g", HOUR, { runbook: "docs", runbookTitle: undefined })];
+  const s = await open({ runs });
+  assert.deepEqual(s.ids(/^runbook:/).map(s.text), ["docs", "New title"]);
+  await s.tap("runbook:docs");
+  await s.relist(runs.slice(0, 2));
+  assert.equal(s.view.runFilters.runbook, null);
+  assert.deepEqual(s.board().ready, ["d", "e"]);
+  await s.relist(runs);
+  assert.deepEqual(s.board().ready, ["d", "e", "g"], "it doesn't come back chosen");
+});
+
+test("an empty column stays and says so", async () => {
+  const s = await open({ runs: [done("d", HOUR)] });
+  assert.deepEqual(["needs", "working", "ready", "ended"].map((c) => s.text("none-" + c)), ["No run needs you.", "No run is working.", null, "No run has ended."]);
 });
 
 test("project choice: each project and Other folders, which only shows when a run matches none", async () => {
   const s = await open({ runs: [done("d", HOUR), done("o", HOUR, { repo: "/code/other" })] });
   assert.match(s.text("run-project"), /All projects/);
   await s.choose("run-project:app");
-  assert.deepEqual(s.listed(), ["group-ended", "row-d"]);
+  assert.deepEqual(s.board().ready, ["d"]);
   await s.choose("run-project:lib");
   assert.equal(s.text("run-empty"), "No runs in lib.");
-  await s.tap("state-working");
-  assert.equal(s.text("run-empty"), "No run in lib is working.");
-  await s.tap("state-all");
   await s.choose("run-project-other");
-  assert.deepEqual(s.listed(), ["group-ended", "row-o"]);
-  assert.match(s.text("row-o"), /other · A#o/);
+  assert.deepEqual(s.board().ready, ["o"]);
+  assert.match(s.text("card-o"), /other · A#o/);
   const none = await open({ runs: [done("d", HOUR)] });
   called(none.$("run-projects"), "on_open_change")[0](true, none.cx);
   assert.equal(none.$("run-project-other"), null);
@@ -219,7 +302,7 @@ test("projects: a root that is a subfolder or a linked worktree; a folder that i
   const projects = [project("web", { root: "/code/app/web" }), project("side", { root: "/wt/lib" }), project("old", { root: "/code/old" })];
   const runs = [done("a", HOUR), done("b", HOUR), done("c", HOUR, { repo: "/code/lib" }), done("o", HOUR, { repo: "/code/old" }), done("g", HOUR, { repo: "/code/gone" })];
   const s = await open({ runs, projects, folders });
-  const meta = (id) => s.text("row-" + id).split("\n").find((x) => x.includes(" · A#"));
+  const meta = (id) => s.text("card-" + id).split("\n").find((x) => x.includes(" · A#"));
   assert.deepEqual(["a", "b", "c", "o", "g"].map((id) => meta(id).split(" · ")[0]), ["web", "web", "side", "old", "gone"]);
   assert.equal(s.$("note"), null);
   const asked = () => s.w.ran.filter(([c]) => c === "rev-parse").map(([, f]) => f).sort();
@@ -244,8 +327,8 @@ test("the side menu says how many runs need you, and nothing at zero", async () 
 test("a run moves by itself: a new list, or only time that passed", async () => {
   const sent = asks("a", { answered: { delivered: true, at: Date.now() - MIN } });
   const s = await open({ runs: [sent], terminals: [lead("a", { status: "idle" })] });
-  await s.tap("row-a");
-  await s.tap("state-working");
+  assert.deepEqual(s.board().working, ["a"]);
+  await s.tap("card-a");
   const real = Date.now;
   Date.now = () => real() + 2 * MIN;
   try {
@@ -253,25 +336,25 @@ test("a run moves by itself: a new list, or only time that passed", async () => 
     await s.every(30000);
     assert.ok(s.cx.redraws > redraws);
     assert.equal(s.text("needs-count"), "1");
-    assert.equal(s.$("row-a"), null);
-    assert.ok(s.$("run-detail"), "the details stay");
-    await s.tap("state-all");
-    assert.deepEqual(s.listed(), ["group-needs", "card-a"]);
+    assert.deepEqual(s.board(), { needs: ["a"], working: [], ready: [], ended: [] });
     await s.relist([done("a", 0)]);
-    assert.deepEqual(s.listed(), ["group-ended", "row-a"]);
-    assert.ok(s.$("run-detail"));
+    assert.deepEqual(s.board(), { needs: [], working: [], ready: ["a"], ended: [] });
+    await s.relist([done("a", 0, { gone: true })]); // its worktree was removed
+    assert.deepEqual(s.board(), { needs: [], working: [], ready: [], ended: ["a"] });
+    assert.ok(s.$("run-detail"), "the details stay");
   } finally { Date.now = real; }
 });
 
 test("a filter or a search that leaves the selected run out closes its details", async () => {
-  const s = await open(MIXED());
-  await s.tap("row-w");
-  await s.tap("state-working");
+  const mixed = MIXED();
+  const s = await open({ ...mixed, runs: mixed.runs.map((r) => (r.id === "f" ? { ...r, ...FEATURE } : r)) });
+  await s.tap("card-w");
+  await s.tap("runbook:bug");
   assert.ok(s.$("run-detail"));
-  await s.tap("state-ended");
+  await s.tap("runbook:feature");
   assert.equal(s.$("run-detail"), null);
-  await s.tap("state-all");
-  await s.tap("row-w");
+  await s.tap("runbook-all");
+  await s.tap("card-w");
   await s.find("title d");
   assert.equal(s.$("run-detail"), null);
 });
@@ -281,16 +364,16 @@ test("details close when the run's title or project name no longer has the searc
   const s = await open({ runs: [done("d", HOUR)] });
   const rename = async (name) => { s.w.files.set(FILE, file(project("app", { name }), project("lib"))); await s.every(10000); };
   await s.find("app");
-  await s.tap("row-d");
+  await s.tap("card-d");
   await rename("Shop");
   assert.equal(s.$("run-detail"), null);
   assert.equal(s.view.runSelected, null);
   await rename("app");
-  assert.ok(s.$("row-d"));
+  assert.ok(s.$("card-d"));
   assert.equal(s.$("run-detail"), null);
 
   await s.find("title d");
-  await s.tap("row-d");
+  await s.tap("card-d");
   await s.relist([done("d", HOUR, { issue: { ref: "A#d", title: "Renamed" } })]);
   assert.equal(s.$("run-detail"), null);
   await s.relist([done("d", HOUR)]);
@@ -304,7 +387,7 @@ test("details close when a git lookup that ends moves the run out of Other folde
     before: () => { release = hold("exec", (cmd, args) => cmd === "git" && args[1] === "/code/app/web"); },
   });
   await s.choose("run-project-other");
-  await s.tap("row-d");
+  await s.tap("card-d");
   assert.ok(s.$("run-detail"));
   release();
   await settle();
@@ -319,97 +402,70 @@ test("a removed project is no longer chosen, also when a new one gets its id; Ot
   await write(project("app"));
   await write(project("app"), project("lib"));
   assert.match(s.text("run-project"), /All projects/);
-  assert.deepEqual(s.listed(), ["group-ended", "row-d", "row-o"]);
+  assert.deepEqual(s.board().ready, ["d", "o"]);
   await s.choose("run-project-other");
   await write(project("app"));
   assert.match(s.text("run-project"), /Other folders/);
 });
 
-const kidsOf = (el) => el.fake.calls.filter(([k]) => k === "child").map(([, x]) => x).filter((x) => x?.fake);
-/** The widths of a row's columns, "rest" for the one that takes what is left. */
-const columns = (row) => kidsOf(row).map((x) => called(x, "w")?.[0] ?? called(x, "size")?.[0] ?? (called(x, "flex_1") ? "rest" : "fixed"));
-
-test("a narrow list stacks a row: title, project, state and Go to its space, one under the other", async () => {
+test("keys: j and k move within a column, h and l to the next one that has cards", async () => {
   const s = await open(MIXED());
-  const stacked = (id) => !!byId(s.$("lines-w"), id);
-  assert.ok(!stacked("go-w") && !stacked("run-state:w"));
-  await s.resize(320);
-  for (const x of ["Title w", "app · A#w · Fix a bug", "review · Working on review", "1 h 12 min", "Go to its space"]) assert.ok(s.text("lines-w").includes(x), x);
-  assert.ok(stacked("go-w") && stacked("run-state:w"));
-  await s.resize(720);
-  assert.ok(!stacked("go-w"));
-});
-
-test("a narrow list keeps the selected run in view when its rows grow", async () => {
-  const s = await open(MIXED()), shown = [];
-  s.view.runScroll.scroll_to_item = (i) => shown.push(i);
-  await s.tap("row-d");
-  await s.resize(320);
-  // the needs heading, two cards, the working heading, its row, the ended heading, x, f, d
-  assert.deepEqual(shown, [8]);
-  // Later sizes are the person's: they may have read on down the list meanwhile.
-  await s.resize(800);
-  await s.resize(1300);
-  await s.tap("row-f");
-  await s.resize(320);
-  assert.deepEqual(shown, [8], "once per opening, not for another run or a resized window");
-  await s.tap("run-detail-close");
-  await s.resize(720);
-  assert.deepEqual(shown, [8], "nor for closing");
-  await s.tap("row-d");
-  await s.resize(730);
-  assert.deepEqual(shown, [8, 8], "opening again, also without another layout: the cards above are one to a line now");
-});
-
-test("the list's width counts in the app's zoom", async () => {
-  const s = await open(MIXED());
-  const stacked = () => !!byId(s.$("lines-w"), "go-w");
-  host.settings = () => ({ zoom: 1.5 });
-  await s.resize(900);
-  assert.ok(stacked(), "600 px of the app's");
-  host.settings = () => ({ zoom: 1 });
-  await s.resize(900);
-  assert.ok(!stacked());
-  assert.equal(called(kidsOf(s.$("row-w")).find((x) => byId(x, "run-state:w")), "w")[0], 340);
-});
-
-test("columns line up, also for a row without Go to its space or without a project", async () => {
-  const s = await open({ runs: [done("d", HOUR), done("g", HOUR, { gone: true }), done("o", HOUR, { repo: "/code/other" })] });
-  for (const width of [320, 720, 1300]) {
-    await s.resize(width);
-    assert.deepEqual(columns(s.$("row-g")), columns(s.$("row-d")), "no Go, " + width);
-    assert.deepEqual(columns(s.$("row-o")), columns(s.$("row-d")), "no project, " + width);
+  const press = async (...keys) => { for (const k of keys) await s.key(k); return s.selected(); };
+  for (const first of ["j", "k", "h", "l", "down", "up", "left", "right"]) {
+    assert.equal(await press(first), "Title b", first + " with nothing selected");
+    await s.escape();
   }
+  assert.equal(await press("j", "down"), "Title a");
+  assert.equal(await press("j"), "Title a", "the column's end");
+  assert.equal(await press("k"), "Title b");
+  assert.equal(await press("up"), "Title b");
+  assert.equal(await press("h"), "Title b", "no column to the left");
+  assert.equal(await press("j", "l"), "Title w", "a shorter column: its last card");
+  assert.equal(await press("right", "l"), "Title x");
+  assert.equal(await press("l"), "Title x", "no column to the right");
+  assert.equal(await press("j", "j", "h"), "Title p");
+  assert.equal(await press("left", "h"), "Title b");
 });
 
-test("a wide list gives the state more room, and its tooltip has all of it", async () => {
-  const s = await open(MIXED());
-  const width = () => called(kidsOf(s.$("row-x")).find((x) => byId(x, "run-state:x")), "w")[0];
-  await s.resize(720);
-  const before = width();
-  await s.resize(1300);
-  assert.ok(width() > before, `${width()} > ${before}`);
-  assert.deepEqual(called(s.$("run-state:x"), "tooltip"), ["failed · The orchestrator's terminal ended before the run did"]);
+test("keys: past empty columns, at the same position", async () => {
+  const s = await open({ runs: [asks("a"), asks("b", { created: NOW - 2 * HOUR }), ...ended(3)], terminals: [lead("a", { status: "idle" }), lead("b", { status: "idle" })] });
+  await s.key("j");
+  await s.key("j");
+  await s.key("l");
+  assert.equal(s.selected(), "Title e1");
+  await s.key("h");
+  assert.equal(s.selected(), "Title b");
 });
 
-test("keys: j, k and arrows select, / searches, Escape closes the details, the search, then the screen", async () => {
-  const s = await open(MIXED());
-  const selected = () => s.text("run-detail")?.split("\n")[0] ?? null;
+test("keys move over the shown cards; a selected run that fell below the cap, moved or was filtered out", async () => {
+  const s = await open({ runs: ended(12) });
+  for (let i = 0; i < 15; i++) await s.key("j");
+  assert.equal(s.selected(), "Title e9");
+  await s.relist([run("n", { status: "stopped", ended: NOW }), ...ended(12)]); // e9 is the eleventh now
+  assert.ok(!s.board().ended.includes("e9"));
+  assert.equal(s.selected(), "Title e9", "its details stay");
   await s.key("j");
-  assert.equal(selected(), "Title b");
-  await s.key("down");
-  await s.key("j");
-  assert.equal(selected(), "Title w");
+  assert.equal(s.selected(), "Title e8", "the last shown card");
+  await s.relist([done("e8", MIN), ...ended(8)]); // it moved to Ready to push
+  await s.key("l");
+  assert.equal(s.selected(), "Title e0");
+  await s.find("title e3");
+  assert.equal(s.selected(), null);
   await s.key("k");
-  assert.equal(selected(), "Title a");
+  assert.equal(s.selected(), "Title e3");
+});
+
+test("keys: / searches, Escape closes the details, the search, then the screen", async () => {
+  const s = await open(MIXED());
+  await s.key("j");
   await s.key("/");
   assert.equal(s.view.editing, "runs");
   await s.key("j");
-  assert.equal(selected(), "Title a", "the field has the keys");
+  assert.equal(s.selected(), "Title b", "the field has the keys");
   s.view.leave();
   await s.find("title");
   await s.escape();
-  assert.equal(selected(), null);
+  assert.equal(s.selected(), null);
   assert.equal(s.search().value(), "title");
   await s.escape();
   assert.equal(s.search().value(), "");
@@ -418,10 +474,30 @@ test("keys: j, k and arrows select, / searches, Escape closes the details, the s
   assert.deepEqual(s.did, ["close"]);
 });
 
+test("the selected card scrolls into view: its column and the board; again once the details narrowed the board", async () => {
+  const s = await open(MIXED()), seen = s.scrolls();
+  await s.key("j");
+  await s.key("j");
+  assert.deepEqual(seen.splice(0), [["board", 0], ["needs", 0], ["board", 0], ["needs", 1]]);
+  await s.resize(600);
+  assert.deepEqual(seen.splice(0), [["board", 0], ["needs", 1]], "the details opened");
+  await s.resize(900);
+  assert.deepEqual(seen, [], "a resized window doesn't scroll");
+  await s.escape();
+  await s.tap("card-d");
+  assert.deepEqual(seen, [], "a click: nothing before the layout");
+  await s.resize(500);
+  assert.deepEqual(seen.splice(0), [["board", 3], ["ended", 2]]);
+  await s.tap("card-f");
+  await s.resize(400);
+  assert.deepEqual(seen, [], "once per opening");
+});
+
 test("loading says so; a failed list says why and keeps the runs; no runs says how to start one", async () => {
   const s = await open();
   assert.match(s.text("run-empty"), /No runs yet\. Start one with Start work…/);
   assert.equal(s.$("run-filters"), null);
+  assert.equal(s.$("run-board"), null);
 
   const real = host.exec;
   const fail = () => { host.exec = async (cmd, args, o) => (args[1] === "list" ? { code: 1, stdout: "", stderr: "disk on fire" } : real(cmd, args, o)); };
@@ -434,7 +510,7 @@ test("loading says so; a failed list says why and keeps the runs; no runs says h
   fail();
   await s.relist([]);
   assert.ok(s.$("runs-error"));
-  assert.ok(s.$("row-d"), "kept");
+  assert.ok(s.$("card-d"), "kept");
 
   host.exec = real;
   globalThis[Symbol.for("herdr-factory.runs.v1")].runs = null; // as before the first list
@@ -442,19 +518,24 @@ test("loading says so; a failed list says why and keeps the runs; no runs says h
   assert.equal(s.text("run-empty"), "Loading…");
 });
 
-test("no projects: the offer to add one comes above the runs", async () => {
+test("no projects: the offer to add one comes above the runs, outside what scrolls to a card", async () => {
   const s = await open({ projects: [], runs: [done("d", HOUR)] });
-  const list = all(s.$("run-list")).map((x) => called(x, "id")?.[0]).filter(Boolean);
-  assert.ok(list.indexOf("empty") >= 0 && list.indexOf("empty") < list.indexOf("row-d"), list.join());
+  const drawn = s.ids(/./);
+  assert.ok(drawn.indexOf("empty") >= 0 && drawn.indexOf("empty") < drawn.indexOf("run-board"), drawn.join());
   assert.ok(s.$("empty-add"));
+  assert.deepEqual(s.ids(/^empty/, "run-board"), []);
+  const none = await open({ projects: [] });
+  assert.ok(none.$("empty-add") && none.$("run-empty"));
 });
 
-test("200 runs are all there, and drawing them starts no process and reads no file", async () => {
-  const s = await open({ runs: Array.from({ length: 200 }, (_, i) => done("r" + i, i * MIN, { reportAt: 1 })) });
+test("200 runs: Ended draws 10 until Show all, and drawing starts no process and reads no file", async () => {
+  const s = await open({ runs: Array.from({ length: 200 }, (_, i) => done("r" + i, i * MIN, { reportAt: 1, gone: true })) });
   const touched = () => [s.w.ran.length, s.w.commands.length];
   const before = touched();
   host.readTextFile = () => assert.fail("read while drawing");
-  assert.equal(s.ids(/^row-/).length, 200);
+  assert.equal(s.ids(/^card-/).length, 10);
+  await s.tap("show-all");
+  assert.equal(s.ids(/^card-/).length, 200);
   await settle();
   assert.deepEqual(touched(), before);
 });
@@ -469,7 +550,7 @@ test("Past runs…: closes the screen and opens the dialog; only on the Dashboar
 });
 
 test("From an issue…: a run selected or a filter used before git has answered keeps the Dashboard", async () => {
-  for (const act of [(s) => s.tap("row-w"), (s) => s.tap("state-ended"), (s) => s.find("title")]) {
+  for (const act of [(s) => s.tap("card-w"), (s) => s.tap("runbook:bug"), (s) => s.find("title")]) {
     const s = await open(MIXED());
     s.view.landing = true; // the current space's project is still to be shown
     await act(s);

@@ -1,19 +1,21 @@
-// The Dashboard: the filters, every run in three groups, and the selected run's details beside them
+// The Dashboard: the filters, every run on a board with a column per state, and the selected run's details beside it
 // (run-detail.js). `view` is the screen (main.js): it holds the state and carries the actions out.
 // dashboard.js has the rules.
 
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Popover } from "gpui-base";
-import { settings, spaces, terminals } from "herdr";
-import { GROUPS, OTHER, blockOf, blocks, counts, emptyText, entries, grouped, matching, stateOf, timeOf } from "./dashboard.js";
+import { h_flex, v_flex, Popover, Scrollbar } from "gpui-base";
+import { spaces, terminals } from "herdr";
+import { OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "./dashboard.js";
 import { bars, goTo, refOf, titleOf } from "./run-state.js";
 import { runsError, runsNow } from "./run-store.js";
 import { color, dot } from "./run-ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
-// The app's px of the list's width: under NARROW a row's parts are stacked, from WIDE its state has room to be read.
-const NARROW = 700, WIDE = 900;
+// A column's least width: under four of them the board scrolls sideways.
+const COLUMN = 260;
+// What each key moves by: [columns, cards].
+const MOVES = { down: [0, 1], j: [0, 1], up: [0, -1], k: [0, -1], left: [-1, 0], h: [-1, 0], right: [1, 0], l: [1, 0] };
 
 /** Every run as the Dashboard sees it now. Once per draw: the side menu counts the same ones. */
 export const runsOf = (view) => entries(runsNow() ?? [], {
@@ -26,21 +28,30 @@ function projectChosen(view) {
   return project === OTHER || view.store.projects.some((p) => p.id === project) ? project : null;
 }
 
-/** Those that the project choice and the search keep. */
-const kept = (view, all) => matching(all, { project: projectChosen(view), words: view.fields.runs.value() });
-
-/** What the filters keep of `all`: `found` for the state counts, `groups` for the list. */
-function listed(view, all) {
-  const found = kept(view, all);
-  return { found, groups: grouped(found, view.runFilters.state) };
+/** The chosen runbook: null for all, also once no run has the chosen one. */
+function runbookChosen(view) {
+  const { runbook } = view.runFilters;
+  return (runsNow() ?? []).some((r) => r.runbook === runbook) ? runbook : null;
 }
 
+/** Those that the filters and the search keep. */
+const kept = (view, all) => matching(all, { project: projectChosen(view), runbook: runbookChosen(view), words: view.fields.runs.value() });
+
+/** The board of what they keep. */
+const boardOf = (view, all) => columns(kept(view, all), view.runAll);
+
+/** Where the selected run is among them: its column, or -1. */
+const columnOfSelected = (view, board) => board.findIndex((c) => c.entries.some((e) => e.run.id === view.runSelected));
+
 /**
- * The selected run, or null. It is let go once it is no longer listed, or the project choice or the
- * search leave it out. Not for its state: the details stay when a run changes that.
+ * The selected run, or null. It is let go once it is no longer listed, or the filters or the search
+ * leave it out. Not for its state: the details stay when a run changes that. A chosen runbook that no
+ * run has any more is let go too, so that it doesn't come back chosen.
  */
 export function keepRun(view) {
-  if (!view.runSelected || !runsNow()) return null;
+  if (!runsNow()) return null;
+  view.runFilters.runbook = runbookChosen(view);
+  if (!view.runSelected) return null;
   const e = kept(view, runsOf(view)).find((x) => x.run.id === view.runSelected);
   if (!e) view.runSelected = null;
   return e?.run ?? null;
@@ -66,32 +77,29 @@ function select(view, id, cx) {
   cx.notify();
 }
 
-/** Scrolls the list to the selected run. */
+/** Scrolls the board to the selected run's column, and that one to its card. */
 function reveal(view) {
-  // With a run selected the cards are one to a block. The offer of a project, if any, comes first.
-  const i = blockOf(blocks(listed(view, runsOf(view)).groups, 1), view.runSelected);
-  if (i >= 0) view.runScroll.scroll_to_item(i + (view.noProjects() ? 1 : 0));
+  const board = boardOf(view, runsOf(view)), c = columnOfSelected(view, board);
+  if (c < 0) return;
+  view.runBoardScroll.scroll_to_item(c);
+  const i = board[c].cards.findIndex((e) => e.run.id === view.runSelected);
+  if (i >= 0) view.runScrolls[board[c].id].scroll_to_item(i);
 }
 
-/** The list was laid out: its rows go by its width. `width`: window px, which the app's zoom scales. */
-function resized(view, width, cx) {
-  const own = width / settings().zoom, layout = own < NARROW ? "narrow" : own < WIDE ? "" : "wide";
-  // Opening the details narrowed the list, so what is above the selected run grew. Only that once: a
-  // later size is the person resizing the window, who may be reading further down.
-  const opened = view.runOpened;
+/** The board was laid out. Opening the details narrows it, which can put the selected card out of sight. */
+function resized(view, cx) {
+  // Only that once: a later size is the person resizing the window, who may be looking elsewhere.
+  if (!view.runOpened) return;
   view.runOpened = false;
-  if (opened) reveal(view);
-  else if (layout === view.runLayout) return;
-  view.runLayout = layout;
+  reveal(view);
   cx.notify();
 }
 
-/** After a filter or the search changed: a run that they leave out isn't shown beside the list either. */
+/** After a filter or the search changed: a run that they leave out isn't shown beside the board either. */
 export function refilter(view, cx) {
   view.landing = false;
-  const shown = () => listed(view, runsOf(view)).groups.some((g) => g.entries.some((e) => e.run.id === view.runSelected));
-  if (view.runSelected && !shown()) view.runSelected = null;
-  view.runScroll.scroll_to_item(0);
+  keepRun(view);
+  for (const scroll of Object.values(view.runScrolls)) scroll.scroll_to_item(0);
   cx.notify();
 }
 
@@ -101,18 +109,28 @@ function filter(view, change, cx) {
   refilter(view, cx);
 }
 
+/** The run a key goes to, or null to stay. */
+function move(view, board, [across, down]) {
+  let c = columnOfSelected(view, board);
+  if (c < 0) return board.find((column) => column.cards.length)?.cards[0] ?? null;
+  const at = board[c].entries.findIndex((e) => e.run.id === view.runSelected);
+  if (across) {
+    do c += across; while (board[c] && !board[c].cards.length);
+    if (!board[c]) return null;
+  }
+  const { cards } = board[c];
+  // A selected run that fell below the shown ones moves to the last of those.
+  return cards[Math.max(0, Math.min(cards.length - 1, at + down))];
+}
+
 /** A key on the Dashboard; main.js has seen that nothing else wants it. */
 export function runKey(view, e, cx) {
-  const { groups } = listed(view, runsOf(view)), order = groups.flatMap((g) => g.entries);
-  const at = order.findIndex((x) => x.run.id === view.runSelected);
-  const go = (i) => {
-    if (!order.length) return;
-    select(view, order[Math.max(0, Math.min(order.length - 1, i))].run.id, cx);
+  if (Object.hasOwn(MOVES, e.key)) {
+    const to = move(view, boardOf(view, runsOf(view)), MOVES[e.key]);
+    if (!to) return;
+    select(view, to.run.id, cx);
     reveal(view);
-  };
-  if (e.key === "down" || e.key === "j") go(at + 1);
-  else if (e.key === "up" || e.key === "k") go(at - 1);
-  else if (e.key === "/" && runsNow()?.length) { view.fields.runs.focus(); cx.stop_propagation(); } // without runs there is no field
+  } else if (e.key === "/" && runsNow()?.length) { view.fields.runs.focus(); cx.stop_propagation(); } // without runs there is no field
 }
 
 function projectChoice(view, t, all) {
@@ -131,11 +149,13 @@ function projectChoice(view, t, all) {
           .on_click((_e, cx) => filter(view, { project: id }, cx)).child(name)))));
 }
 
-function filterBar(view, t, all, found) {
-  const n = counts(found), { state } = view.runFilters;
+function filterBar(view, t, all) {
+  const chosen = runbookChosen(view);
+  const runbook = (id, name, key) => choice(t, key, name, chosen === id, (_e, cx) => filter(view, { runbook: id }, cx));
   return h_flex().id("run-filters").flex_none().flex_wrap().gap(6).items_center().pb(8)
-    .children([[null, "All"], ...GROUPS].map(([id, name]) => choice(t, "state-" + (id ?? "all"), `${name} ${n[id ?? "all"]}`, state === id, (_e, cx) => filter(view, { state: id }, cx))))
-    .child(div().flex_1())
+    .child(h_flex().id("run-runbooks").flex_1().min_w(200).flex_wrap().gap(6)
+      .child(runbook(null, "All runbooks", "runbook-all"))
+      .children(runbooksOf(all).map(([id, title]) => runbook(id, title, "runbook:" + id))))
     .child(projectChoice(view, t, all))
     .child(h_flex().w(220).flex_none().child(field(t, "run-search-field", view.fields.runs, view.editing === "runs")));
 }
@@ -157,62 +177,47 @@ const goButton = (view, t, run, open) => {
   return to ? button(t, "go-" + run.id, "Go to its space", () => goThere(view, to)) : null;
 };
 
-/** A run that needs the person: its question in full, and Answer when a terminal waits. */
-function card(view, t, e, open) {
-  const { run: r, c } = e, on = r.id === view.runSelected, go = goButton(view, t, r, open), failed = failure(view, t, r);
-  return v_flex().id("card-" + r.id).flex_1().min_w(320).gap(6).p(10).rounded(8).cursor_pointer()
-    .border(1).border_color(on ? t.accent : t.border).bg(on ? t.selected : t.surface)
+/** One run. One that needs the person stands out, with its question in full and Answer when a terminal waits. */
+function card(view, t, e, open, now) {
+  const { run: r, c } = e, on = r.id === view.runSelected, needs = e.group === "needs";
+  const go = goButton(view, t, r, open), failed = failure(view, t, r), said = stateOf(e);
+  const state = div().id("run-state:" + r.id).w_full().min_w(0).text_size(12).text_color(c.kind === "failed" ? t.blocked : needs ? t.foreground : t.muted);
+  return v_flex().id("card-" + r.id).flex_none().gap(6).p(10).rounded(8).cursor_pointer()
+    .border(1).border_color(on ? t.accent : needs ? t.blocked : t.border).bg(on ? t.selected : t.surface)
     .on_mouse_down("left", stop).on_click((_e, cx) => select(view, r.id, cx))
     .child(h_flex().gap(8).items_center().child(dot(t, c.kind))
       .when(!!e.project, (el) => el.child(square(e.project)))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().child(titleOf(r))))
-    .child(div().truncate().text_size(11.5).text_color(t.muted).child(meta(e)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(meta(e)))
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(timeOf(e, now))))
+    .child(div().w_full().min_w(0).font_semibold().child(titleOf(r)))
     .child(stageBars(t, e))
-    .child(div().child(c.text))
+    .child(needs ? state.child(said) : state.truncate().tooltip(said).child(said))
     .when(!!failed, (el) => el.child(failed))
-    .child(h_flex().gap(8)
+    .child(h_flex().flex_wrap().gap(8)
       .when(!!c.terminal, (el) => el.child(button(t, "answer-" + r.id, "Answer", () => view.answerRun(c.terminal), true)))
       .when(!!go, (el) => el.child(go)));
 }
 
-/** A working or ended run: on one line, or stacked when the list is narrow. Every row has the same columns. */
-function row(view, t, e, open, now) {
-  const { run: r, c } = e, on = r.id === view.runSelected, go = goButton(view, t, r, open), failed = failure(view, t, r);
-  const narrow = view.runLayout === "narrow", said = stateOf(e);
-  const state = div().id("run-state:" + r.id).min_w(0).truncate().text_size(11.5).text_color(c.kind === "failed" ? t.blocked : t.muted).tooltip(said).child(said);
-  const time = div().flex_none().text_size(11.5).text_color(t.dim).child(timeOf(e, now));
-  const lines = v_flex().id("lines-" + r.id).flex_1().min_w(0).gap(narrow ? 3 : 0)
-    .child(div().truncate().child(titleOf(r)))
-    .child(div().truncate().text_size(11.5).text_color(t.muted).child(meta(e)))
-    .when(!!failed, (el) => el.child(failed))
-    .when(narrow, (el) => el
-      .child(h_flex().gap(8).items_center().child(state.flex_1()).child(time))
-      .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).child(stageBars(t, e))).when(!!go, (x) => x.child(go))));
-  const line = h_flex().id("row-" + r.id).flex_none().gap(10).items_center().px(8).py(6).border_b(1).border_color(t.border).cursor_pointer()
-    .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-    .on_mouse_down("left", stop).on_click((_e, cx) => select(view, r.id, cx))
-    .child(dot(t, c.kind))
-    .child(e.project ? square(e.project) : div().size(18).flex_none())
-    .child(lines);
-  if (narrow) return line;
-  return line
-    .child(v_flex().w(view.runLayout === "wide" ? 340 : 170).flex_none().gap(4).child(stageBars(t, e)).child(state))
-    .child(time.w(70))
-    .child(h_flex().w(112).flex_none().justify_end().when(!!go, (el) => el.child(go))); // also empty: the columns line up
+/** A column: its heading, and its cards, one child each so that it can scroll to one. */
+function column(view, t, { id, name, none, entries: runs, cards }, { open, now, filtered }) {
+  return v_flex().id("column-" + id).flex_1().min_w(COLUMN).min_h(0)
+    .child(div().id("head-" + id).flex_none().pt(4).pb(6).text_size(11.5).font_semibold().text_color(t.muted).child(`${name} ${runs.length}`))
+    .child(v_flex().id("cards-" + id).flex_1().min_h(0).gap(8).pb(12).overflow_y_scrollbar().track_scroll(view.runScrolls[id])
+      // The board takes a wheel's up and down as sideways: not one that is meant for a column.
+      .on_scroll_wheel((e, cx) => { if (Math.abs(e.delta.y) > Math.abs(e.delta.x)) cx.stop_propagation(); })
+      .children(cards.map((e) => card(view, t, e, open, now)))
+      .when(!runs.length, (el) => el.child(div().id("none-" + id).flex_none().text_size(12).text_color(t.dim).child(filtered ? "Nothing matches." : none)))
+      .when(runs.length > cards.length, (el) => el.child(h_flex().flex_none().justify_center()
+        .child(button(t, "show-all", `Show all ${runs.length}`, (_e, cx) => { view.runAll = true; cx.notify(); })))));
 }
 
-/** The cards or rows of the groups, one child each, so that the list can scroll to one. */
-function list(view, t, groups) {
-  const columns = view.runSelected ? 1 : 2, open = spaces(), now = Date.now();
-  return blocks(groups, columns).map(({ group, cards, row: e }) => {
-    if (group) return div().id("group-" + group.id).flex_none().pt(10).pb(6).text_size(11.5).font_semibold().text_color(t.muted)
-      .child(`${group.name} ${group.entries.length}`);
-    if (e) return row(view, t, e, open, now);
-    // Two to a line while both fit; a lone last card keeps its half.
-    return h_flex().flex_none().flex_wrap().items_stretch().gap(10).pb(10)
-      .children(cards.map((x) => card(view, t, x, open)))
-      .when(cards.length < columns, (el) => el.child(div().flex_1().min_w(320)));
-  });
+/** The four columns side by side; sideways it scrolls when they don't fit. */
+function board(view, t, list, filtered) {
+  const at = { open: spaces(), now: Date.now(), filtered };
+  return v_flex().relative().flex_1().min_h(0)
+    .child(h_flex().id("run-board").size_full().items_stretch().gap(10).overflow_x_scroll().track_scroll(view.runBoardScroll)
+      .children(columns(list, view.runAll).map((c) => column(view, t, c, at))))
+    .child(Scrollbar.horizontal("run-board").viewport_from_layout().absolute().bottom(0).left(0).right(0).h(9));
 }
 
 function side(view, t, r) {
@@ -228,22 +233,23 @@ function side(view, t, r) {
 /** `all`: runsOf(view). `offer`: what comes above the runs while there is no project, or null. */
 export function dashboardTab(view, t, all, offer) {
   const total = runsNow() ? all.length : null, error = runsError();
-  const { found, groups } = listed(view, all), project = projectChosen(view);
+  const found = kept(view, all), project = projectChosen(view), runbook = runbookChosen(view), words = view.fields.runs.value();
   const selected = found.find((e) => e.run.id === view.runSelected);
-  const empty = emptyText({
-    total, error, state: view.runFilters.state, words: view.fields.runs.value(),
+  const empty = found.length ? "" : emptyText({
+    total, error, words,
     project: project === null ? null : view.store.projects.find((p) => p.id === project)?.name ?? "other folders",
+    runbook: runbook === null ? null : runbooksOf(all).find(([id]) => id === runbook)[1],
   });
+  const why = empty ? div().id("run-empty").flex_none().py(8).text_color(t.muted).child(empty) : null;
+  const filtered = project !== null || runbook !== null || !!words.trim();
+  // Without any run there is no board: the offer and the line that says why scroll by themselves.
+  const content = total
+    ? [...(offer ? [v_flex().id("run-offer").flex_none().max_h(260).overflow_y_scroll().child(offer)] : []), ...(why ? [why] : []), board(view, t, found, filtered)]
+    : [v_flex().id("run-list").flex_1().min_h(0).overflow_y_scrollbar().children([offer, why].filter(Boolean))];
   return v_flex().id("dashboard").flex_1().min_h(0).pt(14)
-    .when(!!total, (el) => el.child(filterBar(view, t, all, found)))
+    .when(!!total, (el) => el.child(filterBar(view, t, all)))
     .when(!!error, (el) => el.child(div().id("runs-error").flex_none().pb(8).text_color(t.blocked).child("Couldn't list the runs: " + error)))
     .child(h_flex().flex_1().min_h(0).items_stretch()
-      .child(v_flex().id("run-column").flex_1().min_w(0).min_h(0).on_size_change((size, cx) => resized(view, size.width, cx))
-        .child(v_flex().id("run-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.runScroll)
-          .children([
-            ...(offer ? [offer] : []),
-            ...list(view, t, groups),
-            ...(!groups.length && empty ? [div().id("run-empty").flex_none().py(16).text_color(t.muted).child(empty)] : []),
-          ])))
+      .child(v_flex().id("run-column").flex_1().min_w(0).min_h(0).on_size_change((_size, cx) => resized(view, cx)).children(content))
       .when(!!selected, (el) => el.child(side(view, t, selected.run))));
 }
