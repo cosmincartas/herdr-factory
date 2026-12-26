@@ -411,6 +411,34 @@ test("hundreds of long branches: only the rows asked for are built, and the high
   assert.ok(name, "a row's name is truncated");
   await s.key("enter");
   assert.ok(all(byId(s.draw(), "start-from")).some((x) => says(x) === many[0].name && called(x, "truncate")));
+  const cut = `${many[0].name.slice(0, 28)}…${many[0].name.slice(-28)}`;
+  assert.ok(s.text("start-where").includes(`on branch fix/app-1, from ${cut}, and starts`));
+  await s.key("enter");
+  assert.deepEqual(s.starts(), [base(many[0].ref)]);
+});
+
+test("the delayed focus of a list whose dialog was cancelled, also when opened again, takes no keyboard", async () => {
+  const s = await dialog(), pending = [];
+  s.cx.timer.after = (ms, f) => { if (ms === 50) pending.push(f); return { cancel() {} }; }; // not the wait for comments
+  const late = async () => { for (const f of pending.splice(0)) f(); await settle(); };
+  await s.key("down");
+  await late();
+  assert.equal(s.view.editing, "from"); // while it is open, it does focus the field
+  await s.escape();
+  await s.key("down");
+  await s.tap("start-cancel");
+  await late();
+  assert.equal(s.view.editing, null);
+  await s.key("j");
+  assert.equal(s.view.selected, "jira:APP-2");
+  await s.key("s");
+  await s.key("down");
+  await s.tap("start-cancel");
+  await s.key("s");
+  await late();
+  assert.equal(s.view.editing, null);
+  await s.key("down"); // the new dialog's list works
+  assert.ok(vlist(s));
 });
 
 test("no default branch, a root with a problem, and an answer without branches", async () => {

@@ -9,6 +9,12 @@ import { field, stop } from "./ui.js";
 
 const ROW_H = 24, ROWS = 6;
 
+/** A very long name loses its middle: in a wrapping sentence it would push the buttons off the screen. */
+export function short(name) {
+  const chars = [...name]; // never half a character
+  return chars.length <= 60 ? name : chars.slice(0, 28).join("") + "…" + chars.slice(-28).join("");
+}
+
 export class StartFrom {
   constructor(view) {
     this.view = view;
@@ -47,7 +53,8 @@ export class StartFrom {
     this.at = Math.max(0, this.rows(info).findIndex((b) => b.ref === current));
     this.reveal();
     input.focus();
-    cx.timer.after(50, () => { if (this.open) input.focus(); }); // the field is only there after the next draw
+    // The field is only there after the next draw. A dialog that is gone by then takes no keyboard.
+    cx.timer.after(50, () => { if (this.open && this.view.dialog?.from === this) input.focus(); });
     cx.notify();
   }
 

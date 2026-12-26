@@ -7,7 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, spaces } from "herdr";
 import { goTo } from "./run-state.js";
 import { command, refresh, runsNow } from "./run-store.js";
-import { StartFrom } from "./start-from.js";
+import { short, StartFrom } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
 
 const START_MS = 480000;
@@ -144,7 +144,7 @@ class StartWork {
         .child(v_flex().id("runbooks").flex_initial().min_h(0).gap(6).overflow_y_scroll().children(i.runbooks.map(card)))
         .when(this.from.usable(i), (el) => el.children(this.from.render(t, i, this.busy)))
         .when(!!chosen?.branch, (el) => el.child(line("start-where",
-          `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}${from ? `, from ${from.name}` : ""}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted).min_w(0)))
+          `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}${from ? `, from ${short(from.name)}` : ""}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted).min_w(0)))
         .when(!!i.root.problem, (el) => el
           .child(line("start-root", i.root.problem))
           .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))
