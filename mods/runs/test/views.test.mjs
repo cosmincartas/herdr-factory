@@ -183,7 +183,7 @@ for (const props of [{}, { part: "list" }]) test(`Past runs ${JSON.stringify(pro
   assert.equal(byId(el, "go"), null); // nowhere to go
 });
 
-test("Past runs: a slow older report or diff that ends last doesn't replace the newer one", async () => {
+test("Past runs: a slow report or diff shows until a newer one has ended, and never replaces a newer one", async () => {
   const w = await view({ part: "list" }, { runs: [{ ...RUN, reportAt: 1 }], files: { "/runs/a/report.md": "First report" } });
   const reads = [], diffs = [], { exec } = host;
   const later = (list) => new Promise((done) => list.push(done));
@@ -193,13 +193,22 @@ test("Past runs: a slow older report or diff that ends last doesn't replace the 
     w.runs = [{ ...RUN, reportAt }];
     const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; w.cx.timers.find(([ms]) => ms === 2000)[1](w.cx); await settle();
   };
+  const end = async (i, report, diff) => { reads[i](report); diffs[i](diff); await settle(); return w.draw(); };
+
   await relist(2);
   await relist(3);
   assert.deepEqual([reads.length, diffs.length], [2, 2]);
-  reads[1]("Newer report"); diffs[1]("2 files changed"); await settle();
-  reads[0]("Older report"); diffs[0]("1 file changed"); await settle();
-  const el = await w.draw();
-  has(el, "Newer report", "2 files changed"); lacks(el, "Older report", "1 file changed");
+  let el = await end(0, "Report A", "diff A");
+  has(el, "Report A", "diff A"); // although the next is on its way
+  el = await end(1, "Report B", "diff B");
+  has(el, "Report B", "diff B"); lacks(el, "Report A", "diff A");
+
+  await relist(4);
+  await relist(5);
+  el = await end(3, "Report D", "diff D");
+  has(el, "Report D", "diff D");
+  el = await end(2, "Report C", "diff C");
+  has(el, "Report D", "diff D"); lacks(el, "Report C", "diff C");
 });
 
 test("an older run that is going comes in short: its question and buttons are there, its activity says why not", async () => {

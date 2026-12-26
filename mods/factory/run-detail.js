@@ -18,20 +18,22 @@ export class RunDetail {
     this.open = open;
     this.go = go;
     this.stopper = new Stopper();
-    this.extra = {}; // the shown run's { id, diff, report, reportAt, and how many reads of each were started }
+    this.extra = {}; // the shown run's { id, diff, report, reportAt, and load's read numbers }
   }
 
   /** What the list leaves out, for the shown run only: its report and the size of its changes. */
   load(r, cx) {
-    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0 };
+    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0, reported: 0, diffed: 0 };
     const x = this.extra;
-    // A slow read can end after a newer one: only the latest of each stores what it found.
+    // Reads are numbered as they start: a slow one can end after a newer one, and is dropped then. One that
+    // a later read is only on its way behind still shows, else updates faster than the read would show nothing.
     if (x.reportAt !== r.reportAt) {
       x.reportAt = r.reportAt;
       const n = ++x.reports;
       cx.spawn(async (cx) => {
         const report = r.reportAt ? await readRunFile(r, "report.md") : "";
-        if (n !== x.reports) return;
+        if (n <= x.reported) return;
+        x.reported = n;
         x.report = report;
         cx.notify();
       });
@@ -40,7 +42,8 @@ export class RunDetail {
       const n = ++x.diffs;
       cx.spawn(async (cx) => {
         const diff = await command(["diff", r.id]).then((d) => d.diff, () => null);
-        if (n !== x.diffs) return;
+        if (n <= x.diffed) return;
+        x.diffed = n;
         x.diff = diff;
         cx.notify();
       });
