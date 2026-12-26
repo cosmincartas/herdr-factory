@@ -110,7 +110,7 @@ test("jira: no site, and several sites", async (t) => {
   const nowhere = await setup(t, [{ jira: ["APP"] }], sites);
   const data = await nowhere.run(only("https://nowhere"));
   assert.deepEqual(data.projects[0].units, [JR]);
-  assert.deepEqual(data.units.map((x) => x.error), [{ kind: "missing", text: "APP: not found, or this login can't see it" }]);
+  assert.deepEqual(data.units.map((x) => x.error), [{ kind: "missing", text: "not found, or this login can't see it" }]);
 });
 
 test("jira: an empty project is real when it can be seen; a refused search keeps Jira's words", async (t) => {
@@ -136,7 +136,7 @@ test("a failing unit keeps its older issues and their time; the others refresh",
   const after = await run(trackers((path, params) => (params?.q?.includes("me/app") ? fail(422, "Validation Failed") : undefined)));
   const u = unit(after, GH);
   assert.deepEqual([u.issues, u.fetched], [unit(before, GH).issues, unit(before, GH).fetched]);
-  assert.deepEqual(u.error, { kind: "missing", text: "me/app: not found, or this login can't read it" });
+  assert.deepEqual(u.error, { kind: "missing", text: "not found, or this login can't read it" });
   assert.equal(unit(after, "github:github.com/me/lib").error, null);
 });
 

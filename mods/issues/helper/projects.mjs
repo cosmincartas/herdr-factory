@@ -82,15 +82,15 @@ async function search(connector, source, name, login) {
     refused = e;
   }
   if (!found?.issues.length && !(await connector.hasProject(source, name, login)))
-    throw Object.assign(new Error(`${name}: not found, or this login can't see it`), { kind: "missing" });
+    throw Object.assign(new Error("not found, or this login can't see it"), { kind: "missing" });
   if (refused) throw refused;
   return found;
 }
 
 /** `kind` says what the person can do: only "login" is solved by connecting again. */
-function failure(e, source, name, token) {
+function failure(e, source, token) {
   let kind = e?.kind ?? "other", text = explain(e);
-  if (e?.status === 422 && source.provider === "github") [kind, text] = ["missing", `${name}: not found, or this login can't read it`];
+  if (e?.status === 422 && source.provider === "github") [kind, text] = ["missing", "not found, or this login can't read it"];
   else if (e?.status === 401) {
     // A new OAuth login would not be used: the source's own token setting wins.
     if (source.tokenCommand || source.tokenEnv) text = "Login rejected (401): check the token setting in connectors.json";
@@ -124,7 +124,7 @@ async function fetchUnit(unit, { connectors, get, signedIn, identity, time }) {
     const { issues, truncated } = await Promise.race([read(), time.over]);
     return record(unit, { fetched: Date.now(), truncated, issues: [...new Map(issues.map((x) => [x.key, x])).values()] });
   } catch (e) {
-    return record(unit, { error: failure(e, source, name, token) });
+    return record(unit, { error: failure(e, source, token) });
   }
 }
 
