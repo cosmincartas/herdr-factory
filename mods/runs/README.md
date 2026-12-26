@@ -52,18 +52,13 @@ open in its worktree. With several runs, the newest shows.
 
 Above the terminals of a space with a run, a **strip** shows the issue, the runbook, the time, the stages and **Stop**
 (press twice). Click a stage to see it in the Run tab. When the run asks you something, the question takes the place of
-the stages, with a button per answer when the orchestrator gave options, and one that opens its terminal. Click the
+the stages, with **Answer**, which opens the terminal that waits for you: you answer there. Click the
 question to read it in full in the Run tab. To do without the strip, choose **Run tab only** under Settings > Look >
 Run stages.
 
-An answer goes to the orchestrator once, as text. When its last message hasn't been looked at, the button shows its
-terminal first. Herdr waits up to a minute while someone types in that terminal. The answer isn't sent when the
-orchestrator is working, has ended, or waits at a prompt of its own: the strip says so. When it isn't sure that the
-answer arrived, look at the terminal; it can't be sent again with the button.
-
 In the space's side panel (the tabs at the right end of the tab row, only in a space with a run):
 
-- **Run:** the state, the question in full with the same answer buttons, buttons that open the terminals, **Stop**, the
+- **Run:** the state, the question in full with **Answer**, buttons that open the terminals, **Stop**, the
   stages, and the report. Click a stage to read what the runbook asks of it and what came out; click the current one to
   follow the run again. The runbook's text is the one the run started with. For a run from before that was kept, it is
   today's if the stages still match. For a run on a goal it also shows the goal.
