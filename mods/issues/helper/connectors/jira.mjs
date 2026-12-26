@@ -4,7 +4,7 @@
 // brings it, for a token with scopes set "cloudId".
 
 import { adfToMarkdown } from "./adf.mjs";
-import { baseUrl, issue, sourceToken } from "./shared.mjs";
+import { HttpError, baseUrl, issue, sourceToken } from "./shared.mjs";
 
 export const DEFAULT_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 const FIELDS = "summary,status,issuetype,priority,assignee,labels,project,updated,description";
@@ -44,15 +44,17 @@ export function toIssue(source, x) {
   });
 }
 
-export async function list(source, { token, oauth, cloudId = source.cloudId, get }) {
+export async function list(source, { token, oauth, email = source.email, cloudId = source.cloudId, get }) {
   const base = cloudId ? "https://api.atlassian.com/ex/jira/" + cloudId : baseUrl(source.site, "site");
-  const headers = { Authorization: oauth ? "Bearer " + token : "Basic " + Buffer.from(source.email + ":" + token).toString("base64") };
+  const headers = { Authorization: oauth ? "Bearer " + token : "Basic " + Buffer.from(email + ":" + token).toString("base64") };
   const found = [];
   const seen = new Set();
   let truncated = false;
   for (let next; ; ) {
-    const { json } = await get(base + "/rest/api/3/search/jql",
-      { jql: source.jql ?? DEFAULT_JQL, fields: FIELDS, maxResults: Math.min(100, source.limit), nextPageToken: next }, headers);
+    const { json, headers: answer } = await get(base + "/rest/api/3/search/jql",
+      { jql: source.jql ?? DEFAULT_JQL, fields: FIELDS, maxResults: Math.min(100, source.limit), nextPageToken: next }, headers, { redirect: "manual" });
+    // Jira answers a bad Basic login 200 with no issues; only this header tells.
+    if (!oauth && answer?.get("x-seraph-loginreason")?.includes("AUTHENTICATED_FAILED")) throw new HttpError(401);
     found.push(...(json.issues ?? []));
     next = json.nextPageToken;
     // Jira has returned the same token twice and never set isLast: stop on a token already used.

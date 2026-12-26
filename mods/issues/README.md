@@ -63,9 +63,56 @@ You register the OAuth app yourself, once per provider (the login prints these s
 GitHub needs a GitHub App, not an OAuth App: an OAuth App can read private issues only with the `repo` scope, which can
 also write code.
 
+## Jira with an API token
+
+The Factory screen's **Connections** page connects Jira Cloud without a terminal and without an OAuth app of your own.
+Its form has three fields:
+
+- **Site:** `https://acme.atlassian.net`. A pasted page address works too: only the site is used.
+- **Email:** your Atlassian account's.
+- **API token:** from <https://id.atlassian.com/manage-profile/security/api-tokens>. A token with scopes needs
+  `read:jira-user` and `read:jira-work`.
+
+**Connect** asks Atlassian whether the login works before it saves anything, then adds a source to `connectors.json`. It
+replaces an OAuth login of the same site. When it fails, nothing is saved:
+
+| Message | What to do |
+|---|---|
+| Enter the site, your Atlassian email and an API token. / Enter the site as an https address… | A field is empty or too long, or the site isn't an https address. |
+| This site has tokenCommand or tokenEnv in connectors.json… | That setting wins over the form, so remove it first. |
+| Couldn't reach Atlassian… | Check your network. |
+| There is no Jira Cloud site at that address… | Check the site. Jira Server and Data Center aren't supported. |
+| Atlassian rejected the login… | Wrong email, wrong or expired token, or an account without Jira on that site: Atlassian doesn't say which. |
+| This token can't read issues… | The token has scopes, and not the two above. |
+| This account may not use Jira on this site. | Ask the site's admin for access. |
+| Atlassian is busy or has a problem… | Try later. |
+| The token didn't reach the helper… | Try again. If you use a proxy, add `127.0.0.1` to `NO_PROXY`. |
+| Couldn't save the token… / …connectors.json couldn't be written. / Couldn't read connectors.json… | Fix the keyring or the file. |
+
+A login that Atlassian refuses later (revoked or expired) shows as rejected on the page, with the form for a new token.
+
+**Where the token is kept:** in the system keyring, else in `credentials.json` (both described below), and nowhere else.
+It is sent only to your site and `api.atlassian.com`, over HTTPS, and no redirect is followed.
+
+**Remove** deletes the login from this computer and says so if the keyring couldn't. The source stays in
+`connectors.json`. To revoke the token, delete it on Atlassian's API tokens page.
+
+**How the screen hands the token over.** Herdr's `exec` can't write to a program's input, and other programs can see
+arguments, so the token goes over loopback (`helper/connections.mjs`):
+
+1. The helper listens on `127.0.0.1` and writes a port and two one-time values to a file only you can read, in
+   `~/.local/share/herdr-factory/connect/`. The token is never in that file.
+2. The screen first asks the helper for one of those values. Only our helper can answer, so the token isn't sent to
+   another program that holds the port.
+3. The screen posts the token once. The helper ignores every other request, including any from a web page or through a
+   proxy, stops after 30 seconds without a token, and deletes the file.
+
+This is safe because the token is only in memory and on loopback, and other users of this computer can't read the file.
+A program running as you could read your logins anyway.
+
 Logins are kept in the system keyring through `secret-tool`. Without one (macOS too, for now) they go to
-`~/.local/share/herdr-factory/credentials.json`, readable only by you. `logout` removes them from this computer; revoke
-the app's access in your account settings as well.
+`~/.local/share/herdr-factory/credentials.json`, readable only by you. `logout` and **Remove** delete them from this computer;
+revoke the app's access in your account settings as well.
 
 ## Choose what to show
 
@@ -90,7 +137,7 @@ Connecting adds a source; edit the file to change what it fetches:
 | `site`, `jql` | Jira | Site address; JQL (default: assigned to you and not done) |
 | `tokenCommand`, `tokenEnv` | all | Use a token instead of OAuth: a command that prints it (`["secret-tool", "lookup", …]`) or a variable's name. Jira also needs `email`, and `cloudId` for a token with scopes |
 
-A source's own token setting wins, then OAuth, then the usual login (`gh`, `JIRA_API_TOKEN`). Tokens don't belong in this file.
+A source's own token setting wins, then the stored login (OAuth or API token), then the usual login (`gh`, `JIRA_API_TOKEN`). Tokens don't belong in this file.
 
 ## For automations
 
@@ -115,7 +162,7 @@ node --test mods/issues/test/*.test.mjs
 
 ## Known gaps
 
-- Jira and the OAuth logins are tested against fake servers only, not yet a real account.
+- Jira (API token too) and the OAuth logins are tested against fake servers only, not yet a real account.
 - GitLab is parked: its connector and login are in the code and its tests, but not offered in the dialog.
 - Jira Server and Data Center aren't supported.
 - Comments and attachments aren't fetched.

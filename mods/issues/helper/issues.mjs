@@ -27,7 +27,7 @@ export const STATE = join(homedir(), ".local/state/herdr-factory/issues.json");
 // Without a config file, gh's login is enough to show something.
 const DEFAULT_CONFIG = { sources: [{ id: "github", provider: "github" }] };
 
-/** The OAuth connection a source uses: one per provider and address. */
+/** The stored connection a source uses: one per provider and address. */
 export const connectionKey = (s) => s.provider + ":" + CONNECTORS[s.provider].host(s);
 
 /** The config's sources with defaults filled in. A bad source gets `invalid`, so the others still load. */
@@ -81,9 +81,11 @@ export async function collect(sources, previous, { get = getJson, connectors = C
     try {
       if (s.invalid) throw new Error(s.invalid);
       const c = connectors[s.provider];
-      // The source's own token setting wins, then OAuth, then the provider's usual login.
-      const oauth = s.tokenCommand || s.tokenEnv ? null : await connection(store, connectionKey(s));
-      const login = oauth ? { oauth: true, token: oauth.accessToken, cloudId: oauth.cloudId } : { token: await c.token(s) };
+      // The source's own token setting wins, then the stored login, then the provider's usual one.
+      const saved = s.tokenCommand || s.tokenEnv ? null : await connection(store, connectionKey(s));
+      const login = !saved ? { token: await c.token(s) }
+        : saved.kind === "token" ? { token: saved.token, email: saved.email, cloudId: saved.cloudId }
+        : { oauth: true, token: saved.accessToken, cloudId: saved.cloudId };
       const { issues, truncated, warning } = await c.list(s, { ...login, get });
       const unique = [...new Map(issues.map((x) => [x.key, x])).values()];
       return { info: { ...info, fetched: Date.now(), truncated, warning: warning ?? null, error: null }, issues: unique };

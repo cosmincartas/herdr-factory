@@ -1,4 +1,4 @@
-// Where OAuth connections are kept: the system keyring through secret-tool
+// Where connections (OAuth and Jira API tokens) are kept: the system keyring through secret-tool
 // (GNOME Keyring, KWallet), else a file only this user can read.
 // Secrets are piped to secret-tool, never passed as arguments other programs can see.
 
@@ -12,12 +12,15 @@ const LOCK_STALE_MS = 60e3; // longer than a token request can take
 
 function pipe(cmd, args, input = "") {
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { timeout: 30000 });
+    const p = spawn(cmd, args);
+    // Not spawn's timeout: its timer outlives a program that isn't there and holds the process open.
+    const timer = setTimeout(() => p.kill(), 30000);
+    const end = (result) => { clearTimeout(timer); resolve(result); };
     let stdout = "", stderr = "";
     p.stdout.on("data", (d) => (stdout += d));
     p.stderr.on("data", (d) => (stderr += d));
-    p.on("error", () => resolve({ missing: true, code: -1, stdout: "", stderr: "" }));
-    p.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr: stderr.trim() }));
+    p.on("error", () => end({ missing: true, code: -1, stdout: "", stderr: "" }));
+    p.on("close", (code) => end({ code: code ?? -1, stdout, stderr: stderr.trim() }));
     p.stdin.on("error", () => {});
     p.stdin.end(input);
   });
@@ -69,7 +72,11 @@ export function createStore({ dir = join(homedir(), ".local/share/herdr-factory"
 
     async remove(key) {
       await editFile((all) => key in all && delete all[key]);
-      if (secretTool) await pipe(secretTool, ["clear", ...attrs(key)]);
+      if (!secretTool) return;
+      await pipe(secretTool, ["clear", ...attrs(key)]);
+      // clear's answer isn't enough to say it is gone: look. Only "not there" counts.
+      const r = await pipe(secretTool, ["lookup", ...attrs(key)]);
+      if (!r.missing && !(r.code === 1 && !r.stderr)) throw Object.assign(new Error("the system keyring couldn't delete this login: unlock it and try again"), { code: "keyring" });
     },
 
     /** Runs fn while no other process or call holds `name`. */

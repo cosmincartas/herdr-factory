@@ -99,7 +99,8 @@ async function login(provider, hostArg, store) {
     // A Jira address is often pasted from a page: only the site counts.
     const host = provider === "jira" ? new URL(typed).origin : typed;
     const key = provider + ":" + new URL(host).host;
-    const old = await store.load(key);
+    const saved = await store.load(key);
+    const old = saved?.kind === "token" ? null : saved; // an API token has no OAuth app to offer again
     if (!old) console.log(`\nYou need an OAuth app of your own, once:\n${STEPS[provider](host).join("\n")}\n`);
     const clientId = (await p.ask(old ? `Client ID [${old.clientId}]: ` : "Client ID: ")) || old?.clientId;
     if (!clientId) throw new Error("no client ID given");
@@ -131,7 +132,7 @@ async function main() {
     for (const s of sources) {
       const explicit = s.tokenCommand || s.tokenEnv;
       const c = s.invalid || explicit ? null : await store.load(connectionKey(s));
-      console.log(`${s.id}: ` + (s.invalid ?? (explicit ? "uses its own token setting" : c ? `connected to ${c.host} with OAuth` : "no OAuth connection")));
+      console.log(`${s.id}: ` + (s.invalid ?? (explicit ? "uses its own token setting" : c ? `connected to ${c.host} with ${c.kind === "token" ? "an API token" : "OAuth"}` : "no stored login")));
     }
     return;
   }

@@ -1,11 +1,13 @@
 // OAuth against a fake provider on 127.0.0.1; no real login, no system keyring.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LOGIN, REDIRECT, callback, connection } from "../helper/auth/oauth.mjs";
 import { createStore } from "../helper/auth/store.mjs";
 import { addSource } from "../helper/auth.mjs";
@@ -111,10 +113,36 @@ test("store: private file, keyring failure falls back, stale lock is taken over"
   assert.equal((await stat(s.file)).mode & 0o777, 0o600);
   await s.remove("k");
   assert.deepEqual(JSON.parse(await readFile(s.file, "utf8")), {});
+  // A keyring that answers lookup with an item, or with trouble, hasn't deleted it.
+  for (const secretTool of ["true", join(dir, "locked")]) {
+    await writeFile(join(dir, "locked"), "#!/bin/sh\necho locked >&2\nexit 1\n", { mode: 0o700 });
+    await assert.rejects(createStore({ dir, secretTool }).remove("k"), { code: "keyring" });
+  }
+  await createStore({ dir, secretTool: join(dir, "no-such-program") }).remove("k");
   const { utimes } = await import("node:fs/promises");
   await writeFile(join(dir, "k.lock"), "");
   await utimes(join(dir, "k.lock"), 1, 1);
   assert.equal(await s.lock("k", async () => "ran"), "ran");
+});
+
+test("auth.mjs: an API token is no OAuth app to offer again", async (t) => {
+  // Its own HOME, and a PATH without secret-tool: neither the real config nor the keyring.
+  const home = await temp(t);
+  await mkdir(join(home, ".config/herdr-factory"), { recursive: true });
+  await writeFile(join(home, ".config/herdr-factory/connectors.json"), JSON.stringify({ sources: [{ provider: "jira", site: "https://acme.atlassian.net" }] }));
+  await createStore({ dir: join(home, ".local/share/herdr-factory"), secretTool: null })
+    .save("jira:acme.atlassian.net", { provider: "jira", kind: "token", host: "https://acme.atlassian.net", email: "e", token: "secret-token" });
+  const auth = (argv, input = "") => new Promise((resolve) => {
+    const p = spawn(process.execPath, [fileURLToPath(new URL("../helper/auth.mjs", import.meta.url)), ...argv], { env: { HOME: home, PATH: home } });
+    let out = "";
+    for (const s of [p.stdout, p.stderr]) s.on("data", (d) => (out += d));
+    p.on("close", () => resolve(out));
+    p.stdin.end(input);
+  });
+  assert.equal(await auth(["status"]), "jira: connected to https://acme.atlassian.net with an API token\n");
+  const login = await auth(["login", "jira", "--host", "acme.atlassian.net"], "\n");
+  assert.match(login, /Client ID: /);
+  assert.doesNotMatch(login, /undefined|secret-token/);
 });
 
 test("sources: connecting adds one once and keeps GitHub through gh", async (t) => {
