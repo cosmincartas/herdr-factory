@@ -1,6 +1,5 @@
 // Where the Factory's projects come from and go to: projects.json, read and written one at a time,
-// factory.json's remembered folders (only read), and what git says about a folder. projects.js has
-// the rules.
+// and what git says about a folder. projects.js has the rules.
 
 import { exec, home, readTextFile, writeTextFile } from "herdr";
 import { parse, remotesFrom, repoFrom, serialize } from "./projects.js";
@@ -95,15 +94,6 @@ export class Store {
     } finally {
       await exec("rm", ["-f", temp]).catch(() => {});
     }
-  }
-
-  /** factory.json's repos: [{ key, folder }]. It is another tool's file: what can't be read counts as none. */
-  async remembered() {
-    try {
-      const repos = JSON.parse(await readTextFile(folderOf() + "/factory.json")).repos ?? {};
-      return Object.entries(repos).filter(([, folder]) => typeof folder === "string" && folder)
-        .map(([key, folder]) => ({ key, folder: folder.replace(/^~(?=\/|$)/, home()) }));
-    } catch { return []; }
   }
 
   // ---------- git ----------

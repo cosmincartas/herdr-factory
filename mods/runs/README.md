@@ -105,8 +105,7 @@ Stop again. A start that fails after its terminal opened, and can't end it, also
 
 - `orchestrator`: the command, which gets the first message as its next argument. Don't use a mode that skips permissions:
   the run reads text that other people wrote.
-- `repos`: folders of your code, under a GitHub `owner/repo` or a Jira project's key. The Factory suggests projects from
-  them (see [its README](../factory/README.md)). Runs don't use them, and nothing here writes them.
+- `repos`: folders of your code, under a GitHub `owner/repo` or a Jira project's key. Nothing here reads or writes them.
 
 ## Needs
 

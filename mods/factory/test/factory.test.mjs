@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
-import { CONFIG, FILE, file, hold, host, project, repo, world } from "./world.mjs";
+import { FILE, file, hold, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
 
@@ -39,69 +39,37 @@ async function open(setup) {
 const ids = (el, prefix) => all(el).map((x) => called(x, "id")?.[0]).filter((id) => id?.startsWith(prefix));
 const one = () => ({ files: { [FILE]: file(project("app", { github: ["Own/app"] })) }, folders: { "/code/app": APP, "/code/lib": LIB, "/plain": null }, open: ["/code/app", "/code/lib"] });
 
-test("menu: Dashboard, the Projects heading with +, the projects, then the suggestions; no Issues item", async () => {
-  const s = await open(one());
-  assert.equal(s.text("factory-menu"), ["Factory", "Dashboard", "Projects", "+", "A", "app", "lib", "/code/lib", "Add project"].join("\n"));
+test("menu: Dashboard, the Projects heading with +, then the projects; no suggestions and no Issues item", async () => {
+  const config = { "/home/me/.config/herdr-factory/factory.json": JSON.stringify({ repos: { LIB: "/code/lib" } }) };
+  const s = await open({ ...one(), files: { ...one().files, ...config } });
+  assert.equal(s.text("factory-menu"), ["Factory", "Dashboard", "Projects", "+", "A", "app"].join("\n"));
   assert.deepEqual(ids(s.draw(), "nav-"), ["nav-dashboard"]);
   assert.match(s.text("page-dashboard"), /^Dashboard\nPast runs…\nNo runs yet\./);
 });
 
-test("empty screen: it says what a project is and offers the suggestions and +", async () => {
+test("empty screen: it says what a project is and offers +, without suggestions", async () => {
   const s = await open({ folders: { "/code/app": APP }, open: ["/code/app"] });
   assert.match(s.text("empty"), /one repository on this computer.*issues/);
-  assert.ok(byId(s.draw(), "offer-add-/code/app"));
+  assert.doesNotMatch(s.text("factory"), /\/code\/app|Checking/);
   assert.ok(byId(s.draw(), "projects-add"));
   await s.tap("empty-add");
-  assert.ok(byId(s.draw(), "choice-/code/app"));
+  assert.ok(byId(s.draw(), "add-project"));
 });
 
-test("suggestion: Add project makes it, with its repository as issue source, and it stays after a restart", async () => {
-  const s = await open({ folders: { "/code/app": APP }, open: ["/code/app"] });
-  await s.tap("suggest-add-/code/app");
-  assert.deepEqual(s.w.saved(), [{ id: "app", name: "app", root: "/code/app", color: "ansi6", github: ["Own/app"], jira: [] }]);
-  assert.ok(byId(s.draw(), "setup"));
-  assert.deepEqual(ids(s.draw(), "suggest-"), []);
-  const again = await open({ files: { [FILE]: s.w.files.get(FILE) }, folders: { "/code/app": APP } });
-  assert.ok(byId(again.draw(), "project-app"));
-});
-
-test("suggestion: a remembered folder under a Jira key brings the key; factory.json stays", async () => {
-  const config = JSON.stringify({ repos: { APP: "~/app", GONE: "/nowhere" } });
-  const s = await open({ files: { [CONFIG]: config }, folders: { "/home/me/app": repo("/home/me/app") } });
-  assert.deepEqual(ids(s.draw(), "suggest-add-"), ["suggest-add-/home/me/app"]);
-  await s.tap("suggest-add-/home/me/app");
-  assert.deepEqual([s.w.saved()[0].jira, s.w.saved()[0].github], [["APP"], []]);
-  assert.deepEqual([s.w.files.get(CONFIG), s.w.writes], [config, [FILE]]);
-});
-
-test("+: a repository of an open space or a chosen folder; no git after its own change", async () => {
-  const s = await open(one());
-  await s.tap("projects-add");
-  await s.tap("choice-/code/lib");
-  assert.deepEqual(s.w.saved()[1].github, ["own/lib"]);
-  assert.equal(byId(s.draw(), "choices"), null);
-  assert.equal(s.w.ran.filter(([c, f]) => c === "rev-parse" && f === "/code/lib").length, 2, "when found, and when picked: none after the change");
-
-  s.w.folders["/code/web"] = repo("/code/web");
-  host.pickFolder = async () => "/code/web";
-  await s.tap("projects-add");
-  await s.tap("choose-folder");
-  assert.deepEqual(s.w.saved().map((p) => p.name), ["app", "lib", "web"]);
-});
-
-test("refusals: not in git, no such folder, and a root another project has, in + and in Change…", async () => {
+test("refusals in Change…: not in git, no such folder, and a root another project has", async () => {
   const s = await open({ ...one(), files: { [FILE]: file(project("app"), project("lib")) } });
-  for (const [list, start] of [["+", () => s.tap("projects-add")], ["Change…", async () => { await s.tap("project-lib"); await s.tap("tab-setup"); await s.tap("root-change"); }]]) {
-    await start();
-    for (const [folder, why] of [["/plain", /isn't in a git repository/], ["/nowhere", /no such folder/], ["/code/app", /"app" already has/]]) {
-      host.pickFolder = async () => folder;
-      await s.tap("choose-folder");
-      assert.match(s.text("choices-error"), why, list);
-    }
-    await s.tap("choice-/code/app");
-    assert.match(s.text("choices-error"), /"app" already has/, list);
-    await s.tap("choices-cancel");
+  await s.tap("project-lib");
+  await s.tap("tab-setup");
+  await s.tap("root-change");
+  assert.match(s.text("choices"), /^Change the root workspace\nCancel\napp/);
+  for (const [folder, why] of [["/plain", /isn't in a git repository/], ["/nowhere", /no such folder/], ["/code/app", /"app" already has that repository as its root/]]) {
+    host.pickFolder = async () => folder;
+    await s.tap("choose-folder");
+    assert.match(s.text("choices-error"), why);
   }
+  await s.tap("choice-/code/app");
+  assert.match(s.text("choices-error"), /"app" already has/);
+  await s.tap("choices-cancel");
   assert.deepEqual(s.w.writes, []);
 });
 
@@ -191,7 +159,7 @@ test("remove: it asks once, and only the file changes", async () => {
 test("broken file: the error names it, and nothing on the screen writes", async () => {
   const s = await open({ ...one(), files: { [FILE]: "{ nope" } });
   assert.match(s.text("note"), /projects\.json can't be used/);
-  for (const prefix of ["projects-add", "project-", "offer-", "suggest-", "empty"]) assert.deepEqual(ids(s.draw(), prefix), [], prefix);
+  for (const prefix of ["projects-add", "project-", "empty"]) assert.deepEqual(ids(s.draw(), prefix), [], prefix);
   assert.deepEqual(s.w.writes, []);
   await s.tap("close");
   s.escape();
@@ -232,9 +200,6 @@ test("the X closes the screen, on every page", async () => {
 
 test("Escape: first the text field, the choice list or the question; then the screen", async () => {
   const s = await open(one());
-  await s.tap("projects-add");
-  s.escape();
-  assert.equal(byId(s.draw(), "choices"), null);
   await s.tap("project-app");
   await s.tap("tab-setup");
   await s.tap("root-change");
@@ -303,22 +268,20 @@ test("a name draft survives another change, the tabs and the timer, until anothe
 
 const gitOf = (folder) => (command, args) => command === "git" && args[1] === folder;
 
-test("one choice at a time: a second pick, folder or suggestion is refused while one is looked at", async () => {
-  const s = await open({ folders: { "/code/app": APP, "/code/lib": LIB }, open: ["/code/app", "/code/lib"] });
+test("one choice at a time in Change…: a second pick or folder is refused while one is looked at", async () => {
+  const s = await open({ ...one(), folders: { "/code/app": APP, "/code/lib": LIB } });
   let asked = 0;
-  host.pickFolder = async () => { asked++; return "/code/lib"; };
-  await s.tap("projects-add");
-  const release = hold("exec", gitOf("/code/app"));
-  await s.tap("choice-/code/app");
+  host.pickFolder = async () => { asked++; return "/code/app"; };
+  await setupOf(s, "app");
+  await s.tap("root-change");
+  const release = hold("exec", gitOf("/code/lib"));
   await s.tap("choice-/code/lib");
+  await s.tap("choice-/code/app");
   await s.tap("choose-folder");
-  await s.tap("suggest-add-/code/lib");
   assert.match(s.text("choices"), /Checking/);
   release();
   await settle();
-  assert.deepEqual([s.w.saved().map((p) => p.root), asked], [["/code/app"], 0]);
-  await s.tap("suggest-add-/code/lib");
-  assert.deepEqual(s.w.saved().map((p) => p.root), ["/code/app", "/code/lib"], "free again");
+  assert.deepEqual([s.w.saved()[0].root, s.w.writes.length, asked], ["/code/lib", 1, 0]);
 });
 
 test("one choice at a time in Change…: no listed pick while the folder picker is open", async () => {
@@ -347,25 +310,16 @@ test("a choice list that was cancelled changes nothing", async () => {
   assert.deepEqual(s.w.writes, []);
 });
 
-test("a repository that changed since it was found is refused where it was picked", async () => {
+test("a repository that changed since it was found is refused in Change…", async () => {
   const gone = [[undefined, /no such folder/], [null, /isn't in a git repository/], [{ top: "/code", common: "/code/.git", remotes: {} }, /no longer a repository of its own/]];
   for (const [now, why] of gone) {
-    const s = await open({ folders: { "/code/lib": LIB }, open: ["/code/lib"] });
-    const change = () => (now === undefined ? delete s.w.folders["/code/lib"] : (s.w.folders["/code/lib"] = now));
-    change();
-    await s.tap("suggest-add-/code/lib");
-    assert.match(s.text("note"), why);
+    const s = await open({ ...one(), folders: { "/code/app": APP, "/code/lib": LIB } });
+    await setupOf(s, "app");
+    await s.tap("root-change");
+    now === undefined ? delete s.w.folders["/code/lib"] : (s.w.folders["/code/lib"] = now);
+    await s.tap("choice-/code/lib");
+    assert.match(s.text("choices-error"), why);
     assert.deepEqual(s.w.writes, []);
-
-    for (const list of ["add", "root"]) {
-      const t = await open({ ...one(), folders: { "/code/app": APP, "/code/lib": LIB } });
-      if (list === "add") await t.tap("projects-add");
-      else { await setupOf(t, "app"); await t.tap("root-change"); }
-      now === undefined ? delete t.w.folders["/code/lib"] : (t.w.folders["/code/lib"] = now);
-      await t.tap("choice-/code/lib");
-      assert.match(t.text("choices-error"), why, list);
-      assert.deepEqual(t.w.writes, [], list);
-    }
   }
 });
 

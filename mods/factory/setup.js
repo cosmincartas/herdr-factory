@@ -19,8 +19,8 @@ function root(view, t, project) {
         .child(div().id("root-folder").truncate().child(tilde(project.root)))
         .child(div().id("root-remote").truncate().text_size(12).text_color(found?.problem ? t.blocked : t.muted)
           .child(!found ? "Looking…" : found.problem ? found.why : remote ? `${remote.name}  ${remote.url}` : "No remote.")))
-      .child(button(t, "root-change", "Change…", (_e, cx) => view.choose("root", cx))))
-    .when(view.choosing?.kind === "root", (el) => el.child(view.choices(t)));
+      .child(button(t, "root-change", "Change…", (_e, cx) => view.choose(cx))))
+    .when(!!view.choosing, (el) => el.child(view.choices(t)));
 }
 
 function sources(view, t, project, [kind, title]) {

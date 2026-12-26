@@ -1,5 +1,5 @@
 // Small pieces of the Factory screen: buttons, a project's square, a text field and the list of
-// folders that + and Change… offer.
+// folders that Change… offers.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input } from "gpui-base";
