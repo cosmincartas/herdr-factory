@@ -101,7 +101,8 @@ function starred(side, ref) {
 
 /**
  * Where a remote-tracking ref is fetched from → { remote, source }: by the configured refspecs, the most specific
- * one first; when none has it, by its name. Right before anything is written to it, or null.
+ * one first; when none has it, by its name. Right before anything is written to it, or null: also when every
+ * refspec that has it is excluded.
  */
 async function trackedFrom(repo, ref) {
   // A remote's name can have a slash: the longest one that fits is it.
@@ -115,10 +116,12 @@ async function trackedFrom(repo, ref) {
       const part = to ? starred(to, ref) : null;
       if (part === null) continue;
       const source = from.replace("*", () => part); // a function: a name can hold "$$"
-      if (!excluded.some((x) => starred(x, source) !== null)) found.push({ remote, source, weight: to.replace("*", "").length });
+      if (source.split("/").includes("")) continue; // no ref (an empty *), so this mapping can't have made it
+      found.push({ remote, source, weight: to.replace("*", "").length, excluded: excluded.some((x) => starred(x, source) !== null) });
     }
   }
-  if (found.length) return found.sort((a, b) => b.weight - a.weight)[0];
+  // Excluded everywhere isn't unmapped: a branch with the same name can be another one.
+  if (found.length) return found.filter((x) => !x.excluded).sort((a, b) => b.weight - a.weight)[0] ?? null;
   const name = shortRef(ref), remote = remotes.find((x) => name.startsWith(x + "/"));
   return remote ? { remote, source: "refs/heads/" + name.slice(remote.length + 1) } : null; // in full: a tag can have the same name
 }

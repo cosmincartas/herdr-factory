@@ -397,6 +397,41 @@ test("base: a source that the remote's refspecs exclude isn't fetched", async (t
   }
 });
 
+test("base: a remapped branch whose source is excluded keeps the last fetched state, never one with its name", async (t) => {
+  const w = await project(t), tip = originBranch(w, "release/2.4");
+  git(w.origin, "branch", "2.4", "trunk"); // unrelated, with the name that the tracking ref has
+  git(w.repo, "remote", "add", "upstream", w.origin);
+  git(w.repo, "config", "--replace-all", "remote.upstream.fetch", "+refs/heads/release/*:refs/remotes/upstream/*");
+  git(w.repo, "fetch", "-q", "upstream");
+  git(w.repo, "config", "--add", "remote.upstream.fetch", "^refs/heads/release/2.4");
+  await startFrom(w, "upstream/2.4", async (run) => {
+    assert.equal(run.base, tip);
+    assert.deepEqual(await notes(w), ["Couldn't fetch upstream/2.4: started from the last fetched state."]);
+  });
+  assert.equal(git(w.repo, "rev-parse", "upstream/2.4"), tip);
+});
+
+test("base: an empty * counts only when it leaves a ref", async (t) => {
+  const w = await project(t);
+  originBranch(w, "release");
+  git(w.repo, "remote", "set-head", "origin", "release");
+  const advance = (file) => { git(w.origin, "switch", "-q", "release"); const tip = commit(w.origin, file); git(w.origin, "switch", "-q", "trunk"); return tip; };
+  const starts = async (base, at) => startFrom(w, base, async (run) => {
+    assert.equal(run.base, at);
+    assert.deepEqual(await notes(w), []);
+  });
+  git(w.repo, "config", "--add", "remote.origin.fetch", "+refs/heads/extra/*:refs/remotes/origin/release*"); // refs/heads/extra/ is no ref
+  await starts("origin/release", advance("picked"));
+  await starts(undefined, advance("default"));
+  // Such a mapping can't have made the ref: with no other one, it is fetched by its name.
+  git(w.repo, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/extra/*:refs/remotes/origin/release*");
+  await starts("origin/release", advance("by-name"));
+  // refs/heads/release is one.
+  git(w.repo, "config", "--replace-all", "remote.origin.fetch", "+refs/heads/release*:refs/remotes/origin/stable*");
+  git(w.repo, "update-ref", "refs/remotes/origin/stable", "refs/remotes/origin/release");
+  await starts("origin/stable", advance("empty"));
+});
+
 test("base: a short name can begin with refs/; a missing full ref is no short name", async (t) => {
   const w = await project(t), one = git(w.repo, "rev-parse", "HEAD");
   git(w.repo, "branch", "refs/release"); git(w.repo, "branch", "refs/heads/dev");
