@@ -357,7 +357,7 @@ export class SpaceList {
   }
 
   menu(w) {
-    openOverlay({ mod: "factory-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id } });
+    openOverlay({ mod: "factory-side", kind: "popup", width: 216, height: 292, props: { menu: "space", space: w.id } });
   }
 
   orderingDue(now, ms) {

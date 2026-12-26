@@ -448,6 +448,20 @@
                       "max": 900,
                       "children": [
                         {
+                          "id": "panel-hand",
+                          "type": "block",
+                          "size": {
+                            "px": 38
+                          },
+                          "hidden": true,
+                          "content": {
+                            "mod": "runs",
+                            "props": {
+                              "part": "hand"
+                            }
+                          }
+                        },
+                        {
                           "id": "panel-body",
                           "type": "stack",
                           "active": "files",

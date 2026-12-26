@@ -2,6 +2,8 @@
 //   { part: "run" }      the Run tab: the active space's run (run.js)
 //   { part: "issue" }    the Issue tab: the issue that run works on (issue.js)
 //   { part: "strip" }    the strip above the terminals: that run's stages and question (strip.js)
+//   { part: "hand" }     the band above the Changes tab, with Hand to the factory… (hand.js)
+//   { part: "handover", space }    what that opens: a goal for the agents to work on in the space's folder (handover.js)
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
 //   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the New space
 //                        dialog (mods/issues) open it
@@ -11,6 +13,8 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, closeOverlay, nextCommand, props, run, spaces, terminals, theme, window } from "herdr";
+import { HandView } from "./hand.js";
+import { HandOver } from "./handover.js";
 import { IssueView } from "./issue.js";
 import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, join, refresh, runsError, runsNow } from "./run-store.js";
@@ -31,6 +35,12 @@ export default class Runs extends View {
       join(cx);
       // Elapsed times change without an event.
       if (part !== "issue") cx.timer.every(30e3, (cx) => { const r = this.view.run(); if (r && goes(r) && window()?.visible) cx.notify(); });
+      return;
+    }
+    if (part === "hand") { this.view = new HandView(); return; }
+    if (part === "handover") {
+      this.view = new HandOver(p.space, this.focus, () => this.close());
+      if (!checking()) this.view.open(cx);
       return;
     }
     this.extra = {}; // the shown run's { id, diff, report, reportAt }

@@ -1,13 +1,14 @@
 // herdr-factory: clone of Herdr's sheet-tabs. + opens factory-new-menu (it has
 // Claude (ACP)). A space with a factory run also gets the Run and Issue panels, and the strip above
-// the terminals: a hidden block may not have started, so it can't show itself.
+// the terminals: a hidden block may not have started, so it can't show itself. The same goes for the
+// band above Changes that hands a plain space to the factory.
 
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings } from "herdr";
+import { spaces, panes, checking, exec, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 import { offeredPanels, planNode, planPanel, wantsStrip } from "./panels.js";
-import { runOf } from "./run-state.js";
+import { canHandOver, placeOf, runOf } from "./run-state.js";
 import { join, runsNow } from "./run-store.js";
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -76,6 +77,8 @@ export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
+    this.inGit = new Map(); // folder -> whether git knows it, as last asked
+    this.asking = null; // the folder asked for since the band was last out of the question
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     // The only block that always shows: with the sidebar hidden it is what announces blocked agents.
     if (!checking()) join(cx);
@@ -176,6 +179,30 @@ export default class Tabs extends View {
     return shown && option !== "tab"; // layout() doesn't tell what an option hides
   }
 
+  // Shows the band above Changes in a plain space that the factory can take over.
+  syncHand(band, space, allSpaces, panel, body, cx) {
+    if (!band) return;
+    const free = shownPanel(panel, body) === "changes" && canHandOver(space, runsNow(), allSpaces);
+    const folder = free ? placeOf(space, panes()) : null;
+    if (folder !== this.asking) {
+      this.asking = folder;
+      if (folder) this.askGit(folder, cx);
+    }
+    // Until git has answered it stays away: it may never show elsewhere.
+    const { asked, send } = planNode({ want: free && this.inGit.get(folder) === true, shown: !band.hidden, asked: this.handAsked });
+    this.handAsked = asked;
+    if (send !== undefined) run(send ? "layout.show" : "layout.hide", { id: band.id });
+  }
+
+  askGit(folder, cx) {
+    if (checking()) return;
+    cx.spawn(async cx => {
+      const r = await exec("git", ["rev-parse", "--is-inside-work-tree"], { cwd: folder, timeout: 10000 }).catch(() => null);
+      this.inGit.set(folder, r?.code === 0 && r.stdout.trim() === "true");
+      cx.notify();
+    });
+  }
+
   render(cx) {
     const t = theme();
     const allSpaces = spaces(), space = allSpaces.find(p => p.active);
@@ -204,6 +231,7 @@ export default class Tabs extends View {
     const offered = offeredPanels(foundRun, shared("workspace.panels") ?? ["files", "changes"], (body?.children ?? []).map(child => child.id));
     const buttons = Object.keys(PANELS).filter(id => offered.includes(id));
     const stripShows = this.syncStrip(findNode(root, "run-strip"), foundRun);
+    this.syncHand(findNode(root, "panel-hand"), space, allSpaces, panel, body, cx);
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;

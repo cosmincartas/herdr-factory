@@ -28,6 +28,13 @@ test("layout: every option changes nodes that exist, for choices that exist", ()
   }
 });
 
+test("layout: the blocks that only the tab row shows start hidden, and the band lies above the panel", () => {
+  const byId = (id) => nodes(layout).find((n) => n.id === id);
+  assert.deepEqual([byId("run-strip").hidden, byId("panel-hand").hidden], [true, true]);
+  assert.deepEqual(byId("panel").children.map((n) => n.id), ["panel-hand", "panel-body"]);
+  assert.deepEqual(byId("panel-hand").content, { mod: "runs", props: { part: "hand" } });
+});
+
 test("layout: every mod it names exists, and a stack starts on one of its children", () => {
   const mods = [...deep(layout).map((x) => x.mod).filter((m) => typeof m === "string"), ...layout.link_handlers];
   assert.ok(mods.includes("runs"));

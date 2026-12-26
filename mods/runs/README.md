@@ -1,7 +1,8 @@
 # Factory runs
 
-Works through an issue on its own, and shows what is happening. In **New space** ([`issues`](../issues/README.md)), tab
-**From an issue**, select an issue and press **Start work…** (or `s`): pick a runbook and a repository, then **Start**.
+Works through an issue, or a goal you write, on its own, and shows what is happening. In **New space**
+([`issues`](../issues/README.md)), tab **From an issue**, select an issue and press **Start work…** (or `s`): pick a
+runbook and a repository, then **Start**. For a goal, see [Hand over a space](#hand-over-a-space).
 
 ## What a start does
 
@@ -12,6 +13,23 @@ Works through an issue on its own, and shows what is happening. In **New space**
 
 It stops at local commits and a report with a proposed pull request text: it is told never to push, open a pull request
 or touch the issue.
+
+## Hand over a space
+
+When you have started something yourself, agents can go on from there: press **Hand to the factory…** above the Changes tab
+or in the space's right-click menu. It is there for a space on this computer, in a git repository, without a run that is
+going. No issue is needed, and none is made.
+
+Write the goal, choose a runbook, and say what the code that is already there is: a **draft** that the agents may rewrite
+or drop, or **code to keep** that they build on. The run then works in that folder and on that branch, with the
+orchestrator in a new tab. On the default branch you have to tick that the run commits there.
+
+**Commit your changes first.** It doesn't start while files are uncommitted, new ones included (ignored ones don't count),
+and it never commits them for you. The window names them, and looks again when you come back to it from another window or
+press **Look again**. It also refuses on a detached HEAD, on conflicts, and during a merge, rebase, cherry-pick or revert.
+
+A start that fails, and **Stop**, leave the folder, its branch and your changes as they are. Stop ends only the run's own
+terminals, and the space is a plain one again. Commits that the agents made stay.
 
 ## What you see
 
@@ -39,8 +57,8 @@ In the space's side panel (the tabs at the right end of the tab row, only in a s
 - **Run:** the state, the question in full with the same answer buttons, buttons that open the terminals, **Stop**, the
   stages, and the report. Click a stage to read what the runbook asks of it and what came out; click the current one to
   follow the run again. The runbook's text is the one the run started with. For a run from before that was kept, it is
-  today's if the stages still match.
-- **Issue:** the issue's text as it was at the start, and a button that opens it in the browser.
+  today's if the stages still match. For a run on a goal it also shows the goal.
+- **Issue:** the issue's text as it was at the start, and a button that opens it in the browser. Not for a goal.
 
 **Past runs…**, at the foot of the Run tab and in New space under From an issue, lists every run, also when its space is
 closed or its worktree is gone. For the selected one it shows:
@@ -78,7 +96,7 @@ The roles run with the command in their own template. One without a permission m
 ## How it works
 
 `helper/runs.mjs` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
-state is read from it), `issue.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
+state is read from it), `issue.md` or `goal.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
 with, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
 whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
 
@@ -100,6 +118,8 @@ node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs stages <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --repo <folder>
+node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
+node mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
 node --test mods/runs/test/*.test.mjs
 ```
 
@@ -107,6 +127,7 @@ node --test mods/runs/test/*.test.mjs
 
 - Stages are what the orchestrator reports; only the agents' status is observed.
 - The no-push rule is an instruction checked by Claude's auto mode, not a technical block.
+- In a space you handed over, nothing but the brief stops an agent from running a destructive git command in your folder.
 - Blocked agents are only announced while a layout with `factory-tabs` or `factory-side`, or one of the dialogs here, is open.
 - An agent that was already waiting is announced again after Herdr restarts.
 - Runs are on this computer only, one repository each, and old run folders aren't cleaned up.

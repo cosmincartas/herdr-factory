@@ -79,6 +79,21 @@ export function runOf(space, runs, spaces) {
   return mine.reduce((best, r) => (!best || r.created > best.created ? r : best), null);
 }
 
+/** Where a space is now: its first terminal's live folder, else where it was made. */
+export function placeOf(space, panes) {
+  const tabs = new Set((space.tabs ?? []).map((t) => t.id));
+  return panes.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder || null;
+}
+
+/** Whether the factory can take over a space, apart from what git says about its folder. Not before the runs are known. */
+export function canHandOver(space, runs, spaces) {
+  if (!space || space.machine || !runs) return false;
+  return !["running", "needs-you"].includes(runOf(space, runs, spaces)?.status);
+}
+
+/** How the dialog for that opens. A window: the person can commit in the Changes tab beside it. */
+export const handOverWindow = (space) => ({ mod: "runs", kind: "window", key: "handover", width: 620, height: 640, props: { part: "handover", space } });
+
 /** The command that goes to a run's space: an open one, else its worktree as a new space. null when that is gone too. */
 export function goTo(run, spaces) {
   const open = spaces.find((s) => s.id === run.space) ?? spaces.find((s) => !s.machine && inside(s.folder, run.worktree));

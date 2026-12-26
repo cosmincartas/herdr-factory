@@ -1,7 +1,7 @@
 // What the views derive from the runs, the spaces and the terminals.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asking, bars, currentStage, goTo, helpersFolded, refOf, runOf, titleOf, toTell, word } from "../run-state.js";
+import { asking, bars, canHandOver, currentStage, goTo, helpersFolded, placeOf, refOf, runOf, titleOf, toTell, word } from "../run-state.js";
 
 const NOW = 1e9;
 const run = (id, more = {}) => ({
@@ -40,6 +40,20 @@ test("runOf: the newest run wins; a stopped one that was handed over is a plain 
   assert.equal(runOf(s1, [run("a", { adopted: true, status: "stopped" })], [s1]), null);
   assert.equal(runOf(s1, [run("a", { adopted: true, status: "running" })], [s1]).id, "a");
   assert.equal(runOf(s1, [run("a", { status: "stopped" })], [s1]).id, "a");
+});
+
+test("canHandOver: a space of this computer without a run that is going, once the runs are known", () => {
+  const s1 = space("s1"), can = (more, s = s1) => canHandOver(s, [run("a", more)], [s]);
+  assert.deepEqual(["running", "needs-you", "done", "failed", "stopped"].map((status) => can({ status })), [false, false, true, true, true]);
+  assert.equal(can({ status: "stopped", adopted: true }), true);
+  assert.equal(canHandOver(s1, [], [s1]), true);
+  assert.deepEqual([canHandOver(s1, null, [s1]), canHandOver(space("s1", "/x", { machine: "vps" }), [], []), canHandOver(undefined, [], [])], [false, false, false]);
+});
+
+test("placeOf: the first terminal's live folder, else where the space was made", () => {
+  const s = { folder: "/made", tabs: [{ id: "t1" }] };
+  assert.equal(placeOf(s, [{ tab: "other", cwd: "/no" }, { tab: "t1", cwd: "/now" }]), "/now");
+  assert.deepEqual([placeOf(s, []), placeOf({ folder: "" }, [])], ["/made", null]);
 });
 
 test("goTo: the space it was launched in, else one in its worktree, else the worktree as a new space", () => {
