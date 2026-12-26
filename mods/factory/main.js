@@ -1,11 +1,13 @@
 // The Factory screen: covers the whole window. A side menu has the Dashboard (empty for now), the
-// projects and the suggested ones; a project has the tabs Issues and Setup (setup.js). The Factory
-// button in the tab row (mods/factory-tabs) opens it with mod.open. The X and Escape close it; Escape
-// first leaves a text field, the choice list or the remove question.
+// projects and the suggested ones, and Connections at its foot (connections.js); a project has the
+// tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs) opens it
+// with mod.open. The X and Escape close it; Escape first leaves a text field, the choice list or the
+// remove question.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
 import { checking, closeOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
+import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
 import { add, addSource, mainGithub, remove, removeSource, rename, setRoot, suggestions } from "./projects.js";
 import { placeOf } from "./run-state.js";
 import { setup } from "./setup.js";
@@ -26,17 +28,23 @@ export default class Factory extends View {
   init(_props, cx) {
     this.focus = cx.focus_handle();
     this.store = new Store();
-    this.page = null; // a project's id; null: the Dashboard
+    this.page = null; // a project's id or CONNECTIONS; null: the Dashboard
     this.tab = "issues";
     this.places = []; // the folders of the open spaces
     this.remembered = []; // factory.json's [{ key, folder }]
-    this.editing = null; // the text field that has the keyboard: "name", "github" or "jira"
+    this.editing = null; // the name of the text field that has the keyboard
     this.choosing = null; // the open choice list: { kind: "add" | "root", id, error }
     this.removing = false; // the remove question is open
     this.note = null; // { page, text }: why the last action failed
     this.picking = false; // a picked repository or folder is being looked at or saved
     this.named = null; // the shown project's name as the name field last saw it
-    this.fields = { name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY") };
+    this.fields = {
+      name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
+      site: this.textField("site", "https://acme.atlassian.net"), email: this.textField("email", "you@example.com"), token: this.textField("token", "API token"),
+    };
+    this.fields.token.set_masked(true);
+    this.logins = new Logins(this);
+    this.closed = false;
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
     cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
     if (checking()) return;
@@ -80,7 +88,7 @@ export default class Factory extends View {
   sync() {
     if (this.store.error) this.choosing = null;
     const project = this.project();
-    if (!project) { if (this.page !== null) this.go(null); return; }
+    if (!project) { if (this.page !== null && this.page !== CONNECTIONS) this.go(null); return; }
     if (project.name === this.named) return;
     if (this.named === null || this.fields.name.value() === this.named) this.fields.name.set_value(project.name);
     this.named = project.name;
@@ -113,17 +121,27 @@ export default class Factory extends View {
     this.removing = false;
     this.fields.github.set_value("");
     this.fields.jira.set_value("");
+    this.fields.token.set_value("");
+    this.logins.forget();
     this.sync();
   }
 
-  show(page, cx) { this.go(page); cx.notify(); }
+  show(page, cx) {
+    this.go(page);
+    if (page === CONNECTIONS) this.logins.check(cx);
+    cx.notify();
+  }
 
   showTab(tab, cx) { this.go(this.page, tab); cx.notify(); }
 
   dismiss() { const id = props()?.overlay; if (id) closeOverlay(id); }
 
   /** Herdr calls this when the screen goes: the timer would go with it, so it ends here. */
-  close() { this.poll?.cancel(); }
+  close() {
+    this.closed = true;
+    this.fields.token.set_value("");
+    this.poll?.cancel();
+  }
 
   choose(kind, cx) {
     this.leave();
@@ -141,6 +159,7 @@ export default class Factory extends View {
 
   /** Escape: leaves the text field, the choice list or the remove question; else closes the screen. */
   escape(cx) {
+    this.fields.token.set_value("");
     if (this.editing) {
       this.fields[this.editing].set_value(this.editing === "name" ? this.project()?.name ?? "" : "");
       this.leave();
@@ -166,6 +185,7 @@ export default class Factory extends View {
   }
 
   submit(name, cx) {
+    if (LOGIN_FIELDS.includes(name)) return this.logins.connect(cx);
     const id = this.page, field = this.fields[name], text = field.value();
     // A field is changed after saving only when it still shows what was submitted, in the same project.
     const unchanged = () => this.page === id && field.value() === text;
@@ -264,7 +284,7 @@ export default class Factory extends View {
   }
 
   menu(t, suggested) {
-    return v_flex().id("factory-menu").w(240).flex_none().min_h(0).px(8).pb(8).gap(2).bg(t.chrome).border_r(1).border_color(t.border)
+    const list = v_flex().id("factory-menu").flex_1().min_h(0).px(8).pb(8).gap(2)
       .overflow_y_scrollbar()
       .child(h_flex().h(46).flex_none().px(8).items_center().font_semibold().child("Factory"))
       .child(this.row(t, "nav-dashboard", this.page === null, (_e, cx) => this.show(null, cx))
@@ -275,6 +295,10 @@ export default class Factory extends View {
       .children(this.store.projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
         .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))))
       .children(suggested.map((s) => this.offer(t, s, "suggest")));
+    return v_flex().w(240).flex_none().min_h(0).bg(t.chrome).border_r(1).border_color(t.border)
+      .child(list)
+      .child(v_flex().flex_none().p(8).border_t(1).border_color(t.border)
+        .child(this.row(t, "menu-connections", this.page === CONNECTIONS, (_e, cx) => this.show(CONNECTIONS, cx)).child("Connections")));
   }
 
   dashboard(t, suggested) {
@@ -287,6 +311,7 @@ export default class Factory extends View {
   }
 
   content(t, project, suggested) {
+    if (this.page === CONNECTIONS) return connectionsPage(this, t);
     if (!project) return this.dashboard(t, suggested);
     if (this.tab === "setup") return setup(this, t, project);
     return div().id("issues").py(14).text_color(t.muted).child("Empty for now.");
@@ -298,12 +323,13 @@ export default class Factory extends View {
       .bg(this.tab === id ? t.selected : t.background).text_color(this.tab === id ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);
     const note = this.store.error || (this.note?.page === this.page ? this.note.text : "");
+    const connections = this.page === CONNECTIONS;
     return h_flex().id("factory").size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .child(this.menu(t, suggested))
-      .child(v_flex().id(project ? `page-project-${project.id}` : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
+      .child(v_flex().id(project ? `page-project-${project.id}` : connections ? "page-connections" : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()
-          .child(div().min_w(0).truncate().text_size(15).font_semibold().child(project?.name ?? "Dashboard"))
+          .child(div().min_w(0).truncate().text_size(15).font_semibold().child(project?.name ?? (connections ? "Connections" : "Dashboard")))
           .when(!!project, (el) => el.children(TABS.map(tab)))
           .child(div().flex_1())
           .child(h_flex().id("close").size(28).mr(-8).flex_none().items_center().justify_center().rounded(7).cursor_pointer()

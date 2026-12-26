@@ -49,7 +49,7 @@ export const Textarea = { new: (state) => globalThis.fakeElement("input", state)
 export const TextareaState = { new: (options) => InputState.new(options) };
 export const InputState = { new: ({ value = "" } = {}) => {
   const on = {}, tell = (event) => on[event]?.({}, globalThis.fakeInputCx);
-  return { value: () => value, set_value(v) { value = v; tell("change"); }, on: (event, f) => { on[event] = f; }, focus: () => tell("focus"), tell };
+  return { value: () => value, set_value(v) { value = v; tell("change"); }, set_masked(masked) { this.masked = masked; }, on: (event, f) => { on[event] = f; }, focus: () => tell("focus"), tell };
 } };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };`;
 registerHooks({ resolve: (name, context, next) => (name === "herdr" ? js(HERDR) : name === "gpui-kit" ? js(KIT) : name === "gpui-base" ? js(BASE) : next(name, context)) });
