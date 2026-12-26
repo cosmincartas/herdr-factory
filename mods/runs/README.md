@@ -11,7 +11,8 @@ Works through an issue, or a goal you write, on its own, and shows what is happe
    `feat/<issue>-<title>`, or `fix/`, `docs/` or `chore/`: the runbook's `branch` says which.
    When that branch isn't known, it starts from what is checked out in the repository, and the run has a note that says so.
    When the branch or its folder exists already, the name gets `-2`, `-3`, …
-2. Opens it as a space with an orchestrator (Claude Code). The space's **Run** tab opens beside it, once per run.
+2. Starts an orchestrator (Claude Code) in a terminal without a pane, and opens the worktree as a space that shows
+   it. The space's **Run** tab opens beside it, once per run.
 3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
 
@@ -19,6 +20,12 @@ The worktree of an issue's run is made from the repository of the project's root
 The dialog shows the branch and folder beforehand: when that name is taken
 or the folder would be another one by then, the start fails and the dialog shows the new ones. It also fails when the root is gone or isn't in a git repository.
 A start that fails leaves no run, worktree or branch, except when its orchestrator can't be ended (see below).
+
+Closing that pane, tab or space leaves the orchestrator and its agents running: **Orchestrator** in the strip or the
+Run tab shows it again. Once the run is over, it ends 10 seconds after nothing shows it any more. When it is
+stopped or killed, what shows it closes too; when it exits by itself, a plain shell stays there. One that ends without
+finishing its run (a crash, a kill) leaves a failed run, which is no longer in the way of another. A run that was
+started with its orchestrator in a pane of its own stays as it was: closing that pane ends it.
 
 It stops at local commits and a report with a proposed pull request text: it is told never to push, open a pull request
 or touch the issue.
@@ -38,7 +45,7 @@ and it never commits them for you. The window names them, and looks again when y
 press **Look again**. It also refuses on a detached HEAD, on conflicts, and during a merge, rebase, cherry-pick or revert.
 
 A start that fails, and **Stop**, leave the folder, its branch and your changes as they are. Stop ends only the run's own
-terminals, and the space is a plain one again. Commits that the agents made stay.
+terminals, those that show its orchestrator included, and the space is a plain one again. Commits that the agents made stay.
 
 ## What you see
 
@@ -73,7 +80,7 @@ are still going, also when their space is closed or their worktree is gone. For 
 - The branch with the size of its changes, the report, and an activity log.
 - **Go to its space** selects the space, or opens the run's worktree as a space again.
 
-**Stop** (press twice) ends the run's agents and keeps the worktree, branch and files. Remove the worktree from the
+**Stop** (press twice) ends the run's agents, which closes what shows its orchestrator, and keeps the worktree, branch and files. Remove the worktree from the
 space's menu when you no longer need it. While one of its terminals can't be ended, the run goes on and says why: press
 Stop again. A start that fails after its terminal opened, and can't end it, also stays as a run that you can stop.
 
@@ -103,10 +110,13 @@ The roles run with the command in their own template. One without a permission m
 `helper/runs.mjs` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
 state is read from it), `issue.md` or `goal.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
 with, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
-whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`.
+whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`. A terminal that
+shows the orchestrator runs `hc attach` and labels itself `factory.view=<id>` for as long as it does (`show` opens one).
+Once `hc attach` returns, it ends its own terminal if `hc get` says that the orchestrator was killed.
 
 `run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open copy
-leads: it lists the runs when their files change and sends the notifications, and the others read its result. When it
+leads: it lists the runs when their files change, sends the notifications and asks `reap` to end the orchestrators of runs that are over (it decides from the
+files and `hc` as they are then), and the others read its result. When it
 closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like. A mod can't
 import another mod's files, so the other three have exact copies of both: edit them here, then copy them.
 
@@ -123,6 +133,8 @@ runbook says per stage.
 node mods/runs/helper/runs.mjs list
 node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs stages <run>
+node mods/runs/helper/runs.mjs show <run> --space <id>
+node mods/runs/helper/runs.mjs reap <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
 node mods/runs/helper/runs.mjs options --issue <key> --root <folder>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed> --folder <its folder>
@@ -138,4 +150,7 @@ node --test mods/runs/test/*.test.mjs
 - In a space you handed over, nothing but the brief stops an agent from running a destructive git command in your folder.
 - Blocked agents are only announced while a layout with `factory-tabs` or `factory-side`, or one of the dialogs here, is open.
 - An agent that was already waiting is announced again after Herdr restarts.
+- While no pane shows the orchestrator, Herdr doesn't announce that it waits; the strip and the sidebar still say so.
+- The orchestrator's terminal isn't kept: a restart of herdr-core ends it.
+- A run that is over and has 200 newer ones leaves the list, so its hidden orchestrator isn't ended any more.
 - Runs are on this computer only, one repository each, and old run folders aren't cleaned up.

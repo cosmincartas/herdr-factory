@@ -31,7 +31,7 @@ async function world(t) {
   const at = paths(join(dir, "state")); await mkdir(at.state);
   await writeFile(at.projectIssues, JSON.stringify({ version: 1, units: [{ issues: [{ key: "k", ref: "A/B#1", project: "A/B", provider: "github", title: "T", labels: [], body: "" }] }] }));
   const opened = [], ended = [];
-  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv, where) => { opened.push({ run, argv, where }); return { terminal: "t1", space: where.space }; }, end: async ({ terminal }) => { ended.push(terminal); return terminal ? [terminal] : []; } };
+  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv, where) => { opened.push({ run, argv, where }); return { terminal: "t1", space: where.space }; }, alive: async () => true, end: async ({ terminal }) => { ended.push(terminal); return terminal ? [terminal] : []; } };
   const goal = (more = {}, d = {}) => start({ goal: GOAL, worktree: repo, space: "sp1", existing: "draft", ...more }, { ...deps, ...d });
   return { dir, origin, repo, at, deps, opened, ended, from, goal };
 }
@@ -247,28 +247,24 @@ test("stop: ends only the run's own terminals, touches no file, and the space is
   assert.deepEqual([runs[0].status, runOf(space, runs, [space])], ["stopped", null]);
 });
 
-test("launch: a tab in the person's space; its terminal is found, and ended when it failed", async (t) => {
+test("launch: a tab in the person's space; a viewer of an orchestrator that is ended when the start failed", async (t) => {
   const w = await world(t), bin = join(w.dir, "bin"), log = join(w.dir, "log"), path = process.env.PATH;
   await mkdir(bin); process.env.PATH = bin + ":" + path; t.after(() => { process.env.PATH = path; });
+  const { SHELL } = process.env; process.env.SHELL = "/bin/bash"; t.after(() => { process.env.SHELL = SHELL; });
   const program = async (name, body) => { await writeFile(join(bin, name), `#!${process.execPath}\nconst a = process.argv.slice(2), fs = require("node:fs"); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(["${name}", ...a]) + "\\n");\n${body}\n`); await chmod(join(bin, name), 0o755); };
   const said = async () => { const all = (await readFile(log, "utf8")).trim().split("\n").map((l) => JSON.parse(l)); await rm(log); return all; };
-  // hc knows the person's terminal t1 and the orchestrator t2, by the message each was started with.
-  // Its fake t2 ends when it is killed, unless kill fails.
-  const gone = join(w.dir, "gone");
-  const hc = (kill = 0) => program("hc", `if (a[0] === "ls") console.log(JSON.stringify({ terminals: ["t1", "t2"].filter((x) => x === "t1" || !fs.existsSync(${JSON.stringify(gone)})).map((address) => ({ address, state: "live" })) }));
-if (a[0] === "get") { const last = fs.readFileSync(${JSON.stringify(log)}, "utf8").split("\\n").filter((l) => l.startsWith('["herdr-app"')).pop(); console.log(JSON.stringify({ argv: a[1] === "t1" ? ["claude", "Read brief.md"] : ["bash", "-ic", ...JSON.parse(JSON.parse(last)[3]).argv] })); }
+  // hc knows the person's terminal t1 and, once it has run it, the orchestrator t2. t2 ends when it is killed, unless kill fails.
+  const gone = join(w.dir, "gone"), made = join(w.dir, "made");
+  const hc = (kill = 0) => program("hc", `if (a[0] === "run") { fs.writeFileSync(${JSON.stringify(made)}, JSON.stringify(a.slice(a.indexOf("--") + 1))); console.log('{"address":"t2"}'); }
+if (a[0] === "ls") console.log(JSON.stringify({ terminals: ["t1", "t2"].filter((x) => x === "t1" || !fs.existsSync(${JSON.stringify(gone)})).map((address) => ({ address, state: "live" })) }));
+if (a[0] === "get") console.log(JSON.stringify({ argv: a[1] === "t1" ? ["claude", "Read brief.md"] : JSON.parse(fs.readFileSync(${JSON.stringify(made)}, "utf8")) }));
 if (a[0] === "kill") { if (!${kill}) fs.writeFileSync(${JSON.stringify(gone)}, ""); process.exit(${kill}); }`);
   const clear = async () => { for (const id of await left(w)) await rm(join(w.at.runs, id), { recursive: true }); };
   await hc();
   await program("herdr-app", `console.log('{"space":"sp1","tab":"tb","terminal":"t7"}')`);
-  const run = await w.goal({}, { open: launch }), [first, label] = await said(), args = JSON.parse(first[3]);
-  assert.deepEqual([first.slice(0, 3), args.space, args.folder, args.focus, args.argv[0]], [["herdr-app", "do", "tab.new"], "sp1", w.repo, true, "claude"]);
-  assert.deepEqual(label, ["hc", "label", "t7", "factory.run=" + run.id]);
-  assert.deepEqual((({ space, terminal, events }) => [space, terminal, events])((await listRuns(w.at))[0]), ["sp1", "t7", []]);
-
-  await clear(); await program("herdr-app", `console.log('{"space":"sp1","tab":"tb"}')`); // it doesn't name the terminal
-  await w.goal({}, { open: launch }); await said();
-  assert.equal((await listRuns(w.at))[0].terminal, "t2");
+  const run = await w.goal({}, { open: launch }), [first, second, ...more] = await said(), args = JSON.parse(second[3]);
+  assert.deepEqual([first.slice(0, 2), second.slice(0, 3), args.space, args.folder, args.focus, args.argv.slice(3), more], [["hc", "run"], ["herdr-app", "do", "tab.new"], "sp1", w.repo, true, ["sh", run.id, "t2"], []]);
+  assert.deepEqual((({ space, terminal, events }) => [space, terminal, events])((await listRuns(w.at))[0]), ["sp1", "t2", []]);
 
   await clear(); await program("herdr-app", `console.log('{"error":"no such space"}'); process.exit(1)`); // but a tab was made
   await assert.rejects(w.goal({}, { open: launch, end: (made) => endStarted(made, 0) }), /couldn't run tab\.new: no such space$/);
@@ -277,27 +273,33 @@ if (a[0] === "kill") { if (!${kill}) fs.writeFileSync(${JSON.stringify(gone)}, "
   await rm(gone); await hc(1); // it can't be ended: the run stays, in this space, and is in the way of another
   await assert.rejects(w.goal({}, { open: launch, end: (made) => endStarted(made, 0) }), /no such space.*couldn't end t2.*may still run in terminal t2\. Stop ends it/);
   const [kept] = await listRuns(w.at), space = { id: "sp1", folder: w.repo, machine: null };
-  assert.deepEqual([kept.status, kept.terminal, runOf(space, [kept], [space])?.id], ["running", "t2", kept.id]);
+  assert.deepEqual([kept.status, kept.terminal, kept.detached, runOf(space, [kept], [space])?.id], ["running", "t2", true, kept.id]);
   assert.ok(existsSync(join(kept.dir, "goal.md")));
   await assert.rejects(w.goal(), /still going here/);
 
   await clear();
-  // Not found at first, found and ended after a write failed: undone like any other. It can't be written once `launched` is a folder.
-  await hc(); await program("herdr-app", `console.log("{}")`);
-  const late = async (run, argv, o) => { const made = await launch(run, argv, o); await mkdir(join(run.dir, "events.jsonl")); return { ...made, terminal: null }; };
+  // A later write fails: the orchestrator is ended, and its viewer closes itself. It can't be written once `launched` is a folder.
+  await hc(); await program("herdr-app", `console.log('{"terminal":"t7"}')`);
+  const late = async (run, argv, o) => { const made = await launch(run, argv, o); await mkdir(join(run.dir, "events.jsonl")); return made; };
+  await said();
   await assert.rejects(w.goal({}, { open: late, end: (made) => endStarted(made, 0) }), /EISDIR/);
-  assert.deepEqual([existsSync(gone), await left(w)], [true, []]);
+  assert.deepEqual([(await said()).filter((c) => c[1] === "kill").map((c) => c[2]), await left(w)], [["t2"], []]);
   await w.goal().then((r) => rm(join(w.at.runs, r.id), { recursive: true })); // nothing in the way of another
-  // Never found: it stays.
-  await assert.rejects(w.goal({}, { open: late, end: (made) => endStarted(made, 0) }), /a terminal that wasn't found/);
-  assert.equal((await listRuns(w.at))[0].status, "running");
-  await clear();
+});
 
-  await program("hc", `process.exit(1)`); // nobody knows its terminal
-  await w.goal({}, { open: launch });
-  const [r] = await listRuns(w.at);
-  assert.deepEqual([r.terminal, r.space], [null, "sp1"]);
-  assert.match(r.events[0].text, /no factory\.run label: Herdr didn't name its terminal/);
+test("a goal run whose orchestrator ended without finishing is no longer in the way", async (t) => {
+  const w = await world(t), first = await w.goal(), ended = { ...w.deps, alive: async () => false };
+  assert.match((await handOptions({ goal: "", worktree: w.repo, space: "sp1" }, w.deps)).problem, /still going/);
+  assert.equal((await handOptions({ goal: "", worktree: w.repo, space: "sp1" }, ended)).problem, null);
+  assert.notEqual((await w.goal({ goal: "Another" }, ended)).id, first.id);
+});
+
+test("a start asks hc by itself whether the orchestrator in its way is still there", async (t) => {
+  const w = await world(t), bin = join(w.dir, "bin"), path = process.env.PATH;
+  await mkdir(bin); await writeFile(join(bin, "hc"), `#!/bin/sh\necho '{"terminals":[{"address":"t1","state":"live"}]}'\n`); await chmod(join(bin, "hc"), 0o755);
+  process.env.PATH = bin + ":" + path; t.after(() => { process.env.PATH = path; });
+  await w.goal();
+  await assert.rejects(w.goal({ goal: "Another" }, { alive: undefined }), /still going/);
 });
 
 test("refused: a run that is going, also when 200 newer ones have ended", async (t) => {

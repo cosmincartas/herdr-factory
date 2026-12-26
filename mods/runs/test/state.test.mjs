@@ -1,6 +1,7 @@
 // What the views derive from the runs, the spaces and the terminals.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as state from "../run-state.js";
 import { asking, bars, canHandOver, currentStage, goTo, helpersFolded, placeOf, refOf, runOf, titleOf, toTell, word } from "../run-state.js";
 
 const NOW = 1e9;
@@ -150,4 +151,47 @@ test("helpersFolded: a blocked helper shows, then the person's choice, then the 
   assert.equal(f({ active: false }), true);
   assert.equal(f({ option: "folded", active: true }), true);
   assert.equal(f({ option: undefined, active: true }), false); // a layout without the option
+});
+
+const LEAD = { address: "t7", state: "live", status: "idle", labels: { "factory.run": "a" } };
+const VIEWER = { address: "t8", state: "live", labels: { "factory.view": "a", "herdr.space": "s" } };
+const OTHER = { address: "t1", state: "live", labels: {} };
+const OVER = { id: "a", status: "done", ended: 1000, created: 0, terminal: "t7", stages: [] };
+
+test("settled: a going run whose orchestrator is known not to live has failed; anything unsure is left alone", () => {
+  const going = { ...OVER, status: "running", ended: null }, asks = { ...going, status: "needs-you", options: ["A"] };
+  const status = (run, terminals, now = 1e6) => state.settled([run], terminals, now)[0].status;
+  for (const run of [going, asks]) assert.equal(status(run, [OTHER]), "failed");
+  assert.equal(status(going, [{ ...LEAD, state: "finished" }, OTHER]), "failed");
+  assert.equal(status(going, [LEAD]), "running");
+  assert.equal(status(going, [{ ...OTHER, address: "t7" }]), "running");
+  assert.equal(status(going, [OTHER], 30e3), "running"); // starting
+  assert.equal(status(going, [{ ...LEAD, state: "finished" }, OTHER], 30e3), "failed"); // listed as ended: no wait
+  assert.equal(status({ ...going, terminal: null }, [OTHER]), "running");
+  const remote = { ...OTHER, address: "vps/t7", labels: { "factory.run": "a" } };
+  assert.equal(status(going, []), "running"); // Herdr knows no terminal of this computer: it can't tell
+  assert.equal(status(going, [remote]), "running");
+  assert.equal(status(going, [remote, OTHER]), "failed"); // another computer's says nothing
+  assert.equal(status(OVER, [OTHER]), "done");
+  assert.equal(state.settled(null, [OTHER], 0), null);
+  const space = { id: "s", folder: "/w", machine: null }, run = { ...going, space: "s" };
+  assert.equal(state.canHandOver(space, state.settled([run], [OTHER], 1e6), [space]), true);
+});
+
+test("toEnd: the hidden, idle orchestrator of a run that is over for 10 s, and nothing else", () => {
+  const to = (terminals, run = OVER, now = 12e3) => state.toEnd([run], terminals, now);
+  for (const status of ["done", "failed", "stopped"]) assert.deepEqual(to([LEAD], { ...OVER, status }), ["a"]);
+  assert.deepEqual(to([LEAD, { ...VIEWER, state: "finished" }]), ["a"]);
+  assert.deepEqual(to([LEAD, VIEWER]), []);
+  assert.deepEqual(to([LEAD], OVER, 10e3), []);
+  assert.deepEqual(to([LEAD], { ...OVER, status: "running", ended: null }), []);
+  assert.deepEqual(to([LEAD], { ...OVER, status: "needs-you", ended: null }), []);
+  assert.deepEqual(to([{ ...LEAD, status: "working" }]), []);
+  assert.deepEqual(to([{ ...LEAD, labels: { "factory.run": "a", "herdr.space": "s" } }]), []); // in a pane of its own
+  assert.deepEqual(to([{ ...LEAD, labels: {} }]), []);
+});
+
+test("viewed: each viewer and the orchestrator it shows", () => {
+  assert.deepEqual([...state.viewed([LEAD, VIEWER, OTHER])], [["t8", "t7"]]);
+  assert.deepEqual([...state.viewed([{ ...LEAD, state: "finished" }, VIEWER])], []);
 });
