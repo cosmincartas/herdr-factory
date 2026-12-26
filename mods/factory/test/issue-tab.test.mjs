@@ -29,6 +29,8 @@ async function open(text = cache(usual()), { helper, more, projects = [APP, LIB,
   const cx = fakeCx(), view = new Factory();
   cx.bind_keys = () => {};
   cx.timer.every = (ms, f) => { cx.timers.push([ms, f]); return { cancel() {} }; };
+  const waits = []; // the one-shot timers: { ms, f, cancelled }
+  cx.timer.after = (ms, f) => { const wait = { ms, f, cancelled: false }; waits.push(wait); return { cancel() { wait.cancelled = true; } }; };
   view.init({}, cx);
   await settle();
   const draw = () => view.render(cx);
@@ -42,7 +44,9 @@ async function open(text = cache(usual()), { helper, more, projects = [APP, LIB,
   const runs = () => w.commands.filter(([, script]) => script?.endsWith("issues.mjs"));
   const opened = () => w.commands.filter(([c]) => c === "xdg-open").map(([, url]) => url);
   await tap("project-app");
-  return { w, cx, view, closed, ran, draw, tap, text: text_, key, escape, tick, rows, search, runs, opened };
+  /** The delay passes. */
+  const wait = async () => { for (const x of waits.splice(0)) if (!x.cancelled) x.f(cx); await settle(); };
+  return { w, cx, view, closed, ran, draw, tap, text: text_, key, escape, tick, rows, search, runs, opened, waits, wait };
 }
 
 test("the list is the project's, newest first, and follows the project; the menu counts", async () => {
@@ -282,4 +286,261 @@ test("its icons exist", async () => {
   const paths = all(s.draw()).filter((x) => x.fake.tag === "svg").map((x) => x.fake.args[0]);
   assert.ok(paths.includes("mods/factory/github.svg") && paths.includes("mods/factory/jira.svg"));
   for (const path of paths) assert.ok(existsSync(new URL("../../../" + path, import.meta.url)), path);
+});
+
+// ---------- comments ----------
+
+const NOW = Date.now();
+const comment = (n, more) => ({ author: "u" + n, created: NOW - 3600e3, body: "comment " + n, ...more });
+const answer = (total, shown = Math.min(total, 50)) => ({ stdout: JSON.stringify({ total, comments: Array.from({ length: shown }, (_, i) => comment(total - shown + i + 1)) }) });
+const A = "row-github:me/app#1", J = "row-jira:APP-2";
+
+/** The screen with a comments helper that answers `say(ref)`; `asked` holds the refs it was run for. */
+async function talk(say = () => answer(0), text) {
+  const asked = [], units = usual(); // one list, so that only what a test changes is another `updated`
+  text ??= cache(units);
+  const s = await open(text, { helper: (args) => {
+    if (!args.includes("--comments")) return;
+    const ref = args[args.indexOf("--comments") + 1];
+    asked.push(ref);
+    return say(ref);
+  } });
+  const panel = () => s.text("issue-comments");
+  /** A list refresh that brings the issue with this `updated`. */
+  const updated = async (at) => {
+    units[0].issues[0].updated = at;
+    s.w.files.set(ISSUES, cache(units));
+    await s.tick();
+  };
+  const bodies = () => all(byId(s.draw(), "issue-comments")).filter((x) => x.fake.tag === "markdown");
+  return { ...s, asked, panel, updated, bodies };
+}
+
+/** A helper whose answers a test releases: `done(ref, answer)`. */
+function held() {
+  const waiting = new Map();
+  return { say: (ref) => new Promise((go) => waiting.set(ref, go)), done: async (ref, what) => { waiting.get(ref)(what); await settle(); } };
+}
+
+test("comments: the helper gets the ref, the unit and the projects; the description shows while they load", async () => {
+  const h = held(), s = await talk(h.say);
+  await s.tap(A);
+  assert.equal(s.panel(), "Loading comments…", "at once");
+  assert.deepEqual([s.asked, s.waits.map((x) => x.ms)], [[], [300]]);
+  await s.wait();
+  assert.equal(s.panel(), "Loading comments…");
+  assert.match(s.text("issue-detail"), /See \[it\]/);
+  assert.deepEqual(s.runs(), [["/usr/bin/node", "/app/mods/issues/helper/issues.mjs", "--comments", "me/app#1", "--unit", "github:me/app", "--projects", FILE]]);
+  await h.done("me/app#1", answer(2));
+  assert.equal(s.panel(), ["2 comments", "u1", "1 h ago", "comment 1", "u2", "1 h ago", "comment 2"].join("\n"));
+});
+
+test("comments: a Jira issue's, from its unit; no comments, and one, have their own words", async () => {
+  const s = await talk((ref) => answer(ref === "APP-2" ? 0 : 1));
+  await s.tap(J);
+  await s.wait();
+  assert.equal(s.panel(), "No comments.");
+  assert.deepEqual(s.runs()[0].slice(2, 6), ["--comments", "APP-2", "--unit", "jira:APP"]);
+  await s.tap(A);
+  await s.wait();
+  assert.match(s.panel(), /^1 comment\nu1\n/);
+});
+
+test("comments: more than 50 say how many are left out; the ids are each comment's own", async () => {
+  let total = 51;
+  const s = await talk(() => answer(total));
+  await s.tap(A);
+  await s.wait();
+  assert.match(s.panel(), /^51 comments\n1 older comment isn't shown\.\nu2\n/);
+  total = 210;
+  await s.updated(1);
+  await s.wait();
+  assert.match(s.panel(), /^210 comments\n160 older comments aren't shown\.\nu161\n/);
+  const ids = s.bodies().map((x) => x.fake.args[0]);
+  assert.equal(new Set(ids).size, 50);
+  assert.equal(ids[0], "comment-body-github:me/app#1-160");
+});
+
+test("comments: raw HTML isn't rendered and only web addresses open", async () => {
+  const s = await talk(() => ({ stdout: JSON.stringify({ total: 1, comments: [comment(1, { body: "<img src=x> [a](file:///etc/passwd)" })] }) }));
+  await s.tap(A);
+  await s.wait();
+  const [body] = s.bodies();
+  assert.deepEqual([called(body, "raw_html"), called(body, "selectable")], [[false], [true]]);
+  for (const url of ["file:///etc/passwd", "javascript:alert(1)", "https://ok.test/"]) called(body, "on_link_click")[0](url, s.cx);
+  await settle();
+  assert.deepEqual(s.opened(), ["https://ok.test/"]);
+});
+
+test("comments: moving quickly through the list fetches only for the issue it stops at", async () => {
+  const s = await talk();
+  await s.key("j");
+  await s.key("j");
+  await s.key("k");
+  await s.key("j");
+  await s.wait();
+  assert.deepEqual(s.asked, ["me/app#1"]);
+});
+
+test("comments: a late answer stays with its own issue", async () => {
+  const h = held(), s = await talk(h.say);
+  await s.tap(A);
+  await s.wait();
+  await s.tap(J);
+  await s.wait();
+  await h.done("me/app#1", answer(1));
+  assert.equal(s.panel(), "Loading comments…", "not under the other issue");
+  await h.done("APP-2", answer(0));
+  await s.tap(A);
+  assert.match(s.panel(), /^1 comment\n/);
+  assert.deepEqual(s.asked, ["me/app#1", "APP-2"]);
+});
+
+test("comments: opened again they show at once, with no new fetch", async () => {
+  const s = await talk(() => answer(1));
+  for (const id of [A, J]) { await s.tap(id); await s.wait(); }
+  await s.tap(A);
+  assert.match(s.panel(), /^1 comment\n.*\n.*\ncomment 1$/);
+  await s.wait();
+  await s.tick();
+  await s.tap(A);
+  await s.wait();
+  assert.equal(s.asked.length, 2);
+});
+
+test("comments: a changed `updated` shows the old ones at once and fetches again, on reopening and while open", async () => {
+  let total = 1;
+  const h = held(), s = await talk((ref) => (ref === "me/app#1" && total > 1 ? h.say(ref) : answer(total)));
+  await s.tap(A);
+  await s.wait();
+  await s.tap(J);
+  await s.wait();
+  total = 2;
+  await s.updated(1); // while another issue is open: nothing yet
+  await s.wait();
+  assert.equal(s.asked.length, 2);
+  await s.tap(A);
+  assert.match(s.panel(), /^1 comment\n/);
+  await s.wait();
+  assert.match(s.panel(), /comment 1\nLoading comments…$/);
+  await s.updated(2); // changed again while that fetch runs: one at a time
+  await s.tick();
+  await s.wait();
+  assert.equal(s.asked.length, 3);
+  await h.done("me/app#1", answer(2));
+  await s.wait();
+  assert.equal(s.asked.length, 4, "then once more, for the newer one");
+  await h.done("me/app#1", answer(3));
+  assert.match(s.panel(), /^3 comments\n/);
+});
+
+test("comments: leaving and reopening while a fetch runs starts no second one", async () => {
+  const h = held(), s = await talk(h.say);
+  await s.tap(A);
+  await s.wait();
+  await s.tap(J);
+  await s.tap(A);
+  await s.wait();
+  assert.deepEqual(s.asked, ["me/app#1"]);
+});
+
+test("comments: a failure says why, keeps the page, isn't retried by itself; Try again fetches", async () => {
+  let say = () => ({ code: 1, stderr: "HTTP 500\n" });
+  const s = await talk(() => say());
+  await s.tap(A);
+  await s.wait();
+  assert.equal(s.panel(), "Couldn't load the comments: HTTP 500\nTry again");
+  for (let i = 0; i < 3; i++) { s.draw(); await s.tick(); await s.wait(); }
+  await s.tap("sort-status");
+  assert.equal(s.asked.length, 1);
+  assert.deepEqual(s.rows(), ["jira:APP-2", "github:me/app#1"]);
+  assert.match(s.text("issue-detail"), /Labels\nbug\n[\s\S]*See \[it\]/);
+  say = () => answer(1);
+  await s.tap("comments-retry");
+  assert.equal(s.asked.length, 2);
+  assert.match(s.panel(), /^1 comment\n/);
+  assert.equal(byId(s.draw(), "comments-error"), null);
+});
+
+test("comments: a failed refetch keeps the older ones, with the failure and Try again", async () => {
+  let say = () => answer(1);
+  const s = await talk(() => say());
+  await s.tap(A);
+  await s.wait();
+  say = () => ({ stdout: "not JSON" });
+  await s.updated(1);
+  await s.wait();
+  assert.match(s.panel(), /^1 comment\n[\s\S]*comment 1\nCouldn't load the comments: .*\nTry again$/);
+  await s.tick();
+  await s.wait();
+  assert.equal(s.asked.length, 2);
+});
+
+test("comments: nothing starts after the screen or the project is left", async () => {
+  const s = await talk();
+  await s.tap(A);
+  await s.tap("project-lib");
+  await s.wait();
+  await s.tap("project-app");
+  await s.tap(A);
+  s.view.close();
+  await s.wait();
+  assert.deepEqual(s.asked, []);
+});
+
+test("comments: the memory is bounded", async () => {
+  const many = Array.from({ length: 52 }, (_, i) => issue("github", "me/app#" + i, { updated: NOW - i }));
+  const s = await talk(() => answer(0), cache([unit("github", "me/app", many)]));
+  for (const x of many) { await s.tap("row-" + x.key); await s.wait(); }
+  assert.equal(s.view.comments.cache.size, 50);
+  await s.tap("row-" + many[51].key);
+  await s.wait();
+  await s.tap("row-" + many[0].key);
+  await s.wait();
+  assert.equal(s.asked.length, 53, "the oldest was dropped and is fetched again");
+});
+
+// Both ways back: the tab itself, and the project in the side menu.
+for (const back of ["tab-issues", "project-app"]) {
+  test(`comments: leaving the tab within the delay starts nothing; back by ${back}, the wait starts again`, async () => {
+    const s = await talk(() => answer(1));
+    await s.tap(A);
+    await s.tap("tab-setup");
+    await s.wait();
+    assert.deepEqual(s.asked, []);
+    await s.tap(back);
+    assert.equal(s.panel(), "Loading comments…");
+    assert.deepEqual(s.asked, [], "after the delay, not at once");
+    await s.wait();
+    assert.deepEqual(s.asked, ["me/app#1"]);
+    assert.match(s.panel(), /^1 comment\n/);
+  });
+
+  test(`comments: a failed one selected again and left within the delay is fetched after ${back}`, async () => {
+    let say = () => ({ code: 1, stderr: "HTTP 500" });
+    const s = await talk(() => say());
+    for (const id of [A, J]) { await s.tap(id); await s.wait(); }
+    await s.tap(A);
+    assert.equal(s.panel(), "Loading comments…", "not the old failure while it waits");
+    await s.tap("tab-setup");
+    await s.wait();
+    assert.equal(s.asked.length, 2);
+    say = () => answer(1);
+    await s.tap(back);
+    assert.equal(s.panel(), "Loading comments…");
+    await s.wait();
+    assert.deepEqual(s.asked, ["me/app#1", "APP-2", "me/app#1"]);
+    assert.match(s.panel(), /^1 comment\n/);
+  });
+}
+
+test("comments: a failure that no wait was pending for stays after leaving and returning", async () => {
+  const s = await talk(() => ({ code: 1, stderr: "HTTP 500" }));
+  await s.tap(A);
+  await s.wait();
+  await s.tap("tab-setup");
+  await s.tap("tab-issues");
+  await s.wait();
+  assert.equal(s.asked.length, 1);
+  assert.equal(s.panel(), "Couldn't load the comments: HTTP 500\nTry again");
 });

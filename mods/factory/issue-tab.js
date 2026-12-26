@@ -3,7 +3,7 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
-import { PROVIDERS, age, emptyText, isWeb, issuesOf, known, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "./issues.js";
+import { PROVIDERS, age, commentsTitle, emptyText, isWeb, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "./issues.js";
 import { goThere, startWork, wayTo } from "./start-work.js";
 import { button, field, stop } from "./ui.js";
 
@@ -19,13 +19,29 @@ function listed(view, project) {
   return { units, all, found, rows: found.slice(0, MAX_ROWS), left };
 }
 
+/** The unit the issue came from: the helper takes its login. */
+const unitOf = (view, x) => unitsOf(view.issues.data, view.project()).find((u) => u.issues.some((i) => i.key === x.key))?.id;
+
+/** What the comment store calls when a fetch starts and ends; the issue may have changed meanwhile. */
+const redrawn = (view) => (cx) => { readComments(view, cx); cx.notify(); };
+
+/** Has the comments of the issue on screen fetched when they should be. `opened`: it was just selected. */
+export function readComments(view, cx, opened = false) {
+  const project = view.project();
+  if (view.closed || view.tab !== "issues" || !project) return;
+  const x = issuesOf(unitsOf(view.issues.data, project)).find((i) => i.key === view.selected);
+  if (x) view.comments.see(x, unitOf(view, x), opened, redrawn(view), cx);
+}
+
 function select(view, key, cx) {
   view.leave();
-  if (key !== view.selected) {
+  const opened = key !== view.selected;
+  if (opened) {
     view.detailScroll.scroll_to_item(0);
     view.handed = null; // the message goes with its issue, for good
   }
   view.selected = key;
+  if (opened) readComments(view, cx, true);
   cx.notify();
 }
 
@@ -110,6 +126,33 @@ function handed(view, t, started) {
     .when(!!to, (el) => el.child(button(t, "handed-go", "Go to its space", () => goThere(view, to))));
 }
 
+// Other people wrote it: no raw HTML, and a link only opens a web page.
+const markdown = (view, id, text) => TextView.markdown(id, text).raw_html(false).selectable(true).on_link_click((url, cx) => open(view, url, cx));
+
+/** The issue's comments below its description: what is kept, and whether more is on the way or failed. */
+function comments(view, t, x) {
+  const kept = view.comments.of(x.key), shown = kept?.comments ?? [], busy = view.comments.busy(x.key);
+  const line = (id, text) => div().id(id).text_color(t.muted).child(text);
+  const earlier = kept?.comments ? leftOut(kept.total, shown.length) : "";
+  const retry = (_e, cx) => cx.spawn(async (cx) => view.comments.fetch(x, unitOf(view, x), redrawn(view), cx));
+  return v_flex().id("issue-comments").gap(12).pt(12).border_t(1).border_color(t.border)
+    .when(!!kept?.comments, (el) => el.child(line("comments-title", commentsTitle(kept.total)).font_semibold()))
+    .when(!!earlier, (el) => el.child(line("comments-left", earlier).text_size(12)))
+    // Numbered from the issue's first comment, so a new one doesn't move the others' ids.
+    .children(shown.map((c, i) => {
+      const n = kept.total - shown.length + i;
+      return v_flex().id("comment-" + n).gap(4)
+        .child(h_flex().gap(8).items_center().text_size(11.5).text_color(t.muted)
+          .child(div().min_w(0).truncate().child(c.author))
+          .when(!!c.created, (el) => el.child(div().flex_none().child(age(c.created)))))
+        .child(markdown(view, `comment-body-${x.key}-${n}`, c.body));
+    }))
+    .when(!!kept?.error && !busy, (el) => el.child(h_flex().id("comments-error").gap(8).items_center()
+      .child(div().flex_1().min_w(0).text_color(t.blocked).child(kept.error))
+      .child(button(t, "comments-retry", "Try again", retry))))
+    .when(busy || (!kept?.comments && !kept?.error), (el) => el.child(line("comments-loading", "Loading comments…")));
+}
+
 function details(view, t, project, x) {
   if (!x) return div().p(16).text_color(t.muted).child("Select an issue to read it.");
   const facts = [["Status", statusOf(x)], ["Type", x.type], ["Priority", x.priority], ["Assignee", x.assignees?.join(", ")],
@@ -124,10 +167,8 @@ function details(view, t, project, x) {
     .child(v_flex().gap(2).text_size(12).children(facts.map(([name, value]) => h_flex().gap(8)
       .child(div().w(70).flex_none().text_color(t.muted).child(name))
       .child(div().flex_1().min_w(0).child(value)))))
-    // Other people wrote it: no raw HTML, and a link only opens a web page.
-    .child(x.body?.trim()
-      ? TextView.markdown("issue-body-" + x.key, x.body).raw_html(false).selectable(true).on_link_click((url, cx) => open(view, url, cx))
-      : div().text_color(t.muted).child("No description."));
+    .child(x.body?.trim() ? markdown(view, "issue-body-" + x.key, x.body) : div().text_color(t.muted).child("No description."))
+    .child(comments(view, t, x));
 }
 
 export function issueTab(view, t, project) {

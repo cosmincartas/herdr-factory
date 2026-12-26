@@ -28,9 +28,17 @@ Suggested, with **Add project**:
 
 Every open issue of the project's GitHub repositories and every issue of its Jira projects that
 isn't done, whoever is assigned, most recently updated first; the side menu shows how many there are
-(`+` when a list was cut off). Nothing is written to a tracker. The selected issue's details and
-description are beside the list, with **Open in GitHub** or **Open in Jira**. Raw HTML in a
-description isn't rendered, and only web addresses open.
+(`+` when a list was cut off). Nothing is written to a tracker. The selected issue's details,
+description and comments are beside the list, with **Open in GitHub** or **Open in Jira**. Raw HTML in a
+description or a comment isn't rendered, and only web addresses open.
+
+Below the description are the number of comments and each comment with its author, age and text,
+oldest first. Of more than 50, the newest 50 show, and a line says how many are left out. They are
+fetched when an issue is selected (after a short delay, so moving through the list doesn't fetch for
+each issue), not with the list, and are kept in memory only, for the last 50 issues. Selected again,
+an issue shows them at once; when it was updated since, also while it is selected, they are fetched
+again. A failure says why, with **Try again**, and keeps the older comments; it isn't retried until
+you try again, select the issue again, or the issue is updated.
 
 The filters combine: All, GitHub or Jira; **Recently updated** or **By status** (doing, then todo,
 then the rest); **Assigned to me**; and a search over title, reference, labels and people that wants
@@ -51,7 +59,7 @@ The keys do nothing while a text field has the keyboard, or with a modifier.
 The list comes from the helper of `../issues` (see its README for the logins and `limit`), which
 writes `~/.local/state/herdr-factory/project-issues.json`. The tab shows that file at once and has it
 fetched again when it is older than 5 minutes, when a project's sources changed, or with `r` or
-**Refresh**. A source that fails keeps its older issues and says why; **Reconnect** shows when the
+**Refresh**. The same helper reads an issue's comments, with the login of its repository or project. A source that fails keeps its older issues and says why; **Reconnect** shows when the
 login is the problem, and opens a terminal for it.
 
 ## Start work

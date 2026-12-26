@@ -3,6 +3,8 @@
 //   host(source)                the address its login belongs to
 //   token(source)               a login without OAuth: a token, or an error saying what to do
 //   list(source, { token, oauth, cloudId, get, me }) → { issues, truncated, warning? }
+//   comments(source, ref, { token, oauth, cloudId, get }) → { total, comments: [{ author, created, body }] }:
+//       the newest COMMENTS of one issue, oldest first; `created` in ms, `body` Markdown, other people's
 //   whoami(source, { token, oauth, cloudId, get }) → `me`, the login's identity (for projects.mjs)
 // where each issue has the shape made by issue() below.
 
@@ -10,6 +12,7 @@ import { execFile } from "node:child_process";
 
 const TIMEOUT = 20000;
 export const DEFAULT_LIMIT = 100;
+export const COMMENTS = 50;
 
 /**
  * The one shape the view and later automations read, whatever the provider.

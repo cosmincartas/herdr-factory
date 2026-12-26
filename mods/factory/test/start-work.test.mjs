@@ -33,6 +33,7 @@ async function open({ answer = options(), runs = [], spaces = [] } = {}) {
   const cx = fakeCx(), view = new Factory();
   cx.bind_keys = () => {};
   cx.timer.every = (ms, f) => { cx.timers.push([ms, f]); return { cancel() {} }; };
+  cx.timer.after = () => ({ cancel() {} }); // the wait before an issue's comments are fetched: it never passes here
   cx.focus_handle = () => ({ focus: () => { s.focused++; } });
   view.init({}, cx);
   await settle();

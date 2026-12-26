@@ -1,6 +1,6 @@
 // A Factory project's issues, for `issues.mjs --projects <projects.json>`: every repository and Jira
 // key the projects name, each read once, in one file of its own. A source of connectors.json lends
-// only its login and limit here, never its filters.
+// only its login and limit here, never its filters. Also one issue's comments, for `--comments`.
 
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -174,6 +174,24 @@ function assemble({ started, list, groups, fresh }, previous) {
   };
   const projects = list.map((p, i) => ({ ...p, units: [...new Set(groups[i].flatMap(shown))] }));
   return { version: 1, generated: Date.now(), projects, units: [...new Set(projects.flatMap((p) => p.units))].map((id) => units.get(id)) };
+}
+
+/**
+ * One issue's newest comments, with the login that the fetch uses for its `unit`. Nothing is written:
+ * other people wrote them.
+ */
+export async function issueComments({ projects, unit: id, ref, config = CONFIG, store = createStore(), get = getJson, connectors = CONNECTORS }) {
+  const { units } = plan(await readProjects(projects), parseConfig(await readConfig(config)));
+  const unit = units.find((u) => u.id === id);
+  if (!unit) throw new Error("no project has this issue source anymore: refresh the list");
+  if (unit.error) throw new Error(unit.error.text);
+  let token;
+  try {
+    const connector = connectors[unit.provider];
+    const login = await signIn(unit.source, connector, store);
+    token = login.token;
+    return await connector.comments(unit.source, ref, { ...login, get });
+  } catch (e) { throw new Error(failure(e, unit.source, token).text); }
 }
 
 /** What --print shows: this run alone. */

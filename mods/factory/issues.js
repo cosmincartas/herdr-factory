@@ -95,6 +95,21 @@ export function problems(units, now = Date.now()) {
   });
 }
 
+/**
+ * Whether to fetch an issue's comments. `entry`: what is kept of it, { updated: the issue's when its
+ * comments came, tried: the issue's at the last fetch }. `opened`: it was just selected. Otherwise the
+ * list may have changed, and a failure isn't retried for the same `updated`.
+ */
+export const wantsComments = (entry, updated, opened) => !entry || (opened ? !entry.comments || entry.updated !== updated : entry.tried !== updated);
+
+export const commentsTitle = (total) => (total === 0 ? "No comments." : total === 1 ? "1 comment" : `${total} comments`);
+
+/** The line for the comments that aren't shown, or "". */
+export function leftOut(total, shown) {
+  const n = total - shown;
+  return n > 0 ? `${n} older ${n === 1 ? "comment isn't" : "comments aren't"} shown.` : "";
+}
+
 /** Why the list has no rows. A project without a source has its own words in the view. */
 export function emptyText({ loaded, refreshing, fetched, failed, total }) {
   if (!loaded) return "Loading…";
