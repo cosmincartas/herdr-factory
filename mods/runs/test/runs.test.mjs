@@ -3,12 +3,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exec, findRepos, projectKey, slugOf } from "../helper/repos.mjs";
+import { addWorktree, exec, findRepos, projectKey, slugOf } from "../helper/repos.mjs";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { answer, finishWords, fold, launch, listRuns, options, paths, report, runDiff, runStages, slug, start, startWords, stop } from "../helper/runs.mjs";
+import { answer, finishWords, fold, launch, listRuns, options, paths, projectOptions, report, runDiff, runStages, slug, start, startWords, stop } from "../helper/runs.mjs";
 import { condition, duration, word } from "../run-state.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -23,7 +23,7 @@ async function world(t) {
   git(origin, "commit", "-q", "--allow-empty", "-m", "two"); // only a fetch sees this
   const at = paths(join(dir, "state")); await mkdir(at.state); await writeFile(at.issues, JSON.stringify({ issues: [ISSUE] }));
   const opened = [];
-  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, end: async () => [] };
+  const deps = { at, config: join(dir, "factory.json"), trees: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, end: async () => [] };
   return { dir, origin, repo, at, deps, opened };
 }
 
@@ -114,6 +114,145 @@ test("start: a failed launch leaves nothing behind", async (t) => {
   assert.deepEqual(await listRuns(w.at), []);
   assert.ok(!existsSync(w.deps.config));
   await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, { ...w.deps, check: async () => ["No roles."] }), /No roles/);
+});
+
+/** A world whose project has the issue, and only the project's list: factory.json remembers another repository. */
+async function project(t) {
+  const w = await world(t), other = join(w.dir, "work", "other");
+  git(w.dir, "clone", "-q", w.origin, other);
+  await writeFile(w.at.issues, JSON.stringify({ issues: [] }));
+  await writeFile(w.at.projectIssues, JSON.stringify({ version: 1, units: [{ id: "github:github.com/acme/shop", issues: [ISSUE] }] }));
+  const remembered = JSON.stringify({ repos: { "Acme/Shop": other } });
+  await writeFile(w.deps.config, remembered);
+  const look = (root = w.repo) => projectOptions({ key: ISSUE.key, root }, w.deps);
+  const branches = (repo = w.repo) => git(repo, "branch", "--list", "--format=%(refname:short)").split("\n");
+  /** No run, worktree or branch but the ones named. */
+  const nothing = async (...kept) => {
+    assert.deepEqual(await listRuns(w.at), []);
+    assert.equal(git(w.repo, "worktree", "list").split("\n").length, 1);
+    assert.deepEqual(branches(), [...kept, "trunk"].sort());
+  };
+  return { ...w, other, remembered, look, branches, nothing };
+}
+const NAME = "shop-7-checkout-fails-it-s-a-touch-pwned-crash";
+
+test("project: the root decides the repository, the issue comes from the project's list, nothing is remembered", async (t) => {
+  const w = await project(t), found = await w.look(), bug = found.runbooks.find((r) => r.name === "bug");
+  assert.deepEqual([found.issue, found.root, found.going, found.suggested, "repos" in found], [{ key: ISSUE.key, ref: ISSUE.ref, title: ISSUE.title }, { folder: w.repo, problem: null }, null, "bug", false]);
+  const run = await start({ key: ISSUE.key, runbook: "bug", root: w.repo, branch: bug.branch }, w.deps);
+  assert.deepEqual([run.repo, run.branch, run.worktree], [w.repo, `fix/${NAME}`, join(w.deps.trees, "Shop", `fix-${NAME}`)]);
+  assert.equal(git(run.worktree, "branch", "--show-current"), run.branch);
+  assert.throws(() => git(run.worktree, "rev-parse", "@{u}"));
+  assert.match(await readFile(join(w.at.runs, run.id, "issue.md"), "utf8"), /Checkout fails/);
+  assert.deepEqual(w.branches(w.other), ["trunk"]);
+  assert.equal(await readFile(w.deps.config, "utf8"), w.remembered);
+  assert.equal((await w.look()).going, run.id);
+  await assert.rejects(start({ key: ISSUE.key, root: w.repo }, w.deps), /already working/);
+});
+
+test("project: an issue that left the project's list says to refresh", async (t) => {
+  const w = await project(t);
+  await writeFile(w.at.projectIssues, JSON.stringify({ version: 1, units: [] }));
+  await writeFile(w.at.issues, JSON.stringify({ issues: [ISSUE] })); // the other list doesn't count
+  await assert.rejects(w.look(), /project's issues: refresh the issues/);
+  await assert.rejects(start({ key: ISSUE.key, root: w.repo }, w.deps), /refresh the issues/);
+  await w.nothing();
+});
+
+test("project: the branch and folder shown are the ones made, plain and numbered, for every runbook", async (t) => {
+  const w = await project(t);
+  for (const name of ["bug", "docs", "feature", "investigate"]) {
+    const branch = { bug: "fix", docs: "docs", feature: "feat", investigate: "chore" }[name] + "/" + NAME;
+    for (const want of [branch, branch + "-2"]) {
+      const shown = (await w.look()).runbooks.find((r) => r.name === name);
+      assert.equal(shown.branch, want);
+      const run = await start({ key: ISSUE.key, runbook: name, root: w.repo, branch: shown.branch }, w.deps);
+      assert.deepEqual([run.branch, run.worktree], [shown.branch, shown.folder]);
+      await rm(join(w.at.runs, run.id), { recursive: true }); // the next start can have the same second
+    }
+  }
+});
+
+test("project: a folder that exists is taken; through a link the folder shown is still the one made", async (t) => {
+  const w = await project(t), trees = join(w.dir, "linked");
+  await mkdir(join(w.deps.trees, "Shop", `fix-${NAME}`), { recursive: true });
+  await symlink(w.deps.trees, trees);
+  w.deps.trees = trees;
+  const shown = (await w.look()).runbooks[0];
+  assert.equal(shown.branch, `fix/${NAME}-2`);
+  const run = await start({ key: ISSUE.key, runbook: "bug", root: w.repo, branch: shown.branch }, w.deps);
+  assert.equal(run.worktree, shown.folder);
+});
+
+test("project: a branch or folder taken in between makes nothing", async (t) => {
+  const w = await project(t), shown = (await w.look()).runbooks[0], wanted = { key: ISSUE.key, runbook: "bug", root: w.repo, branch: shown.branch };
+  await mkdir(shown.folder, { recursive: true });
+  await assert.rejects(start(wanted, w.deps), /was taken meanwhile/);
+  await w.nothing();
+  await rm(shown.folder, { recursive: true });
+  git(w.repo, "branch", shown.branch);
+  await assert.rejects(start(wanted, w.deps), /was taken meanwhile/);
+  await w.nothing(shown.branch);
+});
+
+test("project: a root that is gone or not in git is said, and refused; a subfolder means its repository", async (t) => {
+  const w = await project(t), plain = join(w.dir, "plain"), gone = join(w.dir, "gone"), sub = join(w.repo, "a", "b");
+  await mkdir(plain); await mkdir(sub, { recursive: true });
+  for (const [root, why] of [[gone, /is gone/], [plain, /isn't in a git repository/]]) {
+    const found = await w.look(root);
+    assert.equal(found.root.folder, root);
+    assert.match(found.root.problem, why);
+    assert.deepEqual(found.runbooks.map((r) => [r.branch, r.folder]), found.runbooks.map(() => [null, null]));
+    await assert.rejects(start({ key: ISSUE.key, root }, w.deps), why);
+    await w.nothing();
+  }
+  assert.deepEqual((await w.look(sub)).root, { folder: w.repo, problem: null });
+  assert.equal((await start({ key: ISSUE.key, root: sub }, w.deps)).repo, w.repo);
+});
+
+test("project: a failed git worktree add leaves no branch, worktree or run", async (t) => {
+  const w = await project(t), shown = (await w.look()).runbooks[0], wanted = { key: ISSUE.key, runbook: "bug", root: w.repo, branch: shown.branch };
+  const hook = async (name, body) => { await writeFile(join(w.repo, ".git", "hooks", name), "#!/bin/sh\n" + body); await chmod(join(w.repo, ".git", "hooks", name), 0o755); };
+  // Git returns an error and leaves the branch and the worktree.
+  await hook("post-checkout", "exit 1\n");
+  await assert.rejects(start(wanted, w.deps), /git worktree add failed/);
+  await w.nothing();
+  assert.ok(!existsSync(shown.folder));
+  await rm(join(w.repo, ".git", "hooks", "post-checkout"));
+  // Someone else makes the folder just after its name was found free: it is theirs and stays.
+  await hook("reference-transaction", `[ "$1" = committed ] && grep -q ' refs/heads/fix/' && mkdir -p '${shown.folder}' && touch '${shown.folder}/theirs'\nexit 0\n`);
+  await assert.rejects(start(wanted, w.deps), /git worktree add failed/);
+  await w.nothing();
+  assert.ok(existsSync(join(shown.folder, "theirs")));
+});
+
+test("worktree: of two at once for one name, one makes it and the other removes nothing", async (t) => {
+  const w = await world(t);
+  const both = await Promise.allSettled([0, 1].map(() => addWorktree(w.repo, "feat/x", w.deps.trees, "feat/x")));
+  const [made, failed] = ["fulfilled", "rejected"].map((s) => both.filter((x) => x.status === s));
+  assert.deepEqual([made.length, failed.length], [1, 1]);
+  assert.match(failed[0].reason.message, /was taken meanwhile/);
+  assert.equal(git(made[0].value.path, "branch", "--show-current"), "feat/x");
+});
+
+test("project: --root goes without --repo and --worktree, --branch only with it", async (t) => {
+  const w = await project(t), wanted = { key: ISSUE.key, root: w.repo };
+  await assert.rejects(start({ ...wanted, repo: w.repo }, w.deps), /--root doesn't go with --repo/);
+  await assert.rejects(start({ ...wanted, worktree: w.repo, goal: "g" }, w.deps), /--root doesn't go with/);
+  await assert.rejects(start({ key: ISSUE.key, repo: w.repo, branch: "x" }, w.deps), /--branch needs --root/);
+  await w.nothing();
+});
+
+test("project: the command line", async (t) => {
+  const w = await project(t), bin = join(w.dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "hc"), `#!/bin/sh\necho '{"templates":[]}'\n`); await chmod(join(bin, "hc"), 0o755);
+  const env = { ...process.env, PATH: bin + ":" + process.env.PATH, HOME: w.dir, HERDR_APP_HOME: w.dir, HERDR_FACTORY_STATE: w.at.state };
+  const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const found = JSON.parse(cli("options", "--issue", ISSUE.key, "--root", w.repo));
+  assert.deepEqual([found.root, found.runbooks[0].branch, found.runbooks[0].folder, found.missing.length], [{ folder: w.repo, problem: null }, `fix/${NAME}`, join(w.dir, ".herdr/worktrees/Shop", `fix-${NAME}`), 2]);
+  assert.throws(() => cli("options", "--issue", ISSUE.key, "--root", w.repo, "--worktree", w.repo), /--root doesn't go with/);
+  assert.throws(() => cli("start", "--issue", ISSUE.key, "--branch", "x"), /--branch needs --root/);
 });
 
 test("progress: reports become stages; bad ones are refused", async (t) => {

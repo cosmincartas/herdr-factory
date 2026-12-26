@@ -2,16 +2,23 @@
 
 Works through an issue, or a goal you write, on its own, and shows what is happening. In **New space**
 ([`issues`](../issues/README.md)), tab **From an issue**, select an issue and press **Start work…** (or `s`): pick a
-runbook and a repository, then **Start**. For a goal, see [Hand over a space](#hand-over-a-space).
+runbook and a repository, then **Start**. On a project's issue in [Factory](../factory/README.md) (**Start work…**) there is no
+repository to choose: the project's root workspace is the one. For a goal, see [Hand over a space](#hand-over-a-space).
 
 ## What a start does
 
 1. Makes a branch and a worktree from the remote's default branch, in Herdr's worktrees folder. The branch is
    `feat/<issue>-<title>`, or `fix/`, `docs/` or `chore/`: the runbook's `branch` says which.
    When that branch isn't known, it starts from what is checked out in the repository, and the run has a note that says so.
+   When the branch or its folder exists already, the name gets `-2`, `-3`, …
 2. Opens it as a space with an orchestrator (Claude Code). The space's **Run** tab opens beside it, once per run.
 3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
+
+On a project's issue the worktree is made from the repository of the project's root workspace, whatever its remote is,
+and nothing is remembered in `factory.json`. The dialog shows the branch and folder beforehand: when that name is taken
+meanwhile, the start fails and shows the new one. It also fails when the root is gone or isn't in a git repository.
+A start that fails leaves no run, worktree or branch, except when its orchestrator can't be ended (see below).
 
 It stops at local commits and a report with a proposed pull request text: it is told never to push, open a pull request
 or touch the issue.
@@ -89,7 +96,8 @@ Stop again. A start that fails after its terminal opened, and can't end it, also
 - `orchestrator`: the command, which gets the first message as its next argument. Don't use a mode that skips permissions:
   the run reads text that other people wrote.
 - `repos`: where an issue's code is. GitHub repositories are found by their remote beside your open spaces and this repo.
-  For a Jira project choose the folder once; it is remembered here under the project's key.
+  For a Jira project choose the folder once; it is remembered here under the project's key. Only for starts from New space:
+  a Factory project's starts use its root workspace.
 
 ## Needs
 
@@ -123,6 +131,8 @@ node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs stages <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --repo <folder>
+node mods/runs/helper/runs.mjs options --issue <key> --root <folder>
+node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed>
 node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
 node mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
 node --test mods/runs/test/*.test.mjs
