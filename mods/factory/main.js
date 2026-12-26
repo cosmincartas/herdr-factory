@@ -37,10 +37,12 @@ export default class Factory extends View {
     this.picking = false; // a picked repository or folder is being looked at or saved
     this.named = null; // the shown project's name as the name field last saw it
     this.fields = { name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY") };
+    // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
+    cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
     if (checking()) return;
     this.focus.focus();
     cx.spawn(async (cx) => this.load(cx));
-    cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) cx.spawn(async (cx) => this.refresh(cx)); });
+    this.poll = cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) cx.spawn(async (cx) => this.refresh(cx)); });
   }
 
   textField(name, placeholder) {
@@ -118,7 +120,10 @@ export default class Factory extends View {
 
   showTab(tab, cx) { this.go(this.page, tab); cx.notify(); }
 
-  close() { const id = props()?.overlay; if (id) closeOverlay(id); }
+  dismiss() { const id = props()?.overlay; if (id) closeOverlay(id); }
+
+  /** Herdr calls this when the screen goes: the timer would go with it, so it ends here. */
+  close() { this.poll?.cancel(); }
 
   choose(kind, cx) {
     this.leave();
@@ -134,15 +139,14 @@ export default class Factory extends View {
 
   keepProject(cx) { this.removing = false; this.leave(); cx.notify(); }
 
-  key(e, cx) {
-    if (e.key !== "escape") return;
-    cx.stop_propagation();
+  /** Escape: leaves the text field, the choice list or the remove question; else closes the screen. */
+  escape(cx) {
     if (this.editing) {
       this.fields[this.editing].set_value(this.editing === "name" ? this.project()?.name ?? "" : "");
       this.leave();
     } else if (this.choosing) return this.cancelChoice(cx);
     else if (this.removing) return this.keepProject(cx);
-    else return this.close();
+    else return this.dismiss();
     cx.notify();
   }
 
@@ -295,7 +299,7 @@ export default class Factory extends View {
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);
     const note = this.store.error || (this.note?.page === this.page ? this.note.text : "");
     return h_flex().id("factory").size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
-      .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
+      .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .child(this.menu(t, suggested))
       .child(v_flex().id(project ? `page-project-${project.id}` : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()
@@ -304,7 +308,7 @@ export default class Factory extends View {
           .child(div().flex_1())
           .child(h_flex().id("close").size(28).mr(-8).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
             .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .on_click(() => this.close()).child(svg("mods/factory-tabs/win-close.svg").size(16))))
+            .on_click(() => this.dismiss()).child(svg("mods/factory-tabs/win-close.svg").size(16))))
         .when(!!note, (el) => el.child(div().id("note").flex_none().pt(8).text_color(t.blocked).child(note)))
         .when(this.choosing?.kind === "add", (el) => el.child(this.choices(t)))
         .child(this.content(t, project, suggested)));

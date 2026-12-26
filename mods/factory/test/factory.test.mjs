@@ -14,14 +14,25 @@ async function open(setup) {
   const w = world(setup), closed = [];
   host.props = () => ({ overlay: "o1" });
   host.closeOverlay = (id) => closed.push(id);
-  const cx = fakeCx(), view = new Factory();
+  const cx = fakeCx(), view = new Factory(), keys = [];
+  cx.bind_keys = (list) => keys.push(...list);
+  cx.timer.every = (ms, f) => { const task = { cancelled: false, cancel() { task.cancelled = true; } }; cx.timers.push([ms, f, task]); return task; };
   view.init({}, cx);
   await settle();
   const draw = () => view.render(cx);
   const tap = async (id) => { assert.ok(byId(draw(), id), "no " + id); click(draw(), id, cx); await settle(); };
   const state = (field) => all(byId(draw(), field + "-field")).find((x) => x.fake.tag === "input").fake.args[0];
   const type = async (field, text) => { const s = state(field); s.focus(); s.set_value(text); s.tell("submit"); await settle(); };
-  const escape = () => called(byId(draw(), "factory"), "on_key_down")[0]({ key: "escape" }, cx);
+  // As in a Herdr dialog: Escape runs the deepest key binding, here ours if the screen declares its
+  // context and handles its action. Else the dialog closes the mod; on_key_down never hears Escape.
+  const escape = () => {
+    const root = byId(draw(), "factory"), context = called(root, "key_context")?.[0];
+    const action = keys.find((k) => k.keystroke === "escape" && k.context === context)?.action;
+    const handler = root.fake.calls.find(([k, name]) => k === "on_action" && name === action)?.[2];
+    if (handler) return handler({ action }, cx);
+    closed.push("herdr");
+    view.close?.(cx);
+  };
   const text = (id) => (byId(draw(), id) ? says(byId(draw(), id)) : null);
   return { w, cx, view, closed, draw, tap, state, type, escape, text };
 }
@@ -356,6 +367,12 @@ test("a repository that changed since it was found is refused where it was picke
       assert.deepEqual(t.w.writes, [], list);
     }
   }
+});
+
+test("when the screen goes, its timer ends; nothing else is closed", async () => {
+  const s = await open(one());
+  s.view.close(s.cx);
+  assert.deepEqual([s.cx.timers[0][2].cancelled, s.closed], [true, []]);
 });
 
 test("its icons exist", async () => {
