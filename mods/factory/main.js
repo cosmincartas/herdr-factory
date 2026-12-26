@@ -69,7 +69,6 @@ export default class Factory extends View {
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
     this.dialog = null; // the open Start work dialog
-    this.handed = null; // { key, run }: the run last started from the selected issue
     this.fromScroll = VirtualListScrollHandle.new(); // the Start work dialog's branch list
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
@@ -227,7 +226,6 @@ export default class Factory extends View {
       this.fields.search.set_value("");
       this.filters.provider = null;
       this.selected = null;
-      this.handed = null;
       this.runSelected = null;
       this.projectsOpen = false;
       this.comments.stop();

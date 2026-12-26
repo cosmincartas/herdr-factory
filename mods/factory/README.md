@@ -107,7 +107,8 @@ login is the problem, and opens a terminal for it.
 suggested one is selected), then **Start**. It shows the worktree's folder, the new branch and the
 branch it starts from before they are made. The run starts from the project's root workspace,
 whatever `factory.json` remembers and whatever remote the root has; `factory.json` isn't written.
-`../runs/helper/runs.mjs` does the work (see `../runs/README.md`).
+`../runs/helper/runs.mjs` does the work (see `../runs/README.md`). It opens the run's new space and
+focuses it, and the Factory's screen closes, so that space is in front.
 
 **Start from**, below the runbooks, is the branch the new one starts from. It shows the repository's
 default branch, marked "default", until you pick another. A click or `↓` opens the list of local and
@@ -115,7 +116,7 @@ remote branches, most recently committed first, with a filter. The choice counts
 it isn't remembered, and it stays when you pick another runbook or a start fails.
 
 - While a run on the issue is going, the dialog names it: **Go to its space** closes the screen and
-  goes there, **Start another** makes a second run.
+  goes there, **Start another** makes a second run and closes the screen as **Start** does.
 - A missing `shepherd` skill or role is named, and Start is disabled.
 - A root that is gone or no longer in a git repository is named, with **Open Setup**.
 - A failed start leaves the dialog open with the reason. A branch name taken meanwhile makes
@@ -130,8 +131,7 @@ it isn't remembered, and it stays when you pick another runbook or a start fails
 | Escape | close the list only, else the dialog |
 
 Nothing else reaches the screen behind, and Enter, Escape, Cancel and Start do nothing while a
-start is going. Afterwards the issue's details say **Handed to the factory**, with **Go to its
-space**, until you select another issue.
+start is going. A start that works closes the screen; one that fails leaves it, and the dialog, open.
 
 ## Rules
 

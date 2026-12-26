@@ -1,6 +1,6 @@
 // The Start work dialog: a runbook for an issue, then a run made from the project's root workspace.
 // runs.mjs (mods/runs) does the work. main.js draws it over the whole screen and gives it the keys.
-// `view` is the screen: view.dialog is the open one, view.handed the last run started from it.
+// `view` is the screen: view.dialog is the open one.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -11,9 +11,6 @@ import { short, StartFrom } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
 
 const START_MS = 480000;
-
-/** The command to the space of a run just started: by the list's newest state of it, once it is listed. null: nowhere to go. */
-export const wayTo = (started) => goTo(runsNow()?.find((r) => r.id === started.id) ?? started, spaces());
 
 /** Goes there, and closes the screen: it covers the space. */
 export function goThere(view, to) {
@@ -82,11 +79,9 @@ class StartWork {
     } catch (e) { error = e.message; }
     refresh(); // the list of runs
     if (!this.shown()) return;
+    // runs.mjs has opened and focused the run's space: the screen only has to go. Still busy, so nothing starts twice.
+    if (started) return this.view.dismiss();
     this.busy = false;
-    if (started) {
-      this.view.handed = { key: this.issue.key, run: started };
-      return this.view.closeDialog(cx);
-    }
     this.error = error;
     await this.load(cx); // a name taken meanwhile, or a run that stayed
   }
