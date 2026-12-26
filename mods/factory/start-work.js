@@ -7,6 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, spaces } from "herdr";
 import { goTo } from "./run-state.js";
 import { command, refresh, runsNow } from "./run-store.js";
+import { StartFrom } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
 
 const START_MS = 480000;
@@ -37,6 +38,7 @@ class StartWork {
     this.looking = false;
     this.busy = false; // a start is going
     this.error = "";
+    this.from = new StartFrom(view); // stays through another runbook and a failed start
   }
 
   /** Still on the screen: an answer for a dialog that was closed, or opened again, is dropped. */
@@ -51,6 +53,7 @@ class StartWork {
     if (!this.shown()) return;
     this.looking = false;
     if (info) { this.info = info; this.runbook ??= info.suggested; }
+    if (this.from.open && !this.from.usable(this.info)) this.from.close(cx); // the root went
     this.error ||= error;
     cx.notify();
   }
@@ -67,14 +70,15 @@ class StartWork {
 
   async start(cx) {
     if (!this.ready()) return;
-    const { info } = this, { branch, folder } = this.chosen();
+    const { info } = this, { branch, folder } = this.chosen(), base = this.from.base(info);
     this.busy = true;
+    if (this.from.open) this.from.close(cx);
     this.error = "";
     cx.notify();
     let started = null, error = "";
     try {
       // --again: the dialog already says when a run is going, and starting is then the person's choice.
-      started = await command(["start", "--issue", this.issue.key, "--runbook", this.runbook, "--root", info.root.folder, "--branch", branch, "--folder", folder, ...(info.going ? ["--again"] : [])], START_MS);
+      started = await command(["start", "--issue", this.issue.key, "--runbook", this.runbook, "--root", info.root.folder, "--branch", branch, "--folder", folder, ...(base ? ["--base", base] : []), ...(info.going ? ["--again"] : [])], START_MS);
     } catch (e) { error = e.message; }
     refresh(); // the list of runs
     if (!this.shown()) return;
@@ -87,8 +91,32 @@ class StartWork {
     await this.load(cx); // a name taken meanwhile, or a run that stayed
   }
 
-  /** Enter does the main button. With a run going that is its space, so Enter never makes a second run. */
+  /** A key without a modifier. A held Enter is one press: the pick it made never starts. */
+  key(e, cx) {
+    if (e.key === "enter") { if (!e.is_held) this.enter(cx); return; }
+    const step = { up: -1, down: 1 }[e.key];
+    if (!step || this.busy || !this.from.usable(this.info)) return;
+    if (this.from.open) this.from.move(this.info, step, cx);
+    else if (step > 0) this.from.show(this.info, cx);
+  }
+
+  /** Enter in the list's filter field. It reaches key() too, before or after this: one of them picks. */
+  submit(cx) {
+    if (!this.from.open) return;
+    this.from.pickAt(this.info, cx);
+    this.from.swallow = !this.from.open;
+  }
+
+  /** Escape closes the list, else the dialog, unless it is starting. */
+  escape(cx) {
+    if (this.from.open) this.from.close(cx);
+    else if (!this.busy) this.view.closeDialog(cx);
+  }
+
+  /** Enter picks in an open list. Else it does the main button: with a run going that is its space, so Enter never makes a second run. */
   enter(cx) {
+    if (this.from.swallow) { this.from.swallow = false; return; }
+    if (this.from.open) return this.from.pickAt(this.info, cx);
     if (this.busy) return;
     if (!this.info?.going) return cx.spawn(async (cx) => this.start(cx));
     const to = this.there();
@@ -97,6 +125,7 @@ class StartWork {
 
   render(t) {
     const i = this.info, chosen = this.chosen(), going = i?.going, to = going && !this.busy ? this.there() : null;
+    const from = this.from.usable(i) ? this.from.current(i) : null;
     const line = (id, text, color = t.blocked) => div().id(id).flex_none().text_size(12).text_color(color).child(text);
     const card = (r) => {
       const on = r.name === this.runbook && !r.error;
@@ -113,8 +142,9 @@ class StartWork {
       .when(!!i, (el) => el
         .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child("Runbook"))
         .child(v_flex().id("runbooks").flex_initial().min_h(0).gap(6).overflow_y_scroll().children(i.runbooks.map(card)))
+        .when(this.from.usable(i), (el) => el.children(this.from.render(t, i, this.busy)))
         .when(!!chosen?.branch, (el) => el.child(line("start-where",
-          `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted)))
+          `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}${from ? `, from ${from.name}` : ""}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted).min_w(0)))
         .when(!!i.root.problem, (el) => el
           .child(line("start-root", i.root.problem))
           .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))

@@ -4,10 +4,11 @@
 // with mod.open. The X and Escape close it; Escape first leaves a text field, the choice list or the
 // remove question, or clears the issue search.
 // The Issues tab is in issue-tab.js, and takes keys of its own. Its Start work dialog (start-work.js)
-// lies over the whole screen and takes the keys and Escape before anything else.
+// lies over the whole screen and takes the keys and Escape before anything else; Escape closes its
+// branch list (start-from.js) first.
 
 import { View, div, svg } from "gpui-kit";
-import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
+import { h_flex, v_flex, InputState, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { checking, closeOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
 import { CommentStore, IssueStore } from "./issue-store.js";
@@ -47,6 +48,7 @@ export default class Factory extends View {
     this.fields = {
       name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
       search: this.textField("search", "Search title, reference, label, person…"),
+      from: this.textField("from", "Filter branches"), // the Start work dialog's list
       site: this.textField("site", "https://acme.atlassian.net"), email: this.textField("email", "you@example.com"), token: this.textField("token", "API token"),
     };
     this.fields.token.set_masked(true);
@@ -58,9 +60,11 @@ export default class Factory extends View {
     this.selected = null; // the selected issue's key
     this.dialog = null; // the open Start work dialog
     this.handed = null; // { key, run }: the run last started from the selected issue
+    this.fromScroll = VirtualListScrollHandle.new(); // the Start work dialog's branch list
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
     this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
+    this.fields.from.on("change", (_e, cx) => this.dialog?.from.typed(this.fields.from.value(), cx));
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
     cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
     if (checking()) return;
@@ -216,9 +220,9 @@ export default class Factory extends View {
 
   closeDialog(cx) { this.dialog = null; this.leave(); cx.notify(); }
 
-  /** Escape: closes the dialog, unless it is starting; else leaves the text field, the choice list or the remove question, or clears the search; else closes the screen. */
+  /** Escape: closes the dialog's list, or the dialog unless it is starting; else leaves the text field, the choice list or the remove question, or clears the search; else closes the screen. */
   escape(cx) {
-    if (this.dialog) { if (!this.dialog.busy) this.closeDialog(cx); return; }
+    if (this.dialog) return this.dialog.escape(cx);
     this.fields.token.set_value("");
     if (this.editing) {
       this.fields[this.editing].set_value(this.editing === "name" ? this.project()?.name ?? "" : "");
@@ -233,7 +237,7 @@ export default class Factory extends View {
   key(e, cx) {
     const project = this.project(), m = e.modifiers ?? {};
     if (this.dialog) {
-      if (e.key === "enter" && !(m.control || m.alt || m.platform || m.shift)) this.dialog.enter(cx);
+      if (!(m.control || m.alt || m.platform || m.shift)) this.dialog.key(e, cx);
       return;
     }
     if (!project || this.tab !== "issues" || this.editing || this.choosing || this.removing) return;
@@ -259,6 +263,7 @@ export default class Factory extends View {
 
   submit(name, cx) {
     if (LOGIN_FIELDS.includes(name)) return this.logins.connect(cx);
+    if (name === "from") return this.dialog?.submit(cx);
     if (name === "search") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
     // A field is changed after saving only when it still shows what was submitted, in the same project.
@@ -404,6 +409,7 @@ export default class Factory extends View {
     return h_flex().id("factory").relative().size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => this.key(e, cx))
+      .on_key_up(() => { if (this.dialog) this.dialog.from.swallow = false; }) // the press is over
       .child(this.menu(t, suggested))
       .child(v_flex().id(project ? `page-project-${project.id}` : connections ? "page-connections" : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()

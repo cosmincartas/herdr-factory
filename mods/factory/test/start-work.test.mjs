@@ -254,3 +254,185 @@ test("a look that fails says why, and Start is disabled", async () => {
   assert.ok(s.off("start-go-ahead"));
   assert.ok(!all(s.draw()).some((x) => called(x, "id")?.[0] === "runbooks"));
 });
+
+// ---------- Start from ----------
+
+const branch = (name, more) => ({ ref: (more?.kind === "remote" ? "refs/remotes/" : "refs/heads/") + name, name, kind: "local", at: 1, ...more });
+const MAIN = branch("origin/main", { kind: "remote" }), RELEASE = branch("origin/release/2.4", { kind: "remote" }), LOCAL = branch("topic");
+const withBranches = (more) => options({ branches: [LOCAL, RELEASE, MAIN], defaultBase: { ref: MAIN.ref, name: MAIN.name }, ...more });
+const vlist = (s) => all(s.draw()).find((x) => x.fake.tag === "vlist") ?? null;
+/** The rows the list builds for `start`…`end`, as text. */
+const rows = (s, start = 0, end = vlist(s).fake.args[1]) => vlist(s).fake.args[4]({ start, end }).map((r) => says(r).replaceAll("\n", " "));
+const type = async (s, text) => { s.view.fields.from.set_value(text); await settle(); };
+/** Enter in the filter field: the field's submit and the key on the screen, in either order. */
+async function enterInFilter(s, order) {
+  for (const what of order) {
+    if (what === "key") await s.key("enter");
+    else { s.view.fields.from.tell("submit"); await settle(); }
+  }
+}
+async function dialog(answer = withBranches()) {
+  const s = await open({ answer });
+  await s.key("s");
+  return s;
+}
+const base = (ref) => [...START, "--base", ref];
+
+test("Start from shows the default, marked, and an untouched start sends no --base", async () => {
+  const s = await dialog();
+  assert.match(s.text("start-from"), /^origin\/main\ndefault\n/);
+  assert.match(s.text("start-where"), /on branch fix\/app-1, from origin\/main, and starts/);
+  assert.equal(vlist(s), null);
+  await s.key("enter");
+  assert.deepEqual(s.starts(), [START]);
+});
+
+test("a picked remote or local branch is sent by its full ref; picking the default sends none", async () => {
+  for (const [at, want] of [[0, base(LOCAL.ref)], [1, base(RELEASE.ref)], [2, START]]) {
+    const s = await dialog();
+    await s.tap("start-from");
+    assert.equal(rows(s).length, 3);
+    assert.match(rows(s)[2], /^origin\/main default remote /);
+    const before = s.focused;
+    called(vlist(s), "on_item_click")[0](vlist(s).fake.args[3](at), s.cx);
+    await settle();
+    assert.equal(vlist(s), null);
+    assert.ok(s.focused > before, "the screen has the keyboard again");
+    assert.ok(s.text("start-where").includes(`, from ${[LOCAL, RELEASE, MAIN][at].name}, and starts`));
+    await s.key("enter");
+    assert.deepEqual(s.starts(), [want]);
+  }
+});
+
+test("Down opens the list on the selected branch, Up and Down move and wrap, Escape closes only the list", async () => {
+  const s = await dialog();
+  await s.key("up");
+  assert.equal(vlist(s), null);
+  await s.key("down");
+  assert.equal(s.view.dialog.from.at, 2);
+  assert.equal(s.view.editing, "from");
+  await s.key("down");
+  assert.equal(s.view.dialog.from.at, 0);
+  await s.key("up");
+  await s.key("up");
+  assert.deepEqual([s.view.dialog.from.at, s.view.fromScroll.at], [1, 1]);
+  await s.escape();
+  assert.deepEqual([vlist(s), s.view.editing, !!byId(s.draw(), "start-work")], [null, null, true]);
+  assert.match(s.text("start-from"), /^origin\/main/);
+  await s.escape();
+  assert.equal(byId(s.draw(), "start-work"), null);
+});
+
+test("one Enter picks once and never starts, however the field's submit and the key arrive", async () => {
+  for (const order of [["key", "submit"], ["submit", "key"]]) {
+    const s = await dialog();
+    await s.key("down");
+    await type(s, "release");
+    await enterInFilter(s, order);
+    assert.deepEqual([vlist(s), s.starts()], [null, []], order.join());
+    assert.match(s.text("start-from"), /^origin\/release\/2\.4\n▾/);
+    await s.key("enter"); // the next press starts
+    assert.deepEqual(s.starts(), [base(RELEASE.ref)], order.join());
+  }
+});
+
+test("a held Enter picks and doesn't start; a submit without the key doesn't eat the next press", async () => {
+  const s = await dialog();
+  await s.key("down");
+  await s.key("enter");
+  called(byId(s.draw(), "factory"), "on_key_down")[0]({ key: "enter", modifiers: {}, is_held: true }, s.cx);
+  await settle();
+  assert.deepEqual(s.starts(), []);
+  await s.key("down");
+  await enterInFilter(s, ["submit"]);
+  called(byId(s.draw(), "factory"), "on_key_up")[0]({ key: "enter", modifiers: {} }, s.cx);
+  await s.key("enter");
+  assert.deepEqual(s.starts(), [START]);
+});
+
+test("the filter narrows the list, and Enter on an empty one does nothing", async () => {
+  const s = await dialog();
+  await s.key("down");
+  await type(s, "ORIGIN/");
+  assert.equal(rows(s).length, 2);
+  await type(s, "nothing");
+  assert.equal(vlist(s), null);
+  assert.match(s.text("from-none"), /No matching/);
+  await s.key("down");
+  await enterInFilter(s, ["key", "submit"]);
+  assert.ok(byId(s.draw(), "from-filter"));
+  assert.deepEqual(s.starts(), []);
+});
+
+test("another runbook and a failed start keep the branch, even one that is no longer listed", async () => {
+  const s = await dialog();
+  await s.key("down");
+  await s.key("up");
+  await s.key("enter");
+  await s.tap("runbook-feature");
+  assert.match(s.text("start-where"), /feature\/app-1, from origin\/release\/2\.4,/);
+  await s.tap("runbook-fix");
+  s.started = new Error("that branch is gone");
+  s.options = withBranches({ branches: [LOCAL, MAIN] });
+  await s.key("enter");
+  assert.equal(s.text("start-error"), "that branch is gone");
+  assert.match(s.text("start-from"), /^origin\/release\/2\.4\n/);
+  await s.key("down");
+  assert.deepEqual([rows(s).length, s.view.dialog.from.at], [2, 0]);
+  await s.escape();
+  await s.key("enter");
+  assert.deepEqual(s.starts(), [base(RELEASE.ref), base(RELEASE.ref)]);
+});
+
+test("a start closes the list, and then the field and the keys do nothing", async () => {
+  const start = later(), s = await dialog();
+  s.started = start.answer;
+  await s.tap("start-from");
+  await s.tap("start-go-ahead");
+  assert.equal(vlist(s), null);
+  assert.equal(called(byId(s.draw(), "start-from"), "on_click"), undefined);
+  await s.key("down");
+  assert.equal(vlist(s), null);
+  await s.escape();
+  assert.ok(byId(s.draw(), "start-work"));
+  await start.give({ id: "r2", worktree: TREES + "x", stages: [] });
+});
+
+test("hundreds of long branches: only the rows asked for are built, and the highlight is scrolled to", async () => {
+  const many = Array.from({ length: 600 }, (_, k) => branch(`feat/${k}-${"long-".repeat(30)}`));
+  const s = await dialog(withBranches({ branches: [...many, MAIN] }));
+  await s.tap("start-from");
+  assert.deepEqual(vlist(s).fake.args.slice(0, 3), ["from-rows", 601, 24]);
+  assert.equal(s.view.fromScroll.at, 600);
+  assert.equal(rows(s, 100, 106).length, 6);
+  await s.key("down");
+  assert.equal(s.view.fromScroll.at, 0);
+  const name = all(vlist(s).fake.args[4]({ start: 0, end: 1 })[0]).find((x) => says(x) === many[0].name && called(x, "truncate"));
+  assert.ok(name, "a row's name is truncated");
+  await s.key("enter");
+  assert.ok(all(byId(s.draw(), "start-from")).some((x) => says(x) === many[0].name && called(x, "truncate")));
+});
+
+test("no default branch, a root with a problem, and an answer without branches", async () => {
+  const detached = await dialog(withBranches({ defaultBase: null }));
+  assert.match(detached.text("start-from"), /^What is checked out\ndefault/);
+  assert.doesNotMatch(detached.text("start-where"), /, from /);
+  await detached.key("enter");
+  assert.deepEqual(detached.starts(), [START]);
+  for (const answer of [options(), withBranches({ root: { folder: "/code/app", problem: "gone" }, branches: [], defaultBase: null })]) {
+    const s = await dialog(answer);
+    await s.key("down");
+    assert.deepEqual([byId(s.draw(), "start-from"), vlist(s)], [null, null]);
+  }
+});
+
+test("the choice is not kept for the next dialog", async () => {
+  const s = await dialog();
+  await s.key("down");
+  await s.key("up");
+  await s.key("enter");
+  await s.escape();
+  await s.key("s");
+  assert.match(s.text("start-from"), /^origin\/main\ndefault/);
+  assert.deepEqual(s.w.writes, []);
+});
