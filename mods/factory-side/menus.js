@@ -1,8 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
-import { canHandOver, handOverWindow } from "./run-state.js";
-import { runsNow } from "./run-store.js";
+import { handOverWindow } from "./run-state.js";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, newSpace, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -111,7 +110,7 @@ export class SidebarMenu {
   }
 
   spaceItems() {
-    const { space: id } = this.options;
+    const { space: id, hand } = this.options;
     const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
       && (b.action === name || b.action === `${name}:${id}`))?.keys, window()?.platform === "macos"), action: () => {
       closeOverlay(props().overlay);
@@ -124,8 +123,6 @@ export class SidebarMenu {
         ...(action === "open" ? { width: 560, height: 480 } : action === "new" ? { width: 460, height: 420 } : { width: 440, height: 260 }),
         props: { space: id, action } });
     } });
-    const space = spaces().find(s => s.id === id);
-    const hand = Boolean(this.git) && canHandOver(space, runsNow(), spaces());
     return [
       command("Rename", "square-pen", "space.rename"),
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),

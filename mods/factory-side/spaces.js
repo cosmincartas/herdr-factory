@@ -357,9 +357,11 @@ export class SpaceList {
   }
 
   menu(w) {
-    // Room for Hand to the factory…, where the menu can have it.
-    const height = canHandOver(spaces().find((s) => s.id === w.id), runsNow(), spaces()) ? 292 : 260;
-    openOverlay({ mod: "factory-side", kind: "popup", width: 216, height, props: { menu: "space", space: w.id } });
+    const sp = spaces(), i = sp.findIndex((s) => s.id === w.id), key = spaceLocations(sp, panes()).locations[i]?.key;
+    if (!this.git[key]) delete this.git[key]; // not a repo, as last seen: look again, for the next time it opens
+    // The menu gets Hand to the factory… and the room for it together.
+    const hand = Boolean(this.git[key]) && canHandOver(sp[i], runsNow(), sp);
+    openOverlay({ mod: "factory-side", kind: "popup", width: 216, height: hand ? 292 : 260, props: { menu: "space", space: w.id, hand } });
   }
 
   orderingDue(now, ms) {

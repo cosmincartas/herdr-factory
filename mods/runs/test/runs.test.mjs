@@ -23,7 +23,7 @@ async function world(t) {
   git(origin, "commit", "-q", "--allow-empty", "-m", "two"); // only a fetch sees this
   const at = paths(join(dir, "state")); await mkdir(at.state); await writeFile(at.issues, JSON.stringify({ issues: [ISSUE] }));
   const opened = [];
-  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, end: async () => {} };
+  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, end: async () => [] };
   return { dir, origin, repo, at, deps, opened };
 }
 
@@ -147,6 +147,36 @@ test("list: the newest 200 runs, and folders that aren't runs don't matter", asy
   const list = await listRuns(w.at);
   assert.deepEqual([list.length, list[0].id, list.at(-2).id, list.at(-1).id], [201, "r204", "r5", "r3"]); // r3 is still going
   await assert.rejects(start({ key: ISSUE.key, repo: w.repo }, w.deps), /r3 is already working/);
+});
+
+test("list: a thousand older runs that are going fit in what Herdr reads, and can be answered and stopped", async (t) => {
+  const w = await world(t), stages = ["prepare", "fix", "review", "test", "deliver"], text = (x) => (x + " ").repeat(250).slice(0, 500);
+  await Promise.all(Array.from({ length: 1200 }, async (_, i) => {
+    const dir = join(w.at.runs, "r" + i), going = i < 1000;
+    const events = Array.from({ length: 20 }, (_, n) => ({ type: "stage", at: n, stage: stages[n % 5], state: "done", text: text("s" + n) }));
+    events[19] = going ? { type: "finish", state: "needs-you", at: 99, text: text("q"), options: ["Yes", "No"] } : { type: "finish", state: "done", at: 99, text: text("d") };
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "run.json"), JSON.stringify({ id: "r" + i, created: i, stages, issue: { key: "k" + i, ref: "A#" + i, title: "T" }, worktree: "/w" + i, branch: "b" }));
+    await writeFile(join(dir, "events.jsonl"), [{ type: "launched", at: 0, terminal: "t1", space: "s" + i }, ...events].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  }));
+  const out = execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "list"], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, maxBuffer: 64 << 20 });
+  const { runs } = JSON.parse(out), old = runs.at(-1);
+  t.diagnostic(`list: ${out.length} bytes`);
+  assert.ok(out.length < 6 << 20, `${out.length} bytes`);
+  assert.deepEqual([runs.length, runs.filter((r) => r.short).length, runs[0].events.length], [1200, 1000, 20]);
+  assert.deepEqual([old.id, old.status, old.text, old.options, old.asked, old.space, old.terminal, old.events], ["r0", "needs-you", text("q"), ["Yes", "No"], 99, "s0", "t1", []]);
+  assert.ok(old.stages[0].state === "done" && old.stages[0].text.endsWith("…") && runs[0].stages[0].text.length === 500);
+  const hc = async (_c, [name]) => ({ ok: true, code: 0, err: "", out: name === "ls" ? JSON.stringify({ terminals: [{ address: "t1", state: "live", status: "idle" }] }) : "" });
+  await answer(old.id, { asked: old.asked, option: 1 }, w.at, hc);
+  assert.equal((await listRuns(w.at)).at(-1).answered.text, "No");
+  await stop(old.id, w.at, async () => ({ ok: true, out: '{"terminals":[]}' }));
+  assert.equal((await listRuns(w.at)).at(-1).id, "r1");
+  // However many there are: the newest stay, the oldest give way, and a start still sees them.
+  const few = await listRuns(w.at, 1 << 20);
+  assert.ok(few.length >= 200 && few.length < 1199 && few[0].id === "r1199");
+  assert.deepEqual(few.map((r) => r.id), Array.from(few, (_, i) => "r" + (1199 - i)));
+  await writeFile(w.at.issues, JSON.stringify({ issues: [{ ...ISSUE, key: "k1" }] }));
+  assert.equal((await options("k1", [], w.deps)).going, "r1");
 });
 
 test("options and start: a value belongs to the option before it, whatever it looks like", () => {

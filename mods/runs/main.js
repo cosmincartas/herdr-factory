@@ -133,7 +133,7 @@ export default class Runs extends View {
         .children(r.events.slice().reverse().map((e, i) => h_flex().id("event-" + i).gap(8).items_start().text_size(12)
           .child(div().flex_none().w(44).text_color(t.dim).child(time(e.at)))
           .child(div().flex_1().min_w(0).text_color(t.muted).child(word(e) + (e.text ? ": " + e.text : "")))))
-        .when(!r.events.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("Nothing reported yet"))));
+        .when(!r.events.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(r.short ? "Not listed for an older run that is still going" : "Nothing reported yet"))));
   }
 
   render(cx) {

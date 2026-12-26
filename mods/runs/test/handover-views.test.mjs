@@ -117,32 +117,36 @@ test("band: opens the window for the shown space", async () => {
   assert.deepEqual(opened.map((o) => [o.mod, o.kind, o.props]), [["runs", "window", { part: "handover", space: "s2" }]]);
 });
 
-test("menu: only for a local space in git without a run that is going", async () => {
-  const run = (status, more) => ({ id: "a", created: 1, status, space: "s1", worktree: "/w", machine: null, adopted: false, ...more });
-  const items = async ({ runs = [], machine = null, git = true } = {}) => {
-    const done = [];
+test("menu: the entry and the room for it, only for a local space in git without a run that is going", async () => {
+  const run = (status, more) => [{ id: "a", created: 1, status, space: "s1", worktree: "/w", machine: null, adopted: false, ...more }];
+  const world = async ({ runs = [], machine = null, git = true } = {}) => {
+    const w = { git, done: [], cx: fakeCx() };
     resetHost({
-      props: () => ({ overlay: "o1" }), spaces: () => [{ id: "s1", folder: "/w", machine, tabs: [] }], keys: () => [], closeOverlay: (id) => { done.push(["close", id]); }, openOverlay: (o) => { done.push(["open", o.props]); },
-      exec: async (_cmd, args) => ({ code: git ? 0 : 128, stdout: args.includes("--show-toplevel") ? "/w\n" : "/w/.git\n", stderr: "" }),
+      props: () => ({ overlay: "o1" }), spaces: () => [{ id: "s1", folder: "/w", machine, tabs: [] }], machines: () => [], keys: () => [], closeOverlay: (id) => { w.done.push(["close", id]); }, openOverlay: (o) => { w.done.push(["open", o]); },
+      exec: async (_cmd, args) => ({ code: w.git ? 0 : 128, stdout: args.includes("--show-toplevel") ? "/w\n" : args.includes("--git-common-dir") ? "/w/.git\n" : "", stderr: w.git ? "" : "fatal: not a git repository" }),
     });
     globalThis[STORE] = { runs };
-    const menu = new SidebarMenu({ menu: "space", space: "s1" }, fakeCx()); await settle();
-    return { done, hand: menu.spaceItems().find((i) => i.label === "Hand to the factory…") };
+    const list = new SpaceList(w.cx, false);
+    w.look = async () => { for (const [ms, f] of w.cx.timers) if (ms === 250) f(w.cx); await settle(); }; // the sidebar's own look at git
+    w.open = async () => {
+      list.menu({ id: "s1" });
+      const { height, props } = w.done.pop()[1], menu = new SidebarMenu(props, fakeCx()); await settle();
+      const hand = menu.spaceItems().find((i) => i.label === "Hand to the factory…");
+      assert.equal(height, hand ? 292 : 260); // they agree
+      return hand;
+    };
+    return w;
   };
-  for (const o of [{}, ...["done", "failed", "stopped"].map((s) => ({ runs: [run(s)] })), { runs: [run("stopped", { adopted: true })] }]) assert.ok((await items(o)).hand, JSON.stringify(o));
-  for (const o of [{ runs: [run("running")] }, { runs: [run("needs-you")] }, { runs: null }, { machine: "vps" }, { git: false }]) assert.equal((await items(o)).hand, undefined, JSON.stringify(o));
-  const { hand, done } = await items(); hand.action();
-  assert.deepEqual(done, [["close", "o1"], ["open", { part: "handover", space: "s1" }]]);
-});
-
-test("menu: higher only where the space can be handed over", () => {
-  const height = (machine, runs) => {
-    let opened; resetHost({ spaces: () => [{ id: "s1", folder: "/w", machine, tabs: [] }], openOverlay: (o) => { opened = o; } });
-    globalThis[STORE] = { runs };
-    SpaceList.prototype.menu({ id: "s1" }); return opened.height;
-  };
-  const run = (status) => [{ id: "a", created: 1, status, space: "s1", worktree: "/w", machine: null }];
-  assert.deepEqual([height(null, []), height(null, run("done")), height(null, run("running")), height(null, run("needs-you")), height("vps", []), height(null, null)], [292, 292, 260, 260, 260, 260]);
+  for (const o of [{}, ...["done", "failed", "stopped"].map((s) => ({ runs: run(s) })), { runs: run("stopped", { adopted: true }) }]) { const w = await world(o); await w.look(); assert.ok(await w.open(), JSON.stringify(o)); }
+  for (const o of [{ runs: run("running") }, { runs: run("needs-you") }, { runs: null }, { machine: "vps" }, { git: false }]) { const w = await world(o); await w.look(); assert.equal(await w.open(), undefined, JSON.stringify(o)); }
+  // Not known yet, or a repository made elsewhere since: there the next time.
+  const w = await world({ git: false });
+  assert.equal(await w.open(), undefined);
+  await w.look(); w.git = true;
+  assert.equal(await w.open(), undefined);
+  await w.look();
+  (await w.open()).action();
+  assert.deepEqual(w.done.map(([what, o]) => [what, o.props ?? o]), [["close", "o1"], ["open", { part: "handover", space: "s1" }]]);
 });
 
 test("Run tab: a goal in full, as text, and whose folder it is", async () => {

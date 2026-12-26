@@ -111,8 +111,10 @@ import another mod's files, so the other three have exact copies of both: edit t
 for m in factory-side factory-tabs issues; do cp mods/runs/run-{state,store}.js mods/$m/; done
 ```
 
-`list` gives the newest 200 runs, and older ones that are still going, with their last 20 events, without reports or
-diffs; `diff` gives the size of one run's changes, and `stages` what its runbook says per stage.
+`list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
+follow in short: without events, and with the start of each stage's text. The oldest of those are left out when the list
+would pass 6 MiB, because Herdr reads at most 8. `diff` gives the size of one run's changes, and `stages` what its
+runbook says per stage.
 
 ```sh
 node mods/runs/helper/runs.mjs list

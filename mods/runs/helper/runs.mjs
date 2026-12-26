@@ -34,6 +34,7 @@ const STAGE_STATES = ["working", "done", "skipped", "failed"];
 const ENDINGS = ["done", "needs-you", "failed"];
 // The sidebar needs the list, and Herdr reads at most 8 MiB from a program: keep it small.
 const MAX_TEXT = 500, MAX_EVENTS = 20, MAX_RUNS = 200;
+const LIST_BYTES = 6 << 20, SHORT_TEXT = 100; // see `short`
 const MAX_OPTIONS = 4, MAX_OPTION = 80, MAX_GOAL = 4000, MAX_TITLE = 200;
 const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
 // hc waits up to 60 s while someone types in the terminal. All three stay under run-store.js's ANSWER_TIMEOUT.
@@ -104,25 +105,34 @@ async function everyRun(at) {
 /** Every run that is going, however old: what decides whether another may start. */
 const goingRuns = async (at) => (await everyRun(at)).map((x) => x.run).filter((r) => GOING.includes(r.status));
 
+/** An older run that is still going, as the list has it: its question in full, the start of each stage's text, no events. */
+const short = (run) => ({
+  ...run, short: true, events: [],
+  stages: run.stages.map((s) => ({ ...s, text: s.text?.length > SHORT_TEXT ? s.text.slice(0, SHORT_TEXT) + "…" : s.text })),
+});
+
 /**
- * What the views show: the newest runs and any older one that is still going, newest first.
+ * What the views show: the newest runs and, in short, any older one that is still going, newest first.
  * `gone`: its worktree was removed. `reportAt`: when its report was written, or null.
+ * Past `budget` bytes the oldest of those are left out: a list that Herdr can't read would show no run at all.
  */
-export async function listRuns(at = paths()) {
+export async function listRuns(at = paths(), budget = LIST_BYTES) {
   const shown = (await everyRun(at)).filter(({ run }, i) => i < MAX_RUNS || GOING.includes(run.status));
-  const runs = await Promise.all(shown.map(async ({ dir, events, run }) => {
+  const runs = await Promise.all(shown.map(async ({ dir, events, run }, i) => {
     try {
       const written = await stat(join(dir, "report.md")).catch(() => null);
       const { stageInfo, ...lean } = await withClaim(dir, run); // `stages` gives a run's texts
-      return {
+      const listed = {
         ...lean, goal: run.goal?.split("\n")[0].slice(0, MAX_TITLE) ?? null, // goal.md has all of it
         dir, reportAt: written?.size ? written.mtimeMs : null,
         gone: await access(run.worktree).then(() => false, () => true),
         events: events.filter((e) => e.type !== "launched").slice(-MAX_EVENTS),
       };
+      return i < MAX_RUNS ? listed : short(listed);
     } catch { return null; }
   }));
-  return runs.filter(Boolean);
+  let size = 0;
+  return runs.filter((r) => r && ((size += Buffer.byteLength(JSON.stringify(r)) + 1) <= budget || !r.short));
 }
 
 const known = (dir, id) => readMade(dir).catch(() => { throw new Error(`no run ${id}`); });
@@ -367,18 +377,20 @@ async function startedBy(made, run = exec) {
 
 /**
  * Ends what `find` gives, until it gives nothing any more: only then is it sure. A kill that failed can
- * mean that the terminal had ended already. Throws while some are left; `left` has their addresses.
+ * mean that the terminal had ended already. → the addresses it ended. Throws while some are left; `left` has theirs.
  */
 async function endAll(find, run, wait) {
+  const ended = new Set();
   let why = "";
   for (let until = null; ; until ??= Date.now() + wait) {
     const left = await find();
-    if (!left.length) return;
+    if (!left.length) return [...ended];
     if (until !== null) {
       if (Date.now() >= until) throw Object.assign(new Error(`couldn't end ${left.join(", ")}${why && ": " + why}`), { left });
       await new Promise((go) => setTimeout(go, END_EVERY));
     }
     for (const address of left) {
+      ended.add(address);
       const r = await run("hc", ["kill", address]);
       if (!r.ok) why = r.err.slice(0, 200);
     }
@@ -497,8 +509,11 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
   } catch (e) {
     // No orchestrator without a run: Herdr can have opened it and failed after that. While it may live, the run stays and is going.
     if (opening) {
-      let terminal = opened?.terminal ?? null, unsure = opened && !terminal; // it is there, and nobody knows where
-      try { await end({ id, dir, terminal }); } catch (x) { unsure = true; terminal = x.left?.[0] ?? terminal; e.message += ` (${x.message})`; }
+      let terminal = opened?.terminal ?? null, unsure = false;
+      try {
+        const ended = await end({ id, dir, terminal });
+        unsure = opened && !terminal && !ended.length; // it is there, and nobody knows where
+      } catch (x) { unsure = true; terminal = x.left?.[0] ?? terminal; e.message += ` (${x.message})`; }
       if (unsure) {
         const text = `The start failed, but its orchestrator may still run in ${terminal ? "terminal " + terminal : "a terminal that wasn't found"}. Stop ends it.`;
         for (const event of [{ type: "launched", terminal, space: opened?.space ?? job.space }, { type: "note", text }]) await append(dir, event).catch(() => {}); // what failed can be this

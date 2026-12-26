@@ -226,3 +226,13 @@ for (const props of [{}, { part: "list" }]) test(`Past runs ${JSON.stringify(pro
   has(el, "Old report", "The worktree is gone", "Ready to go");
   assert.equal(byId(el, "go"), null); // nowhere to go
 });
+
+test("an older run that is going comes in short: its question and buttons are there, its activity says why not", async () => {
+  const old = { ...ASKS, short: true, stages: RUN.stages.map((s) => ({ ...s, text: s.text && "Begins with…" })) };
+  for (const part of ["strip", "run"]) {
+    const w = await view({ part }, { runs: [old], terminals: [WAITS] }), el = await w.draw();
+    has(el, "Keep it", "-rf $(x)", "Really?"); assert.ok(byId(el, "stop"));
+  }
+  const list = await (await view({ part: "list" }, { runs: [old] })).draw();
+  has(list, "Begins with…", "Not listed for an older run that is still going"); lacks(list, "Nothing reported yet");
+});

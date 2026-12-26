@@ -31,7 +31,7 @@ async function world(t) {
   const at = paths(join(dir, "state")); await mkdir(at.state);
   await writeFile(at.issues, JSON.stringify({ issues: [{ key: "k", ref: "A/B#1", project: "A/B", provider: "github", title: "T", labels: [], body: "" }] }));
   const opened = [], ended = [];
-  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv, where) => { opened.push({ run, argv, where }); return { terminal: "t1", space: where.space }; }, end: async ({ terminal }) => { ended.push(terminal); } };
+  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv, where) => { opened.push({ run, argv, where }); return { terminal: "t1", space: where.space }; }, end: async ({ terminal }) => { ended.push(terminal); return terminal ? [terminal] : []; } };
   const goal = (more = {}, d = {}) => start({ goal: GOAL, worktree: repo, space: "sp1", existing: "draft", ...more }, { ...deps, ...d });
   return { dir, origin, repo, at, deps, opened, ended, from, goal };
 }
@@ -282,7 +282,18 @@ if (a[0] === "kill") { if (!${kill}) fs.writeFileSync(${JSON.stringify(gone)}, "
   await assert.rejects(w.goal(), /still going here/);
 
   await clear();
-  await program("hc", `process.exit(1)`); await program("herdr-app", `console.log("{}")`); // nobody knows its terminal
+  // Not found at first, found and ended after a write failed: undone like any other. It can't be written once `launched` is a folder.
+  await hc(); await program("herdr-app", `console.log("{}")`);
+  const late = async (run, argv, o) => { const made = await launch(run, argv, o); await mkdir(join(run.dir, "events.jsonl")); return { ...made, terminal: null }; };
+  await assert.rejects(w.goal({}, { open: late, end: (made) => endStarted(made, 0) }), /EISDIR/);
+  assert.deepEqual([existsSync(gone), await left(w)], [true, []]);
+  await w.goal().then((r) => rm(join(w.at.runs, r.id), { recursive: true })); // nothing in the way of another
+  // Never found: it stays.
+  await assert.rejects(w.goal({}, { open: late, end: (made) => endStarted(made, 0) }), /a terminal that wasn't found/);
+  assert.equal((await listRuns(w.at))[0].status, "running");
+  await clear();
+
+  await program("hc", `process.exit(1)`); // nobody knows its terminal
   await w.goal({}, { open: launch });
   const [r] = await listRuns(w.at);
   assert.deepEqual([r.terminal, r.space], [null, "sp1"]);
