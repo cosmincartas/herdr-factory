@@ -6,7 +6,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, openOverlay, terminals } from "herdr";
 import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, runsError, runsNow, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerNote, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, replies, stageRow } from "./ui.js";
+import { Stopper, activeRun, answerButton, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, stageRow } from "./ui.js";
 
 const STATES = { waiting: "not started", working: "in progress", done: "done", skipped: "skipped", failed: "failed" };
 
@@ -65,8 +65,7 @@ export class RunView {
     const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
     const going = ["running", "needs-you"].includes(r.status), { report } = this.read;
     const leadOpens = lead?.state === "live" && lead.address !== c.terminal;
-    const asks = c.kind === "needs" ? replies(t, r, c) : [], note = answerNote(r);
-    const says = r.answered?.claimed && note ? r.text ?? "" : c.text; // still on its way: the question, not "not sure"
+    const answer = answerButton(t, c);
     return root.child(v_flex().p(12).gap(14)
       .when(!!error, (el) => el.child(failure))
       .when(!!this.id, (el) => el.child(div().text_size(12).text_color(t.muted).child("Runs now show in their space's Run tab. You can close this pane.")))
@@ -76,9 +75,8 @@ export class RunView {
       .when(!!goal, (el) => el.child(v_flex().gap(3).child(heading(t, "Goal")).child(div().text_size(12.5).child(goal))))
       .when(r.adopted, (el) => el.child(div().text_size(12).text_color(t.muted).child(`Works in your own folder, on ${r.branch}. It started at commit ${r.base.slice(0, 8)}.`)))
       .child(v_flex().gap(9).px(10).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
-        .child(h_flex().gap(9).items_start().child(dot(t, c.kind).mt(5)).child(div().flex_1().min_w(0).child(says)))
-        .when(!!note, (el) => el.child(div().text_size(12).text_color(note.failed ? t.blocked : t.muted).child(note.text)))
-        .when(asks.length > 0 || leadOpens || going, (el) => el.child(h_flex().flex_wrap().gap(8).children(asks)
+        .child(h_flex().gap(9).items_start().child(dot(t, c.kind).mt(5)).child(div().flex_1().min_w(0).child(c.text)))
+        .when(!!answer || leadOpens || going, (el) => el.child(h_flex().flex_wrap().gap(8).when(!!answer, (x) => x.child(answer))
           .when(leadOpens, (x) => x.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).tooltip("Open the orchestrator's terminal")))
           .when(going, (x) => x.child(this.stopper.button(r, t))))))
       .child(v_flex().gap(1).child(heading(t, "Stages").mb(4)).children(r.stages.map((s) => stageRow(t, r, s, over, true)

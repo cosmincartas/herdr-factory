@@ -33,7 +33,7 @@ Herdr's `main` layout plus:
   issues in one list, connected with OAuth, or Jira with an API token: **Start work…** on one makes a worktree and has
   agents work through it by a runbook (`runs`, `runbooks/`). In the
   sidebar, a run's space shows its stages and whether it asks you something. A strip above its
-  terminals shows the stages and the question, with a button per answer; its **Run** and
+  terminals shows the stages and the question, with an **Answer** button that opens its terminal; its **Run** and
   **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes
   and in a space's menu, has agents go on from what you committed there, with a goal you write.
 - **Factory**, in front of Files and Changes: a screen over the whole window with your

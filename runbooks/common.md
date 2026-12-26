@@ -40,16 +40,15 @@ The person watches the run in Herdr, which shows only what you report here and t
 {{dir}}/progress stage <stage> done "the result in one line"     # or skipped, failed
 {{dir}}/progress note "something worth knowing"
 {{dir}}/progress finish done "the outcome in one line"           # or needs-you, failed
-{{dir}}/progress finish needs-you "the exact question" --option "one answer" --option "another"
+{{dir}}/progress finish needs-you "the exact question"
 ```
 
 Report each stage when it starts and when it ends, in the order of the runbook. Never leave your turn without a
 `finish`. Before `finish done`, write `{{dir}}/report.md`: what changed and why, how it was verified with the real
 results, what is left, and for a code change a proposed pull request title and description.
 
-When the answers to a question are a few clear choices, give each as an `--option`: at most 4, a few words each (80
-characters). The person then answers with one click. The answer arrives in this terminal: typed by the person, or as a
-message that starts with `Answer to question` and the id that `finish` printed. It answers that question only.
+The person answers in this terminal: Herdr shows them the question with a button that opens it. So after `finish needs-you`,
+end your message with the question and, when the answers are a few clear choices, those as a numbered list.
 
 ## Commits
 
