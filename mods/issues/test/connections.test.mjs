@@ -51,6 +51,10 @@ async function atlassian(t, answers = {}) {
     calls.push({ path, auth: req.headers.authorization });
     const answer = routes[path]?.(req) ?? [404, "not found"];
     if (answer === "hang") return;
+    if (answer === "cut") { // headers and part of the body, then the connection is reset
+      res.writeHead(200, { "Content-Length": 100 });
+      return res.write('{"cloudId":', () => setTimeout(() => res.socket.resetAndDestroy(), 50));
+    }
     const [status, body, headers] = answer;
     res.writeHead(status, headers);
     res.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -248,6 +252,40 @@ test("connect: no network, a source with its own token, and a broken config", as
   await writeFile(broken.config, (broken.configured = "{nope"));
   assert.equal((await connect(broken)).error, "internal");
   await nothingSaved(broken);
+});
+
+test("connect: an answer that breaks off is the network, not a wrong site or login", async (t) => {
+  const cut = () => "cut";
+  const routes = [["acme.atlassian.net/_edge/tenant_info"], ["acme.atlassian.net/rest/api/3/myself"], [api + "myself", site401]];
+  for (const [route, more] of routes) {
+    const w = await world(t, { ...more, [route]: cut });
+    assert.equal((await connect(w)).error, "network", route);
+    await nothingSaved(w);
+  }
+  const w = await world(t, { "acme.atlassian.net/rest/api/3/myself": cut, "api.github.com/user": cut });
+  await configure(w, { provider: "github" }, { provider: "jira", site: SITE, email: EMAIL, tokenCommand: ["printf", "configured-token"] });
+  assert.deepEqual(Object.values(await status(w, { gh: "G" })).map((c) => c.state), ["unchecked", "unchecked"]);
+});
+
+test("connect: answers within its total, and saves nothing without room for the keyring", async (t) => {
+  const timeouts = { total: 3000, keyring: 1500 };
+  const timed = async (w) => {
+    const from = Date.now(), got = await connect(w, INPUT, { timeouts });
+    assert.ok(Date.now() - from < timeouts.total + 1500, "took " + (Date.now() - from) + " ms");
+    await nothingSaved(w);
+    return got;
+  };
+  const slow = await world(t, { "acme.atlassian.net/rest/api/3/myself": () => "hang" });
+  const held = ["jira_acme.atlassian.net", "connectors", "credentials-file"].map(async (name) => {
+    const w = await world(t);
+    await mkdir(join(w.dir, "store"));
+    await writeFile(join(w.dir, "store", name + ".lock"), ""); // another login holds it
+    const got = await timed(w);
+    assert.deepEqual([got.error, got.message], ["internal", "Connecting took too long, so nothing was saved. Try again."], name);
+  });
+  await Promise.all([...held, timed(slow).then((got) => assert.equal(got.error, "network"))]);
+  const none = await world(t);
+  assert.equal((await start(none, ["connect", "--rendezvous", "d".repeat(32)], { timeouts: { total: 100, keyring: 200 } }).done).error, "handoff");
 });
 
 test("handoff: bad requests are ignored, the good one after them still counts", async (t) => {

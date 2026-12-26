@@ -24,8 +24,9 @@ import { CONFIG, CONNECTORS, connectionKey, parseConfig, readConfig } from "./is
 
 const GATEWAY = "https://api.atlassian.com";
 const DIR = join(homedir(), ".local/share/herdr-factory/connect");
-// token: wait for the mod; total: all of connect (the mod's exec gives 120 s); call: one request or check.
-const TIMEOUTS = { token: 30e3, total: 110e3, call: 20e3 };
+// token: wait for the mod; total: all of connect (the mod's exec gives 120 s); call: one request or check;
+// keyring: what secret-tool may take, kept free at the end of total.
+const TIMEOUTS = { token: 30e3, total: 110e3, call: 20e3, keyring: 30e3 };
 const MAX_BODY = 16 * 1024, STALE_MS = 60e3;
 const SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
 
@@ -43,7 +44,8 @@ const TEXT = {
 };
 const fail = (error, text = TEXT[error]) => { throw Object.assign(new Error(text), { error }); };
 const basic = (email, token) => "Basic " + Buffer.from(email + ":" + token).toString("base64");
-const json = (r) => r.json().catch(() => null);
+// null only for what isn't JSON: a body that breaks off or times out still throws.
+const json = async (r) => { const text = await r.text(); try { return JSON.parse(text); } catch { return null; } };
 const busy = (status) => status === 429 || status >= 500;
 
 async function sources(config) {
@@ -136,6 +138,7 @@ function siteOf(typed) {
 async function check({ fetch, site, email, token, until, call }) {
   const signal = () => AbortSignal.timeout(Math.max(1, Math.min(call, until - Date.now())));
   const reach = (request) => request().catch(() => fail("network"));
+  const body = (r) => reach(() => json(r));
   const open = (url) => fetch(url, { headers: { Accept: "application/json", "User-Agent": "herdr-issues" }, redirect: "manual", signal: signal() });
   const send = sender(fetch, site);
   const signed = (url) => reach(async () => send(url, basic(email, token), signal()));
@@ -145,12 +148,12 @@ async function check({ fetch, site, email, token, until, call }) {
   try { info = await open(site + "/_edge/tenant_info"); }
   catch { await reach(() => open(GATEWAY + "/")); fail("site"); }
   if (busy(info.status)) fail("busy");
-  const cloudId = info.status === 200 ? (await json(info))?.cloudId : null;
+  const cloudId = info.status === 200 ? (await body(info))?.cloudId : null;
   if (typeof cloudId !== "string" || !/^[\w-]+$/.test(cloudId)) fail("site");
 
   // Never proven by search: Atlassian answers that 200 to a bad login.
   const account = async (r) => {
-    const me = await json(r);
+    const me = await body(r);
     if (!me?.accountId) fail("internal", "Atlassian sent an answer that couldn't be read. Try again.");
     return me.displayName ?? me.emailAddress ?? null;
   };
@@ -168,8 +171,8 @@ async function check({ fetch, site, email, token, until, call }) {
   const base = GATEWAY + "/ex/jira/" + cloudId + "/rest/api/3";
   const me = await signed(base + "/myself");
   if (me.status === 401 || me.status === 403) {
-    const body = await json(me);
-    fail(/scope/i.test([body?.message, ...(body?.errorMessages ?? [])].join(" ")) ? "scope" : "rejected");
+    const why = await body(me);
+    fail(/scope/i.test([why?.message, ...(why?.errorMessages ?? [])].join(" ")) ? "scope" : "rejected");
   }
   if (me.status !== 200) other(me);
   const name = await account(me);
@@ -181,23 +184,29 @@ async function check({ fetch, site, email, token, until, call }) {
 
 async function connect(id, { fetch, store, config, dir, timeouts }, secrets) {
   if (!/^[0-9a-f]{32}$/.test(id ?? "")) fail("handoff");
-  const until = Date.now() + timeouts.total;
-  const got = await handoff(id, dir, timeouts.token);
+  // Everything up to the keyring is over by saveBy, so the answer comes within the total.
+  const saveBy = Date.now() + timeouts.total - timeouts.keyring;
+  const left = () => Math.max(0, saveBy - Date.now());
+  const got = await handoff(id, dir, Math.min(timeouts.token, left()));
   const [typed, email, token] = [got.site, got.email, got.token].map((v) => v.trim());
   if (token) secrets.push(token, Buffer.from(email + ":" + token).toString("base64"));
   if (!typed || !email || !token || typed.length > 2000 || email.length > 320 || token.length > 4096) fail("input");
   const site = siteOf(typed);
   const key = "jira:" + new URL(site).host;
   if ((await sources(config)).some((s) => connectionKey(s) === key && (s.tokenCommand || s.tokenEnv))) fail("configured");
-  const { account, cloudId } = await check({ fetch, site, email, token, until, call: timeouts.call });
+  const { account, cloudId } = await check({ fetch, site, email, token, until: saveBy, call: timeouts.call });
 
   const entry = { provider: "jira", kind: "token", host: site, email, token, ...(cloudId ? { cloudId } : {}) };
-  let saved;
-  try { saved = await store.lock(key, () => store.save(key, entry)); }
-  catch { fail("internal", "Couldn't save the token. Check the keyring and try again."); }
-  let sourceAdded;
-  try { sourceAdded = await addSource("jira", site, config); }
-  catch { fail("internal", "The token is saved, but connectors.json couldn't be written."); }
+  let saved, sourceAdded;
+  try {
+    // Both locks are taken before anything is written.
+    sourceAdded = await store.lock(key, () => addSource("jira", site, config, {
+      store, wait: left(), before: async () => { saved = await store.save(key, entry, { startBy: saveBy }); },
+    }), left());
+  } catch {
+    if (saved) fail("internal", "The token is saved, but connectors.json couldn't be written.");
+    fail("internal", left() ? "Couldn't save the token. Check the keyring and try again." : "Connecting took too long, so nothing was saved. Try again.");
+  }
   return { ok: true, key, site, kind: "token", account, gateway: !!cloudId, saved, sourceAdded };
 }
 

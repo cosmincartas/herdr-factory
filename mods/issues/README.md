@@ -74,7 +74,10 @@ Its form has three fields:
   `read:jira-user` and `read:jira-work`.
 
 **Connect** asks Atlassian whether the login works before it saves anything, then adds a source to `connectors.json`. It
-replaces an OAuth login of the same site. When it fails, nothing is saved:
+replaces an OAuth login of the same site.
+
+When it fails, nothing is saved, with one exception: if `connectors.json` can't be written, the token is already saved
+(and has replaced an OAuth login of the site). The message then says so: fix the file and connect again.
 
 | Message | What to do |
 |---|---|
@@ -87,7 +90,9 @@ replaces an OAuth login of the same site. When it fails, nothing is saved:
 | This account may not use Jira on this site. | Ask the site's admin for access. |
 | Atlassian is busy or has a problem… | Try later. |
 | The token didn't reach the helper… | Try again. If you use a proxy, add `127.0.0.1` to `NO_PROXY`. |
-| Couldn't save the token… / …connectors.json couldn't be written. / Couldn't read connectors.json… | Fix the keyring or the file. |
+| Couldn't save the token… / Couldn't read connectors.json… | Fix the keyring or the file. |
+| Connecting took too long, so nothing was saved… | Atlassian or another login took too long. Try again. |
+| The token is saved, but connectors.json couldn't be written. | Fix the file, then connect again. |
 
 A login that Atlassian refuses later (revoked or expired) shows as rejected on the page, with the form for a new token.
 

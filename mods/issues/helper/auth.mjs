@@ -45,8 +45,14 @@ const STEPS = {
   ],
 };
 
-/** Adds a source for this provider and address unless one is there. Returns whether it did. */
-export async function addSource(provider, host, path = CONFIG) {
+/**
+ * Adds a source for this provider and address unless one is there. Returns whether it did. Logins that
+ * finish together take turns, so none drops another's source. `before` runs first, once it is our turn.
+ */
+export const addSource = (provider, host, path = CONFIG, { store = createStore(), wait, before } = {}) =>
+  store.lock("connectors", async () => { await before?.(); return append(provider, host, path); }, wait);
+
+async function append(provider, host, path) {
   const config = await readConfig(path); // without a file: GitHub through gh, which then stays
   const sources = parseConfig(config);
   const key = provider + ":" + new URL(host).host;
@@ -114,7 +120,7 @@ async function login(provider, hostArg, store) {
     const got = await LOGIN[provider](app, { say: (s) => console.log("\n" + s), open: openBrowser });
     const where = await store.lock(key, () => store.save(key, { provider, ...app, ...got }));
     console.log(`\nConnected to ${host}. ` + (where === "keyring" ? "The login is in your system keyring." : `No system keyring answered, so the login is in ${store.file} (readable only by you).`));
-    if (await addSource(provider, host)) console.log(`Added a source to ${CONFIG}.`);
+    if (await addSource(provider, host, CONFIG, { store })) console.log(`Added a source to ${CONFIG}.`);
     const data = await refreshFile({ store });
     for (const s of data.sources) console.log(`  ${s.name}: ${s.error ?? s.count + " issues"}`);
   } finally { p.close(); }
