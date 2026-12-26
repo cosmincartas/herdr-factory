@@ -28,7 +28,7 @@ export async function token(source) {
     const path = (await run(sh, ["-lic", "command -v gh"])).stdout.split("\n").pop();
     if (path?.startsWith("/")) found = await ask(path);
   }
-  if (!found) throw new Error(`not connected: use Connect, or gh auth login --hostname ${host}`);
+  if (!found) throw Object.assign(new Error(`not connected: use Connect, or gh auth login --hostname ${host}`), { kind: "login" });
   return found;
 }
 
@@ -38,7 +38,7 @@ export function queries(source) {
   return source.repos?.length ? source.repos.map((r) => `${base} repo:${r}`) : [base];
 }
 
-export function toIssue(source, x) {
+export function toIssue(source, x, me) {
   const repo = (x.repository_url ?? "").split("/").slice(-2).join("/");
   return issue(source, {
     ref: `${repo}#${x.number}`,
@@ -52,13 +52,23 @@ export function toIssue(source, x) {
     labels: (x.labels ?? []).map((l) => (typeof l === "string" ? l : l.name)),
     updated: x.updated_at,
     body: x.body,
+    assignedToMe: me && (x.assignees ?? []).some((a) => a.login.toLowerCase() === me.toLowerCase()),
   });
 }
 
-export async function list(source, { token, get }) {
+function endpoint(source, token) {
   const host = baseUrl(source.host ?? "https://github.com", "host");
   const api = host === "https://github.com" ? "https://api.github.com" : host + "/api/v3";
-  const headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
+  return { api, headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" } };
+}
+
+export async function whoami(source, { token, get }) {
+  const { api, headers } = endpoint(source, token);
+  return (await get(api + "/user", {}, headers)).json.login || null;
+}
+
+export async function list(source, { token, get, me }) {
+  const { api, headers } = endpoint(source, token);
   let truncated = false;
   const search = async (q) => {
     const found = [];
@@ -75,5 +85,5 @@ export async function list(source, { token, get }) {
   let warning = null;
   const here = source.here ? search(`is:issue is:open repo:${source.here}`).catch((e) => { warning = `${source.here}: ${e?.status === 422 ? "not found, or this login can't read it" : message(e)}`; return []; }) : [];
   const items = (await Promise.all([...queries(source).map(search), here])).flat();
-  return { issues: items.map((x) => toIssue(source, x)), truncated, warning };
+  return { issues: items.map((x) => toIssue(source, x, me)), truncated, warning };
 }

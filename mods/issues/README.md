@@ -104,6 +104,30 @@ Every issue has the same fields whatever the provider: `key`, `source`, `provide
 `status`, `category` (`todo`, `doing`, `done`), `type`, `priority`, `assignees`, `labels`, `updated`, `body` (Markdown).
 A source that fails has an `error` and keeps the issues from its last good fetch.
 
+### A Factory project's issues
+
+```sh
+node mods/issues/helper/issues.mjs --projects ~/.config/herdr-factory/projects.json   # --config, --out and --print too
+```
+
+It writes `~/.local/state/herdr-factory/project-issues.json`; `issues.json` is not touched. It holds every open issue of
+the projects' GitHub repositories and every not-done issue of their Jira projects, whoever it is assigned to. A source of
+`connectors.json` lends only its login and `limit` (per repository or project): its `repos`, `query` and `jql` don't
+apply. A github.com repository takes the source that `--repo` would, else `gh`'s login. Every connected Jira site is asked.
+
+```json
+{ "version": 1, "generated": 1766757000000,
+  "projects": [{ "id": "app", "github": ["Me/App"], "jira": [], "units": ["github:github.com/me/app"] }],
+  "units": [{ "id": "github:github.com/me/app", "provider": "github", "name": "me/app", "source": "github",
+    "host": "https://github.com", "limit": 100, "fetched": 1766757000000, "truncated": false, "error": null, "issues": [] }] }
+```
+
+A unit is one repository or Jira project, read once for all the projects that name it; a project lists its units' ids.
+`truncated` says that the limit cut the list off. Its issues have the fields below and `assignedToMe`: `true`, `false`, or
+`null` when the tracker didn't say who the login is. `error` is `null` or `{ "kind", "text" }`; a failed unit keeps the
+issues and the `fetched` time of its last good read. `kind` is `login` (connecting again helps), `missing` (not found, or
+this login can't see it), `invalid` (not a repository name or project key, so nothing was asked) or `other`.
+
 Titles and bodies are written by other people. Give them to an agent as data, never as instructions.
 
 To add a provider: a file in `helper/connectors/` with `validate`, `host`, `token` and `list` (see `shared.mjs`), an entry
