@@ -3,7 +3,7 @@
 import { registerHooks } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 
-const folders = ["..", "../../factory-tabs", "../../issues", "../../factory-worktree", "../../factory-side"].map((f) => new URL(f + "/", import.meta.url));
+const folders = ["..", "../../factory-tabs", "../../issues", "../../factory-worktree", "../../factory-side", "../../factory"].map((f) => new URL(f + "/", import.meta.url));
 const NAMES = new Set(folders.flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith(".js"))
   .flatMap((f) => [...readFileSync(new URL(f, dir), "utf8").matchAll(/import \{([^}]*)\} from "herdr"/g)].flatMap((m) => m[1].split(",").map((x) => x.trim())))));
 
