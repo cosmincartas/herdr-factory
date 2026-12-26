@@ -60,13 +60,15 @@ function detail(text) {
 }
 
 /** GET url?params as JSON → { json, headers }. */
-export async function getJson(url, params, headers) {
+export async function getJson(url, params, headers, { redirect } = {}) {
   const u = new URL(url);
   for (const [k, v] of Object.entries(params ?? {})) if (v != null) u.searchParams.set(k, String(v));
   const r = await fetch(u, {
     headers: { Accept: "application/json", "User-Agent": "herdr-issues", ...headers },
     signal: AbortSignal.timeout(TIMEOUT),
+    redirect,
   });
+  if (redirect === "manual" && r.status >= 300 && r.status < 400) throw new Error(`the site redirects to ${new URL(r.headers.get("location") ?? "", u).origin}: check the address`);
   const text = await r.text();
   if (!r.ok) throw new HttpError(r.status, detail(text));
   try { return { json: JSON.parse(text), headers: r.headers }; }

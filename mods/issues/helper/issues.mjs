@@ -29,7 +29,7 @@ export const STATE = join(homedir(), ".local/state/herdr-factory/issues.json");
 // Without a config file, gh's login is enough to show something.
 const DEFAULT_CONFIG = { sources: [{ id: "github", provider: "github" }] };
 
-/** The OAuth connection a source uses: one per provider and address. */
+/** The stored connection a source uses: one per provider and address. */
 export const connectionKey = (s) => s.provider + ":" + CONNECTORS[s.provider].host(s);
 
 /** The config's sources with defaults filled in. A bad source gets `invalid`, so the others still load. */
@@ -85,10 +85,12 @@ export function freeId(sources, provider, host) {
   return id;
 }
 
-/** What `list` logs in with: the source's own token setting wins, then OAuth, then the provider's usual login. */
+/** What `list` logs in with: the source's own token setting wins, then the stored login, then the provider's usual one. */
 export async function signIn(source, connector, store) {
-  const oauth = source.tokenCommand || source.tokenEnv ? null : await connection(store, connectionKey(source));
-  return oauth ? { oauth: true, token: oauth.accessToken, cloudId: oauth.cloudId } : { token: await connector.token(source) };
+  const saved = source.tokenCommand || source.tokenEnv ? null : await connection(store, connectionKey(source));
+  if (!saved) return { token: await connector.token(source) };
+  return saved.kind === "token" ? { token: saved.token, email: saved.email, cloudId: saved.cloudId }
+    : { oauth: true, token: saved.accessToken, cloudId: saved.cloudId };
 }
 
 /** Every source at once. One that fails keeps its issues from `previous`, marked stale. */

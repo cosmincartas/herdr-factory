@@ -113,6 +113,21 @@ test("jira: no site, and several sites", async (t) => {
   assert.deepEqual(data.units.map((x) => x.error), [{ kind: "missing", text: "not found, or this login can't see it" }]);
 });
 
+test("jira: a stored API token signs every request with its own email, through the gateway when it needs it", async (t) => {
+  for (const cloudId of [undefined, "cloud-1"]) {
+    const { run, store } = await setup(t, [{ jira: ["APP"] }]);
+    await store.save("jira:acme.atlassian.net", { provider: "jira", kind: "token", host: SITE, email: "me@example.com", token: "stored", cloudId });
+    // Nothing found: the project itself is asked for, too.
+    const tracker = trackers((path, params) => (path.endsWith("/search/jql") && !params.jql.includes("currentUser") ? { isLast: true, issues: [] } : undefined));
+    assert.equal(unit(await run(tracker), JR).error, null);
+    assert.equal(tracker.calls.length, 3);
+    for (const c of tracker.calls) {
+      assert.equal(c.headers.Authorization, "Basic " + Buffer.from("me@example.com:stored").toString("base64"));
+      assert.ok(c.url.startsWith(cloudId ? "https://api.atlassian.com/ex/jira/cloud-1/" : SITE + "/"));
+    }
+  }
+});
+
 test("jira: an empty project is real when it can be seen; a refused search keeps Jira's words", async (t) => {
   const { run } = await setup(t, [{ jira: ["APP"] }]);
   const empty = (path, params) => (path.endsWith("/search/jql") && !params.jql.includes("currentUser") ? { isLast: true, issues: [] } : undefined);

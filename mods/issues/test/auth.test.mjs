@@ -1,11 +1,13 @@
 // OAuth against a fake provider on 127.0.0.1; no real login, no system keyring.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LOGIN, REDIRECT, callback, connection } from "../helper/auth/oauth.mjs";
 import { createStore } from "../helper/auth/store.mjs";
 import { addSource } from "../helper/auth.mjs";
@@ -111,21 +113,71 @@ test("store: private file, keyring failure falls back, stale lock is taken over"
   assert.equal((await stat(s.file)).mode & 0o777, 0o600);
   await s.remove("k");
   assert.deepEqual(JSON.parse(await readFile(s.file, "utf8")), {});
+  // A keyring that answers lookup with an item, or with trouble, hasn't deleted it.
+  for (const secretTool of ["true", join(dir, "locked")]) {
+    await writeFile(join(dir, "locked"), "#!/bin/sh\necho locked >&2\nexit 1\n", { mode: 0o700 });
+    await assert.rejects(createStore({ dir, secretTool }).remove("k"), { code: "keyring" });
+  }
+  // No secret-tool at all means there is only the file. One that can't run, or dies, may still have the item.
+  await createStore({ dir, secretTool: join(dir, "no-such-program") }).remove("k");
+  await writeFile(join(dir, "not-executable"), "", { mode: 0o600 });
+  await writeFile(join(dir, "killed"), "#!/bin/sh\nkill -9 $$\n", { mode: 0o700 });
+  for (const name of ["not-executable", "killed"]) await assert.rejects(createStore({ dir, secretTool: join(dir, name) }).remove("k"), { code: "keyring" });
+  assert.equal(await createStore({ dir, secretTool: join(dir, "not-executable") }).load("k"), null); // as before
   const { utimes } = await import("node:fs/promises");
   await writeFile(join(dir, "k.lock"), "");
   await utimes(join(dir, "k.lock"), 1, 1);
   assert.equal(await s.lock("k", async () => "ran"), "ran");
 });
 
+test("auth.mjs: an API token is no OAuth app to offer again", async (t) => {
+  // Its own HOME, and a PATH without secret-tool: neither the real config nor the keyring.
+  const home = await temp(t);
+  await mkdir(join(home, ".config/herdr-factory"), { recursive: true });
+  await writeFile(join(home, ".config/herdr-factory/connectors.json"), JSON.stringify({ sources: [{ provider: "jira", site: "https://acme.atlassian.net" }] }));
+  await createStore({ dir: join(home, ".local/share/herdr-factory"), secretTool: null })
+    .save("jira:acme.atlassian.net", { provider: "jira", kind: "token", host: "https://acme.atlassian.net", email: "e", token: "secret-token" });
+  const auth = (argv, input = "") => new Promise((resolve) => {
+    const p = spawn(process.execPath, [fileURLToPath(new URL("../helper/auth.mjs", import.meta.url)), ...argv], { env: { HOME: home, PATH: home } });
+    let out = "";
+    // Answer only once asked: a line that arrives before the question is lost.
+    for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { out += d; if (input && /Client ID.*: /.test(out)) p.stdin.end(input); });
+    p.on("close", () => resolve(out));
+    if (!input) p.stdin.end();
+  });
+  assert.equal(await auth(["status"]), "jira: connected to https://acme.atlassian.net with an API token\n");
+  const login = await auth(["login", "jira", "--host", "acme.atlassian.net"], "\n");
+  assert.match(login, /Client ID: /);
+  assert.doesNotMatch(login, /undefined|secret-token/);
+});
+
 test("sources: connecting adds one once and keeps GitHub through gh", async (t) => {
-  const path = join(await temp(t), "c", "connectors.json");
-  assert.equal(await addSource("github", "https://github.com", path), false);
-  assert.equal(await addSource("jira", "https://acme.atlassian.net", path), true);
-  assert.equal(await addSource("jira", "https://acme.atlassian.net", path), false);
-  assert.equal(await addSource("jira", "https://b.atlassian.net", path), true);
+  const dir = await temp(t), path = join(dir, "c", "connectors.json");
+  const add = (provider, host) => addSource(provider, host, path, { store: createStore({ dir, secretTool: null }) });
+  assert.equal(await add("github", "https://github.com"), false);
+  assert.equal(await add("jira", "https://acme.atlassian.net"), true);
+  assert.equal(await add("jira", "https://acme.atlassian.net"), false);
+  assert.equal(await add("jira", "https://b.atlassian.net"), true);
   assert.deepEqual(JSON.parse(await readFile(path, "utf8")).sources, [
     { id: "github", provider: "github" }, { id: "jira", provider: "jira", site: "https://acme.atlassian.net" },
     { id: "b.atlassian.net", provider: "jira", site: "https://b.atlassian.net" }]);
+});
+
+test("sources: logins that finish together all keep their source", async (t) => {
+  const dir = await temp(t), path = join(dir, "connectors.json");
+  const sites = [1, 2, 3, 4, 5].map((n) => `https://s${n}.atlassian.net`);
+  await Promise.all(sites.map((site) => addSource("jira", site, path, { store: createStore({ dir, secretTool: null }) })));
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")).sources.map((s) => s.site).filter(Boolean).sort(), sites);
+});
+
+test("store: a bounded wait gives up, and nothing is saved once it is too late to start", async (t) => {
+  const dir = await temp(t), s = createStore({ dir, secretTool: null });
+  await writeFile(join(dir, "k.lock"), "");
+  await assert.rejects(s.lock("k", async () => assert.fail("ran"), 50), /still running/);
+  await assert.rejects(s.save("k", { a: 1 }, { startBy: Date.now() - 1 }), /too late/);
+  assert.equal(await s.load("k"), null);
+  assert.equal(await s.save("k", { a: 1 }, { startBy: Date.now() + 5000 }), "file");
+  assert.deepEqual(await s.load("k"), { a: 1 });
 });
 
 test("collect: OAuth beats the default login, a source's own token beats OAuth", async () => {

@@ -95,6 +95,16 @@ test("jira: paging stops on a repeated token; fields and gateway", async () => {
   assert.equal(g.calls[0].url, "https://api.atlassian.com/ex/jira/abc-1/rest/api/3/search/jql");
 });
 
+test("jira: a refused Basic login or a redirect isn't an empty list", async (t) => {
+  const source = one({ provider: "jira", site: "https://a.atlassian.net", email: "me@example.com" });
+  const failed = pages({ json: { issues: [], isLast: true }, headers: { "x-seraph-loginreason": "AUTHENTICATED_FAILED" } });
+  await assert.rejects(jira.list(source, { token: "T", get: failed.get }), { status: 401 });
+  const server = createServer((_req, res) => { res.writeHead(302, { Location: "https://elsewhere.example/x" }); res.end(); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  await assert.rejects(getJson("http://127.0.0.1:" + server.address().port, {}, {}, { redirect: "manual" }), /redirects to https:\/\/elsewhere\.example: check/);
+});
+
 test("adf: Jira descriptions become Markdown", () => {
   const text = (t, ...marks) => ({ type: "text", text: t, marks });
   const p = (...c) => ({ type: "paragraph", content: c });

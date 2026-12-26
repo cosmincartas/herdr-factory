@@ -30,7 +30,7 @@ Herdr's `main` layout plus:
 - **New space…** in the sidebar, the + menu and the command palette (`issues`): a project on this
   computer or another machine, as a new worktree, an existing branch or the folder itself, with
   a terminal, an agent or Claude (ACP). Its second tab, From an issue, has your GitHub and Jira
-  issues in one list, connected with OAuth: **Start work…** on one makes a worktree and has
+  issues in one list, connected with OAuth, or Jira with an API token: **Start work…** on one makes a worktree and has
   agents work through it by a runbook (`runs`, `runbooks/`). In the
   sidebar, a run's space shows its stages and whether it asks you something. A strip above its
   terminals shows the stages and the question, with a button per answer; its **Run** and
@@ -97,7 +97,8 @@ Some mods also need setup outside this repo:
   `space e` to reveal) and optionally `alt-e` in `keys.json`; see its README.
 - `herdr-tui-prefix`: the `ctrl-b` bindings in `~/.config/herdr-app/keys.json`;
   see its README.
-- `issues`: Node.js, and an OAuth app of your own per provider (GitHub also works through `gh`); see its README.
+- `issues`: Node.js, and per provider an OAuth app of your own (GitHub also works through `gh`, Jira also with an API
+  token); see its README.
 - `issues`, for a key: `ctrl-shift-n` still makes a space at once. To open the New space dialog with it, set
   `"ctrl-shift-n": "mod.open:issues"` under `global` in `~/.config/herdr-app/keys.json`.
 - `runs`: the `shepherd` skill and its roles in `hc templates`; see its README.

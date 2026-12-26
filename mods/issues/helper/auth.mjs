@@ -45,8 +45,14 @@ const STEPS = {
   ],
 };
 
-/** Adds a source for this provider and address unless one is there. Returns whether it did. */
-export async function addSource(provider, host, path = CONFIG) {
+/**
+ * Adds a source for this provider and address unless one is there. Returns whether it did. Logins that
+ * finish together take turns, so none drops another's source. `before` runs first, once it is our turn.
+ */
+export const addSource = (provider, host, path = CONFIG, { store = createStore(), wait, before } = {}) =>
+  store.lock("connectors", async () => { await before?.(); return append(provider, host, path); }, wait);
+
+async function append(provider, host, path) {
   const config = await readConfig(path); // without a file: GitHub through gh, which then stays
   const sources = parseConfig(config);
   const key = provider + ":" + new URL(host).host;
@@ -96,7 +102,8 @@ async function login(provider, hostArg, store) {
     // A Jira address is often pasted from a page: only the site counts.
     const host = provider === "jira" ? new URL(typed).origin : typed;
     const key = provider + ":" + new URL(host).host;
-    const old = await store.load(key);
+    const saved = await store.load(key);
+    const old = saved?.kind === "token" ? null : saved; // an API token has no OAuth app to offer again
     if (!old) console.log(`\nYou need an OAuth app of your own, once:\n${STEPS[provider](host).join("\n")}\n`);
     const clientId = (await p.ask(old ? `Client ID [${old.clientId}]: ` : "Client ID: ")) || old?.clientId;
     if (!clientId) throw new Error("no client ID given");
@@ -110,7 +117,7 @@ async function login(provider, hostArg, store) {
     const got = await LOGIN[provider](app, { say: (s) => console.log("\n" + s), open: openBrowser });
     const where = await store.lock(key, () => store.save(key, { provider, ...app, ...got }));
     console.log(`\nConnected to ${host}. ` + (where === "keyring" ? "The login is in your system keyring." : `No system keyring answered, so the login is in ${store.file} (readable only by you).`));
-    if (await addSource(provider, host)) console.log(`Added a source to ${CONFIG}.`);
+    if (await addSource(provider, host, CONFIG, { store })) console.log(`Added a source to ${CONFIG}.`);
     const data = await refreshFile({ store });
     for (const s of data.sources) console.log(`  ${s.name}: ${s.error ?? s.count + " issues"}`);
   } finally { p.close(); }
@@ -128,7 +135,7 @@ async function main() {
     for (const s of sources) {
       const explicit = s.tokenCommand || s.tokenEnv;
       const c = s.invalid || explicit ? null : await store.load(connectionKey(s));
-      console.log(`${s.id}: ` + (s.invalid ?? (explicit ? "uses its own token setting" : c ? `connected to ${c.host} with OAuth` : "no OAuth connection")));
+      console.log(`${s.id}: ` + (s.invalid ?? (explicit ? "uses its own token setting" : c ? `connected to ${c.host} with ${c.kind === "token" ? "an API token" : "OAuth"}` : "no stored login")));
     }
     return;
   }

@@ -4,7 +4,7 @@
 // brings it, for a token with scopes set "cloudId".
 
 import { adfToMarkdown } from "./adf.mjs";
-import { baseUrl, issue, sourceToken } from "./shared.mjs";
+import { HttpError, baseUrl, issue, sourceToken } from "./shared.mjs";
 
 export const DEFAULT_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 const FIELDS = "summary,status,issuetype,priority,assignee,labels,project,updated,description";
@@ -46,22 +46,22 @@ export function toIssue(source, x, me) {
   });
 }
 
-function endpoint(source, { token, oauth, cloudId = source.cloudId }) {
+function endpoint(source, { token, oauth, email = source.email, cloudId = source.cloudId }) {
   const base = cloudId ? "https://api.atlassian.com/ex/jira/" + cloudId : baseUrl(source.site, "site");
-  return { base, headers: { Authorization: oauth ? "Bearer " + token : "Basic " + Buffer.from(source.email + ":" + token).toString("base64") } };
+  return { base, headers: { Authorization: oauth ? "Bearer " + token : "Basic " + Buffer.from(email + ":" + token).toString("base64") } };
 }
 
 /** The accountId, read from an issue assigned to this login: /myself would need another scope. */
 export async function whoami(source, login) {
   const { base, headers } = endpoint(source, login);
-  const [x] = (await login.get(base + "/rest/api/3/search/jql", { jql: "assignee = currentUser()", maxResults: 1, fields: "assignee" }, headers)).json.issues ?? [];
+  const [x] = (await login.get(base + "/rest/api/3/search/jql", { jql: "assignee = currentUser()", maxResults: 1, fields: "assignee" }, headers, { redirect: "manual" })).json.issues ?? [];
   return x ? x.fields?.assignee?.accountId ?? null : "";
 }
 
 /** Whether this login can see the project. */
 export async function hasProject(source, key, login) {
   const { base, headers } = endpoint(source, login);
-  try { await login.get(base + "/rest/api/3/project/" + key, {}, headers); }
+  try { await login.get(base + "/rest/api/3/project/" + key, {}, headers, { redirect: "manual" }); }
   catch (e) {
     if (e?.status === 404) return false;
     throw e;
@@ -70,14 +70,16 @@ export async function hasProject(source, key, login) {
 }
 
 export async function list(source, login) {
-  const { get, me } = login;
+  const { get, me, oauth } = login;
   const { base, headers } = endpoint(source, login);
   const found = [];
   const seen = new Set();
   let truncated = false;
   for (let next; ; ) {
-    const { json } = await get(base + "/rest/api/3/search/jql",
-      { jql: source.jql ?? DEFAULT_JQL, fields: FIELDS, maxResults: Math.min(100, source.limit), nextPageToken: next }, headers);
+    const { json, headers: answer } = await get(base + "/rest/api/3/search/jql",
+      { jql: source.jql ?? DEFAULT_JQL, fields: FIELDS, maxResults: Math.min(100, source.limit), nextPageToken: next }, headers, { redirect: "manual" });
+    // Jira answers a bad Basic login 200 with no issues; only this header tells.
+    if (!oauth && answer?.get("x-seraph-loginreason")?.includes("AUTHENTICATED_FAILED")) throw new HttpError(401);
     found.push(...(json.issues ?? []));
     next = json.nextPageToken;
     // Jira has returned the same token twice and never set isLast: stop on a token already used.

@@ -1,9 +1,9 @@
 # Factory
 
 A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`).
-Its side menu has the Dashboard (empty for now), your projects, and suggested ones. The X or Escape
-closes it; Escape first leaves a text field, the choice list or the remove question, or clears the
-issue search.
+Its side menu has the Dashboard (empty for now), your projects, suggested ones, and **Connections**
+at its foot. The X or Escape closes it; Escape first leaves a text field, the choice list or the
+remove question, or clears the issue search.
 
 ## Projects
 
@@ -59,6 +59,18 @@ login is the problem, and opens a terminal for it.
 - Two projects can't have the same root. They can read the same Jira project or GitHub repository.
 - When none of a project's GitHub repositories matches a remote of its root, Setup warns. It blocks
   nothing.
+
+## Connections
+
+The GitHub and Jira Cloud logins, shared by all projects. Each is tried when the page opens, after a
+change and on **Check again**, and says whether it works and where it comes from. **Remove** is there
+for the logins Herdr factory stores.
+
+For Jira Cloud, enter the site (a pasted page address is fine), your Atlassian email and an
+[API token](https://id.atlassian.com/manage-profile/security/api-tokens), then **Connect**: it is
+checked with Atlassian before anything is saved. A rejected login fills in the form for a new token.
+The token reaches `../issues/helper/connections.mjs` over this computer's loopback, not as an argument
+or in a file. **Use your own OAuth app instead** opens the terminal login. See `../issues/README.md`.
 
 ## The file
 
