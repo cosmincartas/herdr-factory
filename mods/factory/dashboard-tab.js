@@ -23,18 +23,31 @@ function projectChosen(view) {
   return project === OTHER || view.store.projects.some((p) => p.id === project) ? project : null;
 }
 
+/** Those that the project choice and the search keep. */
+const kept = (view, all) => matching(all, { project: projectChosen(view), words: view.fields.runs.value() });
+
 /** What the filters keep of `all`: `found` for the state counts, `groups` for the list. */
 function listed(view, all) {
-  const found = matching(all, { project: projectChosen(view), words: view.fields.runs.value() });
+  const found = kept(view, all);
   return { found, groups: grouped(found, view.runFilters.state) };
 }
 
-/** Has the selected run's report and size of changes read. One that is no longer listed is let go. */
+/**
+ * The selected run, or null. It is let go once it is no longer listed, or the project choice or the
+ * search leave it out. Not for its state: the details stay when a run changes that.
+ */
+export function keepRun(view) {
+  if (!view.runSelected || !runsNow()) return null;
+  const e = kept(view, runsOf(view)).find((x) => x.run.id === view.runSelected);
+  if (!e) view.runSelected = null;
+  return e?.run ?? null;
+}
+
+/** Has the selected run's report and size of changes read. */
 export function loadRun(view, cx) {
-  if (view.closed || view.page !== null || !view.runSelected || !runsNow()) return;
-  const r = runsNow().find((x) => x.id === view.runSelected);
+  if (view.closed || view.page !== null) return;
+  const r = keepRun(view);
   if (r) view.runDetail.load(r, cx);
-  else view.runSelected = null;
 }
 
 function select(view, id, cx) {
@@ -185,7 +198,7 @@ function side(view, t, r) {
 export function dashboardTab(view, t, all, offer) {
   const total = runsNow() ? all.length : null, error = runsError();
   const { found, groups } = listed(view, all), project = projectChosen(view);
-  const selected = all.find((e) => e.run.id === view.runSelected);
+  const selected = found.find((e) => e.run.id === view.runSelected);
   const empty = emptyText({
     total, error, state: view.runFilters.state, words: view.fields.runs.value(),
     project: project === null ? null : view.store.projects.find((p) => p.id === project)?.name ?? "other folders",

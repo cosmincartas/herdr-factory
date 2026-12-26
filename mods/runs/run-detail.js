@@ -18,21 +18,33 @@ export class RunDetail {
     this.open = open;
     this.go = go;
     this.stopper = new Stopper();
-    this.extra = {}; // the shown run's { id, diff, report, reportAt }
+    this.extra = {}; // the shown run's { id, diff, report, reportAt, and how many reads of each were started }
   }
 
   /** What the list leaves out, for the shown run only: its report and the size of its changes. */
   load(r, cx) {
-    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null };
+    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0 };
     const x = this.extra;
+    // A slow read can end after a newer one: only the latest of each stores what it found.
     if (x.reportAt !== r.reportAt) {
       x.reportAt = r.reportAt;
-      cx.spawn(async (cx) => { x.report = r.reportAt ? await readRunFile(r, "report.md") : ""; cx.notify(); });
+      const n = ++x.reports;
+      cx.spawn(async (cx) => {
+        const report = r.reportAt ? await readRunFile(r, "report.md") : "";
+        if (n !== x.reports) return;
+        x.report = report;
+        cx.notify();
+      });
     }
-    if (!r.gone) cx.spawn(async (cx) => {
-      x.diff = await command(["diff", r.id]).then((d) => d.diff, () => null);
-      cx.notify();
-    });
+    if (!r.gone) {
+      const n = ++x.diffs;
+      cx.spawn(async (cx) => {
+        const diff = await command(["diff", r.id]).then((d) => d.diff, () => null);
+        if (n !== x.diffs) return;
+        x.diff = diff;
+        cx.notify();
+      });
+    }
   }
 
   agent(t, x, name) {

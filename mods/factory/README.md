@@ -35,7 +35,7 @@ and project that wants every word.
 | `/` | search |
 | Escape | close the details, then clear the search, then close |
 
-The list is the newest 200 runs and any older one that is still going.
+The Dashboard shows the helper's list; see [Factory runs](../runs/README.md#how-it-works) for its limits.
 
 ## Projects
 

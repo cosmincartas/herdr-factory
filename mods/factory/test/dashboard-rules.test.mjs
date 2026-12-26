@@ -23,6 +23,13 @@ test("a project by the same path, else the same repository; an unknown one match
   assert.deepEqual(["/a-wt", "/b", "/c", undefined].map(of), ["a", "b", null, null]);
 });
 
+test("a bare repository's runs name it, and git says nothing inside it: a worktree of it still matches", () => {
+  const projects = [{ id: "p", root: "/code/proj/main" }, { id: "g", root: "/code/gone" }];
+  const keyOf = (f) => ({ "/code/proj/main": "/code/proj/.bare" })[f] ?? null;
+  assert.equal(projectOf({ repo: "/code/proj/.bare" }, projects, keyOf)?.id, "p");
+  assert.equal(projectOf({ repo: "/code/other/.bare" }, projects, keyOf), null);
+});
+
 test("runs of no project are chosen as other folders, and searched by their folder", () => {
   const list = entries([run("g", { repo: "/code/tool/.bare" })], { terminals: [], now: 1e9, projects: [], keyOf: () => null });
   assert.equal(list[0].place, "tool");

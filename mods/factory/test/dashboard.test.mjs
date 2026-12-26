@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
-import { FILE, file, host, project, repo, world } from "./world.mjs";
+import { FILE, file, hold, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
 
@@ -20,7 +20,7 @@ const done = (id, ago, more) => run(id, { status: "done", text: "Fixed", ended: 
 const APP = repo("/code/app"), LIB = repo("/code/lib");
 
 /** The screen on the Dashboard, with these runs and terminals. */
-async function open({ runs = [], terminals = [], projects = [project("app"), project("lib")], folders = { "/code/app": APP, "/code/lib": LIB }, more = {}, helper, files = {} } = {}) {
+async function open({ runs = [], terminals = [], projects = [project("app"), project("lib")], folders = { "/code/app": APP, "/code/lib": LIB }, more = {}, helper, files = {}, before } = {}) {
   const w = world({ files: { [FILE]: file(...projects), ...files }, folders, more });
   w.runs = runs;
   w.terminals = terminals;
@@ -33,6 +33,7 @@ async function open({ runs = [], terminals = [], projects = [project("app"), pro
   const cx = fakeCx(), view = new Factory(), timers = [];
   cx.bind_keys = () => {};
   cx.timer.every = (ms, f) => { timers.push([ms, f]); return { cancel() {} }; };
+  before?.(); // to watch or hold what opening does
   view.init({}, cx);
   await settle();
   const draw = () => view.render(cx);
@@ -118,9 +119,11 @@ test("details: beside the list for the selected run only, which alone has its re
   const read = [];
   const s = await open({ runs: [done("d", HOUR, { reportAt: 1 }), done("e", 2 * HOUR, { reportAt: 1, issue: { ref: "E#1", title: "E", url: "file:///etc/passwd" } })],
     files: { "/runs/d/report.md": "Report of d", "/runs/e/report.md": "Report of e" },
-    helper: (args) => (args[1] === "diff" ? { code: 0, stdout: JSON.stringify({ diff: "2 files changed" }) } : null) });
-  const real = host.readTextFile;
-  host.readTextFile = (path) => { if (path.startsWith("/runs/")) read.push(path); return real(path); };
+    helper: (args) => (args[1] === "diff" ? { code: 0, stdout: JSON.stringify({ diff: "2 files changed" }) } : null),
+    before: () => {
+      const real = host.readTextFile;
+      host.readTextFile = (path) => { if (path.startsWith("/runs/")) read.push(path); return real(path); };
+    } });
   assert.equal(s.$("run-detail"), null);
   assert.deepEqual([s.helped(), read], [[], []]);
   await s.tap("row-d");
@@ -246,6 +249,55 @@ test("a filter or a search that leaves the selected run out closes its details",
   await s.tap("row-w");
   await s.find("title d");
   assert.equal(s.$("run-detail"), null);
+});
+
+// Each of these leaves the selected run out without anyone touching the filters; what brought it back doesn't reopen it.
+test("details close when the run's title or project name no longer has the search's words", async () => {
+  const s = await open({ runs: [done("d", HOUR)] });
+  const rename = async (name) => { s.w.files.set(FILE, file(project("app", { name }), project("lib"))); await s.every(10000); };
+  await s.find("app");
+  await s.tap("row-d");
+  await rename("Shop");
+  assert.equal(s.$("run-detail"), null);
+  assert.equal(s.view.runSelected, null);
+  await rename("app");
+  assert.ok(s.$("row-d"));
+  assert.equal(s.$("run-detail"), null);
+
+  await s.find("title d");
+  await s.tap("row-d");
+  await s.relist([done("d", HOUR, { issue: { ref: "A#d", title: "Renamed" } })]);
+  assert.equal(s.$("run-detail"), null);
+  await s.relist([done("d", HOUR)]);
+  assert.equal(s.$("run-detail"), null);
+});
+
+test("details close when a git lookup that ends moves the run out of Other folders", async () => {
+  let release;
+  const s = await open({
+    runs: [done("d", HOUR)], projects: [project("web", { root: "/code/app/web" })], folders: { "/code/app/web": { top: "/code/app", common: "/code/app/.git", remotes: {} }, "/code/app": APP },
+    before: () => { release = hold("exec", (cmd, args) => cmd === "git" && args[1] === "/code/app/web"); },
+  });
+  await s.choose("run-project-other");
+  await s.tap("row-d");
+  assert.ok(s.$("run-detail"));
+  release();
+  await settle();
+  assert.equal(s.$("run-detail"), null);
+  assert.equal(s.view.runSelected, null);
+});
+
+test("a removed project is no longer chosen, also when a new one gets its id; Other folders stays", async () => {
+  const s = await open({ runs: [done("d", HOUR), done("o", HOUR, { repo: "/code/other" })] });
+  const write = async (...projects) => { s.w.files.set(FILE, file(...projects)); await s.every(10000); };
+  await s.choose("run-project:lib");
+  await write(project("app"));
+  await write(project("app"), project("lib"));
+  assert.match(s.text("run-project"), /All projects/);
+  assert.deepEqual(s.listed(), ["group-ended", "row-d", "row-o"]);
+  await s.choose("run-project-other");
+  await write(project("app"));
+  assert.match(s.text("run-project"), /Other folders/);
 });
 
 test("keys: j, k and arrows select, / searches, Escape closes the details, the search, then the screen", async () => {

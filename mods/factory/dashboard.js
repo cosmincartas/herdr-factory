@@ -12,10 +12,11 @@ const endOf = (run) => run.ended ?? run.events?.at(-1)?.at ?? run.created;
 
 /**
  * The project whose root is in the same repository as the run's `repo`, or null. `keyOf(folder)`: the
- * folder's repository, null when git didn't say (the folder is gone). Then only the same path counts.
+ * folder's repository, null when git didn't say. Then the path counts: a bare repository, which runs
+ * made from its worktrees name, is its own key and git says nothing inside it.
  */
 export function projectOf(run, projects, keyOf) {
-  const key = keyOf(run.repo);
+  const key = keyOf(run.repo) ?? run.repo;
   return projects.find((p) => p.root === run.repo) ?? (key && projects.find((p) => keyOf(p.root) === key)) ?? null;
 }
 

@@ -11,7 +11,7 @@ import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, closeOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
 import { needing } from "./dashboard.js";
-import { dashboardTab, loadRun, refilter, runKey, runsOf } from "./dashboard-tab.js";
+import { dashboardTab, keepRun, loadRun, refilter, runKey, runsOf } from "./dashboard-tab.js";
 import { CommentStore, IssueStore } from "./issue-store.js";
 import { issueKey, issueTab, readComments } from "./issue-tab.js";
 import { counts } from "./issues.js";
@@ -126,6 +126,7 @@ export default class Factory extends View {
   async look(folders, cx) {
     await Promise.all([...new Set(folders)].filter((f) => !this.store.seen.has(f)).map(async (f) => {
       await this.store.known(f);
+      keepRun(this); // its project may be another one now
       cx.notify();
     }));
   }
@@ -162,6 +163,10 @@ export default class Factory extends View {
   /** After the projects changed: the shown one may be gone, or have another name. A typed name stays. */
   sync() {
     if (this.store.error) this.choosing = null;
+    // A removed project's id can go to a new one, which mustn't start out chosen. A file that can't be read removed nothing.
+    const chosen = this.runFilters.project;
+    if (chosen && !this.store.error && !this.store.projects.some((p) => p.id === chosen)) this.runFilters.project = null;
+    keepRun(this);
     const project = this.project();
     if (!project) { if (this.page !== null && this.page !== CONNECTIONS) this.go(null); return; }
     if (project.name === this.named) return;
