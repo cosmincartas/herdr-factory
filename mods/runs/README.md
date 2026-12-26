@@ -7,9 +7,10 @@ Works through an issue, or a goal you write, on its own, and shows what is happe
 
 ## What a start does
 
-1. Makes a branch and a worktree from the remote's default branch, in Herdr's worktrees folder. The branch is
-   `feat/<issue>-<title>`, or `fix/`, `docs/` or `chore/`: the runbook's `branch` says which.
-   When that branch isn't known, it starts from what is checked out in the repository, and the run has a note that says so.
+1. Makes a branch and a worktree from the remote's default branch, fetched first, in Herdr's worktrees folder. The
+   branch is `feat/<issue>-<title>`, or `fix/`, `docs/` or `chore/`: the runbook's `branch` says which.
+   When the default branch isn't known, it starts from `main` or `master`: the remote's (`origin`) before the local one.
+   Without either, it starts from what is checked out in the repository, and the run has a note that says so.
    When the branch or its folder exists already, the name gets `-2`, `-3`, …
 2. Starts an orchestrator (Claude Code) in a terminal without a pane, and opens the worktree as a space that shows
    it. The space's **Run** tab opens beside it, once per run.
@@ -26,6 +27,12 @@ Run tab shows it again. Once the run is over, it ends 10 seconds after nothing s
 stopped or killed, what shows it closes too; when it exits by itself, a plain shell stays there. One that ends without
 finishing its run (a crash, a kill) leaves a failed run, which is no longer in the way of another. A run that was
 started with its orchestrator in a pane of its own stays as it was: closing that pane ends it.
+
+A project's issue can start from another branch, local or of any remote, for that start only: `--base` takes its full
+ref or short name (a local branch wins over a remote one), not a tag or a commit. A remote branch is fetched first. When
+that fails, the run starts from the last fetched state and has a note; when the remote says it no longer has a branch you
+picked, the start fails. A local branch is used as it is. The new branch never tracks the one it starts from. The run
+shows the branch it started from; its size of changes and reviews cover only its own commits.
 
 It stops at local commits and a report with a proposed pull request text: it is told never to push, open a pull request
 or touch the issue.
@@ -77,7 +84,7 @@ are still going, also when their space is closed or their worktree is gone. For 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
 - **Needs you:** a question, a permission prompt, or an orchestrator that stopped early. **Answer** opens the right terminal.
-- The branch with the size of its changes, the report, and an activity log.
+- The branch, the one it started from and the size of its changes, the report, and an activity log.
 - **Go to its space** selects the space, or opens the run's worktree as a space again.
 
 **Stop** (press twice) ends the run's agents, which closes what shows its orchestrator, and keeps the worktree, branch and files. Remove the worktree from the
@@ -138,6 +145,7 @@ node mods/runs/helper/runs.mjs reap <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
 node mods/runs/helper/runs.mjs options --issue <key> --root <folder>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed> --folder <its folder>
+node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --base origin/release/2.4
 node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
 node mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
 node --test mods/runs/test/*.test.mjs

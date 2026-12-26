@@ -163,6 +163,16 @@ test("Issue: the text without raw HTML, and only web addresses open", async () =
   has(await (await view({ part: "issue" })).draw(), "The issue's text wasn't kept.");
 });
 
+test("a run's details say which branch it started from; one without the field still shows", async () => {
+  for (const part of ["run", "list"]) {
+    has(await (await view({ part }, { runs: [{ ...RUN, startedFrom: "origin/release/2.4" }] })).draw(), "Started from origin/release/2.4");
+    for (const startedFrom of [null, undefined]) {
+      const el = await (await view({ part }, { runs: [{ ...RUN, startedFrom }] })).draw();
+      has(el, "Checkout fails"); lacks(el, "Started from");
+    }
+  }
+});
+
 test("Past runs: opened from the foot of the Run tab, also without a run", async () => {
   for (const active of ["s1", "s2"]) {
     const w = await view({ part: "run" }, { active }), opened = [];

@@ -39,8 +39,8 @@ Herdr's `main` layout plus:
   repository and the GitHub and Jira places its issues come from, plus suggested ones and a Dashboard with
   **Past runs…**. A project's **Issues** tab lists its open GitHub and Jira issues (connected with OAuth, or
   Jira with an API token) in one list, with filters, details and keys; **Start work…** on one starts a factory
-  run from the project's root workspace, with agents working by a runbook. The X or Escape closes it
-  (`factory`; see [its README](mods/factory/README.md)).
+  run from the project's root workspace, from its default branch or one you pick, with agents working by a
+  runbook. The X or Escape closes it (`factory`; see [its README](mods/factory/README.md)).
 
 ## Contents
 

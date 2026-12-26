@@ -51,7 +51,9 @@ export const InputState = { new: ({ value = "" } = {}) => {
   const on = {}, tell = (event) => on[event]?.({}, globalThis.fakeInputCx);
   return { value: () => value, set_value(v) { value = v; tell("change"); }, set_masked(masked) { this.masked = masked; }, on: (event, f) => { on[event] = f; }, focus: () => tell("focus"), tell };
 } };
-export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };`;
+export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };
+export const v_virtual_list = (...a) => globalThis.fakeElement("vlist", ...a);
+export const VirtualListScrollHandle = { new: () => ({ at: null, scroll_to_item(i) { this.at = i; } }) };`;
 registerHooks({ resolve: (name, context, next) => (name === "herdr" ? js(HERDR) : name === "gpui-kit" ? js(KIT) : name === "gpui-base" ? js(BASE) : next(name, context)) });
 
 globalThis.fakeInputCx = { notify() {}, stop_propagation() {}, spawn: (body) => { Promise.resolve().then(() => body(globalThis.fakeInputCx)); }, timer: { after: (_ms, f) => { globalThis.fakeInputCx.later = f; } } };

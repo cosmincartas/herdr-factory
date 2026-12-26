@@ -8,8 +8,8 @@ before git has answered stays.
 
 Its side menu has the Dashboard (**Past runs…**, which closes the screen and lists the factory runs, see
 [`../runs/README.md`](../runs/README.md)), your projects, suggested ones, and **Connections** at its foot. The X or
-Escape closes it; Escape first closes the Start work dialog, leaves a text field, the choice list or the remove question,
-or clears the issue search.
+Escape closes it; Escape first closes the branch list of the Start work dialog, then the dialog, leaves a text field, the
+choice list or the remove question, or clears the issue search.
 
 ## Projects
 
@@ -71,10 +71,15 @@ login is the problem, and opens a terminal for it.
 ## Start work
 
 **Start work…** in an issue's details, or `s`, opens a dialog over the screen: pick a runbook (the
-suggested one is selected), then **Start**. It shows the worktree's folder and the branch before
-they are made. The run starts from the project's root workspace, whatever `factory.json` remembers
-and whatever remote the root has; `factory.json` isn't written. `../runs/helper/runs.mjs` does the
-work (see `../runs/README.md`).
+suggested one is selected), then **Start**. It shows the worktree's folder, the new branch and the
+branch it starts from before they are made. The run starts from the project's root workspace,
+whatever `factory.json` remembers and whatever remote the root has; `factory.json` isn't written.
+`../runs/helper/runs.mjs` does the work (see `../runs/README.md`).
+
+**Start from**, below the runbooks, is the branch the new one starts from. It shows the repository's
+default branch, marked "default", until you pick another. A click or `↓` opens the list of local and
+remote branches, most recently committed first, with a filter. The choice counts for this start only:
+it isn't remembered, and it stays when you pick another runbook or a start fails.
 
 - While a run on the issue is going, the dialog names it: **Go to its space** closes the screen and
   goes there, **Start another** makes a second run.
@@ -82,11 +87,14 @@ work (see `../runs/README.md`).
 - A root that is gone or no longer in a git repository is named, with **Open Setup**.
 - A failed start leaves the dialog open with the reason. A branch name taken meanwhile makes
   nothing, and the new name is shown.
+- While a start is going, the branch can't be changed.
 
 | Key | What it does in the dialog |
 |---|---|
-| Enter | the main button: **Start**, or with a run going **Go to its space** (never a second run) |
-| Escape | close the dialog only |
+| `↓` | open the branch list, on the selected branch |
+| `↑` `↓` | in the list: move |
+| Enter | in the list: pick the branch, never start. Else the main button: **Start**, or with a run going **Go to its space** (never a second run) |
+| Escape | close the list only, else the dialog |
 
 Nothing else reaches the screen behind, and Enter, Escape, Cancel and Start do nothing while a
 start is going. Afterwards the issue's details say **Handed to the factory**, with **Go to its
