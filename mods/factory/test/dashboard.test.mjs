@@ -324,8 +324,30 @@ test("a narrow list keeps the selected run in view when its rows grow", async ()
   await s.resize(320);
   // the needs heading, two cards, the working heading, its row, the ended heading, x, f, d
   assert.deepEqual(shown, [8]);
-  await s.resize(330);
-  assert.deepEqual(shown, [8], "only when the layout changes");
+  // Later sizes are the person's: they may have read on down the list meanwhile.
+  await s.resize(800);
+  await s.resize(1300);
+  await s.tap("row-f");
+  await s.resize(320);
+  assert.deepEqual(shown, [8], "once per opening, not for another run or a resized window");
+  await s.tap("run-detail-close");
+  await s.resize(720);
+  assert.deepEqual(shown, [8], "nor for closing");
+  await s.tap("row-d");
+  await s.resize(730);
+  assert.deepEqual(shown, [8, 8], "opening again, also without another layout: the cards above are one to a line now");
+});
+
+test("the list's width counts in the app's zoom", async () => {
+  const s = await open(MIXED());
+  const stacked = () => !!byId(s.$("lines-w"), "go-w");
+  host.settings = () => ({ zoom: 1.5 });
+  await s.resize(900);
+  assert.ok(stacked(), "600 px of the app's");
+  host.settings = () => ({ zoom: 1 });
+  await s.resize(900);
+  assert.ok(!stacked());
+  assert.equal(called(kidsOf(s.$("row-w")).find((x) => byId(x, "run-state:w")), "w")[0], 340);
 });
 
 test("columns line up, also for a row without Go to its space or without a project", async () => {

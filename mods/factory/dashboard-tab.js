@@ -4,7 +4,7 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
-import { spaces, terminals } from "herdr";
+import { settings, spaces, terminals } from "herdr";
 import { GROUPS, OTHER, blockOf, blocks, counts, emptyText, entries, grouped, matching, stateOf, timeOf } from "./dashboard.js";
 import { bars, goTo, refOf, titleOf } from "./run-state.js";
 import { runsError, runsNow } from "./run-store.js";
@@ -12,7 +12,7 @@ import { color, dot } from "./run-ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
-// Logical px of the list: under NARROW a row's parts are stacked, from WIDE its state has room to be read.
+// The app's px of the list's width: under NARROW a row's parts are stacked, from WIDE its state has room to be read.
 const NARROW = 700, WIDE = 900;
 
 /** Every run as the Dashboard sees it now. Once per draw: the side menu counts the same ones. */
@@ -58,6 +58,7 @@ function select(view, id, cx) {
   if (id !== view.runSelected) {
     view.runDetail.stopper.asked = null; // a first press of Stop goes with its run
     view.runDetailScroll.scroll_to_item(0);
+    view.runOpened ||= !view.runSelected;
     view.runSelected = id;
     loadRun(view, cx);
   }
@@ -71,12 +72,16 @@ function reveal(view) {
   if (i >= 0) view.runScroll.scroll_to_item(i + (view.noProjects() ? 1 : 0));
 }
 
-/** The list was laid out: its rows go by its width. */
+/** The list was laid out: its rows go by its width. `width`: window px, which the app's zoom scales. */
 function resized(view, width, cx) {
-  const layout = width < NARROW ? "narrow" : width < WIDE ? "" : "wide";
-  if (layout === view.runLayout) return;
+  const own = width / settings().zoom, layout = own < NARROW ? "narrow" : own < WIDE ? "" : "wide";
+  // Opening the details narrowed the list, so what is above the selected run grew. Only that once: a
+  // later size is the person resizing the window, who may be reading further down.
+  const opened = view.runOpened;
+  view.runOpened = false;
+  if (opened) reveal(view);
+  else if (layout === view.runLayout) return;
   view.runLayout = layout;
-  if (view.runSelected) reveal(view); // the rows above it may have grown
   cx.notify();
 }
 
