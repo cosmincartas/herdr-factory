@@ -91,6 +91,7 @@ test("start: fetched base, own branch and worktree, a brief, and a safe command"
   assert.equal(run.runbook, "bug");
   assert.equal(run.branch, "fix/shop-7-checkout-fails-it-s-a-touch-pwned-crash");
   assert.equal(run.base, git(w.origin, "rev-parse", "HEAD"));
+  assert.equal(run.startedFrom, "origin/trunk");
   assert.equal(git(run.worktree, "branch", "--show-current"), run.branch);
   assert.throws(() => git(run.worktree, "rev-parse", "@{u}")); // nothing to push to by accident
   const dir = join(w.at.runs, run.id), { argv } = w.opened[0];
@@ -255,6 +256,8 @@ test("project: --root goes without --repo and --worktree, --branch and --folder 
   await assert.rejects(start({ ...wanted, worktree: w.repo, goal: "g" }, w.deps), /--root doesn't go with/);
   await assert.rejects(start({ key: ISSUE.key, repo: w.repo, branch: "x" }, w.deps), /--branch needs --root/);
   await assert.rejects(start({ key: ISSUE.key, repo: w.repo, folder: "/x" }, w.deps), /--folder needs --root/);
+  await assert.rejects(start({ key: ISSUE.key, repo: w.repo, base: "trunk" }, w.deps), /--base needs --root/);
+  assert.deepEqual(startWords(["--base", "refs/heads/x"]), { near: [], base: "refs/heads/x" });
   assert.deepEqual(startWords(["--folder", "/f"]), { near: [], folder: "/f" });
   await w.nothing();
 });
@@ -269,6 +272,141 @@ test("project: the command line", async (t) => {
   assert.deepEqual([found.root, found.runbooks[0].branch, found.runbooks[0].folder, found.missing.length], [{ folder: w.repo, problem: null }, `fix/${NAME}`, join(w.dir, ".herdr/worktrees/Shop", `fix-${NAME}`), 2]);
   assert.throws(() => cli("options", "--issue", ISSUE.key, "--root", w.repo, "--worktree", w.repo), /--root doesn't go with/);
   assert.throws(() => cli("start", "--issue", ISSUE.key, "--branch", "x"), /--branch needs --root/);
+});
+
+/** A commit of one new file on the branch that is checked out, at a time: → its hash. */
+const commit = (repo, file, day = 1) => {
+  execFileSync("sh", ["-c", `echo x > ${file} && git add ${file}`], { cwd: repo });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", file], { cwd: repo, env: { ...process.env, GIT_COMMITTER_DATE: `2030-01-0${day}T00:00:00Z` } });
+  return git(repo, "rev-parse", "HEAD");
+};
+/** A branch at the origin with one commit of its own, that the clone has fetched. */
+const originBranch = (w, name, day) => {
+  git(w.origin, "switch", "-q", "-c", name); const tip = commit(w.origin, name.replaceAll("/", "-"), day); git(w.origin, "switch", "-q", "trunk");
+  git(w.repo, "fetch", "-q", "origin");
+  return tip;
+};
+const notes = async (w) => (await listRuns(w.at))[0].events.filter((e) => e.type === "note").map((e) => e.text);
+/** A start on the project's issue from `base`, with its worktree and branch removed after `check`. */
+const startFrom = async (w, base, check) => {
+  const run = await start({ key: ISSUE.key, runbook: "bug", root: w.repo, base, again: true }, w.deps);
+  await check?.(run);
+  git(w.repo, "worktree", "remove", "--force", run.worktree); git(w.repo, "branch", "-q", "-D", run.branch);
+  await rm(join(w.at.runs, run.id), { recursive: true });
+  return run;
+};
+
+test("base: a local branch as it is, a remote one fetched first; the new branch tracks neither", async (t) => {
+  const w = await project(t);
+  git(w.repo, "config", "branch.autoSetupMerge", "always");
+  const stale = originBranch(w, "release/2.4");
+  git(w.origin, "switch", "-q", "release/2.4"); const latest = commit(w.origin, "late"); git(w.origin, "switch", "-q", "trunk");
+  git(w.repo, "switch", "-q", "-c", "mine"); const mine = commit(w.repo, "local"); git(w.repo, "switch", "-q", "trunk");
+  for (const [base, at, name] of [["refs/heads/mine", mine, "mine"], ["mine", mine, "mine"]]) {
+    await startFrom(w, base, (run) => {
+      assert.deepEqual([run.base, run.startedFrom], [at, name]);
+      assert.throws(() => git(run.worktree, "rev-parse", "@{u}"));
+    });
+  }
+  assert.equal(git(w.repo, "rev-parse", "origin/release/2.4"), stale); // nothing was fetched for a local one
+  for (const base of ["refs/remotes/origin/release/2.4", "origin/release/2.4"]) {
+    await startFrom(w, base, async (run) => {
+      assert.deepEqual([run.base, run.startedFrom], [latest, "origin/release/2.4"]);
+      assert.throws(() => git(run.worktree, "rev-parse", "@{u}"));
+      assert.deepEqual(await notes(w), []);
+      // Only the run's own commits count, not the two of the branch it started from.
+      commit(run.worktree, "own");
+      assert.match(await runDiff(run.id, w.at), /^1 file changed/);
+    });
+  }
+  // A short name is the local branch before the remote's.
+  git(w.repo, "branch", "origin/release/2.4", mine);
+  await startFrom(w, "origin/release/2.4", (run) => assert.equal(run.base, mine));
+  // Checked out in another worktree: only a start point.
+  git(w.repo, "worktree", "add", "-q", join(w.dir, "busy"), "mine");
+  await startFrom(w, "mine", (run) => assert.equal(run.base, mine));
+});
+
+test("base: a second remote, with a slash in its name, is fetched from itself; a tag of the name isn't taken", async (t) => {
+  const w = await project(t), up = join(w.dir, "up");
+  git(w.dir, "clone", "-q", w.origin, up);
+  git(up, "switch", "-q", "-c", "topic"); commit(up, "first");
+  git(w.repo, "remote", "add", "team/up", up); git(w.repo, "fetch", "-q", "team/up");
+  const latest = commit(up, "second");
+  git(up, "tag", "topic", "HEAD~1");
+  await startFrom(w, "team/up/topic", (run) => assert.deepEqual([run.base, run.startedFrom], [latest, "team/up/topic"]));
+});
+
+test("base: a remote that can't be reached starts from the last fetched state, with a note", async (t) => {
+  const w = await project(t), tip = originBranch(w, "dev");
+  git(w.repo, "remote", "set-url", "origin", join(w.dir, "nowhere"));
+  await startFrom(w, "origin/dev", async (run) => {
+    assert.equal(run.base, tip);
+    assert.deepEqual(await notes(w), ["Couldn't fetch origin/dev: started from the last fetched state."]);
+  });
+});
+
+test("base: gone at the remote or here, a tag, a commit or an unknown name leaves nothing behind", async (t) => {
+  const w = await project(t);
+  originBranch(w, "dev");
+  git(w.origin, "branch", "-q", "-D", "dev");
+  git(w.repo, "tag", "v1");
+  const refused = async (base, why) => {
+    await assert.rejects(start({ key: ISSUE.key, root: w.repo, base }, w.deps), why);
+    await w.nothing();
+    assert.deepEqual(await readdir(w.at.runs), []);
+    assert.ok(!existsSync(w.deps.trees));
+  };
+  await refused("refs/remotes/origin/dev", /^Error: The branch origin\/dev is gone at the remote/);
+  await refused("refs/heads/dev", /There is no branch dev in this repository/);
+  for (const base of ["nope", "v1", "refs/tags/v1", git(w.repo, "rev-parse", "HEAD"), "trunk~0", "origin/HEAD", "HEAD", ""]) await refused(base, /There is no branch/);
+});
+
+test("default: origin's, else main or master, else what is checked out; options says the same", async (t) => {
+  const w = await project(t), one = git(w.repo, "rev-parse", "HEAD");
+  const uses = async (ref, name, at, note = []) => {
+    assert.deepEqual((await w.look()).defaultBase, { ref, name });
+    await startFrom(w, undefined, async (run) => {
+      assert.deepEqual([run.startedFrom, run.base], [name, at]);
+      assert.deepEqual(await notes(w), note);
+    });
+  };
+  const unknown = ["The remote's default branch isn't known: started from what is checked out."];
+  await uses("refs/remotes/origin/trunk", "origin/trunk", git(w.origin, "rev-parse", "HEAD"));
+  git(w.repo, "config", "remote.origin.followRemoteHEAD", "never"); // newer git would set it again on a fetch
+  git(w.repo, "remote", "set-head", "origin", "-d");
+  await uses("refs/heads/trunk", "trunk", one, unknown);
+  git(w.repo, "branch", "master", one);
+  await uses("refs/heads/master", "master", one);
+  git(w.repo, "branch", "main", one);
+  await uses("refs/heads/main", "main", one);
+  const master = originBranch(w, "master");
+  await uses("refs/remotes/origin/master", "origin/master", master);
+  const main = originBranch(w, "main");
+  await uses("refs/remotes/origin/main", "origin/main", main);
+  // A default that points to a branch that isn't there counts as not known.
+  git(w.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone");
+  await uses("refs/remotes/origin/main", "origin/main", main);
+  // The fallback is fetched too, and an untouched default that is gone there starts from the last fetched state.
+  git(w.origin, "branch", "-q", "-D", "main");
+  await uses("refs/remotes/origin/main", "origin/main", main, ["Couldn't fetch origin/main: started from the last fetched state."]);
+});
+
+test("options: the branches, newest first, without a remote's HEAD or tags", async (t) => {
+  const w = await project(t);
+  git(w.repo, "switch", "-q", "-c", "old"); commit(w.repo, "a", 1);
+  git(w.repo, "switch", "-q", "-c", "new"); commit(w.repo, "b", 3);
+  git(w.repo, "switch", "-q", "trunk");
+  originBranch(w, "mid", 2);
+  git(w.repo, "tag", "v1", "new");
+  const found = await w.look(), { branches } = found;
+  assert.deepEqual(branches.slice(0, 3).map((b) => [b.ref, b.name, b.kind]), [["refs/heads/new", "new", "local"], ["refs/remotes/origin/mid", "origin/mid", "remote"], ["refs/heads/old", "old", "local"]]);
+  assert.equal(branches[0].at, Date.parse("2030-01-03T00:00:00Z") / 1000);
+  assert.deepEqual(branches.map((b) => b.name).sort(), ["new", "old", "origin/mid", "origin/trunk", "trunk"]);
+  git(w.repo, "remote", "set-head", "origin", "-d"); git(w.repo, "switch", "-q", "--detach");
+  assert.equal((await w.look()).defaultBase, null);
+  const gone = await w.look(join(w.dir, "gone"));
+  assert.deepEqual([gone.branches, gone.defaultBase], [[], null]);
 });
 
 test("progress: reports become stages; bad ones are refused", async (t) => {
@@ -360,8 +498,8 @@ test("options and start: a value belongs to the option before it, whatever it lo
 
 test("fold: a run.json from before the new fields gets their defaults", () => {
   const old = { id: "r", created: 1, stages: ["fix"], issue: { ref: "A#1", title: "T" }, worktree: "/w" };
-  const { machine, adopted, goal, existing, options, asked, answered, stageInfo, status, issue } = fold(old, []);
-  assert.deepEqual({ machine, adopted, goal, existing, options, asked, answered, stageInfo }, { machine: null, adopted: false, goal: null, existing: null, options: [], asked: null, answered: null, stageInfo: null });
+  const { machine, adopted, goal, existing, startedFrom, options, asked, answered, stageInfo, status, issue } = fold(old, []);
+  assert.deepEqual({ machine, adopted, goal, existing, startedFrom, options, asked, answered, stageInfo }, { machine: null, adopted: false, goal: null, existing: null, startedFrom: null, options: [], asked: null, answered: null, stageInfo: null });
   assert.deepEqual([status, issue.title], ["running", "T"]);
   assert.equal(fold({ ...old, machine: "vps", goal: "g" }, []).machine, "vps");
 });

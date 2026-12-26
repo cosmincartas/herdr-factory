@@ -7,9 +7,9 @@ import { basename, dirname, join, resolve } from "node:path";
 
 export const CONFIG = join(homedir(), ".config/herdr-factory/factory.json");
 
-export function exec(cmd, args, { cwd, timeout = 30000 } = {}) {
+export function exec(cmd, args, { cwd, timeout = 30000, env } = {}) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { cwd, timeout, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) =>
+    execFile(cmd, args, { cwd, timeout, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env } }, (err, stdout, stderr) =>
       resolve({ ok: !err, code: err ? err.code ?? null : 0, out: String(stdout ?? "").trim(), err: String(stderr || err?.message || "").trim() }));
   });
 }
@@ -69,12 +69,50 @@ export async function worktreeRoot(appHome = process.env.HERDR_APP_HOME ?? join(
   return dir.replace(/^~(?=\/|$)/, homedir()).replace(/\/+$/, "");
 }
 
-/** The branch new work starts from: the remote's default, fetched; else what is checked out. */
-async function startPoint(repo) {
-  const head = await git(repo, ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);
-  if (!head.ok) return { ref: "HEAD", warning: "The remote's default branch isn't known: started from what is checked out." };
-  const fetched = await git(repo, ["fetch", "--quiet", "origin", head.out.replace(/^origin\//, "")], 60000);
-  return { ref: head.out, warning: fetched.ok ? null : `Couldn't fetch ${head.out}: started from the last fetched state.` };
+const shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
+const hasRef = async (repo, ref) => (await git(repo, ["show-ref", "--verify", "--quiet", ref])).ok;
+
+/**
+ * The branch a start without `--base` begins at → { ref, name }. The remote's default; unknown, main or master;
+ * without those, what is checked out (`checkedOut`; name null on a detached HEAD). Only reads.
+ */
+export async function defaultStart(repo) {
+  const head = await git(repo, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
+  for (const ref of [...(head.ok ? [head.out] : []), "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"])
+    if (await hasRef(repo, ref)) return { ref, name: shortRef(ref) };
+  const out = await git(repo, ["symbolic-ref", "-q", "HEAD"]);
+  return { ref: out.ok ? out.out : "HEAD", name: out.ok ? shortRef(out.out) : null, checkedOut: true };
+}
+
+/** A branch by full ref or short name, local first. Tags, commits and a remote's HEAD aren't branches. */
+async function findBranch(repo, wanted) {
+  for (const ref of wanted.startsWith("refs/") ? [wanted] : ["refs/heads/" + wanted, "refs/remotes/" + wanted])
+    if (/^refs\/(heads|remotes)\//.test(ref) && (await hasRef(repo, ref)) && !(await git(repo, ["symbolic-ref", "-q", ref])).ok) return { ref, name: shortRef(ref) };
+  throw new Error(`There is no branch ${shortRef(wanted)} in this repository: pick another one.`);
+}
+
+/** Where a new branch starts: `wanted`, else the default. A remote branch is fetched first. */
+async function startPoint(repo, wanted) {
+  const from = wanted === undefined ? await defaultStart(repo) : await findBranch(repo, wanted);
+  if (from.checkedOut) return { ...from, warning: "The remote's default branch isn't known: started from what is checked out." };
+  if (!from.ref.startsWith("refs/remotes/")) return { ...from, warning: null };
+  // A remote's name can have a slash: the longest one that fits is it.
+  const remote = (await git(repo, ["remote"])).out.split("\n").filter((x) => x && from.name.startsWith(x + "/")).sort((a, b) => b.length - a.length)[0];
+  const head = remote && "refs/heads/" + from.name.slice(remote.length + 1); // in full: a tag can have the same name
+  // In English, to tell a branch that is gone there from a remote that can't be reached.
+  const fetched = remote && (await exec("git", ["fetch", "--quiet", remote, head], { cwd: repo, timeout: 60000, env: { LC_ALL: "C" } }));
+  // Only for a picked branch: the default starts from the last fetched state either way.
+  if (wanted !== undefined && fetched && !fetched.ok && fetched.err.includes("couldn't find remote ref " + head))
+    throw new Error(`The branch ${from.name} is gone at the remote: pick another one.`);
+  return { ...from, warning: fetched?.ok ? null : `Couldn't fetch ${from.name}: started from the last fetched state.` };
+}
+
+/** Local and remote branches, most recently committed first → [{ ref, name, kind, at }]. No network. */
+export async function listBranches(repo) {
+  const r = await git(repo, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(refname:lstrip=2)%00%(committerdate:unix)%00%(symref)", "refs/heads", "refs/remotes"]);
+  if (!r.ok) return [];
+  return r.out.split("\n").map((line) => line.split("\0")).filter(([ref, , , symref]) => ref && !symref)
+    .map(([ref, name, at]) => ({ ref, name, kind: ref.startsWith("refs/heads/") ? "local" : "remote", at: Number(at) }));
 }
 
 const hasBranch = async (repo, branch) => (await git(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" + branch])).ok;
@@ -93,9 +131,12 @@ export async function freeName(repo, wanted, trees) {
   }
 }
 
-/** A new worktree on a new branch → { path, branch, base, warning, undo() }. `shown`: the only branch and folder it may get. */
-export async function addWorktree(repo, wanted, trees, shown = {}) {
-  const from = await startPoint(repo);
+/**
+ * A new worktree on a new branch → { path, branch, base, startedFrom, warning, undo() }. `shown`: the only branch
+ * and folder it may get. `start`: the branch it starts from, without one the default.
+ */
+export async function addWorktree(repo, wanted, trees, shown = {}, start) {
+  const from = await startPoint(repo, start);
   const { branch, path } = await freeName(repo, wanted, trees);
   const meanwhile = (name) => new Error(`The branch ${name} was taken meanwhile: start again.`);
   if (shown.branch !== undefined && branch !== shown.branch) throw meanwhile(shown.branch);
@@ -120,7 +161,7 @@ export async function addWorktree(repo, wanted, trees, shown = {}) {
   }
   const base = (await git(path, ["rev-parse", "HEAD"])).out;
   const undo = async () => { await git(repo, ["worktree", "remove", "--force", path]); await git(repo, ["branch", "-D", branch]); };
-  return { path: await realpath(path), branch, base, warning: from.warning, undo };
+  return { path: await realpath(path), branch, base, startedFrom: from.name, warning: from.warning, undo };
 }
 
 // What git keeps in its folder while something isn't finished.

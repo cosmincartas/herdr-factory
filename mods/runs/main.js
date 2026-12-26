@@ -123,6 +123,7 @@ export default class Runs extends View {
         .children(agents.map((x) => this.agent(t, x, label(x))))))
       .child(v_flex().gap(3).child(heading(t, "Changes"))
         .child(div().text_size(12.5).child(r.branch))
+        .when(!!r.startedFrom, (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(`Started from ${r.startedFrom}`)))
         .child(div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff === undefined ? "Counting…" : diff ?? "Couldn't count the changes")))
       .child(h_flex().flex_wrap().gap(8)
         .when(!!to, (el) => el.child(button("go", "Go to its space", () => this.go(to), t)))
