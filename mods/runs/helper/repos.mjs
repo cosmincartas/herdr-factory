@@ -1,7 +1,7 @@
 // Which local repository an issue belongs to, and a worktree for it.
 
 import { execFile } from "node:child_process";
-import { access, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, realpath, rename, rmdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -111,9 +111,10 @@ export async function addWorktree(repo, wanted, trees, shown = {}) {
   } catch (e) { await drop(); throw e; }
   const r = await git(repo, ["worktree", "add", path, branch], 300000);
   if (!r.ok) {
-    // A failing hook leaves the worktree. git may have none here, and may have removed the folder already.
+    // A failing hook leaves the worktree, which git removes itself. rmdir takes the reserved folder only while it
+    // is empty: what someone else has put there since stays.
     await git(repo, ["worktree", "remove", "--force", path]);
-    await rm(path, { recursive: true, force: true }).catch(() => {});
+    await rmdir(path).catch(() => {});
     await drop();
     throw new Error("git worktree add failed: " + r.err.slice(0, 300));
   }

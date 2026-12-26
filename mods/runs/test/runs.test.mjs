@@ -223,6 +223,13 @@ test("project: a failed git worktree add leaves no branch, worktree or run", asy
   await assert.rejects(start(wanted, w.deps), /was taken meanwhile/);
   await w.nothing();
   assert.deepEqual(await readdir(shown.folder), []);
+  await rm(join(w.repo, ".git", "hooks", "reference-transaction"));
+  await rm(shown.folder, { recursive: true });
+  // The worktree is gone by the time of the cleanup and someone else has a folder there: its files stay.
+  await hook("post-checkout", `unset GIT_DIR GIT_WORK_TREE\ncd '${w.repo}' && git worktree remove --force '${shown.folder}' && mkdir '${shown.folder}' && touch '${shown.folder}/theirs'\nexit 1\n`);
+  await assert.rejects(start(wanted, w.deps), /git worktree add failed/);
+  await w.nothing();
+  assert.deepEqual(await readdir(shown.folder), ["theirs"]);
 });
 
 test("project: a worktrees folder that changed since it was shown makes nothing", async (t) => {
