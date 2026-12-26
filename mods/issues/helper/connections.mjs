@@ -25,8 +25,9 @@ import { CONFIG, CONNECTORS, connectionKey, parseConfig, readConfig } from "./is
 const GATEWAY = "https://api.atlassian.com";
 const DIR = join(homedir(), ".local/share/herdr-factory/connect");
 // token: wait for the mod; total: all of connect (the mod's exec gives 120 s); call: one request or check;
-// keyring: what secret-tool may take, kept free at the end of total.
-const TIMEOUTS = { token: 30e3, total: 110e3, call: 20e3, keyring: 30e3 };
+// keyring: what secret-tool may take, kept free at the end of total; hold: all lock waits while another
+// lock is held, so that with keyring no lock lasts the 60 s after which others take it over.
+const TIMEOUTS = { token: 30e3, total: 110e3, call: 20e3, keyring: 30e3, hold: 25e3 };
 const MAX_BODY = 16 * 1024, STALE_MS = 60e3;
 const SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
 
@@ -199,13 +200,18 @@ async function connect(id, { fetch, store, config, dir, timeouts }, secrets) {
   const entry = { provider: "jira", kind: "token", host: site, email, token, ...(cloudId ? { cloudId } : {}) };
   let saved, sourceAdded;
   try {
-    // Both locks are taken before anything is written.
-    sourceAdded = await store.lock(key, () => addSource("jira", site, config, {
-      store, wait: left(), before: async () => { saved = await store.save(key, entry, { startBy: saveBy }); },
-    }), left());
-  } catch {
+    // Locks in one order: the config's (addSource's), then the site's, then the file's (save's).
+    sourceAdded = await addSource("jira", site, config, {
+      store, wait: left(),
+      before: async () => {
+        const waitBy = Math.min(saveBy, Date.now() + timeouts.hold);
+        saved = await store.lock(key, () => store.save(key, entry, { startBy: waitBy }), Math.max(0, waitBy - Date.now()));
+      },
+    });
+  } catch (e) {
     if (saved) fail("internal", "The token is saved, but connectors.json couldn't be written.");
-    fail("internal", left() ? "Couldn't save the token. Check the keyring and try again." : "Connecting took too long, so nothing was saved. Try again.");
+    if (e.started) fail("internal", "Couldn't save the token completely. Check the keyring and credentials.json, then connect again.");
+    fail("internal", e.code === "late" ? "Connecting took too long, so nothing was saved. Try again." : "Couldn't save the token. Check the keyring and try again.");
   }
   return { ok: true, key, site, kind: "token", account, gateway: !!cloudId, saved, sourceAdded };
 }

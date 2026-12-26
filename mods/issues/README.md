@@ -76,8 +76,12 @@ Its form has three fields:
 **Connect** asks Atlassian whether the login works before it saves anything, then adds a source to `connectors.json`. It
 replaces an OAuth login of the same site.
 
-When it fails, nothing is saved, with one exception: if `connectors.json` can't be written, the token is already saved
-(and has replaced an OAuth login of the site). The message then says so: fix the file and connect again.
+Nothing is saved when the input is wrong, when Atlassian refuses the login, on network trouble, or when time runs out
+before saving starts. A failure to store is different, and the message says which:
+
+- `connectors.json` can't be written: the token is already saved (and has replaced an OAuth login of the site). Fix the
+  file and connect again.
+- The keyring or `credentials.json` fails while saving: the token may or may not be saved. Check both and connect again.
 
 | Message | What to do |
 |---|---|
@@ -90,7 +94,8 @@ When it fails, nothing is saved, with one exception: if `connectors.json` can't 
 | This account may not use Jira on this site. | Ask the site's admin for access. |
 | Atlassian is busy or has a problem… | Try later. |
 | The token didn't reach the helper… | Try again. If you use a proxy, add `127.0.0.1` to `NO_PROXY`. |
-| Couldn't save the token… / Couldn't read connectors.json… | Fix the keyring or the file. |
+| Couldn't save the token. … / Couldn't read connectors.json… | Fix the keyring or the file. |
+| Couldn't save the token completely… | See above: it may be saved. |
 | Connecting took too long, so nothing was saved… | Atlassian or another login took too long. Try again. |
 | The token is saved, but connectors.json couldn't be written. | Fix the file, then connect again. |
 

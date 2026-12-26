@@ -61,7 +61,10 @@ export function createStore({ dir = join(homedir(), ".local/share/herdr-factory"
       throw new Error("the system keyring didn't answer" + (r.stderr ? ": " + r.stderr.slice(0, 160) : " (is it locked?)"));
     },
 
-    /** Returns "keyring" or "file": where it went. With startBy, nothing is written after that time. */
+    /**
+     * Returns "keyring" or "file": where it went. With startBy, nothing is written after that time, and an
+     * error says `started` once something may have been.
+     */
     async save(key, value, { startBy } = {}) {
       const write = async (edit) => {
         const r = secretTool ? await pipe(secretTool, ["store", "--label=Herdr factory: " + key, ...attrs(key)], JSON.stringify(value)) : { missing: true };
@@ -76,8 +79,9 @@ export function createStore({ dir = join(homedir(), ".local/share/herdr-factory"
       if (!startBy) return write(editFile);
       // Take the file's lock before the keyring, so no wait comes after something is written.
       return store.lock("credentials-file", () => {
-        if (Date.now() >= startBy) throw new Error("too late to save");
-        return write(async (change) => { const all = await readAll(); if (change(all)) await writeAll(all); });
+        if (Date.now() >= startBy) throw Object.assign(new Error("too late to save"), { code: "late" });
+        return write(async (change) => { const all = await readAll(); if (change(all)) await writeAll(all); })
+          .catch((e) => { throw Object.assign(e, { started: true }); });
       }, Math.max(0, startBy - Date.now()));
     },
 
@@ -102,7 +106,7 @@ export function createStore({ dir = join(homedir(), ".local/share/herdr-factory"
           if (e.code !== "EEXIST") throw e;
           const age = await stat(path).then((s) => Date.now() - s.mtimeMs, () => 0);
           if (age > LOCK_STALE_MS) await rm(path, { force: true }); // its owner died
-          else if (Date.now() > deadline) throw new Error("another login or refresh is still running");
+          else if (Date.now() > deadline) throw Object.assign(new Error("another login or refresh is still running"), { code: "late" });
           else await new Promise((r) => setTimeout(r, 100));
         }
       }

@@ -288,6 +288,46 @@ test("connect: answers within its total, and saves nothing without room for the 
   assert.equal((await start(none, ["connect", "--rendezvous", "d".repeat(32)], { timeouts: { total: 100, keyring: 200 } }).done).error, "handoff");
 });
 
+/** Waits until the helper has asked Atlassian the last thing before saving, then a moment more. */
+async function checked(w) {
+  for (let n = 0; n < 500 && !w.calls.some((c) => c.path.endsWith("/myself")); n++) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 300));
+}
+
+test("connect: waits for the config before it takes the site's lock, and not long once it has it", async (t) => {
+  const w = await world(t);
+  await mkdir(join(w.dir, "store"));
+  const config = join(w.dir, "store", "connectors.lock"), site = join(w.dir, "store", "jira_acme.atlassian.net.lock");
+  await writeFile(config, "");
+  const waiting = connect(w);
+  await checked(w);
+  assert.equal(await exists(site), false); // an OAuth refresh of this site is not held up
+  await rm(config);
+  assert.equal((await waiting).ok, true);
+
+  const held = await world(t);
+  await mkdir(join(held.dir, "store"));
+  await writeFile(join(held.dir, "store", "jira_acme.atlassian.net.lock"), "");
+  const from = Date.now();
+  const answer = connect(held, INPUT, { timeouts: { hold: 800 } });
+  await checked(held);
+  assert.equal(await exists(join(held.dir, "store", "connectors.lock")), true);
+  assert.match((await answer).message, /nothing was saved/); // long before the total runs out
+  assert.ok(Date.now() - from < 10e3);
+  assert.equal(await exists(join(held.dir, "store", "connectors.lock")), false);
+  await nothingSaved(held);
+});
+
+test("connect: a save that started and failed claims neither way", async (t) => {
+  const w = await world(t);
+  await mkdir(join(w.dir, "store"));
+  await writeFile(join(w.dir, "store", "credentials.json"), "{broken");
+  const got = await connect(w);
+  assert.deepEqual([got.ok, got.error, got.message], [false, "internal", "Couldn't save the token completely. Check the keyring and credentials.json, then connect again."]);
+  assert.deepEqual(await readdir(join(w.dir, "keyring")), [KEY]); // it was, in fact, written
+  await noToken(w);
+});
+
 test("handoff: bad requests are ignored, the good one after them still counts", async (t) => {
   const w = await world(t);
   const id = randomBytes(16).toString("hex");
