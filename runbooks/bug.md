@@ -25,6 +25,12 @@ Start a `scout` to trace the code path behind the reproduction. If the cause is 
 components, give the evidence to an `oracle`. End with one stated root cause and the evidence for it. A place where the
 symptom shows is not a root cause.
 
+<!-- gate fix: Fix path -> fix.md -->
+**Approval gate: Fix path.** Write `{{dir}}/fix.md`: root cause with evidence, proposed change and files, the test,
+risks, rejected alternatives. Then stop for approval as the approval gate rules say. Don't change code before it is
+approved.
+<!-- /gate -->
+
 ## fix
 
 Start a `worker` with the root cause, the reproduction, the files in scope and what is out of scope. It adds a test that

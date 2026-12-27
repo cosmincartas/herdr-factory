@@ -31,7 +31,7 @@ async function world(t) {
   const at = paths(join(dir, "state")); await mkdir(at.state);
   await writeFile(at.projectIssues, JSON.stringify({ version: 1, units: [{ issues: [{ key: "k", ref: "A/B#1", project: "A/B", provider: "github", title: "T", labels: [], body: "" }] }] }));
   const opened = [], ended = [];
-  const deps = { at, config: join(dir, "factory.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv, where) => { opened.push({ run, argv, where }); return { terminal: "t1", space: where.space }; }, alive: async () => true, end: async ({ terminal }) => { ended.push(terminal); return terminal ? [terminal] : []; } };
+  const deps = { at, config: join(dir, "factory.json"), gates: join(dir, "gates.json"), root: join(dir, "trees"), check: async () => [], open: async (run, argv, where) => { opened.push({ run, argv, where }); return { terminal: "t1", space: where.space }; }, alive: async () => true, end: async ({ terminal }) => { ended.push(terminal); return terminal ? [terminal] : []; } };
   const goal = (more = {}, d = {}) => start({ goal: GOAL, worktree: repo, space: "sp1", existing: "draft", ...more }, { ...deps, ...d });
   return { dir, origin, repo, at, deps, opened, ended, from, goal };
 }
@@ -312,4 +312,14 @@ test("refused: a run that is going, also when 200 newer ones have ended", async 
   await assert.rejects(w.goal({ goal: "Another" }), new RegExp(`Run ${going.id} is still going`));
   assert.match((await handOptions({ goal: "", worktree: w.repo, space: "sp1" }, w.deps)).problem, /still going/);
   assert.equal((await listRuns(w.at)).length, 201);
+});
+
+test("goal: the dialog says which approval gates are on, and the run keeps them", async (t) => {
+  const w = await world(t);
+  await writeFile(w.deps.gates, JSON.stringify({ version: 1, gates: { bug: { fix: true } } }));
+  const { runbooks } = await handOptions({ goal: "Fix the crash", worktree: w.repo, space: "sp1" }, w.deps);
+  assert.deepEqual(runbooks.map((r) => [r.name, r.gates, r.gatesError])[0], ["bug", [{ id: "fix", title: "Fix path", on: true }], null]);
+  const run = await w.goal({ runbook: "bug" });
+  assert.deepEqual(run.gates.map((g) => g.id), ["fix"]);
+  assert.match(await readFile(join(w.at.runs, run.id, "brief.md"), "utf8"), /Approval gate: Fix path[\s\S]*# Approval gates/);
 });

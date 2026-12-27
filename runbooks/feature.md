@@ -21,11 +21,22 @@ depends on it. Work from its result. Then write
 leaves open something that changes what users get, finish with `needs-you` and the options; don't choose for them. Small
 gaps with an obvious convention: decide, and record the choice there.
 
+<!-- gate specs: Specs -> criteria.md -->
+**Approval gate: Specs.** Give `criteria.md` these sections: what gets built, numbered acceptance criteria, choices
+made, out of scope. Then stop for approval as the approval gate rules say. Don't design, plan or build before it is approved.
+<!-- /gate -->
+
 ## design
 
 Report it `skipped` when the change follows an existing pattern. When there is a real trade-off (a new interface, stored
 data, security, several components), ask an `oracle` for a recommendation. Add the decision to `criteria.md`. A change that
 is hard to undo, such as a data migration or a public interface, needs the person's yes: `needs-you`.
+
+<!-- gate plan: Implementation plan -> plan.md -->
+**Approval gate: Implementation plan.** Never report this stage `skipped` in this run. Also when the change follows an
+existing pattern, write `{{dir}}/plan.md`: approach, tasks with their files, order, how each criterion is checked,
+risks. Then stop for approval as the approval gate rules say. Don't build before it is approved.
+<!-- /gate -->
 
 ## build
 

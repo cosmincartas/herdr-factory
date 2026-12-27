@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 import * as helper from "../helper/runs.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addWorktree, exec } from "../helper/repos.mjs";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { answer, finishWords, fold, launch, listRuns, paths, projectOptions, report, runDiff, runStages, slug, start, startWords, stop } from "../helper/runs.mjs";
+import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runDiff, runStages, slug, start, startWords, stop } from "../helper/runs.mjs";
 import { condition, duration, word } from "../run-state.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -26,7 +26,7 @@ async function world(t) {
   git(origin, "commit", "-q", "--allow-empty", "-m", "two"); // only a fetch sees this
   const at = paths(join(dir, "state")); await mkdir(at.state); await writeFile(at.projectIssues, listed(ISSUE));
   const opened = [];
-  const deps = { at, config: join(dir, "factory.json"), trees: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, alive: async () => true, end: async () => [] };
+  const deps = { at, config: join(dir, "factory.json"), gates: join(dir, "gates.json"), trees: join(dir, "trees"), check: async () => [], open: async (run, argv) => { opened.push({ run, argv }); return { terminal: "t1", space: "sp1" }; }, alive: async () => true, end: async () => [] };
   return { dir, origin, repo, at, deps, opened, on: { key: ISSUE.key, root: repo } }; // `on`: what a start on the issue is given
 }
 
@@ -994,4 +994,239 @@ test("condition: live terminals correct what was reported", () => {
   assert.equal(c(lead(null, "finished")).kind, "failed");
   assert.equal(condition({ ...run, status: "done", text: "ok" }, [], 1e6).kind, "done");
   assert.equal(duration(3725e3), "1 h 2 min");
+});
+
+// ---------- approval gates ----------
+
+const gatesOn = (w, gates) => writeFile(w.deps.gates, JSON.stringify({ version: 1, gates }));
+const DOC = "# Specs\n\n1. It works.\n";
+
+test("gates: a start keeps the ones that are on, with their instructions; options says which", async (t) => {
+  const w = await world(t), shown = async () => (await projectOptions(w.on, w.deps)).runbooks.map((r) => [r.name, r.gates.map((g) => g.on), r.gatesError]);
+  assert.deepEqual(await shown(), [["bug", [false], null], ["docs", [], null], ["feature", [false, false], null], ["investigate", [], null]]);
+  await gatesOn(w, { feature: { plan: true } });
+  assert.deepEqual((await projectOptions(w.on, w.deps)).runbooks[2].gates, [{ id: "specs", title: "Specs", on: false }, { id: "plan", title: "Implementation plan", on: true }]);
+  const run = await start({ ...w.on, runbook: "feature" }, w.deps), dir = join(w.at.runs, run.id), b = await readFile(join(dir, "brief.md"), "utf8");
+  assert.deepEqual(run.gates, [{ id: "plan", title: "Implementation plan", stage: "design", file: "plan.md" }]);
+  assert.ok(b.includes("**Approval gate: Implementation plan.**") && !b.includes("Approval gate: Specs") && b.includes("approval at: Implementation plan (`plan.md`)."));
+  assert.ok((await runStages(run.id, w.at)).design.includes(`write \`${dir}/plan.md\``));
+  await gatesOn(w, {}); // a later change doesn't touch the run
+  assert.deepEqual((await listRuns(w.at))[0].gates, run.gates);
+  assert.equal(await readFile(join(dir, "brief.md"), "utf8"), b);
+});
+
+test("gates: a file that can't be used refuses a start only for a runbook with gates", async (t) => {
+  const w = await world(t);
+  await writeFile(w.deps.gates, "{");
+  const found = await projectOptions(w.on, w.deps);
+  assert.match(found.runbooks[0].gatesError, /can't be used/);
+  assert.equal(found.runbooks[1].gatesError, null);
+  for (const runbook of ["feature", "bug"]) await assert.rejects(start({ ...w.on, runbook }, w.deps), /gates\.json can't be used: it isn't JSON/);
+  assert.deepEqual([await listRuns(w.at), git(w.repo, "worktree", "list").split("\n").length], [[], 1]);
+  for (const runbook of ["docs", "investigate"]) {
+    const run = await start({ ...w.on, runbook }, w.deps);
+    assert.deepEqual(run.gates, []);
+    await rm(join(w.at.runs, run.id), { recursive: true });
+    git(w.repo, "worktree", "remove", "--force", run.worktree);
+  }
+});
+
+/** A feature run with both gates that stopped at the specs gate, and an hc that records what it sends. */
+async function gated(t, { lead = terminal("idle"), send = { ok: true, code: 0 } } = {}) {
+  const w = await world(t);
+  await gatesOn(w, { feature: { specs: true, plan: true } });
+  const { id } = await start({ ...w.on, runbook: "feature" }, w.deps), dir = join(w.at.runs, id), sends = [];
+  const write = (file, text) => writeFile(join(dir, file), text);
+  await write("criteria.md", DOC);
+  await gate(id, "specs", "first", w.at);
+  const hc = async (cmd, args, o) => {
+    if (args[0] === "ls") { const now = typeof lead === "function" ? lead() : lead; return { ok: true, code: 0, out: JSON.stringify({ terminals: now ? [now] : [] }) }; }
+    sends.push({ cmd, args, o });
+    const got = typeof send === "function" ? await send(args) : send;
+    return { err: "", out: got.ok ? JSON.stringify({ status: args.includes("--if") ? "idle" : "done" }) : "", ...got };
+  };
+  const give = (answer = "approve", text, of = "specs-1") => review(id, { review: of, answer, text }, w.at, hc);
+  const files = async () => (await readdir(dir)).filter((f) => f.startsWith("review-")).concat((await readdir(join(dir, "reviews"))).filter((f) => f.endsWith(".answer.md")));
+  return { ...w, id, dir, sends, hc, give, write, files, run: async () => (await listRuns(w.at))[0] };
+}
+const lineOf = (id, of) => `Factory run ${id}: review ${of} has an answer from the person. Read reviews/${of}.answer.md in the run folder and follow the approval gate rules.`;
+
+test("gate: the run waits, and the document is kept as it was shown", async (t) => {
+  const w = await gated(t);
+  await w.write("criteria.md", "changed later\n");
+  const r = await w.run();
+  assert.deepEqual([r.status, r.text, r.options, r.answered, r.review.id, r.review.title, r.review.file, r.review.doc, r.review.note], ["needs-you", "Specs waits for your approval", [], null, "specs-1", "Specs", "criteria.md", "reviews/specs-1.md", "first"]);
+  assert.equal(await readFile(join(w.dir, r.review.doc), "utf8"), DOC);
+  assert.equal((await stat(join(w.dir, "reviews"))).mode & 0o777, 0o700);
+  assert.deepEqual(r.reviews, [{ ...r.review, answer: null }]);
+  await assert.rejects(answer(w.id, { asked: r.asked, option: 0 }, w.at, w.hc), /no such option/);
+
+  await assert.rejects(gate(w.id, "fix", "", w.at), /no approval gate "fix": specs, plan/);
+  await assert.rejects(gate(w.id, "plan", "", w.at), /plan\.md isn't in the run folder/);
+  await w.write("plan.md", " \n");
+  await assert.rejects(gate(w.id, "plan", "", w.at), /plan\.md is empty/);
+  await w.write("plan.md", "é".repeat(30001));
+  await assert.rejects(gate(w.id, "plan", "", w.at), /plan\.md has 60002 bytes; a review shows at most 60000/);
+  assert.equal((await w.run()).review.id, "specs-1");
+});
+
+test("gate: a snapshot that no event names is replaced; one that an event names stays", async (t) => {
+  const w = await gated(t), kept = (n) => readFile(join(w.dir, `reviews/specs-${n}.md`), "utf8");
+  await w.write("reviews/specs-2.md", "cut off"); // left by a report that was killed before its event
+  await w.write("criteria.md", "second\n");
+  assert.equal(await gate(w.id, "specs", "", w.at), "specs-2");
+  assert.deepEqual([await kept(1), await kept(2), (await w.run()).review.id], [DOC, "second\n", "specs-2"]);
+  await stop(w.id, w.at, async () => ({ ok: true, out: '{"terminals":[]}' })); // a stopped run shows no new review, its events still count
+  for (const [text, id] of [["third\n", "specs-3"], ["fourth\n", "specs-4"]]) {
+    await w.write("criteria.md", text);
+    assert.equal(await gate(w.id, "specs", "", w.at), id);
+  }
+  assert.deepEqual([await kept(1), await kept(2), await kept(3)], [DOC, "second\n", "third\n"]);
+});
+
+test("gate: through the progress script; it can't send the person's answer", async (t) => {
+  const w = await gated(t);
+  const progress = (...args) => execFileSync(join(w.dir, "progress"), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.match(progress("gate", "specs", "second", "go"), /^Review specs-2 recorded\. End your turn now\./);
+  assert.deepEqual([(await w.run()).text, (await w.run()).review.note], ["Specs waits for your approval (revision 2)", "second go"]);
+  for (const args of [["review", "specs-2", "approve"], ["answer", "0"], ["stop"], ["gates", "set", "feature", "specs", "off"]]) assert.throws(() => progress(...args), /usage: progress stage\|note\|finish\|gate\|gate-answer/);
+  assert.equal((await w.run()).answered, null);
+  assert.match(progress("gate-answer", "specs", "comment", "shorter,", "please"), /recorded as comment/);
+  assert.match(progress("gate-answer", "specs", "approved"), /has an answer already: comment\. Read reviews\/specs-2\.answer\.md/);
+  assert.equal((await w.run()).answered.text, "shorter, please");
+});
+
+test("review: approve sends one fixed line, only if idle when it was idle, and plainly when done", async (t) => {
+  for (const [status, only] of [["idle", ["--if", "idle"]], ["done", []]]) {
+    const w = await gated(t, { lead: terminal(status) });
+    await w.give();
+    assert.deepEqual(w.sends.map((s) => [s.cmd, s.args, s.o.timeout]), [["hc", ["send", "t1", ...only, "--", lineOf(w.id, "specs-1")], 90000]]);
+    assert.match(lineOf(w.id, "specs-1"), /^[A-Za-z0-9 .:\/-]+$/);
+    const r = await w.run(), { at, ...answered } = r.answered;
+    assert.deepEqual(answered, { option: null, text: null, delivered: true, review: "specs-1", answer: "approved", via: "button" });
+    assert.deepEqual(r.reviews[0].answer, r.answered);
+    assert.match(await readFile(join(w.dir, "reviews/specs-1.answer.md"), "utf8"), new RegExp(`^# Answer to review specs-1 of factory run ${w.id}\n\nAnswer: approved\nGiven: \\S+Z, with the Review window in Herdr\nDocument: reviews/specs-1\\.md \\(sha256 ${r.review.sha256}\\)\n$`));
+    assert.match(condition({ ...r, terminal: "t1" }, [terminal("done")], Date.now()).text, /Answer sent/);
+    await assert.rejects(w.give(), /already has an answer/);
+    assert.equal(w.sends.length, 1);
+  }
+});
+
+test("review: a comment reaches the file byte for byte and no command line", async (t) => {
+  const w = await gated(t, { lead: terminal("done") }), comment = `!first "quoted" 'and' $(id) \`x\`\n/second\n\n\t# third`;
+  await w.give("comment", `  ${comment.replace("\n/", "\r\n/")}\u0007\n `);
+  assert.ok((await readFile(join(w.dir, "reviews/specs-1.answer.md"), "utf8")).endsWith(`## Comment\n\n${comment}\n`));
+  assert.ok(w.sends.every((s) => s.args.every((a) => !a.includes("quoted"))));
+  const { answered } = await w.run();
+  assert.deepEqual([answered.answer, answered.text], ["comment", comment]);
+});
+
+test("review: refused for wrong words, a changed document or an old revision", async (t) => {
+  const w = await gated(t);
+  await assert.rejects(w.give("yes"), /approve or comment/);
+  await assert.rejects(w.give("approve", "but"), /takes no text/);
+  await assert.rejects(w.give("comment", " \n\u0000 "), /comment is empty/);
+  await assert.rejects(w.give("comment", "x".repeat(8001)), /at most 8000/);
+  await w.write("criteria.md", DOC + "more\n");
+  await assert.rejects(w.give(), /criteria\.md changed after it was shown: the orchestrator must report the gate again/);
+  await gate(w.id, "specs", "", w.at);
+  await assert.rejects(w.give(), /a newer version of the document waits/);
+  await assert.rejects(w.give("comment", "old"), /a newer version/);
+  await report(w.id, { type: "stage", stage: "scope", state: "working" }, w.at);
+  await assert.rejects(w.give("approve", undefined, "specs-2"), /isn't waiting any more/);
+  assert.deepEqual([w.sends.length, await w.files()], [0, []]);
+});
+
+test("review: only an orchestrator at its prompt gets the line; a refusal can be tried again", async (t) => {
+  for (const [lead, why] of [[null, /has ended/], [terminal("blocked"), /prompt of its own/], [terminal("error"), /prompt of its own/], [terminal("working"), /already working: look at its terminal/], [terminal(null), /isn't running/]]) {
+    const w = await gated(t, { lead });
+    await assert.rejects(w.give(), why);
+    assert.deepEqual([w.sends.length, await w.files(), (await w.run()).answered], [0, [], null]);
+  }
+  for (const [code, why] of [[9, /prompt of its own/], [10, /stopped waiting/], [11, /has ended/], [3, /has ended/]]) {
+    let fails = true;
+    const w = await gated(t, { send: () => (fails ? { ok: false, code } : { ok: true, code: 0 }) });
+    await assert.rejects(w.give("comment", "c"), why);
+    assert.deepEqual([await w.files(), (await w.run()).answered], [[], null]);
+    fails = false;
+    await w.give("comment", "c");
+    assert.equal((await w.run()).answered.delivered, true);
+  }
+});
+
+test("review: idle that became done is sent plainly", async (t) => {
+  let looks = 0;
+  const w = await gated(t, { lead: () => terminal(++looks < 2 ? "idle" : "done"), send: (args) => (args.includes("--if") ? { ok: false, code: 10 } : { ok: true, code: 0 }) });
+  await w.give();
+  assert.deepEqual(w.sends.map((s) => s.args.slice(2, -2)), [["--if", "idle"], []]);
+  assert.ok(w.sends.every((s) => !s.args.includes("--force")));
+  assert.equal((await w.run()).answered.delivered, true);
+});
+
+test("review: typed into a busy program, or a send that failed, is never shown as sent", async (t) => {
+  for (const send of [{ ok: true, code: 0, out: '{"status":"working"}' }, { ok: false, code: null }, { ok: false, code: 1 }]) {
+    const w = await gated(t, { send });
+    await w.give();
+    const r = await w.run();
+    assert.equal(r.answered.delivered, false);
+    assert.match(condition({ ...r, terminal: "t1" }, [terminal("idle")], Date.now()).text, /Not sure/);
+    assert.deepEqual(await w.files(), ["review-specs-1.json", "specs-1.answer.md"]);
+    await assert.rejects(w.give(), /already has an answer/);
+    assert.equal(w.sends.length, 1);
+  }
+});
+
+test("review: two at once send one; a claim without an event counts as not confirmed", async (t) => {
+  const w = await gated(t, { send: () => new Promise((go) => setTimeout(go, 30, { ok: true, code: 0 })) });
+  const got = await Promise.allSettled([w.give(), w.give("comment", "no"), w.give()]);
+  assert.deepEqual([w.sends.length, got.filter((x) => x.status === "fulfilled").length], [1, 1]);
+  for (const x of got) if (x.reason) assert.match(x.reason.message, /sent already, or is on its way|already has an answer/);
+
+  const died = await gated(t, { send: () => { throw new Error("killed"); } });
+  await assert.rejects(died.give("comment", "keep me"), /killed/);
+  const r = await died.run();
+  assert.deepEqual([r.answered.delivered, r.answered.claimed, r.answered.answer, r.answered.text, r.reviews[0].answer], [false, true, "comment", "keep me", r.answered]);
+  await assert.rejects(died.give(), /already has an answer|sent already/);
+  assert.equal(died.sends.length, 1);
+  // The person answers in the terminal instead: that is recorded, and the button stays off.
+  assert.equal((await gateAnswer(died.id, "specs", "approved", "", died.at)).already, false);
+  assert.deepEqual([(await died.run()).answered.via, (await died.run()).answered.delivered], ["terminal", true]);
+});
+
+test("gate-answer: an answer from the terminal, then no button", async (t) => {
+  const w = await gated(t);
+  await assert.rejects(gateAnswer(w.id, "specs", "maybe", "", w.at), /approved or comment/);
+  await assert.rejects(gateAnswer(w.id, "specs", "comment", " ", w.at), /empty/);
+  await assert.rejects(gateAnswer(w.id, "plan", "approved", "", w.at), /no review of the gate "plan" is open/);
+  assert.deepEqual(await gateAnswer(w.id, "specs", "approved", "", w.at), { review: "specs-1", answer: "approved", already: false });
+  assert.match(await readFile(join(w.dir, "reviews/specs-1.answer.md"), "utf8"), /Answer: approved\n.*in the orchestrator's terminal/);
+  await assert.rejects(w.give(), /already has an answer/);
+  await report(w.id, { type: "stage", stage: "scope", state: "done" }, w.at);
+  assert.equal((await gateAnswer(w.id, "specs", "approved", "", w.at)).already, true);
+  assert.equal(w.sends.length, 0);
+});
+
+test("review: an orchestrator that goes on before the answer is written down doesn't lose it", async (t) => {
+  let w;
+  w = await gated(t, { send: async () => { await report(w.id, { type: "stage", stage: "scope", state: "done" }, w.at); return { ok: true, code: 0 }; } });
+  await w.give();
+  const r = await w.run();
+  assert.deepEqual([r.status, r.review, r.answered, r.reviews[0].answer.answer], ["running", null, null, "approved"]);
+});
+
+test("fold: a comment on the plan that changes the specs goes through both gates again", () => {
+  const run = { id: "r", created: 0, stages: ["scope", "design"], gates: [{ id: "specs", title: "Specs", file: "criteria.md" }, { id: "plan", title: "Implementation plan", file: "plan.md" }] };
+  const at = (() => { let n = 0; return () => ++n; })();
+  const asks = (g, rev) => ({ type: "gate", gate: g, rev, at: at() });
+  const says = (g, rev, answer) => ({ type: "review", review: `${g}-${rev}`, gate: g, rev, answer, delivered: true, via: "button", at: at() });
+  const events = [asks("specs", 1), says("specs", 1, "approved"), asks("plan", 1), says("plan", 1, "comment"), { type: "stage", stage: "design", state: "working", at: at() },
+    asks("specs", 2), says("specs", 2, "approved"), asks("plan", 2)];
+  const open = fold(run, events);
+  assert.deepEqual([open.status, open.review.id, open.answered, open.text], ["needs-you", "plan-2", null, "Implementation plan waits for your approval (revision 2)"]);
+  const later = [...events, says("plan", 1, "approved"), says("plan", 2, "approved"), ...Array.from({ length: 30 }, () => ({ type: "note", text: "n", at: at() })), { type: "stop", at: at() }, asks("plan", 3)];
+  const done = fold(run, later);
+  assert.deepEqual(done.reviews.map((x) => [x.id, x.answer.answer]), [["specs-1", "approved"], ["plan-1", "comment"], ["specs-2", "approved"], ["plan-2", "approved"]]);
+  assert.deepEqual([done.status, done.review], ["stopped", null]);
+  const old = fold({ id: "r", created: 0, stages: ["fix"] }, [{ type: "finish", state: "needs-you", text: "q", at: 1 }]);
+  assert.deepEqual([old.gates, old.review, old.reviews], [[], null, []]);
 });
