@@ -2,11 +2,12 @@
 // gates.json is read and written only here, so there is one meaning of "can't be used".
 
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 export const GATES = join(homedir(), ".config/herdr-factory/gates.json");
+const LOCK_WAIT = 2000, LOCK_EVERY = 50, LOCK_AGE = 10e3; // a write takes milliseconds: an older lock was left behind
 
 const shown = (file) => (file.startsWith(homedir() + "/") ? "~" + file.slice(homedir().length) : file);
 const unusable = (file, why) => `${shown(file)} can't be used: ${why}. Fix it or move it away; until then nothing is written to it.`;
@@ -61,26 +62,43 @@ export async function gatesFor(runbook, file = GATES) {
   return gates.filter((g) => g.on).map((g) => g.id);
 }
 
+/** `work` while no other process writes the file. */
+async function locked(file, work) {
+  const lock = file + ".lock";
+  await mkdir(dirname(file), { recursive: true });
+  for (const until = Date.now() + LOCK_WAIT; ;) {
+    try { await writeFile(lock, "", { flag: "wx", mode: 0o600 }); break; }
+    catch (e) { if (e.code !== "EEXIST") throw e; }
+    const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
+    if (age > LOCK_AGE) await rm(lock, { force: true });
+    else if (Date.now() >= until) throw new Error(`${shown(file)} is being written by someone else: try again`);
+    else await new Promise((go) => setTimeout(go, LOCK_EVERY));
+  }
+  try { return await work(); } finally { await rm(lock, { force: true }); }
+}
+
 /** Switches one gate. Other fields of the file stay; nothing is written over a file that can't be used. */
 export async function setGate(runbook, gate, on, file = GATES) {
-  for (let again = false; ; again = true) {
-    const read = await readGates(file);
-    if (read.error) throw new Error(read.error);
-    if (!runbook.gates?.some((g) => g.id === gate)) throw new Error(`the runbook ${runbook.name} has no gate "${gate}"`);
-    const { data } = read, mine = Object.hasOwn(data.gates, runbook.name) ? data.gates[runbook.name] : {};
-    data.gates[runbook.name] = { ...mine, [gate]: on };
-    await mkdir(dirname(file), { recursive: true });
-    const temp = `${file}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
-    try {
-      await writeFile(temp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-      if ((await readGates(file)).text === read.text) {
-        // A new file is linked into place: never over one that appeared.
-        try { return await (read.text === null ? link : rename)(temp, file); }
-        catch (e) { if (e.code !== "EEXIST") throw e; }
-      }
-    } finally { await rm(temp, { force: true }); }
-    if (again) throw new Error(`${shown(file)} keeps changing: try again`);
-  }
+  return locked(file, async () => {
+    // The lock keeps out other writers, the second read a person's editor.
+    for (let again = false; ; again = true) {
+      const read = await readGates(file), error = read.error ?? gatesOf(runbook, read, file).error;
+      if (error) throw new Error(error);
+      if (!runbook.gates?.some((g) => g.id === gate)) throw new Error(`the runbook ${runbook.name} has no gate "${gate}"`);
+      const { data } = read, mine = Object.hasOwn(data.gates, runbook.name) ? data.gates[runbook.name] : {};
+      data.gates[runbook.name] = { ...mine, [gate]: on };
+      const temp = `${file}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
+      try {
+        await writeFile(temp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+        if ((await readGates(file)).text === read.text) {
+          // A new file is linked into place: never over one that appeared.
+          try { return await (read.text === null ? link : rename)(temp, file); }
+          catch (e) { if (e.code !== "EEXIST") throw e; }
+        }
+      } finally { await rm(temp, { force: true }); }
+      if (again) throw new Error(`${shown(file)} keeps changing: try again`);
+    }
+  });
 }
 
 /** What Configuration shows: the runbooks that declare gates, each with what is switched on. */

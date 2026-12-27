@@ -105,9 +105,9 @@ export function reviewOf(run, id = run.review?.id) {
   return { answer: a.answer, sending: !a.error && Date.now() - a.at < ANSWER_TIMEOUT + LIST_EVERY, error: a.error };
 }
 
-/** Sends "approve", or "comment" with its text, for review `id` to the run's orchestrator, unless an answer is on its way. */
+/** Sends "approve", or "comment" with its text, for review `id` to the run's orchestrator, unless an answer is on its way. True when this call's command succeeded. */
 export async function review(run, id, answer, text = "") {
-  if (reviewOf(run, id)?.sending) return;
+  if (reviewOf(run, id)?.sending) return false;
   const mine = { answer, at: Date.now(), error: "" };
   (store().reviews ??= {})[run.id + "/" + id] = mine; // a store made by an older copy has none
   changed();
@@ -115,6 +115,7 @@ export async function review(run, id, answer, text = "") {
   catch (e) { mine.error = e.message; }
   refresh();
   changed();
+  return !mine.error;
 }
 
 // ---------- one copy's part ----------

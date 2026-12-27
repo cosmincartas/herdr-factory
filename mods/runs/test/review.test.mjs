@@ -22,7 +22,7 @@ const revised = (a = null) => ({ ...WAITS, asked: 9, review: specs(2), reviews: 
 const LEAD = { address: "t1", state: "live", status: "done", labels: { "factory.run": "a" } };
 
 async function view(props, { runs = [WAITS], files = { "/runs/a/reviews/specs-1.md": "# What gets built", "/runs/a/reviews/specs-2.md": "# Revised" }, terminals = [LEAD], read, list } = {}) {
-  const w = { runs, files, sent: [], opened: [], closed: [], commands: [], reply: null, cx: fakeCx() };
+  const w = { runs, files, sent: [], opened: [], closed: [], commands: [], reply: null, history: [], reads: [], cx: fakeCx() };
   resetHost({
     props: () => props, terminals: () => terminals, panes: () => [{ pane: "p1", terminal: "t1" }],
     spaces: () => [{ id: "s1", folder: "/x", machine: null, active: true }], run: (...a) => { w.commands.push(a); },
@@ -32,6 +32,10 @@ async function view(props, { runs = [WAITS], files = { "/runs/a/reviews/specs-1.
       if (args[1] === "command -v node") return { code: 0, stdout: "/bin/node", stderr: "" };
       const [name, ...rest] = cmd === "/bin/node" ? args.slice(1) : [cmd, ...args];
       if (name === "list") { await list; return { code: 0, stdout: JSON.stringify({ runs: w.runs }), stderr: "" }; }
+      if (name === "reviews") {
+        w.reads.push(rest);
+        return w.history instanceof Error ? { code: 1, stdout: "", stderr: w.history.message } : { code: 0, stdout: JSON.stringify({ reviews: w.history }), stderr: "" };
+      }
       if (name === "review") {
         w.sent.push(rest);
         const failed = await w.reply?.();
@@ -265,12 +269,115 @@ test("details: approvals and comments with their time, and never approved unless
     specs(1, { answer: given("comment", { text: "Add a limit\nand a test" }) }),
     specs(2, { answer: given("approved", { via: "terminal", at: new Date(2026, 11, 28, 9, 5).getTime() }) }),
     specs(3, { answer: given("approved", { delivered: false }) }),
-    specs(4, { answer: given("comment", { text: comment }) }),
+    specs(4, { answer: given("comment", { text: comment, file: "reviews/specs-4.answer.md" }) }),
     specs(5, { answer: null }),
   ];
   const events = [{ type: "gate", gate: "specs", rev: 3, text: "new", at: 1 }, { type: "review", review: "specs-3", answer: "approved", delivered: false, at: 2 }];
-  const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, reviews, events }] }), el = await w.draw();
+  const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
+  w.history = reviews;
+  const el = await w.relist([{ ...RUN, reviews, events }]);
   has(el, "Approvals", "Specs, revision 1: commented", "Add a limit\nand a test", "Specs, revision 2: approved", "2026-12-28 09:05 in the orchestrator's terminal",
     "Specs, revision 3: not sure that the answer arrived", "All of it: /runs/a/reviews/specs-4.answer.md", "specs waits for approval: new", "specs-3 not sure that the answer arrived");
   lacks(el, "revision 3: approved", "specs-3 approved", "revision 5");
+});
+
+test("window: a draft that differs from the delivered comment is kept: after a refusal, and when text is added while it sends", async () => {
+  // Refused, edited, then answered with another comment in the terminal.
+  const refused = await window();
+  await refused.press("comment"); refused.type("Mine");
+  refused.reply = async () => "The orchestrator is already working: look at its terminal";
+  await refused.press("send");
+  refused.type("Mine, and more");
+  let el = await refused.relist([revised(given("comment", { via: "terminal", text: "Another" }))]);
+  has(el, "Commented there", "Your comment wasn't sent.");
+  assert.ok(byId(el, "cancel") === null && all(el).some((x) => x.fake.tag === "input"));
+  await refused.press("newer");
+  assert.equal(refused.view.comment.value(), "Mine, and more");
+
+  // The same text as submitted, after a refusal: still not this window's delivery.
+  const same = await window();
+  await same.press("comment"); same.type("Mine");
+  same.reply = async () => "Refused";
+  await same.press("send");
+  await same.relist([revised(given("comment", { via: "terminal", text: "Another" }))]);
+  await same.press("newer");
+  assert.equal(same.view.comment.value(), "Mine");
+
+  const slow = await window();
+  await slow.press("comment"); slow.type("First");
+  let done; slow.reply = () => new Promise((go) => { done = go; });
+  await slow.press("send");
+  slow.type("First, and second");
+  await slow.relist([revised(given("comment", { text: "First" }))]);
+  done(); await settle();
+  el = await slow.draw();
+  has(el, "Comment sent", "Your comment wasn't sent.");
+  assert.ok(all(el).some((x) => x.fake.tag === "input"));
+  await slow.press("newer");
+  assert.equal(slow.view.comment.value(), "First, and second");
+  assert.deepEqual(slow.sent, [["a", "specs-1", "comment", "--text", "First"]]);
+});
+
+test("window: the terminal link and Show revision are off while it sends", async () => {
+  const w = await view({ part: "review", run: "a", overlay: "o1", under: "o9" });
+  await w.press("comment"); w.type("Keep me");
+  let done; w.reply = () => new Promise((go) => { done = go; });
+  let el = await w.press("send");
+  assert.ok(off(el, "lead"));
+  el = await w.press("lead");
+  assert.deepEqual([w.closed, w.commands], [[], []]);
+  el = await w.relist([revised()]);
+  assert.ok(off(el, "newer"));
+  await w.press("newer");
+  has(await w.draw(), "Specs, revision 1");
+  done("Not sent"); await settle();
+  el = await w.draw();
+  has(el, "Not sent"); assert.ok(!off(el, "lead"));
+  await w.press("lead");
+  assert.deepEqual(w.closed, ["o9", "o1"]);
+});
+
+test("window: the run went on before the refresh and the list dropped the review: the history labels it", async () => {
+  for (const runs of [[{ ...revised(), short: true, reviews: [specs(2, { answer: null })] }], []]) {
+    const w = await window();
+    await w.press("comment"); w.type("Fix it");
+    w.history = [specs(1, { answer: given("comment", { text: "Fix it", file: "reviews/specs-1.answer.md" }) })];
+    w.reply = () => { w.runs = runs; };
+    await w.press("send");
+    let el = await w.relist(runs);
+    has(el, "Comment sent: the orchestrator revises the document");
+    lacks(el, "Sending…", "wasn't sent", "isn't open");
+    assert.deepEqual(w.reads.at(-1), ["a"]);
+    if (!runs.length) continue;
+    await w.press("newer");
+    assert.equal(w.view.comment.value(), "");
+  }
+  // Answered elsewhere and unreadable history: the error shows.
+  const w = await window();
+  w.history = new Error("reviews broke");
+  has(await w.relist([{ ...revised(), reviews: [specs(2, { answer: null })] }]), "Couldn't read what was answered: reviews broke");
+  // While the list still has the review, nothing else is read.
+  const listed = await window();
+  await listed.relist([wentOn(given("approved"))]);
+  assert.deepEqual(listed.reads, []);
+});
+
+test("details: the complete history of the selected run, read when it opens and when its reviews change", async () => {
+  const cut = "z".repeat(200), whole = "z".repeat(500);
+  const last = specs(2, { answer: given("approved") });
+  const run = { ...RUN, short: true, reviews: [last] };
+  const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
+  assert.deepEqual(w.reads, []); // a run without reviews has no history
+  w.history = [specs(1, { answer: given("comment", { text: whole, file: "reviews/specs-1.answer.md" }) }), last];
+  let el = await w.relist([run]);
+  has(el, "Specs, revision 1: commented", whole, "All of it: /runs/a/reviews/specs-1.answer.md", "Specs, revision 2: approved");
+  await w.relist([{ ...run, text: "changed" }]);
+  assert.deepEqual(w.reads, [["a"]]);
+
+  w.history = new Error("reviews broke");
+  const next = specs(3, { answer: given("comment", { text: cut }) });
+  el = await w.relist([{ ...run, reviews: [next] }]);
+  assert.equal(w.reads.length, 2);
+  has(el, "Couldn't read all of them: reviews broke", "Specs, revision 3: commented", cut, "Stages", "Checkout fails");
+  lacks(el, "All of it"); // only the history knows which file has it
 });

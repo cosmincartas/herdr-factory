@@ -64,7 +64,9 @@ Dashboard. It opens one window over what you are looking at.
 The window shows the document as the orchestrator reported it, with **Approve** and **Add Comment**. A comment is one
 text of up to 8000 characters. The orchestrator revises the document and stops at the same gate again: a new review,
 and the old one can't be answered any more. While the window is open, a newer revision shows only when you press
-**Show revision**, and what you have typed stays. Closing the window drops a comment that wasn't sent.
+**Show revision**, and what you have typed stays, also text you added while a comment was on its way. Closing the window
+drops a comment that wasn't sent. While an answer is sending, the window's buttons are off, the one to the orchestrator's
+terminal included.
 
 It says **Approved** or **Comment sent** only when the answer was delivered. When it was refused, the window says why and
 you can try again. When nobody knows whether it arrived, it says so: look at the orchestrator's terminal. You can also
@@ -157,13 +159,15 @@ cp mods/runs/run-{state,store,ui,detail}.js mods/factory/
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
 follow in short: without events, and with the start of each stage's text. The oldest of those are left out when the list
-would pass 6 MiB, because Herdr reads at most 8. `diff` gives the size of one run's changes, and `stages` what its
+would pass 6 MiB, because Herdr reads at most 8. Each run keeps its last 3 reviews there (one in short), with notes and
+comments cut to 200 characters; `reviews` gives all of one run's, which its details and the review window read. `diff` gives the size of one run's changes, and `stages` what its
 runbook says per stage.
 
 ```sh
 node mods/runs/helper/runs.mjs list
 node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs stages <run>
+node mods/runs/helper/runs.mjs reviews <run>
 node mods/runs/helper/runs.mjs show <run> --space <id>
 node mods/runs/helper/runs.mjs reap <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>

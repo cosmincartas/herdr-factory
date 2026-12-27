@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { closeOverlay, readTextFile, terminals } from "herdr";
 import { orchestratorOf, titleOf } from "./run-state.js";
-import { answeredOf, join, refresh, review, reviewOf, runsError, runsNow } from "./run-store.js";
+import { answeredOf, command, join, refresh, review, reviewOf, runsError, runsNow } from "./run-store.js";
 import { button, hold, markdown, openTerminal } from "./run-ui.js";
 
 const MAX_DOC = 64 << 10; // bytes; helper/runs.mjs refuses a longer document, so this only guards
@@ -24,7 +24,10 @@ export class ReviewView {
     this.shown = null; // the review the person is reading
     this.doc = null; // { text } or { problem }; null while it is read
     this.commenting = false;
-    this.sent = null; // the review this window sent a comment for
+    this.sent = null; // { id, text }: the comment this window's command delivered, as it was submitted
+    this.past = null; // the read review from the history, once the list has dropped it
+    this.pastError = "";
+    this.reads = 0; // only the last read of the history counts
     this.comment = TextareaState.new({ placeholder: "What should change?", rows: 6 });
     this.comment.on("change", (_e, cx) => cx.notify());
   }
@@ -40,14 +43,31 @@ export class ReviewView {
 
   /** Takes up the first review there is to show. A newer one waits for the person's press. */
   follow(cx) {
-    if (this.shown) return;
+    if (this.shown) return this.recall(cx);
     const r = this.run(), first = r?.review ?? r?.reviews?.at(-1);
     if (first) this.show(r, first, cx);
+  }
+
+  /** The list keeps only a run's last reviews: once the read one has left it, its answer comes from the history. */
+  recall(cx) {
+    const s = this.shown, r = this.run();
+    if (this.past?.answer || r?.review?.id === s.id || r?.reviews?.some((x) => x.id === s.id)) return;
+    const n = ++this.reads;
+    cx.spawn(async (cx) => {
+      let past = null, error = "";
+      try { past = (await command(["reviews", this.id])).reviews.find((x) => x.id === s.id) ?? null; } catch (e) { error = e.message; }
+      if (n !== this.reads || this.shown !== s) return;
+      this.past = past;
+      this.pastError = error;
+      cx.notify();
+    });
   }
 
   show(r, shown, cx) {
     this.shown = shown;
     this.doc = null;
+    this.past = null;
+    this.pastError = "";
     const path = `${r.dir}/${shown.doc}`;
     cx.spawn(async (cx) => {
       let doc;
@@ -70,9 +90,12 @@ export class ReviewView {
   }
 
   send(r, answer, cx) {
-    const id = this.shown.id;
-    if (answer === "comment") this.sent = id;
-    cx.spawn(async () => review(r, id, answer, answer === "comment" ? this.comment.value() : ""));
+    const id = this.shown.id, text = answer === "comment" ? this.comment.value() : "";
+    cx.spawn(async (cx) => {
+      if (!(await review(r, id, answer, text)) || answer !== "comment") return;
+      this.sent = { id, text };
+      cx.notify();
+    });
   }
 
   render(t, cx) {
@@ -81,20 +104,21 @@ export class ReviewView {
     const line = (id, text, ink = t.foreground) => div().id(id).flex_none().text_size(12.5).text_color(ink).child(text);
     const off = (b, is) => b.when(is, (el) => el.opacity(0.45));
 
-    const pending = r && s ? reviewOf(r, s.id) : null, sending = !!pending?.sending;
-    const answered = r && s && !sending ? answeredOf(r, s.id) : null;
+    const pending = r && s ? reviewOf(r, s.id) : null, past = this.past?.answer;
+    const sending = !!pending?.sending && !(past && !past.claimed); // the history can know before the list
+    const answered = s && !sending ? (r && answeredOf(r, s.id)) ?? past ?? null : null;
     const newer = s && r?.review && r.review.id !== s.id ? r.review : null;
     const open = !!s && r?.status === "needs-you" && r.review?.id === s.id;
     const canSend = open && !answered && !sending;
-    // The comment that went from here is with the orchestrator: nothing is left to keep on screen.
-    const mineWent = !!answered?.delivered && answered.answer === "comment" && this.sent === s.id;
+    // The comment that went from here is with the orchestrator, and nothing was typed since: nothing is left to keep.
+    const mineWent = !!answered?.delivered && answered.answer === "comment" && this.sent?.id === s.id && this.sent.text === this.comment.value();
     const typed = this.comment.value().trim(), length = [...typed].length; // characters, as the helper counts them
     const writing = this.commenting && !mineWent;
     const lead = r ? orchestratorOf(r, terminals()) : null;
     const newerName = newer && (newer.gate === s.gate ? `revision ${newer.rev}` : `${newer.title}, revision ${newer.rev}`);
 
     const says = [];
-    if (!r || !s) says.push(line("state", !runsNow() ? "Loading…" : "This review isn't open any more", t.muted));
+    if (!s || (!r && !answered)) says.push(line("state", !runsNow() ? "Loading…" : "This review isn't open any more", t.muted));
     else if (sending) says.push(line("state", "Sending… This waits while someone types in the orchestrator's terminal.", t.muted));
     else if (answered && !answered.delivered) says.push(line("state", "Not sure that your answer arrived: look at the orchestrator's terminal", t.blocked));
     else if (answered && answered.via === "terminal") says.push(line("state", answered.answer === "approved" ? "Approved in the orchestrator's terminal" : "Commented there", t.done));
@@ -103,6 +127,7 @@ export class ReviewView {
       if (pending?.error) says.push(line("refused", pending.error, t.blocked));
       if (!open && !newer) says.push(line("state", r.status === "stopped" ? "This run was stopped" : "This review isn't open any more", t.muted));
     }
+    if (!answered && this.pastError) says.push(line("history-error", `Couldn't read what was answered: ${this.pastError}`, t.blocked));
     if (runsError()) says.push(line("list-error", runsError(), t.blocked));
 
     return root
@@ -115,18 +140,20 @@ export class ReviewView {
         .child(this.doc?.text !== undefined ? markdown(`review-${this.id}-${s.id}`, this.doc.text)
           : div().text_color(this.doc ? t.blocked : t.muted).child(this.doc?.problem ?? (s || !runsNow() ? "Loading…" : ""))))
       .when(!!newer, (el) => el.child(h_flex().flex_none().gap(8).items_center()
-        .child(div().flex_1().min_w(0).text_color(t.blocked).child(`The orchestrator sent ${newerName}.` + (typed && !mineWent ? " Your comment wasn't sent." : "")))
-        .child(button("newer", `Show ${newerName}`, (_e, cx) => {
+        .child(div().flex_1().min_w(0).text_color(t.blocked).child(`The orchestrator sent ${newerName}.` + (typed && !mineWent && !sending ? " Your comment wasn't sent." : "")))
+        .child(off(button("newer", `Show ${newerName}`, (_e, cx) => {
+          if (sending) return;
           if (mineWent) { this.comment.set_value(""); this.commenting = false; }
           this.show(r, newer, cx);
           cx.notify();
-        }, t, true))))
+        }, t, true), sending))))
       .children(says)
       .when(writing, (el) => el.child(div().flex_none().on_mouse_down("left", hold)
         .child(Textarea.new(this.comment).w_full().h(120).p(8).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))))
       .when(writing && length > MAX_COMMENT, (el) => el.child(line("length", `At most ${MAX_COMMENT} characters: this has ${length}.`, t.blocked)))
       .child(h_flex().flex_none().gap(8).items_center()
-        .when(lead?.state === "live", (el) => el.child(button("lead", "Open the orchestrator's terminal", () => this.terminal(lead.address), t)))
+        // Not while it sends: a refusal would have no window left to show it, and the comment would be lost.
+        .when(lead?.state === "live", (el) => el.child(off(button("lead", "Open the orchestrator's terminal", () => { if (!s || !reviewOf(r, s.id)?.sending || past) this.terminal(lead.address); }, t), sending)))
         .child(div().flex_1())
         .child(off(button("close", "Close", () => { if (!sending) this.close(); }, t), sending))
         .when(!!s && !answered && !writing, (el) => el

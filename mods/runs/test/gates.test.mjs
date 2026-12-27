@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gateSettings, gatesFor, parseGates, setGate } from "../helper/gates.mjs";
@@ -71,6 +71,34 @@ test("gates: one that is on and not declared refuses that runbook only; off it i
   const found = await gateSettings(all, file);
   assert.equal(found.error, null);
   assert.deepEqual(found.runbooks.map((r) => [r.name, !!r.error, r.gates.map((g) => g.on)]), [["bug", false, [false]], ["feature", true, [true, false]]]);
+});
+
+test("gates: a runbook with an unknown gate switched on isn't written; the others are", async (t) => {
+  const { file } = await folder(t), text = on({ feature: { gone: true } });
+  await put(file, text);
+  await assert.rejects(setGate(byName("feature"), "plan", true, file), /switches on the gate "gone" of feature/);
+  assert.equal(await readFile(file, "utf8"), text);
+  await setGate(byName("bug"), "fix", true, file);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).gates, { feature: { gone: true }, bug: { fix: true } });
+});
+
+test("gates: switches set at the same time are all kept", async (t) => {
+  const { dir, file } = await folder(t);
+  await put(file, on({}));
+  await Promise.all([setGate(byName("feature"), "specs", true, file), setGate(byName("feature"), "plan", true, file), setGate(byName("bug"), "fix", true, file)]);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).gates, { feature: { specs: true, plan: true }, bug: { fix: true } });
+  assert.deepEqual(await readdir(join(dir, "herdr-factory")), ["gates.json"]);
+});
+
+test("gates: a lock that stays is said; one that was left behind is taken over", async (t) => {
+  const { file } = await folder(t);
+  await put(file + ".lock", "");
+  await assert.rejects(setGate(byName("bug"), "fix", true, file), /gates\.json is being written by someone else: try again/);
+  await assert.rejects(readFile(file), /ENOENT/);
+  const past = new Date(Date.now() - 60e3);
+  await utimes(file + ".lock", past, past);
+  await setGate(byName("bug"), "fix", true, file);
+  assert.deepEqual(await gatesFor(byName("bug"), file), ["fix"]);
 });
 
 test("gates: the CLI reads and switches them, in the person's config folder", async (t) => {
