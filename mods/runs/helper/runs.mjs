@@ -62,7 +62,7 @@ const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to bec
 const ENDED_FOR = 10e3; // as END_MS in run-state.js: how long a run is over before reap ends its orchestrator
 // What a run.json made before these fields existed means.
 const NO_QUESTION = { options: [], asked: null, answered: null, review: null };
-const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, from: null, startedFrom: null, stageInfo: null, gates: [], reviews: [], ...NO_QUESTION };
+const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, from: null, startedFrom: null, stageInfo: null, gates: [], reviews: [], reviewsVersion: 0, ...NO_QUESTION };
 // "auto" checks each action by itself. Issue text comes from others, so never bypass permissions here.
 const ORCHESTRATOR = ["claude", "--permission-mode", "auto"];
 
@@ -90,8 +90,9 @@ const unsure = (a) => a.via === "button" && !a.delivered;
 export function fold(run, events) {
   const stages = run.stages.map((id) => ({ id, state: "waiting", started: null, ended: null, text: null }));
   const out = { ...DEFAULTS, ...run, status: "running", text: null, ended: null, terminal: null, space: null, detached: false, stages };
-  const revs = {}; // gate → how often it was reported: that is a review's number
+  const revs = new Map(); // gate → how often it was reported: that is a review's number. A gate may be "constructor".
   for (const e of events) {
+    if (e.type === "gate" || e.type === "review") out.reviewsVersion++; // the history changed: read `reviews` again
     if (e.type === "launched") Object.assign(out, { terminal: e.terminal, space: e.space, detached: e.detached === true });
     else if (e.type === "stage") {
       const s = stages.find((x) => x.id === e.stage);
@@ -104,7 +105,8 @@ export function fold(run, events) {
       const question = e.state === "needs-you" ? { options: e.options ?? [], asked: e.at } : {};
       Object.assign(out, { status: e.state, text: e.text ?? null, ended: e.state === "needs-you" ? null : e.at, ...NO_QUESTION, ...question });
     } else if (e.type === "gate") {
-      const rev = (revs[e.gate] = (revs[e.gate] ?? 0) + 1);
+      const rev = (revs.get(e.gate) ?? 0) + 1;
+      revs.set(e.gate, rev);
       if (out.status === "stopped") continue;
       const g = out.gates.find((x) => x.id === e.gate), title = g?.title ?? e.gate;
       const review = { id: `${e.gate}-${rev}`, gate: e.gate, rev, title, file: g?.file ?? null, doc: e.doc, sha256: e.sha256, at: e.at, note: e.text ?? null };
@@ -426,10 +428,11 @@ const reviewEvent = (review, { answer, text, via }, more) => ({
   type: "review", review: review.id, gate: review.gate, rev: review.rev, answer, text: text?.slice(0, MAX_TEXT), file: answerDoc(review.id), sha256: review.sha256, via, ...more,
 });
 
-/** Whether the claim of a review is a button answer that may still be on its way. */
+/** Whether the claim of a review is a button answer that may still be on its way; null when the claim is gone. */
 async function beingSent(path) {
-  const [text, file] = await Promise.all([readFile(path, "utf8"), stat(path)]).catch(() => [null, null]);
-  if (!file) return false; // removed meanwhile: nothing was typed
+  let text, file;
+  try { [text, file] = [await readFile(path, "utf8"), await stat(path)]; }
+  catch (e) { if (e.code === "ENOENT") return null; throw e; }
   let via = "button";
   try { via = JSON.parse(text).via; } catch {}
   return via === "button" && Date.now() - file.mtimeMs < CLAIM_FOR;
@@ -443,20 +446,33 @@ export async function gateAnswer(id, name, answer, text, at = paths()) {
   if (answer !== "approved" && answer !== "comment") throw new Error("an answer is approved or comment");
   const comment = answer === "comment" ? plain(text) : undefined;
   if (comment === "") throw new Error("the comment is empty");
-  const dir = folder(at, id), made = await known(dir, id), r = await readRun(made, dir);
-  const open = r.review?.gate === name ? r.review : null;
+  const dir = folder(at, id), made = await known(dir, id);
   const counts = (x, already) => ({ review: x.id, answer: x.answer.answer, file: x.answer.file, already });
-  const last = r.reviews.findLast((x) => (open ? x.id === open.id : x.gate === name));
-  if (last?.answer && !(open && unsure(last.answer))) return counts(last, true);
-  if (!open) throw new Error(`no review of the gate "${name ?? ""}" is open`);
-  const given = { answer, text: comment, via: "terminal", at: Date.now() };
+  /** → { done } when the review's answer stands, else { open, last }. */
+  const look = async () => {
+    const r = await readRun(made, dir), open = r.review?.gate === name ? r.review : null;
+    const last = r.reviews.findLast((x) => (open ? x.id === open.id : x.gate === name));
+    if (last?.answer && !(open && unsure(last.answer))) return { done: counts(last, true) };
+    if (!open) throw new Error(`no review of the gate "${name ?? ""}" is open`);
+    return { open, last };
+  };
+  const first = await look();
+  if (first.done) return first.done;
+  const { open, last } = first, given = { answer, text: comment, via: "terminal", at: Date.now() };
   const claimed = reviewClaim(dir, open.id);
-  // A claim that is old enough was abandoned: it and its answer file stay, this answer gets its own.
-  await place(claimed, JSON.stringify(given)).catch(async (e) => {
-    if (e.code !== "EEXIST") throw e;
+  // Written only under a claim of its own, or an abandoned one: that and its answer file stay.
+  for (;;) {
+    try { await place(claimed, JSON.stringify(given)); break; }
+    catch (e) { if (e.code !== "EEXIST") throw e; }
+    const sending = await beingSent(claimed);
+    if (sending === null) continue; // removed meanwhile, as nothing was typed: take it
     // With an answer on record the send is over.
-    if (!last?.answer && (await beingSent(claimed))) throw new Error(`An answer from the Review window to ${open.id} is being sent, so this one isn't recorded. Wait for the message "Factory run ${id}: review ${open.id} has an answer" and follow it. If none has come in ${Math.ceil(CLAIM_FOR / 60e3)} minutes, record this answer again.`);
-  });
+    if (sending && !last?.answer) throw new Error(`An answer from the Review window to ${open.id} is being sent, so this one isn't recorded. Wait for the message "Factory run ${id}: review ${open.id} has an answer" and follow it. If none has come in ${Math.ceil(CLAIM_FOR / 60e3)} minutes, record this answer again.`);
+    break;
+  }
+  const now = await look(); // it can have been answered before the claim was ours
+  if (now.done) return now.done;
+  if (now.open.id !== open.id) throw new Error(`${open.id} isn't open any more: ${now.open.id} waits`);
   const file = answerDoc(`${open.id}.terminal-${randomUUID().slice(0, 8)}`);
   await writeAnswer(dir, id, open, given, file);
   await append(dir, reviewEvent(open, given, { file, delivered: true }));

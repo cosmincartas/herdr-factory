@@ -23,7 +23,7 @@ export class RunDetail {
 
   /** What the list leaves out, for the shown run only: its report, the size of its changes and its older reviews. */
   load(r, cx) {
-    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0, reported: 0, diffed: 0, history: null, historyError: "", reviews: "[]", histories: 0 };
+    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0, reported: 0, diffed: 0, history: null, historyError: "", version: 0, histories: 0 };
     const x = this.extra;
     // Reads are numbered as they start: a slow one can end after a newer one, and is dropped then. One that
     // a later read is only on its way behind still shows, else updates faster than the read would show nothing.
@@ -38,9 +38,10 @@ export class RunDetail {
         cx.notify();
       });
     }
-    const reviews = JSON.stringify(r.reviews ?? []);
-    if (x.reviews !== reviews) {
-      x.reviews = reviews;
+    // Not the listed reviews: an answer can come to one the list has already dropped.
+    const version = r.reviewsVersion ?? 0; // 0: there is no history
+    if (x.version !== version) {
+      x.version = version;
       const n = ++x.histories;
       cx.spawn(async (cx) => {
         let history = null, error = "";

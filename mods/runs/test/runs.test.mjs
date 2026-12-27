@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as helper from "../helper/runs.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addWorktree, exec } from "../helper/repos.mjs";
@@ -1329,6 +1329,43 @@ test("gate-answer: the terminal's answer counts over a window's that may not hav
   assert.equal(all.answer.file, got.file);
   assert.deepEqual((await answered(w)).map((e) => [e.answer, e.via, e.delivered]), [["comment", "button", false], ["approved", "terminal", true]]);
   assert.deepEqual(await gateAnswer(w.id, "specs", "comment", "late", w.at), { ...got, already: true });
+});
+
+test("gate-answer: a claim that goes is taken before the answer is written; one that can't be read refuses", async (t) => {
+  // A link to nothing is in the way and can't be read: how a claim looks that was removed just after it was met.
+  const met = async () => { const w = await gated(t), claim = join(w.dir, "review-specs-1.json"); await symlink(join(w.dir, "nothing"), claim); return { w, claim, say: gateAnswer(w.id, "specs", "comment", "c", w.at) }; };
+  const pause = () => new Promise((go) => setTimeout(go, 40));
+
+  const free = await met();
+  await pause(); await rm(free.claim);
+  assert.equal((await free.say).already, false);
+  assert.equal(JSON.parse(await readFile(free.claim, "utf8")).via, "terminal");
+
+  const again = await met(), refused = assert.rejects(again.say, /is being sent/);
+  await pause(); await again.w.write("retry", JSON.stringify({ answer: "approved", via: "button", at: Date.now() }));
+  await rename(join(again.w.dir, "retry"), again.claim); // the window's next try got there first
+  await refused;
+  assert.deepEqual(await answered(again.w), []);
+
+  const odd = await gated(t);
+  await mkdir(join(odd.dir, "review-specs-1.json"));
+  await assert.rejects(gateAnswer(odd.id, "specs", "approved", "", odd.at), /EISDIR/);
+  assert.deepEqual(await answered(odd), []);
+});
+
+test("list: reviewsVersion changes with each gate and answer, also one that the preview doesn't show", async (t) => {
+  const w = await gated(t), version = async () => (await w.run()).reviewsVersion;
+  assert.equal(await version(), 1);
+  await gate(w.id, "specs", "", w.at);
+  assert.equal(await version(), 2);
+  await appendFile(join(w.dir, "events.jsonl"), JSON.stringify({ type: "review", review: "specs-1", gate: "specs", rev: 1, answer: "approved", delivered: true, via: "button", at: 1 }) + "\n");
+  assert.equal(await version(), 3);
+  assert.equal(fold({ id: "r", created: 0, stages: ["fix"] }, [{ type: "note", at: 1 }]).reviewsVersion, 0);
+});
+
+test("fold: a gate called constructor counts like any other", () => {
+  const run = { id: "r", created: 0, stages: ["fix"] }, asks = (at) => ({ type: "gate", gate: "constructor", at });
+  assert.deepEqual(fold(run, [asks(1), asks(2)]).reviews.map((x) => [x.id, x.rev]), [["constructor-1", 1], ["constructor-2", 2]]);
 });
 
 test("fold: only an unsure answer of an open review gives way, and only to the terminal's", () => {

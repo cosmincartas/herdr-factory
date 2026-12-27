@@ -111,7 +111,7 @@ export class ReviewView {
     const open = !!s && r?.status === "needs-you" && r.review?.id === s.id;
     const canSend = open && !answered && !sending;
     // The comment that went from here is with the orchestrator, and nothing was typed since: nothing is left to keep.
-    const mineWent = !!answered?.delivered && answered.answer === "comment" && this.sent?.id === s.id && this.sent.text === this.comment.value();
+    const mineWent = !!answered?.delivered && answered.via === "button" && answered.answer === "comment" && this.sent?.id === s.id && this.sent.text === this.comment.value();
     const typed = this.comment.value().trim(), length = [...typed].length; // characters, as the helper counts them
     const writing = this.commenting && !mineWent;
     const lead = r ? orchestratorOf(r, terminals()) : null;

@@ -275,7 +275,7 @@ test("details: approvals and comments with their time, and never approved unless
   const events = [{ type: "gate", gate: "specs", rev: 3, text: "new", at: 1 }, { type: "review", review: "specs-3", answer: "approved", delivered: false, at: 2 }];
   const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
   w.history = reviews;
-  const el = await w.relist([{ ...RUN, reviews, events }]);
+  const el = await w.relist([{ ...RUN, reviews, events, reviewsVersion: 9 }]);
   has(el, "Approvals", "Specs, revision 1: commented", "Add a limit\nand a test", "Specs, revision 2: approved", "2026-12-28 09:05 in the orchestrator's terminal",
     "Specs, revision 3: not sure that the answer arrived", "All of it: /runs/a/reviews/specs-4.answer.md", "specs waits for approval: new", "specs-3 not sure that the answer arrived");
   lacks(el, "revision 3: approved", "specs-3 approved", "revision 5");
@@ -293,6 +293,16 @@ test("window: a draft that differs from the delivered comment is kept: after a r
   assert.ok(byId(el, "cancel") === null && all(el).some((x) => x.fake.tag === "input"));
   await refused.press("newer");
   assert.equal(refused.view.comment.value(), "Mine, and more");
+
+  // The command ended without knowing whether it arrived, and another comment from the terminal is the one that counts.
+  const unsure = await window();
+  await unsure.press("comment"); unsure.type("Mine");
+  unsure.reply = () => { unsure.runs = [answered(given("comment", { delivered: false }))]; };
+  await unsure.press("send");
+  await unsure.relist(unsure.runs);
+  await unsure.relist([revised(given("comment", { via: "terminal", text: "Another" }))]);
+  await unsure.press("newer");
+  assert.equal(unsure.view.comment.value(), "Mine");
 
   // The same text as submitted, after a refusal: still not this window's delivery.
   const same = await window();
@@ -365,7 +375,7 @@ test("window: the run went on before the refresh and the list dropped the review
 test("details: the complete history of the selected run, read when it opens and when its reviews change", async () => {
   const cut = "z".repeat(200), whole = "z".repeat(500);
   const last = specs(2, { answer: given("approved") });
-  const run = { ...RUN, short: true, reviews: [last] };
+  const run = { ...RUN, short: true, reviews: [last], reviewsVersion: 4 };
   const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
   assert.deepEqual(w.reads, []); // a run without reviews has no history
   w.history = [specs(1, { answer: given("comment", { text: whole, file: "reviews/specs-1.answer.md" }) }), last];
@@ -376,8 +386,18 @@ test("details: the complete history of the selected run, read when it opens and 
 
   w.history = new Error("reviews broke");
   const next = specs(3, { answer: given("comment", { text: cut }) });
-  el = await w.relist([{ ...run, reviews: [next] }]);
+  el = await w.relist([{ ...run, reviews: [next], reviewsVersion: 6 }]);
   assert.equal(w.reads.length, 2);
   has(el, "Couldn't read all of them: reviews broke", "Specs, revision 3: commented", cut, "Stages", "Checkout fails");
   lacks(el, "All of it"); // only the history knows which file has it
+});
+
+test("details: an answer to a review the list has dropped is read: the list's version of the history changed", async () => {
+  const run = { ...RUN, short: true, reviews: [specs(2, { answer: null })], reviewsVersion: 2 };
+  const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
+  w.history = [specs(1, { answer: null }), ...run.reviews];
+  lacks(await w.relist([run]), "Approvals");
+  w.history = [specs(1, { answer: given("comment", { text: "Arrived late" }) }), ...run.reviews];
+  has(await w.relist([{ ...run, reviewsVersion: 3 }]), "Specs, revision 1: commented", "Arrived late");
+  assert.equal(w.reads.length, 2);
 });

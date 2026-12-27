@@ -2,12 +2,12 @@
 // gates.json is read and written only here, so there is one meaning of "can't be used".
 
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 export const GATES = join(homedir(), ".config/herdr-factory/gates.json");
-const LOCK_WAIT = 2000, LOCK_EVERY = 50, LOCK_AGE = 10e3; // a write takes milliseconds: an older lock was left behind
+const LOCK_WAIT = 2000, LOCK_EVERY = 50; // a write takes milliseconds
 
 const shown = (file) => (file.startsWith(homedir() + "/") ? "~" + file.slice(homedir().length) : file);
 const unusable = (file, why) => `${shown(file)} can't be used: ${why}. Fix it or move it away; until then nothing is written to it.`;
@@ -62,17 +62,15 @@ export async function gatesFor(runbook, file = GATES) {
   return gates.filter((g) => g.on).map((g) => g.id);
 }
 
-/** `work` while no other process writes the file. */
+/** `work` while no other process writes the file. A lock is never taken over: nobody can tell that safely. */
 async function locked(file, work) {
   const lock = file + ".lock";
   await mkdir(dirname(file), { recursive: true });
   for (const until = Date.now() + LOCK_WAIT; ;) {
     try { await writeFile(lock, "", { flag: "wx", mode: 0o600 }); break; }
     catch (e) { if (e.code !== "EEXIST") throw e; }
-    const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
-    if (age > LOCK_AGE) await rm(lock, { force: true });
-    else if (Date.now() >= until) throw new Error(`${shown(file)} is being written by someone else: try again`);
-    else await new Promise((go) => setTimeout(go, LOCK_EVERY));
+    if (Date.now() >= until) throw new Error(`${shown(file)} is being written by someone else: try again. If it stays like this, ${shown(lock)} was left behind: delete it.`);
+    await new Promise((go) => setTimeout(go, LOCK_EVERY));
   }
   try { return await work(); } finally { await rm(lock, { force: true }); }
 }
