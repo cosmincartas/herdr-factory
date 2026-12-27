@@ -6,8 +6,9 @@ import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
 
+const UPDATED = Date.now() - 3600e3; // one time for all: the list is sorted by it
 const issue = (ref) => ({ key: `jira:${ref}`, source: "jira", provider: "jira", ref, title: "Title " + ref, url: "https://x.test/" + ref,
-  status: "Open", category: "todo", type: null, priority: null, assignees: [], labels: [], updated: Date.now() - 3600e3, body: "", assignedToMe: false });
+  status: "Open", category: "todo", type: null, priority: null, assignees: [], labels: [], updated: UPDATED, body: "", assignedToMe: false });
 const APP = project("app", { jira: ["APP"] });
 const cache = () => JSON.stringify({ version: 1, generated: Date.now(), projects: [{ id: "app", github: [], jira: ["APP"], units: ["jira:APP"] }],
   units: [{ id: "jira:APP", provider: "jira", name: "APP", source: "jira", host: "https://jira.test", limit: 100, fetched: Date.now(), truncated: false, error: null, issues: [issue("APP-1"), issue("APP-2")] }] });
@@ -93,6 +94,37 @@ test("it says it is looking, then shows the issue, the suggested runbook, and wh
   assert.equal(byId(s.draw(), "runbook-broken") && called(byId(s.draw(), "runbook-broken"), "on_click"), undefined);
   await s.tap("runbook-feature");
   assert.match(s.text("start-where"), /feature-app-1 on branch feature\/app-1,/);
+});
+
+const gate = (id, title, on) => ({ id, title, on });
+
+test("the chosen runbook's approval gates show, read-only, and follow the choice", async () => {
+  const s = await open({ answer: options({ runbooks: [
+    runbook("feature", { gates: [gate("specs", "Specs", true), gate("plan", "Implementation plan", true)], gatesError: null }),
+    runbook("fix", { gates: [gate("fix", "Fix path", false)], gatesError: null }),
+    runbook("docs", { gates: [], gatesError: null }),
+  ] }) });
+  await s.key("s");
+  assert.equal(s.text("start-gates"), "No approval gate is on.");
+  await s.tap("runbook-feature");
+  assert.equal(s.text("start-gates"), "Stops for your approval at: Specs, Implementation plan.");
+  assert.equal(called(byId(s.draw(), "start-gates"), "on_click"), undefined);
+  await s.tap("runbook-docs");
+  assert.equal(s.text("start-gates"), null);
+  assert.ok(!s.off("start-go-ahead"));
+});
+
+test("gate settings that can't be used: the dialog says why, and Start is off for runbooks with gates", async () => {
+  const why = "~/.config/herdr-factory/gates.json can't be used: it isn't JSON.";
+  const s = await open({ answer: options({ runbooks: [runbook("fix", { gates: [gate("fix", "Fix path", null)], gatesError: why }), runbook("docs", { gates: [], gatesError: null })] }) });
+  await s.key("s");
+  assert.equal(s.text("start-gates"), why);
+  assert.ok(s.off("start-go-ahead"));
+  await s.key("enter");
+  await s.tap("start-go-ahead");
+  assert.deepEqual(s.starts(), []);
+  await s.tap("runbook-docs");
+  assert.ok(!s.off("start-go-ahead"));
 });
 
 test("Start uses the root and the shown branch and folder, writes no file, and closes the screen; it opens no space itself", async () => {

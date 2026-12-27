@@ -6,7 +6,7 @@ project: the one whose root workspace is in the same git repository as the space
 also for a space on another machine, it shows the first project's, and without projects the Dashboard. A page you choose
 before git has answered stays.
 
-Its side menu has the Dashboard, your projects, and **Connections** at its foot. The X or Escape closes
+Its side menu has the Dashboard, your projects, and **Connections** and **Configuration** at its foot. The X or Escape closes
 it; Escape first closes the branch list of the Start work dialog, then an open dialog, leaves a text field, the choice list
 or the remove question, closes a run's details, or clears the search.
 
@@ -16,7 +16,9 @@ Every factory run, of all projects, also when its space is closed or its worktre
 [Factory runs](../runs/README.md)), on a board with four columns, each with its count and its own scroll:
 
 - **Needs you:** the question in full, **Answer** when a terminal waits, and **Go to its space**. Answer closes
-  the screen and opens that terminal: you answer there.
+  the screen and opens that terminal: you answer there. A run that waits at an approval gate says which one, and has
+  **Review** instead: the document, with **Approve** and **Add Comment**, in a window over the screen, which stays
+  (see [Factory runs](../runs/README.md)).
 - **Working:** the runs that are going, with how long they have been.
 - **Ready to push:** done, with a deliver stage (an investigation has none) and the worktree still there.
 - **Ended:** all else that is over: done without a deliver stage or without its worktree, failed and stopped, also
@@ -33,7 +35,7 @@ open, the board scrolls sideways. Beside the details it keeps at least one colum
 when both still don't fit, they scroll sideways together. In a low window, what is above the board scrolls by itself.
 
 Selecting a run shows its details beside the board, as **Past runs** does: stages, agents, the branch
-and size of its changes, report, activity, **Open issue** and, while it is going, **Stop** (press twice). The size and the
+and size of its changes, approvals and comments, report, activity, **Review** at a gate, **Open issue** and, while it is going, **Stop** (press twice). The size and the
 report are read for the selected run only.
 
 A run belongs to the project whose root is in the same git repository as the run's repository, also
@@ -119,6 +121,9 @@ whatever `factory.json` remembers and whatever remote the root has; `factory.jso
 `../runs/helper/runs.mjs` does the work (see `../runs/README.md`). It opens the run's new space and
 focuses it, and the Factory's screen closes, so that space is in front.
 
+For a runbook with approval gates the dialog also says at which ones the run will stop, or that none is on;
+they are switched in **Configuration**. When the settings can't be read it says why, and Start is disabled.
+
 **Start from**, below the runbooks, is the branch the new one starts from. It shows the repository's
 default branch, marked "default", until you pick another. A click or `↓` opens the list of local and
 remote branches, most recently committed first, with a filter. The choice counts for this start only:
@@ -160,6 +165,17 @@ For Jira Cloud, enter the site (a pasted page address is fine), your Atlassian e
 checked with Atlassian before anything is saved. A rejected login fills in the form for a new token.
 The token reaches `../issues/helper/connections.mjs` over this computer's loopback, not as an argument
 or in a file. **Use your own OAuth app instead** opens the terminal login. See `../issues/README.md`.
+
+## Configuration
+
+The approval gates, by runbook, each with its own switch: Feature has **Specs** and **Implementation plan**, Bug has
+**Fix path**. All are off until you switch one on. They count for all projects, and for runs that start later: a run
+keeps the gates it started with.
+
+The page asks `../runs/helper/runs.mjs gates` when it opens and every 10 seconds, and `gates set` for each press;
+presses are saved one after the other, in their order. The settings are in `~/.config/herdr-factory/gates.json`,
+which only the helper writes. A file that can't be used is shown as an error, the switches are disabled and nothing
+is written to it.
 
 ## The file
 

@@ -220,6 +220,24 @@ test("Answer: only when a terminal waits; it closes the Factory, then opens that
   assert.deepEqual(s.helped().filter(([c]) => c === "answer"), [], "nothing is typed for the person");
 });
 
+test("a run at an approval gate: the gate, and Review in place of Answer, which opens over the screen", async () => {
+  const review = { id: "specs-1", gate: "specs", rev: 1, title: "Specs", file: "criteria.md", doc: "reviews/specs-1.md", note: "first", at: 5 };
+  const at = asks("a", { text: "Specs waits for your approval", review, reviews: [{ ...review, answer: null }] });
+  const s = await open({ runs: [at], terminals: [lead("a", { status: "done" })] });
+  const opened = [];
+  host.openOverlay = (spec) => opened.push(spec);
+  assert.deepEqual(s.board().needs, ["a"]);
+  assert.match(s.text("card-a"), /review · Specs waits for your approval\nReview/);
+  assert.equal(s.$("answer-a"), null);
+  const card = () => byId(s.draw(), "card-a");
+  click(card(), "review", s.cx);
+  await s.tap("card-a");
+  assert.equal(s.$("answer"), null, "nor in the details");
+  click(byId(s.draw(), "run-detail"), "review", s.cx);
+  assert.deepEqual(opened.map((o) => [o.mod, o.kind, o.modal, o.props]), Array(2).fill(["runs", "dialog", true, { part: "review", run: "a", under: "o1" }]));
+  assert.deepEqual(s.did, [], "the screen stays");
+});
+
 test("Go to its space: goes there and closes; not offered when space and worktree are gone", async () => {
   const s = await open(MIXED());
   assert.equal(s.$("go-d"), null);
