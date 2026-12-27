@@ -1,4 +1,4 @@
-// The Start work dialog of the Issues tab: what it shows, its keys, the start, and the way to a run's space.
+// The Start work dialog of the Issues tab: what it shows, its keys, the start, and what goes after it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
@@ -95,31 +95,33 @@ test("it says it is looking, then shows the issue, the suggested runbook, and wh
   assert.match(s.text("start-where"), /feature-app-1 on branch feature\/app-1,/);
 });
 
-test("Start uses the root and the shown branch and folder, writes no file, and leaves the message in the details", async () => {
-  const s = await open();
-  await s.key("s");
-  await s.tap("start-go-ahead");
-  assert.deepEqual(s.starts(), [START]);
-  assert.equal(byId(s.draw(), "start-work"), null);
-  assert.deepEqual([s.w.writes, s.closed], [[], []]);
-  assert.match(s.text("handed"), /Handed to the factory\nGo to its space/);
-  assert.doesNotMatch(s.text("issue-list"), /Handed|factory/);
-  await s.tap("handed-go");
-  assert.deepEqual([s.ran, s.closed], [[["space.new", { folder: TREES + "fix-app-1", machine: "" }]], ["o1"]]);
+test("Start uses the root and the shown branch and folder, writes no file, and closes the screen; it opens no space itself", async () => {
+  for (const how of ["click", "enter"]) {
+    const s = await open();
+    await s.key("s");
+    if (how === "click") await s.tap("start-go-ahead");
+    else await s.key("enter");
+    assert.deepEqual(s.starts(), [START], how);
+    assert.deepEqual([s.closed, s.ran, s.w.writes], [["o1"], [], []], how);
+    // Until Herdr has taken the screen down, nothing starts a second run.
+    assert.match(s.text("start-go-ahead"), /Starting…/);
+    await s.key("enter");
+    await s.tap("start-go-ahead");
+    assert.deepEqual([s.starts(), s.closed], [[START], ["o1"]], how);
+  }
 });
 
-test("the message's way takes the run's newest state from the list, and it goes for good with another issue", async () => {
-  const s = await open({ spaces: [{ id: "sp7", tabs: [], folder: "/x" }] });
-  await s.key("s");
-  await s.key("enter");
-  s.w.runs = [going({ id: "r2", space: "sp7" })];
-  globalThis[Symbol.for("herdr-factory.runs.v1")].runs = s.w.runs;
-  await s.tap("handed-go");
-  assert.deepEqual(s.ran, [["space.select", { id: "sp7" }]]);
-  await s.key("j");
-  assert.equal(byId(s.draw(), "handed"), null);
-  await s.key("k");
-  assert.equal(byId(s.draw(), "handed"), null);
+test("an answer after the screen closed closes nothing, also with the Factory open on another overlay", async () => {
+  for (const overlay of ["o1", "o2"]) {
+    const start = later(), s = await open();
+    s.started = start.answer;
+    await s.key("s");
+    await s.key("enter");
+    s.view.close();
+    host.props = () => ({ overlay });
+    await start.give({ id: "r2", worktree: TREES + "x", space: "sp2", stages: [] });
+    assert.deepEqual([s.closed, s.ran], [[], []], overlay);
+  }
 });
 
 test("Escape closes only the dialog, and the keys of the tab work again", async () => {
@@ -170,7 +172,7 @@ test("while a start is going, Enter, Escape, Cancel and Start do nothing", async
   assert.ok(byId(s.draw(), "start-work"));
   assert.deepEqual([s.starts(), s.closed], [[START], []]);
   await start.give({ id: "r2", worktree: TREES + "x", stages: [] });
-  assert.equal(byId(s.draw(), "start-work"), null);
+  assert.deepEqual(s.closed, ["o1"]);
 });
 
 test("a failed start keeps the reason, shows the new name, and can start again", async () => {
@@ -181,11 +183,11 @@ test("a failed start keeps the reason, shows the new name, and can start again",
   await s.key("enter");
   assert.equal(s.text("start-error"), "the branch was taken meanwhile");
   assert.match(s.text("start-where"), /on branch fix\/app-1-2,/);
-  assert.equal(byId(s.draw(), "handed"), null);
+  assert.deepEqual(s.closed, []);
   s.started = { id: "r2", worktree: TREES + "x", stages: [] };
   await s.key("enter");
   assert.deepEqual(s.starts().map((c) => c.slice(-4)), [["--branch", "fix/app-1", "--folder", TREES + "fix-app-1"], ["--branch", "fix/app-1-2", "--folder", "/trees/fix-app-1-2"]]);
-  assert.equal(byId(s.draw(), "start-work"), null);
+  assert.deepEqual(s.closed, ["o1"]);
 });
 
 test("what is missing for a run shows, and Start is disabled", async () => {
@@ -198,15 +200,22 @@ test("what is missing for a run shows, and Start is disabled", async () => {
   assert.deepEqual(s.starts(), []);
 });
 
-test("a run going: it is named, Enter goes to its space and closes the screen, Start another starts", async () => {
+test("a run going: it is named, and Enter goes to its space and closes the screen", async () => {
   const s = await open({ answer: options({ going: "r1" }), runs: [going()], spaces: [{ id: "sp9", tabs: [], folder: "/x" }] });
   await s.key("s");
   assert.match(s.text("start-going"), /Run r1 is already working/);
   assert.equal(s.text("start-go-ahead"), "Start another");
   await s.key("enter");
   assert.deepEqual([s.ran, s.closed, s.starts()], [[["space.select", { id: "sp9" }]], ["o1"], []]);
+});
+
+test("Start another closes the screen and leaves the space of the run that is going alone", async () => {
+  const s = await open({ answer: options({ going: "r1" }), runs: [going()], spaces: [{ id: "sp9", tabs: [], folder: "/x" }] });
+  await s.key("s");
   await s.tap("start-go-ahead");
-  assert.deepEqual(s.starts(), [[...START, "--again"]]);
+  assert.equal(byId(s.draw(), "start-go"), null);
+  await s.key("enter");
+  assert.deepEqual([s.starts(), s.closed, s.ran], [[[...START, "--again"]], ["o1"], []]);
 });
 
 test("a run with no space to go to has no button, and Enter starts nothing", async () => {

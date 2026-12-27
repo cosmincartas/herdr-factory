@@ -69,17 +69,18 @@ export default class Factory extends View {
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
     this.dialog = null; // the open dialog: Add a project or Start work
-    this.handed = null; // { key, run }: the run last started from the selected issue
     this.fromScroll = VirtualListScrollHandle.new(); // the Start work dialog's branch list
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
     this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
-    this.runFilters = { state: null, project: null }; // null: all
+    this.runFilters = { project: null, runbook: null }; // null: all
+    this.runAll = false; // Ended shows all of its runs
     this.runSelected = null; // the selected run's id
-    this.runOpened = false; // its details just opened: the list's next size brings it back into view
+    this.runOpened = false; // its details just opened: the board's next size brings it back into view
     this.projectsOpen = false; // the project choice is open
-    this.runLayout = ""; // by the run list's width: "narrow", "wide" or between
-    this.runScroll = ScrollHandle.new();
+    this.runPairScroll = ScrollHandle.new(); // the board and the details beside it
+    this.runBoardScroll = ScrollHandle.new();
+    this.runScrolls = { needs: ScrollHandle.new(), working: ScrollHandle.new(), ready: ScrollHandle.new(), ended: ScrollHandle.new() };
     this.runDetailScroll = ScrollHandle.new();
     this.runDetail = new RunDetail(
       (terminal) => this.answerRun(terminal),
@@ -101,6 +102,7 @@ export default class Factory extends View {
     });
     join(cx, (cx) => {
       cx.spawn(async (cx) => this.look(runRepos(), cx));
+      keepRun(this); // on every page: a chosen runbook that this list no longer has is let go
       loadRun(this, cx);
     });
   }
@@ -220,8 +222,8 @@ export default class Factory extends View {
       this.fields.search.set_value("");
       this.filters.provider = null;
       this.selected = null;
-      this.handed = null;
       this.runSelected = null;
+      this.runAll = false;
       this.projectsOpen = false;
       this.comments.stop();
       this.listScroll.scroll_to_item(0);

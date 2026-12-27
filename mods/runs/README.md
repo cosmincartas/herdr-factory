@@ -80,7 +80,7 @@ In the space's side panel (the tabs at the right end of the tab row, only in a s
 
 **Past runs…**, at the foot of the Run tab and on the Factory's Dashboard, lists the newest 200 runs and older ones that
 are still going, also when their space is closed or their worktree is gone. The [Factory](../factory/README.md)'s Dashboard
-shows the same runs, grouped and filtered. For the selected one both show:
+shows the same runs on a board, a column per state, with filters. For the selected one both show:
 
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
