@@ -1,5 +1,5 @@
 // One run's details, as Past runs and the Factory's Dashboard show them: state, stages, agents,
-// changes, report, activity, Answer, Go to its space, Open issue and Stop. The screen says how a
+// approvals, changes, report, activity, Review or Answer, Go to its space, Open issue and Stop. The screen says how a
 // terminal is opened and how to go to a space: both close it.
 // Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
@@ -8,7 +8,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { spaces } from "herdr";
 import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command } from "./run-store.js";
-import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, stageRow } from "./run-ui.js";
+import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, reviewButton, stageRow } from "./run-ui.js";
 
 export const goes = (r) => ["running", "needs-you"].includes(r.status);
 
@@ -68,7 +68,11 @@ export class RunDetail {
     // By hand: the app's engine ignores toLocaleTimeString's options, and a long time wraps.
     const two = (n) => String(n).padStart(2, "0");
     const time = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
-    const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type);
+    const date = (at) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${time(at)}`; };
+    // Never "approved" unless it was delivered.
+    const said = (a) => (!a.delivered ? "not sure that the answer arrived" : a.answer === "approved" ? "approved" : "commented");
+    const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type === "gate" ? `${e.gate} waits for approval` : e.type === "review" ? `${e.review} ${said(e)}` : e.type);
+    const answers = (r.reviews ?? []).filter((x) => x.answer), review = reviewButton(t, r, c);
     return v_flex().p(16).gap(16)
       .child(v_flex().gap(4)
         .child(div().text_size(16).font_semibold().child(titleOf(r)))
@@ -76,7 +80,15 @@ export class RunDetail {
       .child(h_flex().gap(10).items_center().px(12).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
         .child(dot(t, c.kind))
         .child(div().flex_1().min_w(0).child(c.text))
-        .when(!!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal), t, true))))
+        .when(!!review, (el) => el.child(review))
+        .when(!review && !!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal), t, true))))
+      .when(answers.length > 0, (el) => el.child(v_flex().gap(7).child(heading(t, "Approvals"))
+        .children(answers.map((x) => v_flex().id("approval-" + x.id).gap(2).text_size(12.5)
+          .child(div().child(`${x.title}, revision ${x.rev}: ${said(x.answer)}`))
+          .child(div().text_size(11.5).text_color(t.dim).child(date(x.answer.at) + (x.answer.via === "terminal" ? " in the orchestrator's terminal" : "")))
+          .when(x.answer.answer === "comment", (y) => y.child(div().text_color(t.muted).child(x.answer.text ?? "")))
+          // The list keeps the first 500 characters of a comment.
+          .when(x.answer.answer === "comment" && x.answer.text?.length >= 500, (y) => y.child(div().text_size(11.5).text_color(t.dim).child(`All of it: ${r.dir}/reviews/${x.id}.answer.md`)))))))
       .child(v_flex().gap(7).child(heading(t, "Stages")).children(r.stages.map((s) => stageRow(t, r, s, over))))
       .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))
         .when(!!lead, (x) => x.child(this.agent(t, lead, "orchestrator")))

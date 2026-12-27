@@ -1,10 +1,10 @@
-// What the views of a run share: buttons, dots, stage rows, a run's files, Answer and Stop.
+// What the views of a run share: buttons, dots, stage rows, a run's files, Review, Answer and Stop.
 // Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
-import { exec, notify, panes, readTextFile, run, spaces, terminals } from "herdr";
-import { currentStage, duration, openSpace, runOf, viewed } from "./run-state.js";
+import { exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
+import { currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
 import { command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
@@ -90,6 +90,10 @@ export async function readRunFile(r, name) {
 /** Opens the terminal that waits for the person, `c` the run's condition; null when none does. */
 export const answerButton = (t, c) => c.kind === "needs" && c.terminal
   ? button("answer", "Answer", () => openTerminal(c.terminal), t, true).tooltip("Open the terminal that waits for you") : null;
+
+/** Opens the review window of a run that waits at an approval gate; null for any other. Views show it in place of Answer. */
+export const reviewButton = (t, r, c) => c.review
+  ? button("review", "Review", () => openOverlay(reviewWindow(r.id, props()?.overlay)), t, true).tooltip("Read it, then approve or comment") : null;
 
 /** Stop, which takes two presses. */
 export class Stopper {

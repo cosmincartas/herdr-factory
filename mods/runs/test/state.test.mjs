@@ -92,6 +92,24 @@ test("word: the stage, or what the run needs", () => {
   assert.equal(w({ status: "done", stages: [{ id: "prepare", state: "done" }, { id: "report", state: "done" }] }), "done"); // investigate
 });
 
+test("condition: a run at an approval gate names it and gives its review, until it is answered", () => {
+  const gate = { status: "needs-you", text: "Specs waits for your approval", asked: NOW, answered: null, review: { id: "specs-1" }, options: [] };
+  const at = (more, ...ts) => state.condition(run("a", { ...gate, ...more }), ts.length ? ts : [lead("a")], NOW);
+  assert.deepEqual(at(), { kind: "needs", text: "Specs waits for your approval", terminal: "lead-a", review: "specs-1" });
+  assert.equal("review" in at({ answered: { delivered: false, at: NOW } }), false);
+  assert.equal("review" in at({ answered: { delivered: true, at: NOW } }), false);
+  assert.equal("review" in at({ review: null }), false);
+});
+
+test("gatesText: what a start dialog says about a runbook's gates", () => {
+  const gates = (...on) => ({ gates: [{ title: "Specs", on: on[0] }, { title: "Implementation plan", on: on[1] }] });
+  assert.equal(state.gatesText(gates(true, true)), "Stops for your approval at: Specs, Implementation plan.");
+  assert.equal(state.gatesText(gates(false, true)), "Stops for your approval at: Implementation plan.");
+  assert.equal(state.gatesText(gates(false, false)), "No approval gate is on.");
+  assert.equal(state.gatesText({ ...gates(null, null), gatesError: "gates.json can't be used" }), "gates.json can't be used");
+  for (const none of [{ gates: [] }, {}, undefined]) assert.equal(state.gatesText(none), "");
+});
+
 test("currentStage: the one being worked on, else the last that started, else the first", () => {
   const at = (...states) => currentStage({ stages: states.map((state, i) => ({ id: "s" + i, state })) })?.id;
   assert.equal(at("done", "working", "waiting"), "s1");

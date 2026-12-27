@@ -1,5 +1,5 @@
 // The strip above the terminals: the active space's run, its stages, and its question with
-// Answer. Always 64 px high: a question that comes while someone types mustn't move the terminal.
+// Answer, or with Review at an approval gate. Always 64 px high: a question that comes while someone types mustn't move the terminal.
 // mods/factory-tabs shows it in spaces with a run and hides it in the others.
 
 import { div } from "gpui-kit";
@@ -7,7 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, terminals } from "herdr";
 import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "./run-state.js";
 import { runsError, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, color, dot, hold, inPane, openTerminal, pickStage } from "./run-ui.js";
+import { Stopper, activeRun, answerButton, button, color, dot, hold, inPane, openTerminal, pickStage, reviewButton } from "./run-ui.js";
 
 const GOING = ["running", "needs-you"];
 
@@ -38,13 +38,13 @@ export class StripView {
     const root = v_flex().id("run-strip").size_full().overflow_hidden().px(12).py(6).gap(4).text_color(t.foreground).text_size(13);
     if (!r) return root; // for the moment until it is hidden
     const now = Date.now(), c = condition(r, terminals(), now);
-    const states = bars(r, c.kind), asks = c.kind === "needs", over = !GOING.includes(r.status), answer = answerButton(t, c);
+    const states = bars(r, c.kind), asks = c.kind === "needs", over = !GOING.includes(r.status), answer = reviewButton(t, r, c) ?? answerButton(t, c);
     const error = this.stopper.error(r) || runsError();
     const about = [r.runbookTitle, over || c.kind === "failed" ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
     const says = (error || c.text).replace(/\s+/g, " ");
     // Its pane was closed, and no answer button leads there.
     const lead = over ? null : orchestratorOf(r, terminals());
-    const hidden = lead?.state === "live" && lead.address !== c.terminal && !inPane(lead.address);
+    const hidden = lead?.state === "live" && (!!c.review || lead.address !== c.terminal) && !inPane(lead.address);
     const stages = (names) => r.stages.map((s, i) => this.stage(t, r, s, states[i].state, names));
     return root
       .child(h_flex().h(22).flex_none().gap(8).items_center()

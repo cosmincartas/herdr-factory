@@ -6,7 +6,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, openOverlay, terminals } from "herdr";
 import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, runsError, runsNow, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, stageRow } from "./run-ui.js";
+import { Stopper, activeRun, answerButton, button, color, dot, heading, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow } from "./run-ui.js";
 
 const STATES = { waiting: "not started", working: "in progress", done: "done", skipped: "skipped", failed: "failed" };
 
@@ -64,8 +64,8 @@ export class RunView {
     const now = Date.now(), all = terminals(), c = condition(r, all, now), lead = orchestratorOf(r, all);
     const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
     const going = ["running", "needs-you"].includes(r.status), { report } = this.read;
-    const leadOpens = lead?.state === "live" && lead.address !== c.terminal;
-    const answer = answerButton(t, c);
+    const leadOpens = lead?.state === "live" && (!!c.review || lead.address !== c.terminal);
+    const answer = reviewButton(t, r, c) ?? answerButton(t, c);
     return root.child(v_flex().p(12).gap(14)
       .when(!!error, (el) => el.child(failure))
       .when(!!this.id, (el) => el.child(div().text_size(12).text_color(t.muted).child("Runs now show in their space's Run tab. You can close this pane.")))

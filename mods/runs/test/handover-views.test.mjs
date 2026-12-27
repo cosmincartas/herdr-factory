@@ -12,7 +12,7 @@ const TREE = { top: "/home/me/shop", repo: "/home/me/shop", branch: "feat", head
 const BOOKS = [{ name: "bug", title: "Fix a bug", description: "Something is broken" }, { name: "feature", title: "Build a feature", description: "Something new" }, { name: "own", title: "Mine", error: "no stages" }];
 const DIRTY = { ...TREE, changed: 7, files: ["a.txt", "$(x).js"] };
 
-async function dialog({ tree = TREE, problem = null, missing = [], goal = "Add a dark mode" } = {}) {
+async function dialog({ tree = TREE, problem = null, missing = [], goal = "Add a dark mode", books = BOOKS } = {}) {
   delete globalThis[DRAFTS];
   const w = { calls: [], closed: [], tree, problem, missing, active: true, start: null, cx: fakeCx(), folder: "/home/me/shop/src" };
   resetHost({
@@ -22,7 +22,7 @@ async function dialog({ tree = TREE, problem = null, missing = [], goal = "Add a
       if (args[1] === "command -v node") return { code: 0, stdout: "/bin/node", stderr: "" };
       const [name, ...rest] = cmd === "/bin/node" ? args.slice(1) : [cmd, ...args];
       if (["options", "start"].includes(name)) w.calls.push([name, ...rest]);
-      if (name === "options") return { code: 0, stdout: JSON.stringify({ runbooks: BOOKS, suggested: "feature", missing: w.missing, tree: w.tree, problem: w.problem }), stderr: "" };
+      if (name === "options") return { code: 0, stdout: JSON.stringify({ runbooks: books, suggested: "feature", missing: w.missing, tree: w.tree, problem: w.problem }), stderr: "" };
       const failed = name === "start" && (await w.start?.());
       return failed ? { code: 1, stdout: "", stderr: failed } : { code: 0, stdout: name === "list" ? '{"runs":[]}' : "{}", stderr: "" };
     },
@@ -107,6 +107,22 @@ test("window: Esc closes it, but not while it starts", async () => {
   await w.press("start"); esc(); assert.deepEqual(w.closed, []);
   const other = await dialog(); called(byId(other.draw(), "handover"), "on_key_down")[0]({ key: "escape" }, other.cx);
   assert.deepEqual(other.closed, ["o1"]);
+});
+
+test("window: the chosen runbook's approval gates, read-only; unusable settings keep Start off", async () => {
+  const gate = (title, on) => ({ id: title, title, on });
+  const books = [{ ...BOOKS[0], gates: [gate("Fix path", false)], gatesError: null }, { ...BOOKS[1], gates: [gate("Specs", true), gate("Implementation plan", true)], gatesError: null }, { name: "docs", title: "Docs", gates: [] }];
+  const w = await dialog({ books });
+  has(w.draw(), "Stops for your approval at: Specs, Implementation plan.");
+  has(await w.press("runbook-bug"), "No approval gate is on.");
+  const none = await w.press("runbook-docs");
+  assert.deepEqual([byId(none, "gates"), byId(none, "warn-gates")], [null, null]);
+
+  const broken = await dialog({ books: [books[0], { ...books[1], gatesError: "gates.json can't be used: not JSON." }, books[2]] });
+  has(broken.draw(), "gates.json can't be used: not JSON.");
+  assert.ok(off(broken.draw()));
+  await broken.press("start"); assert.deepEqual(broken.starts(), []);
+  assert.ok(!off(await broken.press("runbook-docs")));
 });
 
 test("band: opens the window for the shown space", async () => {
