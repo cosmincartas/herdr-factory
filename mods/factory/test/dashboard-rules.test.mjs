@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "../../runs/test/fakes.mjs";
 
-const { OTHER, blockOf, blocks, emptyText, entries, grouped, matching, projectOf, stateOf } = await import("../dashboard.js");
+const { OTHER, columns, emptyText, entries, matching, projectOf, runbooksOf, stateOf } = await import("../dashboard.js");
 const { condition, word } = await import("../run-state.js");
 
 const run = (id, more) => ({ id, created: 1, status: "running", stages: [{ id: "fix", state: "working" }, { id: "deliver", state: "waiting" }], repo: "/r", goal: "Do " + id, ...more });
@@ -11,8 +11,9 @@ const lead = { address: "t", state: "live", status: "working", labels: { "factor
 
 test("a state's word is the sidebar's", () => {
   for (const r of [run("w"), run("d", { status: "done" }), run("i", { status: "done", stages: [] }), run("f", { status: "failed", text: "Why" }), run("s", { status: "stopped" }), run("x")]) {
-    const c = condition(r, [lead], 1e9);
-    assert.equal(stateOf({ run: r, c }).split(" · ")[0], word(r, [lead], 1e9), r.id);
+    const [e] = entries([r], { terminals: [lead], now: 1e9, projects: [], keyOf: () => null });
+    const sidebar = condition(r, [lead], 1e9).kind === "needs" ? "fix" : word(r, [lead], 1e9); // a card has the question itself
+    assert.equal(stateOf(e).split(" · ")[0], sidebar, r.id);
   }
 });
 
@@ -36,15 +37,33 @@ test("runs of no project are chosen as other folders, and searched by their fold
   assert.equal(matching(list, { project: OTHER, words: "goal TOOL do" }).length, 1);
 });
 
-test("cards go two to a block when there is room, and a run is found in its block", () => {
-  const list = ["a", "b", "c"].map((id, i) => ({ run: run(id, { created: i }), group: "needs" }));
-  const two = blocks(grouped(list), 2);
-  assert.deepEqual(two.slice(1).map((b) => b.cards.map((e) => e.run.id)), [["c", "b"], ["a"]]);
-  assert.deepEqual([blockOf(two, "b"), blockOf(two, "a"), blockOf(blocks(grouped(list), 1), "a"), blockOf(two, "z")], [1, 2, 3, -1]);
+const of = (runs) => entries(runs, { terminals: [lead], now: 1e9, projects: [], keyOf: () => null });
+
+test("a column per state: Ready to push is done with a deliver stage and a worktree, else Ended", () => {
+  const list = of([
+    run("w"), run("x"), // x has no terminal
+    run("p", { status: "done" }), run("g", { status: "done", gone: true }), run("i", { status: "done", stages: [] }),
+    run("f", { status: "failed" }), run("s", { status: "stopped" }),
+  ]);
+  const board = Object.fromEntries(columns(list).map((c) => [c.id, c.entries.map((e) => e.run.id).sort()]));
+  assert.deepEqual(board, { needs: [], working: ["w"], ready: ["p"], ended: ["f", "g", "i", "s", "x"] });
 });
 
-test("why the list is empty", () => {
+test("Ended holds back all but 10 cards", () => {
+  const list = of(Array.from({ length: 12 }, (_, i) => run("e" + i, { status: "stopped", ended: i })));
+  const last = (all) => columns(list, all).at(-1);
+  assert.deepEqual([last().entries.length, last().cards.length, last(true).cards.length], [12, 10, 12]);
+  assert.deepEqual(last().cards.slice(0, 2).map((e) => e.run.id), ["e11", "e10"]);
+});
+
+test("runbooks: one each, by the newest run's title; a filter by one", () => {
+  const list = of([run("a", { runbook: "bug", runbookTitle: "Old", created: 1 }), run("b", { runbook: "bug", runbookTitle: "Fix a bug", created: 2 }), run("c", { runbook: "docs" }), run("d")]);
+  assert.deepEqual(runbooksOf(list), [["docs", "docs"], ["bug", "Fix a bug"]]);
+  assert.deepEqual(matching(list, { runbook: "bug" }).map((e) => e.run.id), ["a", "b"]);
+});
+
+test("why the board is empty", () => {
   assert.equal(emptyText({ total: null, error: "" }), "Loading…");
   assert.equal(emptyText({ total: null, error: "no node" }), "");
-  assert.equal(emptyText({ total: 3, state: "needs", project: "app", words: " x " }), "No run in app matching “x” needs you.");
+  assert.equal(emptyText({ total: 3, project: "app", runbook: "Fix a bug", words: " x " }), "No runs in app with the runbook “Fix a bug” matching “x”.");
 });
