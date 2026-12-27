@@ -1,5 +1,5 @@
-// The rules of the Factory's projects: what projects.json may hold, what can be changed in it, what
-// is refused, and what is suggested. Pure, tested by node.
+// The rules of the Factory's projects: what projects.json may hold, what can be changed in it and what
+// is refused. Pure, tested by node.
 //
 // A repository here is { key, folder, name, remotes }: the git common dir (one repository, whatever
 // the worktree), its main checkout, that folder's name, and [{ name, url }].
@@ -67,7 +67,7 @@ const slugOf = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url.trim())?.[
 /** The remote a repository is known by: origin, else the first. */
 export const mainRemote = (remotes) => remotes.find((r) => r.name === "origin") ?? remotes[0] ?? null;
 
-/** The GitHub repository to suggest: origin's when that is on GitHub, else the first remote that is. */
+/** The GitHub repository a new project takes: origin's when that is on GitHub, else the first remote that is. */
 export function mainGithub(remotes) {
   for (const r of [mainRemote(remotes), ...remotes]) if (r && githubOf(r.url)) return githubOf(r.url);
   return null;
@@ -89,6 +89,8 @@ const SOURCES = {
 export const taken = (projects, keyOf, repo, exceptId = null) =>
   projects.find((p) => p.id !== exceptId && (keyOf(p.root) ? keyOf(p.root) === repo.key : p.root === repo.folder)) ?? null;
 
+/** Why Add a project refuses a repository that `other` has. */
+export const inFactory = (other) => `This repository is already in the Factory, as the project "${other.name}".`;
 const refusal = (other) => `The project "${other.name}" already has that repository as its root.`;
 
 function nextId(projects, name) {
@@ -110,11 +112,11 @@ export function fillOf(project) {
   return COLORS[project.color] ?? all[[...project.id].reduce((n, c) => n + c.codePointAt(0), 0) % all.length];
 }
 
-export const add = ({ repo, github, jira }) => (data, keyOf) => {
+export const add = ({ repo, github }) => (data, keyOf) => {
   const other = taken(data.projects, keyOf, repo);
-  if (other) return { error: refusal(other) };
+  if (other) return { error: inFactory(other) };
   const id = nextId(data.projects, repo.name);
-  const project = { id, name: repo.name, root: repo.folder, color: nextColor(data.projects), github, jira };
+  const project = { id, name: repo.name, root: repo.folder, color: nextColor(data.projects), github, jira: [] };
   return { data: { ...data, projects: [...data.projects, project] }, id };
 };
 
@@ -144,29 +146,3 @@ export const addSource = (id, kind, text) => change(id, (p) => {
 export const removeSource = (id, kind, name) => change(id, (p) => ({ project: { ...p, [kind]: p[kind].filter((x) => x !== name) } }));
 
 export const remove = (id) => (data) => ({ data: { ...data, projects: data.projects.filter((p) => p.id !== id) }, id });
-
-// ---------- suggestions ----------
-
-/**
- * Projects that could be added: [{ repo, github, jira }], by name.
- *   open        the repositories of the open spaces; only those on GitHub are suggested
- *   remembered  [{ key, repo }]: factory.json's repos, the key an owner/repo or a Jira project
- */
-export function suggestions(projects, keyOf, open, remembered) {
-  const found = new Map();
-  const offer = (repo) => {
-    if (!found.has(repo.key)) {
-      const github = mainGithub(repo.remotes);
-      found.set(repo.key, { repo, github: github ? [github] : [], jira: [] });
-    }
-    return found.get(repo.key);
-  };
-  for (const repo of open) if (repo && mainGithub(repo.remotes)) offer(repo);
-  for (const { key, repo } of remembered) {
-    if (!repo) continue;
-    const s = offer(repo), jira = key.includes("/") ? null : SOURCES.jira.read(key);
-    if (jira && !s.jira.includes(jira)) s.jira.push(jira);
-  }
-  return [...found.values()].filter((s) => !taken(projects, keyOf, s.repo))
-    .sort((a, b) => a.repo.name.localeCompare(b.repo.name) || a.repo.folder.localeCompare(b.repo.folder));
-}

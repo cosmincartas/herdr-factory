@@ -36,7 +36,7 @@ Herdr's `main` layout plus:
   and **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes and in a
   space's menu, has agents go on from what you committed there, with a goal you write.
 - **Factory**, in front of Files and Changes: a screen over the whole window with your projects, each a
-  repository and the GitHub and Jira places its issues come from, plus suggested ones and a Dashboard with
+  repository and the GitHub and Jira places its issues come from, and a Dashboard with
   every factory run: what needs you, what works and what ended, with filters, a search and each run's
   details. A project's **Issues** tab lists its open GitHub and Jira issues (connected with OAuth, or
   Jira with an API token) in one list, with filters, details and keys; **Start work…** on one starts a factory

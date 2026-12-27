@@ -1,7 +1,7 @@
-// The rules of the projects: the file, the changes and their refusals, the warning, the suggestions.
+// The rules of the projects: the file, the changes and their refusals, the warning.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { add, addSource, COLORS, fillOf, githubOf, mainGithub, mismatch, parse, remotesFrom, remove, removeSource, rename, repoFrom, serialize, setRoot, suggestions } from "../projects.js";
+import { add, addSource, COLORS, fillOf, githubOf, mainGithub, mismatch, parse, remotesFrom, remove, removeSource, rename, repoFrom, serialize, setRoot } from "../projects.js";
 
 const repo = (folder, remotes = [], common = folder + "/.git") => ({ key: common, folder, name: folder.split("/").pop(), remotes });
 const at = (url, name = "origin") => ({ name, url });
@@ -53,19 +53,20 @@ test("warning: any remote counts, without case or host; no GitHub source, no war
 });
 
 test("add: the folder's name, a slug that doesn't clash, and the least used color", () => {
-  const first = add({ repo: repo("/code/My App"), github: ["o/a"], jira: [] })(data(), keyOf);
+  const first = add({ repo: repo("/code/My App"), github: ["o/a"] })(data(), keyOf);
   assert.deepEqual(first.data.projects, [{ id: "my-app", name: "My App", root: "/code/My App", color: "ansi6", github: ["o/a"], jira: [] }]);
-  const second = add({ repo: repo("/elsewhere/My App"), github: ["o/a"], jira: [] })(first.data, keyOf);
+  const second = add({ repo: repo("/elsewhere/My App"), github: ["o/a"] })(first.data, keyOf);
   assert.deepEqual([second.id, second.data.projects[1].color], ["my-app-2", "ansi3"]);
-  assert.equal(add({ repo: repo("/x/__"), github: [], jira: [] })(data(), keyOf).id, "project");
+  assert.equal(add({ repo: repo("/x/__"), github: [] })(data(), keyOf).id, "project");
 });
 
 test("add and change root: a taken repository is refused and names the other project", () => {
   const all = data(project("a"), project("b"));
   const wanted = repo("/code/a-main", [], "/code/a/.git"); // the same repository, seen from elsewhere
-  for (const op of [add({ repo: wanted, github: [], jira: [] }), setRoot("b", wanted)]) assert.match(op(all, keyOf).error, /"a" already has/);
+  assert.equal(add({ repo: wanted, github: [] })(all, keyOf).error, 'This repository is already in the Factory, as the project "a".');
+  assert.match(setRoot("b", wanted)(all, keyOf).error, /"a" already has/);
   assert.equal(setRoot("a", wanted)(all, keyOf).data.projects[0].root, "/code/a-main", "its own repository is no clash");
-  assert.match(add({ repo: repo("/gone"), github: [], jira: [] })(data(project("g", { root: "/gone" })), () => null).error, /"g"/);
+  assert.match(add({ repo: repo("/gone"), github: [] })(data(project("g", { root: "/gone" })), () => null).error, /"g"/);
 });
 
 test("rename, remove and a project removed meanwhile", () => {
@@ -97,12 +98,4 @@ test("a project's own field named error isn't a failure", () => {
 test("color: the stored one, else one that the id picks", () => {
   assert.equal(fillOf(project("a")), COLORS.ansi6);
   assert.ok(Object.values(COLORS).includes(fillOf(project("a", { color: undefined }))));
-});
-
-test("suggestions: open repositories on GitHub and factory.json's folders, once each, without projects", () => {
-  const app = repo("/code/app", [at("git@github.com:o/app")]), lab = repo("/code/lab", [at("git@gitlab.com:o/lab")]);
-  const used = repo("/code/used", [at("git@github.com:o/used")]);
-  const found = suggestions([project("used")], keyOf, [app, app, lab, used, null], [{ key: "app", repo: app }, { key: "o/lab", repo: lab }, { key: "USED", repo: used }, { key: "X", repo: undefined }]);
-  assert.deepEqual(found, [{ repo: app, github: ["o/app"], jira: ["APP"] }, { repo: lab, github: [], jira: [] }]);
-  assert.deepEqual(suggestions([], keyOf, [lab], []), [], "an open repository without GitHub isn't suggested");
 });

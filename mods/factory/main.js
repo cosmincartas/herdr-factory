@@ -1,23 +1,24 @@
 // The Factory screen: covers the whole window. A side menu has the Dashboard (dashboard-tab.js: every
-// factory run), the projects and the suggested ones, and Connections at its foot (connections.js); a
+// factory run), the projects, and Connections at its foot (connections.js); a
 // project has the tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs)
 // opens it with mod.open, and From an issue… of New space (mods/issues) with { project: "here" }: on
 // the current space's project. The X and Escape close it; Escape first leaves a text field, the choice
 // list or the remove question, closes a run's details, or clears the search.
-// The Issues tab is in issue-tab.js, and takes keys of its own. Its Start work dialog (start-work.js)
-// lies over the whole screen and takes the keys and Escape before anything else; Escape closes its
-// branch list (start-from.js) first.
+// The Issues tab is in issue-tab.js, and takes keys of its own. A dialog, Add a project (add-project.js)
+// or Start work (start-work.js), lies over the whole screen and takes the keys and Escape before
+// anything else; in Start work, Escape closes its branch list (start-from.js) first.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
+import { addProject } from "./add-project.js";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
 import { needing } from "./dashboard.js";
 import { dashboardTab, keepRun, loadRun, refilter, runKey, runsOf } from "./dashboard-tab.js";
 import { CommentStore, IssueStore } from "./issue-store.js";
 import { issueKey, issueTab, readComments } from "./issue-tab.js";
 import { counts } from "./issues.js";
-import { add, addSource, mainGithub, remove, removeSource, rename, setRoot, suggestions } from "./projects.js";
+import { addSource, remove, removeSource, rename, setRoot } from "./projects.js";
 import { placeOf } from "./run-state.js";
 import { RunDetail } from "./run-detail.js";
 import { join, refresh, runsNow } from "./run-store.js";
@@ -48,9 +49,8 @@ export default class Factory extends View {
     this.tab = "issues";
     this.landing = props()?.project === "here"; // the current space's project is still to be shown
     this.places = []; // the folders of the open spaces
-    this.remembered = []; // factory.json's [{ key, folder }]
     this.editing = null; // the name (in `fields`) of the text field that has the keyboard
-    this.choosing = null; // the open choice list: { kind: "add" | "root", id, error }
+    this.choosing = null; // the open choice list of Change…: { id, error }
     this.removing = false; // the remove question is open
     this.note = null; // { page, text }: why the last action failed
     this.picking = false; // a picked repository or folder is being looked at or saved
@@ -68,7 +68,7 @@ export default class Factory extends View {
     this.comments = new CommentStore();
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
-    this.dialog = null; // the open Start work dialog
+    this.dialog = null; // the open dialog: Add a project or Start work
     this.fromScroll = VirtualListScrollHandle.new(); // the Start work dialog's branch list
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
@@ -86,12 +86,12 @@ export default class Factory extends View {
       (terminal) => this.answerRun(terminal),
       (to) => goThere(this, to));
     this.fields.runs.on("change", (_e, cx) => refilter(this, cx));
-    this.fields.from.on("change", (_e, cx) => this.dialog?.from.typed(this.fields.from.value(), cx));
+    this.fields.from.on("change", (_e, cx) => this.dialog?.from?.typed(this.fields.from.value(), cx));
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
     cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
     if (checking()) return;
     this.focus.focus();
-    cx.spawn(async (cx) => this.load(cx));
+    cx.spawn(async (cx) => this.refresh(cx, true));
     refresh(); // the Dashboard's runs, as in go()
     this.poll = cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) cx.spawn(async (cx) => this.refresh(cx)); });
     // Time passes without an event: how long a run has taken, one that turns out to wait, the size of its changes.
@@ -117,11 +117,6 @@ export default class Factory extends View {
 
   // ---------- what there is ----------
 
-  async load(cx) {
-    this.remembered = await this.store.remembered();
-    await this.refresh(cx, true);
-  }
-
   /** Reads the projects again and has git look at the folders that are new. */
   async refresh(cx, first = false) {
     const changed = await this.store.read(), places = openPlaces();
@@ -131,7 +126,7 @@ export default class Factory extends View {
     if (first && this.landing) cx.spawn(async (cx) => this.openHere(cx));
     if (changed || moved) cx.notify();
     cx.spawn(async (cx) => this.syncIssues(cx)); // beside git, which can be slow
-    await this.look([...this.store.projects.map((p) => p.root), ...places, ...this.remembered.map((r) => r.folder), ...runRepos()], cx);
+    await this.look([...this.store.projects.map((p) => p.root), ...places, ...runRepos()], cx);
   }
 
   /** Has git look at the folders it hasn't seen. */
@@ -197,21 +192,19 @@ export default class Factory extends View {
     if (chosen && !this.store.error && !this.store.projects.some((p) => p.id === chosen)) this.runFilters.project = null;
     keepRun(this);
     const project = this.project();
-    if (!project) { if (this.page !== null && this.page !== CONNECTIONS) this.go(null); return; }
+    if (!project) {
+      if (this.page === null || this.page === CONNECTIONS) return;
+      const { dialog } = this;
+      this.go(null); // closes the dialog: Start work was for that project
+      if (dialog?.anyPage) this.dialog = dialog;
+      return;
+    }
     if (project.name === this.named) return;
     if (this.named === null || this.fields.name.value() === this.named) this.fields.name.set_value(project.name);
     this.named = project.name;
   }
 
   repos(folders) { return folders.map((f) => this.store.seen.get(f)?.repo).filter(Boolean); }
-
-  suggested() {
-    const { store } = this;
-    // Not before git has looked at every root: a project's own repository would show up.
-    if (!store.loaded || store.error || store.projects.some((p) => !store.seen.has(p.root))) return [];
-    return suggestions(store.projects, (root) => store.keyOf(root), this.repos(this.places),
-      this.remembered.map((r) => ({ key: r.key, repo: store.seen.get(r.folder)?.repo })));
-  }
 
   // ---------- moving around ----------
 
@@ -275,12 +268,13 @@ export default class Factory extends View {
     this.comments.stop();
   }
 
-  choose(kind, cx) {
+  /** Change…: the list of folders for the root. */
+  choose(cx) {
     this.landing = false;
     this.leave();
     this.removing = false;
     this.note = null;
-    this.choosing = { kind, id: this.page, error: "" };
+    this.choosing = { id: this.page, error: "" };
     cx.notify();
   }
 
@@ -298,7 +292,7 @@ export default class Factory extends View {
 
   closeDialog(cx) { this.dialog = null; this.leave(); cx.notify(); }
 
-  /** Escape: closes the dialog's list, or the dialog unless it is starting; else the project choice; else leaves the text field, the choice list or the remove question, closes a run's details or clears the search; else closes the screen. */
+  /** Escape: closes the dialog's list, or the dialog unless it is starting or saving; else the project choice; else leaves the text field, the choice list or the remove question, closes a run's details or clears the search; else closes the screen. */
   escape(cx) {
     if (this.dialog) return this.dialog.escape(cx);
     this.fields.token.set_value("");
@@ -345,7 +339,7 @@ export default class Factory extends View {
 
   submit(name, cx) {
     if (LOGIN_FIELDS.includes(name)) return this.logins.connect(cx);
-    if (name === "from") return this.dialog?.submit(cx);
+    if (name === "from") return this.dialog?.submit?.(cx);
     if (name === "search" || name === "runs") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
     // A field is changed after saving only when it still shows what was submitted, in the same project.
@@ -362,26 +356,23 @@ export default class Factory extends View {
   }
 
   refuse(ask, page, text) {
-    if (ask && this.choosing === ask) ask.error = text;
+    if (this.choosing === ask) ask.error = text;
     else this.note = { page, text };
   }
 
-  suggestion(s, cx) { this.select(null, s, cx); }
-
-  pick(repo, cx) { this.select(this.choosing, { repo, jira: [] }, cx); }
+  pick(repo, cx) { this.select(this.choosing, repo, cx); }
 
   browse(cx) { this.select(this.choosing, null, cx); }
 
   /**
    * One choice at a time: another one is refused until this one is saved.
-   * `ask`: the choice list it was made in, null for a suggestion. `picked`: { repo, jira }, or null
-   * for Choose folder….
+   * `ask`: the choice list it was made in. `picked`: its repository, or null for Choose folder….
    */
   select(ask, picked, cx) {
     if (this.picking) return;
     this.picking = true;
     this.landing = false;
-    if (ask) ask.error = "";
+    ask.error = "";
     this.note = null;
     const page = this.page;
     cx.spawn(async (cx) => {
@@ -392,29 +383,26 @@ export default class Factory extends View {
     cx.notify();
   }
 
-  /** Has git look at the choice now, then makes a project of it or makes it a root. */
+  /** Has git look at the choice now, then makes it the root. */
   async take(ask, page, picked) {
-    let folder = picked?.repo.folder;
+    let folder = picked?.folder;
     if (!picked) {
       folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
       this.leave();
       if (!folder) return;
     }
-    const cancelled = () => ask && this.choosing !== ask;
+    const cancelled = () => this.choosing !== ask;
     if (cancelled()) return;
     const { repo, why } = await this.store.chosen(folder);
     if (cancelled()) return;
     if (!repo) return this.refuse(ask, page, `${tilde(folder)}: ${why}`);
     // Without its own .git, a listed folder may answer with a repository around it.
-    if (picked && repo.key !== picked.repo.key) return this.refuse(ask, page, `${tilde(folder)}: It is no longer a repository of its own.`);
+    if (picked && repo.key !== picked.key) return this.refuse(ask, page, `${tilde(folder)}: It is no longer a repository of its own.`);
     this.store.keep(repo);
-    const root = ask?.kind === "root", github = mainGithub(repo.remotes);
-    const r = await this.store.change(root ? setRoot(ask.id, repo) : add({ repo, github: github ? [github] : [], jira: picked?.jira ?? [] }), { roots: true });
+    const r = await this.store.change(setRoot(ask.id, repo), { roots: true });
     if (r.error) this.refuse(ask, page, r.error);
-    else if (root && this.choosing === ask) this.choosing = null;
+    else if (this.choosing === ask) this.choosing = null;
     this.sync();
-    // To the new project, unless the person moved on meanwhile.
-    if (!root && !r.error && this.page === page && this.choosing === ask) this.go(r.id, "setup");
   }
 
   // ---------- drawing ----------
@@ -422,7 +410,7 @@ export default class Factory extends View {
   choices(t) {
     const unique = new Map(this.repos(this.places).map((r) => [r.key, r]));
     return choiceList(t, {
-      title: this.choosing.kind === "add" ? "Add a project" : "Change the root workspace",
+      title: "Change the root workspace",
       repos: [...unique.values()].sort((a, b) => a.name.localeCompare(b.name)),
       error: this.choosing.error,
       busy: this.picking,
@@ -438,15 +426,7 @@ export default class Factory extends View {
       .on_mouse_down("left", stop).on_click(onClick);
   }
 
-  offer(t, s, prefix) {
-    return h_flex().id(`${prefix}-${s.repo.folder}`).flex_none().px(8).py(4).gap(8).items_center()
-      .child(v_flex().flex_1().min_w(0)
-        .child(div().truncate().text_color(t.muted).child(s.repo.name))
-        .child(div().truncate().text_size(11).text_color(t.dim).child(tilde(s.repo.folder))))
-      .child(button(t, `${prefix}-add-${s.repo.folder}`, this.picking ? "Checking…" : "Add project", (_e, cx) => this.suggestion(s, cx)));
-  }
-
-  menu(t, suggested, waiting) {
+  menu(t, waiting) {
     const open = counts(this.issues.data, this.store.projects);
     const list = v_flex().id("factory-menu").flex_1().min_h(0).px(8).pb(8).gap(2)
       .overflow_y_scrollbar()
@@ -456,11 +436,10 @@ export default class Factory extends View {
         .when(waiting > 0, (el) => el.child(div().id("needs-count").flex_none().text_size(11).text_color(t.blocked).child(String(waiting)))))
       .child(h_flex().flex_none().px(8).pt(10).pb(2).items_center().justify_between()
         .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Projects"))
-        .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => this.choose("add", cx)))))
+        .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => addProject(this, cx)))))
       .children(this.store.projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
         .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))
-        .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(11).text_color(t.dim).child(String(open.get(p.id)))))))
-      .children(suggested.map((s) => this.offer(t, s, "suggest")));
+        .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(11).text_color(t.dim).child(String(open.get(p.id)))))));
     return v_flex().w(240).flex_none().min_h(0).bg(t.chrome).border_r(1).border_color(t.border)
       .child(list)
       .child(v_flex().flex_none().p(8).border_t(1).border_color(t.border)
@@ -470,22 +449,21 @@ export default class Factory extends View {
   noProjects() { return this.store.loaded && !this.store.error && !this.store.projects.length; }
 
   /** The offer to add a project, which comes above the runs while there is none. */
-  firstProject(t, suggested) {
+  firstProject(t) {
     return v_flex().flex_none().gap(10).pb(10)
       .child(div().id("empty").flex_none().text_color(t.muted).child(ABOUT))
-      .children(suggested.map((s) => this.offer(t, s, "offer")))
-      .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => this.choose("add", cx), true)));
+      .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => addProject(this, cx), true)));
   }
 
-  content(t, project, suggested, runs) {
+  content(t, project, runs) {
     if (this.page === CONNECTIONS) return connectionsPage(this, t);
-    if (!project) return dashboardTab(this, t, runs, this.noProjects() ? this.firstProject(t, suggested) : null);
+    if (!project) return dashboardTab(this, t, runs, this.noProjects() ? this.firstProject(t) : null);
     if (this.tab === "setup") return setup(this, t, project);
     return issueTab(this, t, project);
   }
 
   render() {
-    const t = theme(), project = this.project(), suggested = this.suggested(), runs = runsOf(this);
+    const t = theme(), project = this.project(), runs = runsOf(this);
     const tab = ([id, label]) => div().id(`tab-${id}`).flex_none().px(10).py(4).rounded(6).cursor_pointer()
       .bg(this.tab === id ? t.selected : t.background).text_color(this.tab === id ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);
@@ -494,8 +472,8 @@ export default class Factory extends View {
     return h_flex().id("factory").relative().size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => this.key(e, cx))
-      .on_key_up(() => { if (this.dialog) this.dialog.from.swallow = false; }) // the press is over
-      .child(this.menu(t, suggested, needing(runs)))
+      .on_key_up(() => { if (this.dialog?.from) this.dialog.from.swallow = false; }) // the press is over
+      .child(this.menu(t, needing(runs)))
       .child(v_flex().id(project ? `page-project-${project.id}` : connections ? "page-connections" : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()
           .child(div().min_w(0).truncate().text_size(15).font_semibold().child(project?.name ?? (connections ? "Connections" : "Dashboard")))
@@ -506,8 +484,7 @@ export default class Factory extends View {
             .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click(() => this.dismiss()).child(svg("mods/factory-tabs/win-close.svg").size(16))))
         .when(!!note, (el) => el.child(div().id("note").flex_none().pt(8).text_color(t.blocked).child(note)))
-        .when(this.choosing?.kind === "add", (el) => el.child(this.choices(t)))
-        .child(this.content(t, project, suggested, runs)))
+        .child(this.content(t, project, runs)))
       .when(!!this.dialog, (el) => el.child(this.dialog.render(t)));
   }
 }

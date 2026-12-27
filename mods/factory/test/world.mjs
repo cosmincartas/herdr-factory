@@ -3,7 +3,6 @@
 import { host, resetHost } from "../../runs/test/fakes.mjs";
 
 export const FILE = "/home/me/.config/herdr-factory/projects.json";
-export const CONFIG = "/home/me/.config/herdr-factory/factory.json";
 export const ISSUES = "/home/me/.local/state/herdr-factory/project-issues.json";
 const NODE = "/usr/bin/node";
 const READ_MAX = 1 << 20, EXEC_MAX = 8 << 20; // herdr's limits: readTextFile's file, exec's output

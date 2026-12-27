@@ -1,6 +1,5 @@
 // Where the Factory's projects come from and go to: projects.json, read and written one at a time,
-// factory.json's remembered folders (only read), and what git says about a folder. projects.js has
-// the rules.
+// and what git says about a folder. projects.js has the rules.
 
 import { exec, home, readTextFile, writeTextFile } from "herdr";
 import { parse, remotesFrom, repoFrom, serialize } from "./projects.js";
@@ -97,15 +96,6 @@ export class Store {
     }
   }
 
-  /** factory.json's repos: [{ key, folder }]. It is another tool's file: what can't be read counts as none. */
-  async remembered() {
-    try {
-      const repos = JSON.parse(await readTextFile(folderOf() + "/factory.json")).repos ?? {};
-      return Object.entries(repos).filter(([, folder]) => typeof folder === "string" && folder)
-        .map(([key, folder]) => ({ key, folder: folder.replace(/^~(?=\/|$)/, home()) }));
-    } catch { return []; }
-  }
-
   // ---------- git ----------
 
   keyOf(folder) { return this.seen.get(folder)?.repo?.key ?? null; }
@@ -116,7 +106,11 @@ export class Store {
   /** Asks git about a folder now. → { repo } or { problem, why } */
   look(folder) {
     const found = this.ask(folder).catch((e) => ({ problem: "git", why: `Git couldn't be run: ${why(e)}` }))
-      .then((result) => { this.seen.set(folder, result); return result; });
+      .then((result) => {
+        // A look that a newer one, or keep(), has overtaken doesn't undo what that found.
+        if (this.looking.get(folder) === found || !this.seen.has(folder)) this.seen.set(folder, result);
+        return result;
+      });
     this.looking.set(folder, found);
     return found;
   }
