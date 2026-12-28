@@ -9,6 +9,7 @@
 //   node runs.mjs list                                            the newest runs (JSON), without reports or diffs
 //   node runs.mjs diff <run>                                      the size of its changes (JSON)
 //   node runs.mjs stages <run>                                    what its runbook says per stage (JSON)
+//   node runs.mjs instructions <run>                              the same as text, of the stages that are open now
 //   node runs.mjs stage <run> <stage> working|done|skipped|failed [text]
 //                              with a flow also [--result agents/<name>/<file>]… [--exception <question id>]
 //   node runs.mjs note <run> <text>
@@ -60,7 +61,7 @@ const LIST_BYTES = 6 << 20, SHORT_TEXT = 100; // see `short`
 const MAX_OPTIONS = 4, MAX_OPTION = 80, MAX_GOAL = 4000, MAX_TITLE = 200;
 const MAX_DOC = 60000, MAX_COMMENT = 8000; // bytes a review shows; characters of a comment
 const LIST_REVIEWS = 3, LIST_TEXT = 200; // the history and its texts in the list; `reviews` has all of it
-const PROGRESS = ["stage", "note", "finish", "gate", "gate-answer", "question-answer"]; // all that a run's own script may do
+const PROGRESS = ["stage", "note", "finish", "gate", "gate-answer", "question-answer", "instructions"]; // all that a run's own script may do
 const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
 // hc waits up to 60 s while someone types in the terminal. All three stay under run-store.js's ANSWER_TIMEOUT.
 const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
@@ -253,6 +254,21 @@ export async function runStages(id, at = paths()) {
   return runbook?.stages?.join() === run.stages.join() ? stageTexts(runbook, facts(run, dir)) : null;
 }
 
+const sections = (stages, texts) => stages.map((s) => `## ${s}\n\n${texts[s]}`).join("\n\n");
+
+/**
+ * The instructions an orchestrator goes by now, for when it lost them: in a run with a flow those of the stages that
+ * are worked on or may start, in any state of the run; else all of them.
+ */
+export async function instructions(id, at = paths()) {
+  const dir = folder(at, id), run = await known(dir, id), texts = await runStages(id, at);
+  if (!texts) return "This run has no stage texts: see brief.md.";
+  if (!run.flow) return sections(run.stages, texts);
+  const { working, startable } = openStages(run.flow, folded(run, await readEvents(dir)).st);
+  const now = run.stages.filter((s) => working.includes(s) || startable.includes(s));
+  return now.length ? sections(now, texts) : "No stage is open: every one is done or skipped.";
+}
+
 // One line of plain text: an answer is typed into a terminal.
 const clean = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
 
@@ -269,13 +285,13 @@ function checkOptions(event) {
 /** Writes an event that nothing judges: in turn with the others, but a leftover lock never stops it. */
 const record = (dir, event) => locked(dir, () => append(dir, event), { must: false });
 
-/** Judges a move and writes it as one step on the log → { written, st (after it), notes }. */
+/** Judges a move and writes it as one step on the log → { written, st (after it), was (open before it), notes }. */
 const judged = (dir, run, move, facts, write) => locked(dir, async () => {
   const { view, st } = folded(run, await readEvents(dir, { strict: true }));
   const got = judge(run.flow, view, st, move, facts);
   if (!got.ok) throw new Error(got.next.length ? `${got.why}. Next: ${got.next.join(", ")}` : got.why);
-  const written = await write(got.extra);
-  return { written, st: step(run.flow, st, written), notes: got.notes };
+  const was = openStages(run.flow, st), written = await write(got.extra);
+  return { written, st: step(run.flow, st, written), was, notes: got.notes };
 }, { must: true });
 
 /** A button answer is written after it was typed, so a move made on it can come first: wait for it. */
@@ -291,14 +307,19 @@ async function buttonAnswer(dir, run) {
   }
 }
 
-/** What an accepted move says: what was done, what to know about it, and what is open now. */
-function accepted(flow, st, e, facts, notes) {
+/**
+ * What an accepted move says: what was done, what to know about it and what is open now, and the instructions of the
+ * stages that it unlocked: those that may start now and were not open before.
+ */
+function accepted({ flow, stageInfo }, { written: e, st, was, notes }, facts) {
   if (e.type === "finish") return "The run is finished.";
   let done = `${e.stage} ${e.state}`;
   if (e.commit) done += ` at ${e.commit.slice(0, 7)} (${facts.since} ${facts.since === 1 ? "commit" : "commits"} since the base)`;
   if (e.exception) done += `, as an exception on answer ${e.exception} ("${e.answer}")`;
   const { working, startable } = openStages(flow, st), now = st.order.filter((s) => working.includes(s) || startable.includes(s));
-  return [done + ".", ...notes, now.length ? `Open now: ${now.join(", ")}.` : "Every stage is done or skipped: finish done."].join(" ");
+  const line = [done + ".", ...notes, now.length ? `Open now: ${now.join(", ")}.` : "Every stage is done or skipped: finish done."].join(" ");
+  const unlocked = now.filter((s) => startable.includes(s) && !was.working.includes(s) && !was.startable.includes(s));
+  return unlocked.length ? `${line}\n\n${sections(unlocked, stageInfo)}` : line;
 }
 
 /**
@@ -326,8 +347,8 @@ export async function report(id, event, at = paths()) {
     const { st } = folded(run, await readEvents(dir));
     facts = await gather(run, dir, { results, ids: [...st.answers.keys(), move.exception].filter(Boolean) });
   }
-  const { written, st, notes } = await judged(dir, run, move, facts, (extra) => append(dir, { ...move, ...extra }));
-  return { ...written, reply: accepted(run.flow, st, written, facts, notes) };
+  const made = await judged(dir, run, move, facts, (extra) => append(dir, { ...move, ...extra }));
+  return { ...made.written, reply: accepted(run, made, facts) };
 }
 
 // ---------- answers ----------
@@ -1035,6 +1056,7 @@ async function main() {
     case "list": return print({ runs: await listRuns() });
     case "diff": return print({ diff: await runDiff(id) });
     case "stages": return print({ stages: await runStages(id) });
+    case "instructions": return process.stdout.write((await instructions(id)) + "\n");
     case "reviews": return print({ reviews: await runReviews(id) });
     case "stage": {
       // Only a run with a flow has options among its words: without one every word is text, as it was.
@@ -1084,7 +1106,7 @@ async function main() {
       return;
     }
     case "review": return review(id, { review: a, answer: b, text: flag("--text") });
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|reviews|stage|note|finish|show|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|stage|note|finish|show|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
   }
 }
 

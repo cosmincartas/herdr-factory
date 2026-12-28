@@ -10,7 +10,8 @@ and **Hand to the factory…** offer them, and the orchestrator follows the chos
 | `docs.md` | Pages to write or change | Commits, and a report |
 | `investigate.md` | A question, spike or epic | A report; no code changes |
 
-`common.md` comes before every runbook: the rules on agents, progress, commits and what a run must never do.
+`common.md` comes before every runbook: the rules on agents, progress, commits and what a run must never do. A runbook
+with a [flow](#order-and-evidence) also gets `flow.md`.
 
 ## Order and evidence
 
@@ -44,7 +45,11 @@ Each key is one line, its entries separated by `,`.
 | `current <stage>` | that stage is skipped, or was done for the last commit |
 
 `after <stage>` and `current <stage>` name a stage that this one needs, directly or not. A flow that names an unknown
-stage, has a cycle or is mistyped makes the runbook unusable, and the dialogs say why. What the rules can't see is in
+stage, has a cycle or is mistyped makes the runbook unusable, and the dialogs say why.
+
+With a flow, the orchestrator starts with the names of the stages and the text of the first one only; `progress` prints a
+stage's text when a report unlocks it. So a stage's section has to say all that the stage needs. The words before the
+first stage are always there. What the rules can't see is in
 [Factory runs](../mods/runs/README.md#what-the-factory-cant-check).
 
 ## Approval gates

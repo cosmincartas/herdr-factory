@@ -321,5 +321,6 @@ test("goal: the dialog says which approval gates are on, and the run keeps them"
   assert.deepEqual(runbooks.map((r) => [r.name, r.gates, r.gatesError])[0], ["bug", [{ id: "fix", title: "Fix path", on: true }], null]);
   const run = await w.goal({ runbook: "bug" });
   assert.deepEqual(run.gates.map((g) => g.id), ["fix"]);
-  assert.match(await readFile(join(w.at.runs, run.id, "brief.md"), "utf8"), /Approval gate: Fix path[\s\S]*# Approval gates/);
+  assert.match(await readFile(join(w.at.runs, run.id, "brief.md"), "utf8"), /# Approval gates\n\nThis run stops for the person's approval at: Fix path/);
+  assert.match(run.stageInfo.diagnose, /Approval gate: Fix path/);
 });

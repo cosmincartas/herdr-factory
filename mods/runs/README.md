@@ -60,6 +60,10 @@ The orchestrator reports its stages with the run's `progress` script. A runbook'
 says in which order they go and what each needs, and a step that doesn't fit is refused: nothing is written, and the
 answer says what is missing and what can be done next. The four runbooks here have one.
 
+With a flow the orchestrator sees only the current stages: its brief has the names of all of them and the text of the
+first, `progress` prints the text of each stage that a report unlocks, and `progress instructions` prints those of the
+open stages again. The **Run** tab shows all of them.
+
 | The orchestrator runs, in the run folder | |
 |---|---|
 | `progress stage <stage> done "…" --result agents/<name>/<file>` | an agent's result as evidence; `<name>` starts with its role |
@@ -75,7 +79,7 @@ judges each call.
 
 Notes, `finish needs-you`, `finish failed` and **Stop** work in every state. If a process was killed while it wrote, stages
 are refused with the name of the `events.lock` to delete. A run by a runbook without a flow, or from before there were
-flows, accepts every step.
+flows, accepts every step, and gets the whole runbook in its brief.
 
 ### What the Factory can't check
 

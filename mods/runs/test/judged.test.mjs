@@ -9,8 +9,10 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { append } from "../helper/log.mjs";
 import { loadRunbooks } from "../helper/runbooks.mjs";
-import { answer, gate, listRuns, report, stageWords, start, stop } from "../helper/runs.mjs";
+import { answer, gate, listRuns, report, runStages, stageWords, start, stop } from "../helper/runs.mjs";
 import { ISSUE, flowing, git, world } from "./flowing.mjs";
+
+const STAGES = ["prepare", "scope", "design", "build", "review", "verify", "deliver"];
 
 test("order: no stage before what it needs; review and verify side by side; finish done needs them all", async (t) => {
   const w = await flowing(t);
@@ -197,6 +199,8 @@ test("a run without a flow: every word is text, any order, and it prints what it
   const { flow, ...made } = JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
   await writeFile(join(dir, "run.json"), JSON.stringify(made));
   const progress = (...args) => execFileSync(join(dir, "progress"), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const all = progress("instructions");
+  assert.deepEqual([...all.matchAll(/^## (.+)$/gm)].map((m) => m[1]), STAGES);
   assert.equal(progress("stage", "deliver", "done", "--result", "x"), "");
   assert.equal((await listRuns(w.at))[0].stages.at(-1).text, "--result x");
   assert.match(progress("finish", "needs-you", "Q?", "--option", "A"), /^Question q\w+ recorded\. A button answer arrives as "Answer to question q\w+…"\.\n$/);
@@ -214,6 +218,49 @@ test("start: run.json keeps the flow of the runbook as it was", async (t) => {
   const feature = (await loadRunbooks()).find((r) => r.name === "feature");
   assert.deepEqual(JSON.parse(await readFile(join(w.at.runs, id, "run.json"), "utf8")).flow, feature.flow);
   await assert.rejects(theirs.report(id, { type: "stage", stage: "deliver", state: "done", text: "x" }, w.at), /deliver needs/);
+});
+
+const headings = (out) => [...out.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+
+test("next stages: a report prints the text of what it unlocks, also again after a return", async (t) => {
+  const w = await flowing(t, { gates: { specs: true } }), texts = await runStages(w.id, w.at);
+  // The Run tab has every stage's text from the start.
+  assert.deepEqual(Object.keys(texts), STAGES);
+  assert.ok(Object.values(texts).every(Boolean));
+  const says = (...args) => headings(w.progress("stage", ...args));
+  assert.deepEqual(says("prepare", "working", "x"), []);
+  const out = w.stage("prepare");
+  assert.equal(out.slice(out.indexOf("\n") + 1), `\n## scope\n\n${texts.scope}\n`);
+  assert.ok(texts.scope.includes("**Approval gate: Specs.**"));
+  await w.file("criteria.md");
+  assert.equal(w.progress("gate", "specs").includes("##"), false);
+  w.progress("gate-answer", "specs", "approved");
+  assert.deepEqual(says("scope", "done", "ok"), ["design"]);
+  assert.deepEqual(says("design", "skipped"), ["build"]);
+  assert.deepEqual(says("build", "working", "x"), []);
+  assert.deepEqual(says("build", "working", "still"), []);
+  assert.deepEqual(says("build", "failed", "x"), []); // it was open already
+  await w.commit();
+  assert.deepEqual(says("build", "done", "ok"), ["review", "verify"]);
+  assert.deepEqual(says("review", "working", "x"), []);
+  assert.deepEqual(says("build", "working", "again"), []);
+  await w.commit();
+  assert.deepEqual(says("build", "done", "ok"), ["review", "verify"]);
+});
+
+test("instructions: the open stages' texts again, in every state of the run", async (t) => {
+  const w = await flowing(t), texts = await runStages(w.id, w.at), now = () => w.progress("instructions");
+  assert.equal(now(), `## prepare\n\n${texts.prepare}\n`);
+  await w.built();
+  assert.deepEqual(headings(now()), ["review", "verify"]);
+  w.stage("review", "working");
+  w.ask();
+  assert.equal(now(), `## review\n\n${texts.review}\n\n## verify\n\n${texts.verify}\n`);
+  w.progress("question-answer", "go");
+  await w.reviewed(); await w.verified(); await w.file("report.md"); w.stage("deliver");
+  assert.equal(now(), "No stage is open: every one is done or skipped.\n");
+  w.progress("finish", "done");
+  assert.equal(now(), "No stage is open: every one is done or skipped.\n");
 });
 
 test("stageWords: --result and --exception are taken out of the words", () => {
