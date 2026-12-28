@@ -8,7 +8,7 @@ import { spaces, terminals } from "herdr";
 import { OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "./dashboard.js";
 import { bars, goTo, refOf, titleOf } from "./run-state.js";
 import { runsError, runsNow } from "./run-store.js";
-import { color, dot } from "./run-ui.js";
+import { color, dot, reviewButton } from "./run-ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
@@ -187,10 +187,10 @@ const goButton = (view, t, run, open) => {
   return to ? button(t, "go-" + run.id, "Go to its space", () => goThere(view, to)) : null;
 };
 
-/** One run. One that needs the person stands out, with its question in full and Answer when a terminal waits. */
+/** One run. One that needs the person stands out, with its question in full and Review at an approval gate, else Answer when a terminal waits. */
 function card(view, t, e, open, now) {
   const { run: r, c } = e, on = r.id === view.runSelected, needs = e.group === "needs";
-  const go = goButton(view, t, r, open), failed = failure(view, t, r), said = stateOf(e);
+  const review = reviewButton(t, r, c), go = goButton(view, t, r, open), failed = failure(view, t, r), said = stateOf(e);
   const state = div().id("run-state:" + r.id).w_full().min_w(0).text_size(12).text_color(c.kind === "failed" ? t.blocked : needs ? t.foreground : t.muted);
   return v_flex().id("card-" + r.id).flex_none().gap(6).p(10).rounded(8).cursor_pointer()
     .border(1).border_color(on ? t.accent : needs ? t.blocked : t.border).bg(on ? t.selected : t.surface)
@@ -209,8 +209,9 @@ function card(view, t, e, open, now) {
     .child(stageBars(t, e))
     .child(needs ? state.child(said) : state.truncate().tooltip(said).child(said))
     .when(!!failed, (el) => el.child(failed))
-    .when(!!c.terminal || !!go, (el) => el.child(h_flex().flex_wrap().gap(8)
-      .when(!!c.terminal, (row) => row.child(button(t, "answer-" + r.id, "Answer", () => view.answerRun(c.terminal), true)))
+    .when(!!review || !!c.terminal || !!go, (el) => el.child(h_flex().flex_wrap().gap(8)
+      .when(!!review, (row) => row.child(review)) // opens over the screen, which stays
+      .when(!review && !!c.terminal, (row) => row.child(button(t, "answer-" + r.id, "Answer", () => view.answerRun(c.terminal), true)))
       .when(!!go, (row) => row.child(go))));
 }
 

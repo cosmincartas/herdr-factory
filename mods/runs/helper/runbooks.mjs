@@ -1,5 +1,9 @@
 // Runbooks: <repo>/runbooks/<name>.md, a header and one "## <stage>" section per stage.
-// common.md holds the rules every run gets, before the runbook.
+// common.md holds the rules every run gets, before the runbook; gates.md those of a run with an approval gate.
+// An approval gate is a block that ends its stage's section, part of the text only when it is switched on:
+//   <!-- gate <id>: <Title> -> <file>.md -->
+//   …what the orchestrator is told…
+//   <!-- /gate -->
 
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +12,35 @@ import { fileURLToPath } from "node:url";
 export const FOLDER = fileURLToPath(new URL("../../../runbooks/", import.meta.url));
 const list = (s) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
-/** Text → { name, title, description, match, branch, stages, sections, default, body }. Throws what is wrong with it. */
+const BLOCK = /^<!-- gate ([a-z0-9-]+): (.+?) -> ([a-z0-9][a-z0-9-]*\.md) -->\n([\s\S]*?)^<!-- \/gate -->$/gm;
+const SPACED = new RegExp("\\s*" + BLOCK.source, "gm"); // a block and the blank lines before it
+const RESERVED = ["brief.md", "issue.md", "goal.md", "report.md"]; // files of a run that aren't a gate's document
+
+/** The blocks of a runbook's text → [{ id, title, stage, file }]. Throws what is wrong: a typo never loses a gate. */
+function gateBlocks(body) {
+  const gates = [...body.matchAll(BLOCK)].map((m) => {
+    const [all, id, title, file, text] = m, stage = [...body.slice(0, m.index).matchAll(/^## (.+)$/gm)].pop()?.[1].trim();
+    const bad = (why) => { throw new Error(`gate ${id}: ${why}`); };
+    if (!stage) bad("it is before the first stage");
+    if ([...title].length > 40) bad("its title has at most 40 characters");
+    if (RESERVED.includes(file)) bad(`${file} can't be its document`);
+    if (!text.trim()) bad("it has no text");
+    if (/^(## |<!-- gate)/m.test(text)) bad("its text has a ## or a gate line");
+    if (!/^(?:[ \t]*\n)*(?:## |$)/.test(body.slice(m.index + all.length))) bad("it must end its stage");
+    return { id, title, stage, file };
+  });
+  if (new Set(gates.map((g) => g.id)).size < gates.length) throw new Error("two gates have the same id");
+  const odd = /^<!--\s*\/?\s*gate\b.*$/m.exec(body.replace(BLOCK, ""));
+  if (odd) throw new Error(`not a gate block: ${odd[0]}`);
+  return gates;
+}
+
+const split = (body, stages) => { const texts = body.split(/^## .+$/m).slice(1); return Object.fromEntries(stages.map((s, i) => [s, texts[i].trim()])); };
+
+/**
+ * Text → { name, title, description, match, branch, stages, sections, default, body, gates, render }. Throws what is
+ * wrong with it. `sections` and `body` are without any gate; `render(on)` is the body with those of the ids in `on`.
+ */
 export function parseRunbook(text) {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text.replace(/\r\n/g, "\n"));
   if (!m) throw new Error("no --- header");
@@ -20,13 +52,15 @@ export function parseRunbook(text) {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(branch)) throw new Error('"branch" must be a-z, 0-9 and -, without a /');
   const titles = [...m[2].matchAll(/^## (.+)$/gm)].map((x) => x[1].trim());
   if (titles.join() !== stages.join()) throw new Error(`"stages" (${stages.join(", ")}) must match the ## sections in order (${titles.join(", ")})`);
-  const texts = m[2].split(/^## .+$/m).slice(1), sections = Object.fromEntries(stages.map((s, i) => [s, texts[i].trim()]));
-  return { name: head.name, title: head.title || head.name, description: head.description ?? "", match: list(head.match).map((w) => w.toLowerCase()), branch, stages, sections, default: head.default === "true", body: m[2].trim() };
+  const gates = gateBlocks(m[2]);
+  const render = (on = []) => m[2].replace(SPACED, (_all, id, _title, _file, text) => (on.includes(id) ? "\n\n" + text.trim() : "")).trim();
+  const body = render();
+  return { name: head.name, title: head.title || head.name, description: head.description ?? "", match: list(head.match).map((w) => w.toLowerCase()), branch, stages, sections: split(body, stages), default: head.default === "true", body, gates, render };
 }
 
 /** Every runbook; one that can't be read has { name, error } instead. */
 export async function loadRunbooks(folder = FOLDER) {
-  const files = (await readdir(folder)).filter((f) => f.endsWith(".md") && !["common.md", "README.md"].includes(f)).sort();
+  const files = (await readdir(folder)).filter((f) => f.endsWith(".md") && !["common.md", "gates.md", "README.md"].includes(f)).sort();
   return Promise.all(files.map(async (f) => {
     const name = f.slice(0, -3);
     try {
@@ -52,9 +86,13 @@ const fill = (text, facts) => text.replace(/\{\{(\w+)\}\}/g, (_all, k) => {
   return facts[k];
 });
 
-export async function brief(runbook, facts, folder = FOLDER) {
-  return fill((await readFile(join(folder, "common.md"), "utf8")) + `# Runbook: ${runbook.title}\n\n${runbook.body}\n`, facts);
+/** `on`: the ids of the run's gates. Without one, the text is the same as if there were no gates. */
+export async function brief(runbook, facts, folder = FOLDER, on = []) {
+  const read = (file) => readFile(join(folder, file), "utf8");
+  const rules = on.length ? "\n" + (await read("gates.md")) : "";
+  return fill((await read("common.md")) + `# Runbook: ${runbook.title}\n\n${on.length ? runbook.render(on) : runbook.body}\n${rules}`, facts);
 }
 
 /** What the runbook says per stage: { stage: text }. */
-export const stageTexts = (runbook, facts) => Object.fromEntries(Object.entries(runbook.sections).map(([s, text]) => [s, fill(text, facts)]));
+export const stageTexts = (runbook, facts, on = []) =>
+  Object.fromEntries(Object.entries(on.length ? split(runbook.render(on), runbook.stages) : runbook.sections).map(([s, text]) => [s, fill(text, facts)]));

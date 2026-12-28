@@ -34,11 +34,12 @@ Herdr's `main` layout plus:
   In the sidebar, a run's space shows its stages and whether it asks you something. A strip above its
   terminals shows the stages and the question, with an **Answer** button that opens its terminal; its **Run**
   and **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes and in a
-  space's menu, has agents go on from what you committed there, with a goal you write.
+  space's menu, has agents go on from what you committed there, with a goal you write. With an approval gate on, a
+  run stops with its specs, implementation plan or fix path until you **Review** it: approve, or comment.
 - **Factory**, in front of Files and Changes: a screen over the whole window with your projects, each a
   repository and the GitHub and Jira places its issues come from, and a Dashboard with
   every factory run: what needs you, what works and what ended, with filters, a search and each run's
-  details. A project's **Issues** tab lists its open GitHub and Jira issues (connected with OAuth, or
+  details. Its **Configuration** page switches the approval gates. A project's **Issues** tab lists its open GitHub and Jira issues (connected with OAuth, or
   Jira with an API token) in one list, with filters, details and keys; **Start work…** on one starts a factory
   run from the project's root workspace, from its default branch or one you pick, with agents working by a
   runbook. The X or Escape closes it (`factory`; see [its README](mods/factory/README.md)).

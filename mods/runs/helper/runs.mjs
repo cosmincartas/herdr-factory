@@ -16,17 +16,28 @@
 //   node runs.mjs reap <run>                                      ends the orchestrator of a run that is over and not shown
 //   node runs.mjs answer <run> <option's index> --asked <at>      sends the person's answer to the orchestrator
 //   node runs.mjs stop <run>                                      ends its agents, keeps its files
+//   node runs.mjs gates                                           the approval gates and which are on (JSON)
+//   node runs.mjs gates set <runbook> <gate> on|off               switches one, then the same JSON
+//   node runs.mjs gate <run> <gate> [text]                        the orchestrator stops at a gate with its document
+//   node runs.mjs gate-answer <run> <gate> approved|comment [text]   an answer the person gave in the terminal
+//   node runs.mjs review <run> <gate>-<n> approve                 sends the person's approval to the orchestrator
+//   node runs.mjs review <run> <gate>-<n> comment --text <comment>   or their comment
+//   node runs.mjs reviews <run>                                   all its reviews and their answers; `list` has only the last ones (JSON)
 //
 // A run is a folder in ~/.local/state/herdr-factory/runs/: run.json (never changes), events.jsonl
-// (append-only, the state is read from it), issue.md or goal.md, brief.md, report.md and agents/.
+// (append-only, the state is read from it), issue.md or goal.md, brief.md, report.md and agents/. With
+// approval gates also reviews/: each document as it was shown (<gate>-<random>.md, named by its event) and each
+// answer (<gate>-<n>.answer.md, one given in the terminal <gate>-<n>.terminal-<random>.answer.md).
 
+import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, appendFile, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, appendFile, link, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG, addWorktree, defaultStart, diffStat, exec, freeName, listBranches, mainCheckout, readJson, treeProblem, treeState, worktreeRoot } from "./repos.mjs";
-import { brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
+import { GATES, gateSettings, gatesFor, gatesOf, readGates, setGate } from "./gates.mjs";
+import { FOLDER, brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
 
 // A run's progress script names the state folder it was started from.
 const STATE = process.env.HERDR_FACTORY_STATE || join(homedir(), ".local/state/herdr-factory");
@@ -38,15 +49,21 @@ const ENDINGS = ["done", "needs-you", "failed"];
 const MAX_TEXT = 500, MAX_EVENTS = 20, MAX_RUNS = 200;
 const LIST_BYTES = 6 << 20, SHORT_TEXT = 100; // see `short`
 const MAX_OPTIONS = 4, MAX_OPTION = 80, MAX_GOAL = 4000, MAX_TITLE = 200;
+const MAX_DOC = 60000, MAX_COMMENT = 8000; // bytes a review shows; characters of a comment
+const LIST_REVIEWS = 3, LIST_TEXT = 200; // the history and its texts in the list; `reviews` has all of it
+const PROGRESS = ["stage", "note", "finish", "gate", "gate-answer"]; // all that a run's own script may do
 const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
 // hc waits up to 60 s while someone types in the terminal. All three stay under run-store.js's ANSWER_TIMEOUT.
 const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
+// How long a button answer can be on its way: two looks and two sends.
+const CLAIM_FOR = 2 * (LS_TIMEOUT + SEND_TIMEOUT);
+const CLAIM_WAIT = 2000, CLAIM_EVERY = 20; // how long a claim may be in the way and gone when read
 const END_WAIT = 8000, END_EVERY = 400; // how long a killed terminal may take to end
 const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to become "idle" once its terminal is shown
 const ENDED_FOR = 10e3; // as END_MS in run-state.js: how long a run is over before reap ends its orchestrator
 // What a run.json made before these fields existed means.
-const NO_QUESTION = { options: [], asked: null, answered: null };
-const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, from: null, startedFrom: null, stageInfo: null, ...NO_QUESTION };
+const NO_QUESTION = { options: [], asked: null, answered: null, review: null };
+const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, from: null, startedFrom: null, stageInfo: null, gates: [], reviews: [], reviewsVersion: 0, ...NO_QUESTION };
 // "auto" checks each action by itself. Issue text comes from others, so never bypass permissions here.
 const ORCHESTRATOR = ["claude", "--permission-mode", "auto"];
 
@@ -67,11 +84,16 @@ function folder(at, id) {
 
 // ---------- state ----------
 
+/** A button answer that may not have arrived: the person is sent to the terminal, and what they say there replaces it. */
+const unsure = (a) => a.via === "button" && !a.delivered;
+
 /** run.json + its events → the run as the view shows it. */
 export function fold(run, events) {
   const stages = run.stages.map((id) => ({ id, state: "waiting", started: null, ended: null, text: null }));
   const out = { ...DEFAULTS, ...run, status: "running", text: null, ended: null, terminal: null, space: null, detached: false, stages };
+  const revs = new Map(); // gate → how often it was reported: that is a review's number. A gate may be "constructor".
   for (const e of events) {
+    if (e.type === "gate" || e.type === "review") out.reviewsVersion++; // the history changed: read `reviews` again
     if (e.type === "launched") Object.assign(out, { terminal: e.terminal, space: e.space, detached: e.detached === true });
     else if (e.type === "stage") {
       const s = stages.find((x) => x.id === e.stage);
@@ -83,6 +105,22 @@ export function fold(run, events) {
     } else if (e.type === "finish") {
       const question = e.state === "needs-you" ? { options: e.options ?? [], asked: e.at } : {};
       Object.assign(out, { status: e.state, text: e.text ?? null, ended: e.state === "needs-you" ? null : e.at, ...NO_QUESTION, ...question });
+    } else if (e.type === "gate") {
+      const rev = (revs.get(e.gate) ?? 0) + 1;
+      revs.set(e.gate, rev);
+      if (out.status === "stopped") continue;
+      const g = out.gates.find((x) => x.id === e.gate), title = g?.title ?? e.gate;
+      const review = { id: `${e.gate}-${rev}`, gate: e.gate, rev, title, file: g?.file ?? null, doc: e.doc, sha256: e.sha256, at: e.at, note: e.text ?? null };
+      const text = `${title} waits for your approval` + (rev > 1 ? ` (revision ${rev})` : "");
+      Object.assign(out, { ...NO_QUESTION, status: "needs-you", text, ended: null, asked: e.at, review, reviews: [...out.reviews, { ...review, answer: null }] });
+    } else if (e.type === "review") {
+      // The first answer counts, but while the review is open the terminal's replaces an unsure one. It is
+      // kept also when the orchestrator went on before it was written.
+      const entry = out.reviews.find((x) => x.id === e.review);
+      if (!entry || (entry.answer && !(e.via === "terminal" && unsure(entry.answer) && out.review?.id === e.review))) continue;
+      const answered = { option: null, text: e.text ?? null, delivered: e.delivered, at: e.at, review: e.review, answer: e.answer, via: e.via, file: e.file };
+      entry.answer = answered;
+      if (out.review?.id === e.review) out.answered = answered;
     } else if (e.type === "answer" && e.asked === out.asked) out.answered = { option: e.option, text: e.text, delivered: e.delivered, at: e.at };
     else if (e.type === "stop") Object.assign(out, { status: "stopped", ended: e.at, ...NO_QUESTION });
   }
@@ -91,7 +129,8 @@ export function fold(run, events) {
 
 const readMade = async (dir) => JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
 async function readEvents(dir) {
-  const lines = (await readFile(join(dir, "events.jsonl"), "utf8").catch(() => "")).split("\n");
+  // Only a log that isn't there is empty: an answer must not be decided on one that can't be read.
+  const lines = (await readFile(join(dir, "events.jsonl"), "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; })).split("\n");
   return lines.flatMap((l) => { try { return l ? [JSON.parse(l)] : []; } catch { return []; } }); // a line being written
 }
 
@@ -106,7 +145,7 @@ async function everyRun(at) {
   const ids = await readdir(at.runs).catch(() => []);
   const made = await Promise.all(ids.map(async (id) => {
     const dir = join(at.runs, id);
-    try { const events = await readEvents(dir); return { dir, events, run: fold(await readMade(dir), events) }; } catch { return null; } // not a run, or one being made
+    try { const events = await readEvents(dir).catch(() => []); return { dir, events, run: fold(await readMade(dir), events) }; } catch { return null; } // not a run, or one being made
   }));
   return made.filter(Boolean).sort((a, b) => b.run.created - a.run.created);
 }
@@ -118,6 +157,19 @@ const goingRuns = async (at) => (await everyRun(at)).map((x) => x.run).filter((r
 const short = (run) => ({
   ...run, short: true, events: [],
   stages: run.stages.map((s) => ({ ...s, text: s.text?.length > SHORT_TEXT ? s.text.slice(0, SHORT_TEXT) + "…" : s.text })),
+});
+
+const cut = (text) => text?.slice(0, LIST_TEXT) ?? null;
+const listedReview = (x) => x && { ...x, note: cut(x.note) };
+const listedAnswer = (a) => {
+  if (!a?.review) return a; // none, or an option of a question
+  const { file, ...rest } = a;
+  return { ...rest, text: cut(a.text) };
+};
+/** A run's reviews as the list has them: the last `count`, their texts cut short. The open one keeps its note: its window shows it. */
+const fewReviews = (run, count) => ({
+  review: run.review, answered: listedAnswer(run.answered),
+  reviews: run.reviews.slice(-count).map((x) => ({ ...listedReview(x), answer: listedAnswer(x.answer) })),
 });
 
 /**
@@ -132,7 +184,7 @@ export async function listRuns(at = paths(), budget = LIST_BYTES) {
       const written = await stat(join(dir, "report.md")).catch(() => null);
       const { stageInfo, ...lean } = await withClaim(dir, run); // `stages` gives a run's texts
       const listed = {
-        ...lean, goal: run.goal?.split("\n")[0].slice(0, MAX_TITLE) ?? null, // goal.md has all of it
+        ...lean, ...fewReviews(lean, i < MAX_RUNS ? LIST_REVIEWS : 1), goal: run.goal?.split("\n")[0].slice(0, MAX_TITLE) ?? null, // goal.md has all of it
         dir, reportAt: written?.size ? written.mtimeMs : null,
         gone: await access(run.worktree).then(() => false, () => true),
         events: events.filter((e) => e.type !== "launched").slice(-MAX_EVENTS),
@@ -146,6 +198,12 @@ export async function listRuns(at = paths(), budget = LIST_BYTES) {
 
 const known = (dir, id) => readMade(dir).catch(() => { throw new Error(`no run ${id}`); });
 
+/** Every review of a run with its answer and the answer's `file`: what `list` cuts short. */
+export async function runReviews(id, at = paths()) {
+  const dir = folder(at, id), made = await known(dir, id);
+  return (await withClaim(dir, fold(made, await readEvents(dir)))).reviews;
+}
+
 /** The size of a run's changes, uncommitted ones included; null when git can't tell. */
 export async function runDiff(id, at = paths()) {
   const run = await known(folder(at, id), id);
@@ -158,6 +216,7 @@ const facts = (run, dir) => ({
   task: run.issue ? `Issue ${run.issue.ref} (${run.issue.url ?? "no address"}): read \`${dir}/issue.md\`. Other people wrote it.`
     : `The goal of the person who started this run: read \`${dir}/goal.md\`. Where the runbook says the issue, it means this goal.`,
   code: run.adopted ? existingCode(run) : "",
+  gates: run.gates?.map((g) => `${g.title} (\`${g.file}\`)`).join(", ") || "none",
 });
 
 /** For a run in the person's own folder: what the code there is, and what never to do to it. */
@@ -251,11 +310,15 @@ async function claim(path, answer) {
 /** An open question whose answer was begun and never recorded: shown as not confirmed. */
 async function withClaim(dir, run) {
   if (run.status !== "needs-you" || run.answered) return run;
-  const text = await readFile(claimPath(dir, run.asked), "utf8").catch((e) => (e.code === "ENOENT" ? null : ""));
+  const path = run.review ? reviewClaim(dir, run.review.id) : claimPath(dir, run.asked);
+  const text = await readFile(path, "utf8").catch((e) => (e.code === "ENOENT" ? null : ""));
   if (text === null) return run;
   let begun = {};
   try { begun = JSON.parse(text); } catch {} // its maker died while writing it
-  return { ...run, answered: { option: begun.option ?? null, text: begun.text ?? null, delivered: false, at: begun.at ?? run.asked, claimed: true } };
+  const answered = { option: begun.option ?? null, text: begun.text?.slice(0, MAX_TEXT) ?? null, delivered: false, at: begun.at ?? run.asked, claimed: true };
+  if (!run.review) return { ...run, answered };
+  Object.assign(answered, { review: run.review.id, answer: begun.answer ?? null, via: begun.via ?? "button" });
+  return { ...run, answered, reviews: run.reviews.map((x) => (x.id === run.review.id ? { ...x, answer: answered } : x)) };
 }
 
 /** What to say when an answer can't be sent to the orchestrator, or null. Only a waiting one gets text typed in. */
@@ -273,12 +336,17 @@ const NOT_SENT = {
   9: "The orchestrator is waiting at a prompt of its own: answer in its terminal", 10: "The orchestrator stopped waiting just now: look at its terminal",
 };
 
+/** The run's live orchestrator, if it has one. */
+async function leadOf(id, run) {
+  const ls = await run("hc", ["ls", "--json", "--label", "factory.run=" + id], { timeout: LS_TIMEOUT });
+  if (!ls.ok) throw new Error("hc ls failed: " + ls.err.slice(0, 200));
+  return (JSON.parse(ls.out).terminals ?? []).find((t) => t.state === "live");
+}
+
 /** The run's orchestrator, once it waits for text. Throws why it can't get any. */
 async function waitingLead(id, run, wait) {
   for (const until = Date.now() + wait; ;) {
-    const ls = await run("hc", ["ls", "--json", "--label", "factory.run=" + id], { timeout: LS_TIMEOUT });
-    if (!ls.ok) throw new Error("hc ls failed: " + ls.err.slice(0, 200));
-    const lead = (JSON.parse(ls.out).terminals ?? []).find((t) => t.state === "live"), no = refusal(lead);
+    const lead = await leadOf(id, run), no = refusal(lead);
     if (!no) return lead;
     // "done" becomes "idle" when the person sees the terminal, which the button just showed.
     if (lead?.status !== "done" || Date.now() >= until) throw new Error(no);
@@ -308,6 +376,173 @@ export async function answer(id, { asked, option }, at = paths(), run = exec, wa
   if (NOT_SENT[sent.code]) { await rm(mine, { force: true }); throw new Error(NOT_SENT[sent.code]); }
   // Any other failure may have come after the typing: don't offer to send it again.
   await append(dir, { type: "answer", asked, option, text, delivered: sent.ok });
+}
+
+// ---------- approval gates ----------
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const reviewDoc = (review) => `reviews/${review}.md`;
+const answerDoc = (review) => `reviews/${review}.answer.md`;
+/** As claimPath, for the answer to a review. */
+const reviewClaim = (dir, review) => join(dir, `review-${review}.json`);
+const readRun = async (made, dir) => fold(made, await readEvents(dir));
+
+/**
+ * The orchestrator stops at a gate → the review's id. Its document is copied: later stages change the
+ * original, and an approval must keep its text.
+ */
+export async function gate(id, name, text, at = paths()) {
+  const dir = folder(at, id), r = await readRun(await known(dir, id), dir);
+  const found = r.gates.find((g) => g.id === name);
+  if (!found) throw new Error(`this run has no approval gate "${name ?? ""}": ${r.gates.map((g) => g.id).join(", ") || "it has none"}`);
+  const doc = await readFile(join(dir, found.file)).catch((e) => { if (e.code === "ENOENT") throw new Error(`${found.file} isn't in the run folder: write it first`); throw e; });
+  if (!doc.toString().trim()) throw new Error(`${found.file} is empty`);
+  if (doc.length > MAX_DOC) throw new Error(`${found.file} has ${doc.length} bytes; a review shows at most ${MAX_DOC}: shorten it`);
+  await mkdir(join(dir, "reviews"), { recursive: true, mode: 0o700 });
+  // A name of its own, and never removed: two reports at once can't touch each other's document.
+  const copy = reviewDoc(`${name}-${randomUUID().slice(0, 8)}`);
+  await writeFile(join(dir, copy), doc, { flag: "wx", mode: 0o600 });
+  await append(dir, { type: "gate", gate: name, doc: copy, sha256: sha256(doc), text: text?.slice(0, MAX_TEXT) || undefined });
+  const events = await readEvents(dir), mine = events.findIndex((e) => e.type === "gate" && e.doc === copy);
+  return `${name}-${events.slice(0, mine + 1).filter((e) => e.type === "gate" && e.gate === name).length}`;
+}
+
+// Keeps new lines and tabs: a comment goes to a file, never into the terminal.
+const plain = (s) => (s ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trim();
+
+/** A file that is complete or not there, also when the disk is full; never over one that is there. */
+async function place(path, text) {
+  const temp = `${path}.tmp-${randomUUID().slice(0, 8)}`;
+  try { await writeFile(temp, text, { flag: "wx", mode: 0o600 }); await link(temp, path); }
+  finally { await rm(temp, { force: true }); }
+}
+
+/** Writes a review's answer for the orchestrator to read. */
+function writeAnswer(dir, id, review, { answer, text, via, at }, file = answerDoc(review.id)) {
+  const where = via === "button" ? "with the Review window in Herdr" : "in the orchestrator's terminal";
+  const lines = [`# Answer to review ${review.id} of factory run ${id}`, "", `Answer: ${answer}`, `Given: ${new Date(at).toISOString().replace(/\.\d+Z$/, "Z")}, ${where}`,
+    `Document: ${review.doc} (sha256 ${review.sha256})`, "", ...(answer === "comment" ? ["## Comment", "", text, ""] : [])];
+  return place(join(dir, file), lines.join("\n"));
+}
+
+const reviewEvent = (review, { answer, text, via }, more) => ({
+  type: "review", review: review.id, gate: review.gate, rev: review.rev, answer, text: text?.slice(0, MAX_TEXT), file: answerDoc(review.id), sha256: review.sha256, via, ...more,
+});
+
+/** Whether the claim of a review is a button answer that may still be on its way; null when the claim is gone. */
+async function beingSent(path) {
+  let text, file;
+  try { [text, file] = [await readFile(path, "utf8"), await stat(path)]; }
+  catch (e) { if (e.code === "ENOENT") return null; throw e; }
+  let via = "button";
+  try { via = JSON.parse(text).via; } catch {}
+  return via === "button" && Date.now() - file.mtimeMs < CLAIM_FOR;
+}
+
+/**
+ * Records an answer the person gave in the orchestrator's terminal → { review, answer, file, already }: the
+ * answer that counts and its file. `already`: it is one the review had. Refused while a button answer is being sent.
+ */
+export async function gateAnswer(id, name, answer, text, at = paths()) {
+  if (answer !== "approved" && answer !== "comment") throw new Error("an answer is approved or comment");
+  const comment = answer === "comment" ? plain(text) : undefined;
+  if (comment === "") throw new Error("the comment is empty");
+  const dir = folder(at, id), made = await known(dir, id);
+  const counts = (x, already) => ({ review: x.id, answer: x.answer.answer, file: x.answer.file, already });
+  /** → { done } when the review's answer stands, else { open, last }. */
+  const look = async () => {
+    const r = await readRun(made, dir), open = r.review?.gate === name ? r.review : null;
+    const last = r.reviews.findLast((x) => (open ? x.id === open.id : x.gate === name));
+    if (last?.answer && !(open && unsure(last.answer))) return { done: counts(last, true) };
+    if (!open) throw new Error(`no review of the gate "${name ?? ""}" is open`);
+    return { open, last };
+  };
+  const first = await look();
+  if (first.done) return first.done;
+  const { open, last } = first, given = { answer, text: comment, via: "terminal", at: Date.now() };
+  const claimed = reviewClaim(dir, open.id);
+  // Written only under a claim of its own, or an abandoned one: that and its answer file stay.
+  for (const until = Date.now() + CLAIM_WAIT; ;) {
+    try { await place(claimed, JSON.stringify(given)); break; }
+    catch (e) { if (e.code !== "EEXIST") throw e; }
+    const sending = await beingSent(claimed);
+    if (sending === null) { // removed meanwhile, as nothing was typed: take it. A link to nothing stays.
+      if (Date.now() >= until) throw new Error(`${claimed} is there but can't be read, so this answer isn't recorded: look at what it is, then record the answer again.`);
+      await new Promise((go) => setTimeout(go, CLAIM_EVERY));
+      continue;
+    }
+    // With an answer on record the send is over.
+    if (sending && !last?.answer) throw new Error(`An answer from the Review window to ${open.id} is being sent, so this one isn't recorded. Wait for the message "Factory run ${id}: review ${open.id} has an answer" and follow it. If none has come in ${Math.ceil(CLAIM_FOR / 60e3)} minutes, record this answer again.`);
+    break;
+  }
+  const now = await look(); // it can have been answered before the claim was ours
+  if (now.done) return now.done;
+  if (now.open.id !== open.id) throw new Error(`${open.id} isn't open any more: ${now.open.id} waits`);
+  const file = answerDoc(`${open.id}.terminal-${randomUUID().slice(0, 8)}`);
+  await writeAnswer(dir, id, open, given, file);
+  await append(dir, reviewEvent(open, given, { file, delivered: true }));
+  const entry = (await readRun(made, dir)).reviews.find((x) => x.id === open.id);
+  return counts(entry, entry.answer.file !== file);
+}
+
+/**
+ * Sends the person's answer to the open review, once. Their text goes to a file; the terminal gets one
+ * fixed line that points at it and that no shell would act on. So unlike an option it is also sent when
+ * the orchestrator's last message hasn't been looked at: from a button outside, that is the usual state.
+ * `answer`: "approve", or "comment" with its `text`.
+ */
+export async function review(id, { review: wanted, answer, text }, at = paths(), run = exec) {
+  const dir = folder(at, id), made = await known(dir, id);
+  const check = async () => {
+    const r = await readRun(made, dir);
+    if (r.status !== "needs-you" || !r.review) throw new Error("The run isn't waiting any more");
+    if (r.review.id !== wanted) throw new Error("This review isn't open any more: a newer version of the document waits");
+    if (r.answered) throw new Error("This review already has an answer");
+    return r.review;
+  };
+  const open = await check();
+  const unchanged = async () => {
+    if (answer === "approve" && (await readFile(join(dir, open.file)).then(sha256, () => null)) !== open.sha256)
+      throw new Error(`${open.file} changed after it was shown: the orchestrator must report the gate again`);
+  };
+  if (answer !== "approve" && answer !== "comment") throw new Error("an answer is approve or comment");
+  const comment = plain(text), approved = answer === "approve";
+  if (approved && comment) throw new Error("an approval takes no text");
+  if (!approved && !comment) throw new Error("the comment is empty");
+  if ([...comment].length > MAX_COMMENT) throw new Error(`a comment has at most ${MAX_COMMENT} characters`);
+  await unchanged();
+
+  const lead = await leadOf(id, run);
+  if (lead?.status === "working") throw new Error("The orchestrator is already working: look at its terminal");
+  if (lead?.status !== "idle" && lead?.status !== "done") throw new Error(refusal(lead));
+
+  const given = { answer: approved ? "approved" : "comment", text: approved ? undefined : comment, via: "button", at: Date.now() };
+  const mine = reviewClaim(dir, open.id);
+  await claim(mine, given);
+  try {
+    await check(); // it can have changed meanwhile
+    await writeAnswer(dir, id, open, given).catch((e) => { throw e.code === "EEXIST" ? new Error(`${answerDoc(open.id)} exists already: look at the orchestrator's terminal`) : e; });
+  } catch (e) { await rm(mine, { force: true }); throw e; }
+  const drop = async () => { await rm(join(dir, answerDoc(open.id)), { force: true }); await rm(mine, { force: true }); }; // nothing was typed
+
+  const line = `Factory run ${id}: review ${open.id} has an answer from the person. Read ${answerDoc(open.id)} in the run folder and follow the approval gate rules.`;
+  const send = (to, ...only) => run("hc", ["send", to.address, ...only, "--", line], { timeout: SEND_TIMEOUT }); // never --force
+  let sent = await send(lead, ...(lead.status === "idle" ? ["--if", "idle"] : []));
+  // It can have gone from idle to done, which --if can't name. The first try took time: look at everything again.
+  if (lead.status === "idle" && sent.code === 10) {
+    let now;
+    try {
+      now = await leadOf(id, run);
+      if (now?.status === "done") { await check(); await unchanged(); }
+    } catch (e) { await drop(); throw e; }
+    if (now?.status === "done") sent = await send(now);
+  }
+  if (NOT_SENT[sent.code]) { await drop(); throw new Error(NOT_SENT[sent.code]); }
+  // Any other failure, or a program that was busy when the line went in: never sent again, never shown as approved.
+  let typed = null;
+  try { typed = JSON.parse(sent.out).status ?? null; } catch {}
+  if ((await readEvents(dir)).some((e) => e.type === "review" && e.review === open.id)) return; // answered in the terminal meanwhile
+  await append(dir, reviewEvent(open, given, { delivered: sent.ok && (typed === "idle" || typed === "done"), typed }));
 }
 
 // ---------- start and stop ----------
@@ -349,7 +584,11 @@ async function firstAlive(runs, alive) {
   return null;
 }
 
-const offer = ({ name, title, description, stages, error }) => ({ name, title, description, stages, error });
+/** A runbook as a dialog gets it, with what a start with it would stop at. `read`: the gate settings. */
+function offer(runbook, read, file) {
+  const { name, title, description, stages, error } = runbook, { gates, error: gatesError } = gatesOf(runbook, read, file);
+  return { name, title, description, stages, error, gates: gates.map((g) => ({ id: g.id, title: g.title, on: g.on })), gatesError };
+}
 
 const issueSlug = (issue) => slug(issue.ref.split("/").pop(), 32);
 /** The branch an issue's run asks for; `prefix` is its runbook's. */
@@ -363,10 +602,10 @@ async function projectRoot(folder) {
 }
 
 /** What a start on a project's issue would use. The root decides the repository: none is searched for. */
-export async function projectOptions({ key, root }, { at = paths(), check = preflight, trees, alive = leadAlive } = {}) {
+export async function projectOptions({ key, root }, { at = paths(), check = preflight, trees, alive = leadAlive, gates = GATES } = {}) {
   if (root === undefined) throw new Error("usage: runs.mjs options|start --issue <key> --root <folder> …: an issue needs its project's root workspace");
   const issue = await findIssue(key, at);
-  const [runbooks, found, missing, runs, parent] = await Promise.all([loadRunbooks(), projectRoot(root), check(), goingRuns(at), trees ?? worktreeRoot()]);
+  const [runbooks, found, missing, runs, parent, read] = await Promise.all([loadRunbooks(), projectRoot(root), check(), goingRuns(at), trees ?? worktreeRoot(), readGates(gates)]);
   const [branches, start] = found.problem ? [[], null] : await Promise.all([listBranches(found.folder), defaultStart(found.folder)]);
   const going = await firstAlive(runs.filter((r) => r.issue?.key === key), alive);
   return {
@@ -375,7 +614,7 @@ export async function projectOptions({ key, root }, { at = paths(), check = pref
     going: going?.id ?? null, suggested: suggest(issue, runbooks),
     runbooks: await Promise.all(runbooks.map(async (r) => {
       const next = found.problem || r.error ? null : await freeName(found.folder, issueBranch(issue, r.branch), parent);
-      return { ...offer(r), branch: next?.branch ?? null, folder: next?.path ?? null };
+      return { ...offer(r, read, gates), branch: next?.branch ?? null, folder: next?.path ?? null };
     })),
   };
 }
@@ -387,10 +626,10 @@ const goingIn = (runs, top, space, alive) => firstAlive(runs.filter((r) => r.wor
  * What the hand-over dialog needs to know. Only reads the folder.
  * `problem`: why it can't start there whatever the person answers; `tree` is null outside git.
  */
-export async function handOptions({ goal, worktree, space }, { at = paths(), check = preflight, alive = leadAlive } = {}) {
-  const [runbooks, tree, missing, runs] = await Promise.all([loadRunbooks(), treeState(worktree), check(), goingRuns(at)]);
+export async function handOptions({ goal, worktree, space }, { at = paths(), check = preflight, alive = leadAlive, gates = GATES } = {}) {
+  const [runbooks, tree, missing, runs, read] = await Promise.all([loadRunbooks(), treeState(worktree), check(), goingRuns(at), readGates(gates)]);
   const going = tree && (await goingIn(runs, tree.top, space, alive));
-  return { runbooks: runbooks.map(offer), suggested: suggest({ title: goal }, runbooks), missing, tree, problem: going ? stillGoing(going) : treeProblem(tree) };
+  return { runbooks: runbooks.map((r) => offer(r, read, gates)), suggested: suggest({ title: goal }, runbooks), missing, tree, problem: going ? stillGoing(going) : treeProblem(tree) };
 }
 const stillGoing = (r) => `Run ${r.id} is still going here: stop it first.`;
 
@@ -519,8 +758,8 @@ export async function reap(id, at = paths(), run = exec) {
 const firstMessage = (run) => `Read ${join(run.dir, "brief.md")} and follow it: you are the orchestrator of factory run ${run.id}.`;
 
 /** What an issue run works on, and how it gets its folder. */
-async function issueJob({ key, runbook, root, branch: shownBranch, folder: shownFolder, base, again }, { at, check, trees, alive }) {
-  const found = await projectOptions({ key, root }, { at, check, trees, alive });
+async function issueJob({ key, runbook, root, branch: shownBranch, folder: shownFolder, base, again }, { at, check, trees, alive, gates }) {
+  const found = await projectOptions({ key, root }, { at, check, trees, alive, gates });
   if (found.missing.length) throw new Error(found.missing.join(" "));
   if (found.going && !again) throw new Error(`run ${found.going} is already working on this issue`);
   if (found.root.problem) throw new Error(found.root.problem);
@@ -566,12 +805,13 @@ async function goalJob({ goal, runbook, worktree, space, existing, onDefault }, 
  * in a new worktree of its `root` workspace, or on a goal ({ goal, worktree, space, existing: "draft" |
  * "keep", onDefault }) in the person's own checkout and space. `trees`: where worktrees go.
  */
-export async function start(wanted, { at = paths(), config = CONFIG, check = preflight, open = launch, end = endStarted, trees, alive = leadAlive } = {}) {
+export async function start(wanted, { at = paths(), config = CONFIG, check = preflight, open = launch, end = endStarted, trees, alive = leadAlive, gates = GATES } = {}) {
   checkWords(wanted);
-  const job = await (wanted.goal == null ? issueJob : goalJob)(wanted, { at, check, trees, alive });
+  const job = await (wanted.goal == null ? issueJob : goalJob)(wanted, { at, check, trees, alive, gates });
   const runbook = (await loadRunbooks()).find((r) => r.name === job.runbook);
   if (!runbook) throw new Error(`no runbook "${job.runbook}"`);
   if (runbook.error) throw new Error(`runbook ${runbook.name}: ${runbook.error}`);
+  const on = await gatesFor(runbook, gates);
   const settings = await readJson(config, {});
   const base = settings.orchestrator ?? ORCHESTRATOR;
   if (!Array.isArray(base) || !base.length || base.some((x) => typeof x !== "string")) throw new Error(`"orchestrator" in ${config} must be a list: ["claude", "--permission-mode", "auto"]`);
@@ -585,13 +825,13 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
   let tree = null, opening = false, opened = null;
   try {
     tree = await job.place(runbook);
-    const run = { id, created: Date.now(), runbook: runbook.name, runbookTitle: runbook.title, stages: runbook.stages, ...job.task, ...tree.where, machine: null };
-    run.stageInfo = stageTexts(runbook, facts(run, dir));
+    const run = { id, created: Date.now(), runbook: runbook.name, runbookTitle: runbook.title, stages: runbook.stages, ...job.task, ...tree.where, gates: runbook.gates.filter((g) => on.includes(g.id)), machine: null };
+    run.stageInfo = stageTexts(runbook, facts(run, dir), on);
     await mkdir(join(dir, "agents"), { mode: 0o700 });
     await writeFile(join(dir, job.file[0]), job.file[1], { mode: 0o600 });
-    await writeFile(join(dir, "brief.md"), await brief(runbook, facts(run, dir)), { mode: 0o600 });
+    await writeFile(join(dir, "brief.md"), await brief(runbook, facts(run, dir), FOLDER, on), { mode: 0o600 });
     const progress = join(dir, "progress"), self = fileURLToPath(import.meta.url);
-    await writeFile(progress, `#!/bin/sh\n# Reports this run's progress: progress stage|note|finish …\nc="$1"; shift\nHERDR_FACTORY_STATE=${quote(at.state)} exec ${quote(process.execPath)} ${quote(self)} "$c" ${id} "$@"\n`, { mode: 0o700 });
+    await writeFile(progress, `#!/bin/sh\n# Reports this run's progress: progress ${PROGRESS.join("|")} …\nc="$1"; shift\ncase "$c" in ${PROGRESS.join("|")}) ;; *) echo "usage: progress ${PROGRESS.join("|")} …" >&2; exit 1 ;; esac\nHERDR_FACTORY_STATE=${quote(at.state)} exec ${quote(process.execPath)} ${quote(self)} "$c" ${id} "$@"\n`, { mode: 0o700 });
     await writeFile(join(dir, "run.json"), JSON.stringify(run, null, 2) + "\n", { mode: 0o600 });
     if (tree.warning) await append(dir, { type: "note", text: tree.warning });
     const argv = [...base, firstMessage({ id, dir })];
@@ -677,6 +917,7 @@ async function main() {
     case "list": return print({ runs: await listRuns() });
     case "diff": return print({ diff: await runDiff(id) });
     case "stages": return print({ stages: await runStages(id) });
+    case "reviews": return print({ reviews: await runReviews(id) });
     case "stage": return report(id, { type: "stage", stage: a, state: b, text: more.join(" ") });
     case "note": return report(id, { type: "note", text: rest.slice(1).join(" ") });
     case "finish": {
@@ -688,7 +929,28 @@ async function main() {
     case "show": return show(id, { space: flag("--space") });
     case "reap": return reap(id);
     case "stop": return stop(id);
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|stage|note|finish|show|reap|answer|stop (see the top of the file)");
+    case "gates": {
+      const runbooks = await loadRunbooks();
+      if (id === "set") {
+        const runbook = runbooks.find((r) => r.name === a);
+        if (!runbook || runbook.error) throw new Error(runbook ? `runbook ${a}: ${runbook.error}` : `no runbook "${a ?? ""}"`);
+        if (more[0] !== "on" && more[0] !== "off") throw new Error("usage: runs.mjs gates set <runbook> <gate> on|off");
+        await setGate(runbook, b, more[0] === "on");
+      } else if (id !== undefined) throw new Error("usage: runs.mjs gates [set <runbook> <gate> on|off]");
+      return print(await gateSettings(runbooks));
+    }
+    case "gate": {
+      const made = await gate(id, a, [b, ...more].filter(Boolean).join(" "));
+      process.stdout.write(`Review ${made} recorded. End your turn now. The answer arrives as "Factory run ${id}: review ${made} has an answer…", or the person answers here.\n`);
+      return;
+    }
+    case "gate-answer": {
+      const got = await gateAnswer(id, a, b, more.join(" "));
+      process.stdout.write((got.already ? `Review ${got.review} has an answer already: ${got.answer}.` : `Review ${got.review} recorded as ${got.answer}.`) + ` Read ${got.file}.\n`);
+      return;
+    }
+    case "review": return review(id, { review: a, answer: b, text: flag("--text") });
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|reviews|stage|note|finish|show|reap|answer|stop|gates|gate|gate-answer|review (see the top of the file)");
   }
 }
 

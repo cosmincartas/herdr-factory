@@ -21,8 +21,8 @@ const live = (t) => t?.state === "live";
 export const label = (t) => t.name || t.template || t.address;
 
 /**
- * { kind, text, terminal? }: kind is working | needs | done | failed | stopped.
- * `terminal` is where the person can act.
+ * { kind, text, terminal?, review? }: kind is working | needs | done | failed | stopped.
+ * `terminal` is where the person can act; `review` is the review that waits for their approval.
  */
 export function condition(run, terminals, now) {
   if (run.status === "done") return { kind: "done", text: run.text ?? "Finished" };
@@ -31,7 +31,7 @@ export function condition(run, terminals, now) {
   const lead = orchestratorOf(run, terminals);
   if (run.status === "needs-you") {
     const needs = (text) => ({ kind: "needs", text, terminal: live(lead) ? lead.address : null }), { answered } = run;
-    if (!answered) return needs(run.text ?? "It has a question for you");
+    if (!answered) return { ...needs(run.text ?? "It has a question for you"), ...(run.review ? { review: run.review.id } : {}) };
     if (!answered.delivered) return needs("Not sure that your answer arrived: look at the orchestrator's terminal");
     if (!live(lead)) return { kind: "failed", text: LOST };
     if (lead.status === "blocked") return needs("The orchestrator is waiting for your answer");
@@ -97,6 +97,17 @@ export function canHandOver(space, runs, spaces) {
 
 /** How the dialog for that opens. A window: the person can commit in the Changes tab beside it. */
 export const handOverWindow = (space) => ({ mod: "runs", kind: "window", key: "handover", width: 620, height: 640, props: { part: "handover", space } });
+
+/** How the review window of a run opens: a dialog, so that it lies over the Factory's screen. `under`: the overlay it was opened from. */
+export const reviewWindow = (id, under) => ({ mod: "runs", kind: "dialog", modal: true, width: 0.7, height: 0.85, props: { part: "review", run: id, ...(under ? { under } : {}) } });
+
+/** What a dialog that starts a run says about the approval gates of a runbook from `options`; "" for one without any. */
+export function gatesText(runbook) {
+  if (runbook?.gatesError) return runbook.gatesError;
+  if (!runbook?.gates?.length) return "";
+  const on = runbook.gates.filter((g) => g.on).map((g) => g.title);
+  return on.length ? `Stops for your approval at: ${on.join(", ")}.` : "No approval gate is on.";
+}
 
 /** The open space of a run: the one it started in, else one on this computer in its worktree. */
 export const openSpace = (run, spaces) => spaces.find((s) => s.id === run.space) ?? spaces.find((s) => !s.machine && inside(s.folder, run.worktree)) ?? null;

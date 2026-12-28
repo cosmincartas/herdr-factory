@@ -5,7 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { home, panes, spaces, window } from "herdr";
-import { placeOf } from "./run-state.js";
+import { gatesText, placeOf } from "./run-state.js";
 import { command, refresh } from "./run-store.js";
 import { button, heading, hold } from "./run-ui.js";
 
@@ -75,6 +75,8 @@ export class HandOver {
 
   chosen() { return this.runbook ?? this.info?.suggested ?? null; }
 
+  runbookChosen() { return this.info?.runbooks.find((r) => r.name === this.chosen()); }
+
   /** What keeps it from starting, as sentences. */
   blockers() {
     const i = this.info;
@@ -83,7 +85,7 @@ export class HandOver {
 
   ready() {
     const i = this.info, goal = this.goal.value().trim();
-    return Boolean(i?.tree && !this.looking && !this.blockers().length && !i.tree.changed && goal && goal.length <= MAX_GOAL && this.chosen() && (!i.tree.isDefault || this.onDefault));
+    return Boolean(i?.tree && !this.looking && !this.blockers().length && !this.runbookChosen()?.gatesError && !i.tree.changed && goal && goal.length <= MAX_GOAL && this.chosen() && (!i.tree.isDefault || this.onDefault));
   }
 
   async start(cx) {
@@ -126,6 +128,7 @@ export class HandOver {
 
   render(t) {
     const i = this.info, tree = i?.tree, length = this.goal.value().trim().length, blockers = this.blockers();
+    const book = this.runbookChosen(), gates = gatesText(book);
     const warn = (text, k) => div().id("warn-" + k).flex_none().text_size(12).text_color(t.blocked).child(text);
     return v_flex().id("handover").size_full().p(18).gap(12).bg(t.surface).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); if (!this.busy) this.close(); } })
@@ -142,7 +145,8 @@ export class HandOver {
           .children(EXISTING.map(([id, title, about]) => this.option(t, "existing-" + id, title, about, this.existing === id, () => { this.existing = id; }))))
         .when(!!i, (el) => el.child(v_flex().flex_none().gap(6).child(heading(t, "Runbook"))
           .children(i.runbooks.map((r) => this.option(t, "runbook-" + r.name, r.title + (r.name === i.suggested ? " (suggested)" : ""), r.error ? "Can't be used: " + r.error : r.description,
-            r.name === this.chosen(), r.error ? null : () => { this.runbook = r.name; }))))))
+            r.name === this.chosen(), r.error ? null : () => { this.runbook = r.name; })))
+          .when(!!gates, (x) => x.child(book.gatesError ? warn(gates, "gates") : div().id("gates").flex_none().text_size(12).child(gates))))))
       .when(!!tree?.isDefault, (el) => el.child(h_flex().id("on-default").flex_none().gap(8).items_center().cursor_pointer().on_mouse_down("left", hold)
         .on_click((_e, cx) => { if (!this.busy) this.onDefault = !this.onDefault; cx.notify(); })
         .child(div().flex_none().w(16).h(16).rounded(4).border(1).border_color(this.onDefault ? t.accent : t.input).text_size(11).text_center().child(this.onDefault ? "✓" : ""))

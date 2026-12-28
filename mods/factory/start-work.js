@@ -5,7 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run, spaces } from "herdr";
-import { goTo } from "./run-state.js";
+import { gatesText, goTo } from "./run-state.js";
 import { command, refresh, runsNow } from "./run-store.js";
 import { short, StartFrom } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
@@ -57,7 +57,7 @@ class StartWork {
 
   chosen() { return this.info?.runbooks.find((r) => r.name === this.runbook && !r.error) ?? null; }
 
-  ready() { return Boolean(!this.busy && !this.looking && this.chosen() && !this.info.root.problem && !this.info.missing.length); }
+  ready() { return Boolean(!this.busy && !this.looking && this.chosen() && !this.chosen().gatesError && !this.info.root.problem && !this.info.missing.length); }
 
   /** The command to the space of the run that is already going, or null. */
   there() {
@@ -121,6 +121,7 @@ class StartWork {
   render(t) {
     const i = this.info, chosen = this.chosen(), going = i?.going, to = going && !this.busy ? this.there() : null;
     const from = this.from.usable(i) ? this.from.current(i) : null;
+    const gates = gatesText(chosen); // read-only: Configuration switches them
     const line = (id, text, color = t.blocked) => div().id(id).flex_none().text_size(12).text_color(color).child(text);
     const card = (r) => {
       const on = r.name === this.runbook && !r.error;
@@ -140,6 +141,7 @@ class StartWork {
         .when(this.from.usable(i), (el) => el.children(this.from.render(t, i, this.busy)))
         .when(!!chosen?.branch, (el) => el.child(line("start-where",
           `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}${from ? `, from ${short(from.name)}` : ""}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted).min_w(0)))
+        .when(!!gates, (el) => el.child(line("start-gates", gates, chosen.gatesError ? t.blocked : t.muted)))
         .when(!!i.root.problem, (el) => el
           .child(line("start-root", i.root.problem))
           .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))

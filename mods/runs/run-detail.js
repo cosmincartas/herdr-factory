@@ -1,5 +1,5 @@
 // One run's details, as Past runs and the Factory's Dashboard show them: state, stages, agents,
-// changes, report, activity, Answer, Go to its space, Open issue and Stop. The screen says how a
+// approvals, changes, report, activity, Review or Answer, Go to its space, Open issue and Stop. The screen says how a
 // terminal is opened and how to go to a space: both close it.
 // Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
@@ -8,7 +8,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { spaces } from "herdr";
 import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command } from "./run-store.js";
-import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, stageRow } from "./run-ui.js";
+import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, reviewButton, stageRow } from "./run-ui.js";
 
 export const goes = (r) => ["running", "needs-you"].includes(r.status);
 
@@ -18,12 +18,12 @@ export class RunDetail {
     this.open = open;
     this.go = go;
     this.stopper = new Stopper();
-    this.extra = {}; // the shown run's { id, diff, report, reportAt, and load's read numbers }
+    this.extra = {}; // the shown run's { id, diff, report, reportAt, history, historyError, and load's read numbers }
   }
 
-  /** What the list leaves out, for the shown run only: its report and the size of its changes. */
+  /** What the list leaves out, for the shown run only: its report, the size of its changes and its older reviews. */
   load(r, cx) {
-    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0, reported: 0, diffed: 0 };
+    if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0, reported: 0, diffed: 0, history: null, historyError: "", version: 0, histories: 0 };
     const x = this.extra;
     // Reads are numbered as they start: a slow one can end after a newer one, and is dropped then. One that
     // a later read is only on its way behind still shows, else updates faster than the read would show nothing.
@@ -35,6 +35,20 @@ export class RunDetail {
         if (n <= x.reported) return;
         x.reported = n;
         x.report = report;
+        cx.notify();
+      });
+    }
+    // Not the listed reviews: an answer can come to one the list has already dropped.
+    const version = r.reviewsVersion ?? 0; // 0: there is no history
+    if (x.version !== version) {
+      x.version = version;
+      const n = ++x.histories;
+      cx.spawn(async (cx) => {
+        let history = null, error = "";
+        try { history = (await command(["reviews", r.id])).reviews; } catch (e) { error = e.message; }
+        if (n !== x.histories) return;
+        x.history = history;
+        x.historyError = error;
         cx.notify();
       });
     }
@@ -64,11 +78,19 @@ export class RunDetail {
   draw(t, r, all) {
     const now = Date.now(), c = condition(r, all, now), over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
     const lead = orchestratorOf(r, all), agents = agentsOf(r, all);
-    const to = goTo(r, spaces()), { diff, report } = this.extra.id === r.id ? this.extra : {};
+    const to = goTo(r, spaces()), { diff, report, history, historyError } = this.extra.id === r.id ? this.extra : {};
     // By hand: the app's engine ignores toLocaleTimeString's options, and a long time wraps.
     const two = (n) => String(n).padStart(2, "0");
     const time = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
-    const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type);
+    const date = (at) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${time(at)}`; };
+    // Never "approved" unless it was delivered.
+    const said = (a) => (!a.delivered ? "not sure that the answer arrived" : a.answer === "approved" ? "approved" : "commented");
+    const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type === "gate" ? `${e.gate} waits for approval` : e.type === "review" ? `${e.review} ${said(e)}` : e.type);
+    // The list has a run's last reviews only, with short comments: those show until the history is read.
+    // A claim isn't recorded and can go without an event: it shows from the list, never from the history read.
+    const answers = (history ?? r.reviews ?? []).filter((x) => x.answer && !x.answer.claimed), review = reviewButton(t, r, c);
+    const claimed = r.reviews?.find((x) => x.answer?.claimed);
+    if (claimed && !answers.some((x) => x.id === claimed.id)) answers.push(claimed);
     return v_flex().p(16).gap(16)
       .child(v_flex().gap(4)
         .child(div().text_size(16).font_semibold().child(titleOf(r)))
@@ -76,7 +98,15 @@ export class RunDetail {
       .child(h_flex().gap(10).items_center().px(12).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
         .child(dot(t, c.kind))
         .child(div().flex_1().min_w(0).child(c.text))
-        .when(!!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal), t, true))))
+        .when(!!review, (el) => el.child(review))
+        .when(!review && !!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal), t, true))))
+      .when(answers.length > 0 || !!historyError, (el) => el.child(v_flex().gap(7).child(heading(t, "Approvals"))
+        .when(!!historyError, (x) => x.child(div().id("history-error").text_size(12).text_color(t.blocked).child(`Couldn't read all of them: ${historyError}`)))
+        .children(answers.map((x) => v_flex().id("approval-" + x.id).gap(2).text_size(12.5)
+          .child(div().child(`${x.title}, revision ${x.rev}: ${said(x.answer)}`))
+          .child(div().text_size(11.5).text_color(t.dim).child(date(x.answer.at) + (x.answer.via === "terminal" ? " in the orchestrator's terminal" : "")))
+          .when(x.answer.answer === "comment", (y) => y.child(div().text_color(t.muted).child(x.answer.text ?? "")))
+          .when(x.answer.answer === "comment" && x.answer.text?.length >= 500 && !!x.answer.file, (y) => y.child(div().text_size(11.5).text_color(t.dim).child(`All of it: ${r.dir}/${x.answer.file}`)))))))
       .child(v_flex().gap(7).child(heading(t, "Stages")).children(r.stages.map((s) => stageRow(t, r, s, over))))
       .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))
         .when(!!lead, (x) => x.child(this.agent(t, lead, "orchestrator")))

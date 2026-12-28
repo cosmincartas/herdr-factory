@@ -1,0 +1,104 @@
+// The Configuration page of the Factory screen: the approval gates, with a switch for each gate a
+// runbook has. runs.mjs (mods/runs) reads and writes the settings; the page shows what it answers.
+
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { checking } from "herdr";
+import { command } from "./run-store.js";
+import { button } from "./ui.js";
+
+export const CONFIGURATION = "@configuration"; // a page; no project id has an @
+const NO_ANSWER = "The helper gave no answer.";
+
+/** What the page knows and does. `view` is the screen (main.js). */
+export class Gates {
+  constructor(view) {
+    this.view = view;
+    this.data = null; // what `runs.mjs gates` answered last; null: not read yet
+    this.looking = false; // a read waits or runs
+    this.wanted = new Map(); // "runbook gate" -> { on, presses }: pressed, not saved yet
+    this.last = Promise.resolve(); // the newest call: they run one at a time, in the order they were made
+    this.forget();
+  }
+
+  /** The notes belong to one visit of the page. */
+  forget() {
+    this.readError = "";
+    this.saveError = "";
+  }
+
+  /** Runs a command after those before it and keeps the settings it prints. → why it failed, or "". */
+  call(args) {
+    return (this.last = this.last.then(async () => {
+      try {
+        const data = await command(args);
+        if (!Array.isArray(data?.runbooks)) return NO_ANSWER;
+        this.data = data;
+        return "";
+      } catch (e) { return e.message; }
+    }));
+  }
+
+  /** Reads the settings, unless a read is already on its way: a slow helper gets no pile of them. */
+  check(cx) {
+    if (checking() || this.looking) return;
+    this.looking = true;
+    const read = this.call(["gates"]);
+    cx.spawn(async (cx) => {
+      const why = await read;
+      this.looking = false;
+      this.readError = why && `Couldn't read the gates. ${why}`;
+      if (!this.view.closed) cx.notify();
+    });
+    cx.notify();
+  }
+
+  /** The switch as it shows: what was pressed last, until that is saved. */
+  on(runbook, gate) { return this.wanted.get(`${runbook} ${gate.id}`)?.on ?? gate.on; }
+
+  toggle(runbook, id, cx) {
+    const gate = this.data?.runbooks.find((r) => r.name === runbook)?.gates.find((g) => g.id === id);
+    if (!gate) return;
+    const key = `${runbook} ${id}`, on = !this.on(runbook, gate);
+    this.wanted.set(key, { on, presses: (this.wanted.get(key)?.presses ?? 0) + 1 });
+    this.saveError = "";
+    // Queued at the press, not in the task: closing the screen then doesn't drop it.
+    const saved = this.call(["gates", "set", runbook, id, on ? "on" : "off"]);
+    cx.spawn(async (cx) => {
+      const why = await saved, mine = this.wanted.get(key);
+      if (!--mine.presses) this.wanted.delete(key);
+      if (this.view.closed) return;
+      if (why) {
+        this.saveError = `Couldn't save the switch. ${why}`;
+        this.check(cx); // the switches show what the file has
+      } else this.readError = "";
+      cx.notify();
+    });
+    cx.notify();
+  }
+}
+
+export function configurationPage(view, t) {
+  const { gates } = view, { data } = gates;
+  const line = (id, text, color = t.muted) => div().id(id).flex_none().text_size(12).text_color(color).child(text);
+  const row = (r, g) => {
+    const on = gates.on(r.name, g), id = `gate-${r.name}-${g.id}`;
+    return h_flex().flex_none().gap(8).items_center()
+      .child(div().flex_1().min_w(0).child(g.title))
+      // What can't be read can't be switched either.
+      .child(button(t, id, on === null ? "Unknown" : on ? "On" : "Off", (_e, cx) => gates.toggle(r.name, g.id, cx), false, !!(data.error || r.error))
+        .bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted));
+  };
+  return v_flex().id("configuration").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
+    .child(div().flex_none().text_color(t.muted)
+      .child("Approval gates: a run stops at a gate until you approve what it wrote. These count for all projects, and for runs that start later."))
+    .when(!data && gates.looking, (el) => el.child(line("gates-loading", "Loading…")))
+    .when(!!gates.readError, (el) => el.child(line("gates-read-error", gates.readError, t.blocked)))
+    .when(!!gates.saveError, (el) => el.child(line("gates-save-error", gates.saveError, t.blocked)))
+    .when(!!data?.error, (el) => el.child(line("gates-error", data.error, t.blocked)))
+    .when(gates.wanted.size > 0, (el) => el.child(line("gates-saving", "Saving…")))
+    .children((data?.runbooks ?? []).map((r) => v_flex().id("gates-" + r.name).flex_none().gap(8).max_w(520)
+      .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(r.title ?? r.name))
+      .when(!data.error && !!r.error, (el) => el.child(line("gates-error-" + r.name, r.error, t.blocked)))
+      .children(r.gates.map((g) => row(r, g)))));
+}

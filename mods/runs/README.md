@@ -54,6 +54,26 @@ press **Look again**. It also refuses on a detached HEAD, on conflicts, and duri
 A start that fails, and **Stop**, leave the folder, its branch and your changes as they are. Stop ends only the run's own
 terminals, those that show its orchestrator included, and the space is a plain one again. Commits that the agents made stay.
 
+## Approval gates
+
+A run can stop for your approval at its specs, implementation plan or fix path. Which gates are on is set in the
+[Factory](../factory/README.md); a run keeps the ones it started with. A run that waits at a gate asks you, says which
+gate it is, and has **Review** in place of **Answer**: on the strip, the Run tab, its details and the Factory's
+Dashboard. It opens one window over what you are looking at.
+
+The window shows the document as the orchestrator reported it, with **Approve** and **Add Comment**. A comment is one
+text of up to 8000 characters. The orchestrator revises the document and stops at the same gate again: a new review,
+and the old one can't be answered any more. While the window is open, a newer revision shows only when you press
+**Show revision**, and what you have typed stays, also text you added while a comment was on its way. Closing the window
+drops a comment that wasn't sent. While an answer is sending, the window's buttons are off, the one to the orchestrator's
+terminal included.
+
+It says **Approved** or **Comment sent** only when the answer was delivered. When it was refused, the window says why and
+you can try again. When nobody knows whether it arrived, it says so: look at the orchestrator's terminal. You can also
+answer there, and the window then says that you did. A run's details list each approval and comment with its time.
+
+Hand to the factory shows, under the runbook, the gates the run will stop at.
+
 ## What you see
 
 In the sidebar, the run's space shows the issue's title (unless you named the space) and, under it, a bar per stage and
@@ -66,13 +86,14 @@ open in its worktree. With several runs, the newest shows.
 
 Above the terminals of a space with a run, a **strip** shows the issue, the runbook, the time, the stages and **Stop**
 (press twice). Click a stage to see it in the Run tab. When the run asks you something, the question takes the place of
-the stages, with **Answer**, which opens the terminal that waits for you: you answer there. Click the
+the stages, with **Answer**, which opens the terminal that waits for you: you answer there. At an approval
+gate it is **Review** instead. Click the
 question to read it in full in the Run tab. To do without the strip, choose **Run tab only** under Settings > Look >
 Run stages.
 
 In the space's side panel (the tabs at the right end of the tab row, only in a space with a run):
 
-- **Run:** the state, the question in full with **Answer**, buttons that open the terminals, **Stop**, the
+- **Run:** the state, the question in full with **Answer** or **Review**, buttons that open the terminals, **Stop**, the
   stages, and the report. Click a stage to read what the runbook asks of it and what came out; click the current one to
   follow the run again. The runbook's text is the one the run started with. For a run from before that was kept, it is
   today's if the stages still match. For a run on a goal it also shows the goal.
@@ -85,6 +106,8 @@ shows the same runs on a board, a column per state, with filters. For the select
 - **Stages** of the runbook with their result and time, as the orchestrator reports them.
 - **Agents**, live from Herdr: click one to open its terminal.
 - **Needs you:** a question, a permission prompt, or an orchestrator that stopped early. **Answer** opens the right terminal.
+  At an approval gate, **Review** opens the review window.
+- **Approvals:** what you approved or commented on, and when.
 - The branch, the one it started from and the size of its changes, the report, and an activity log.
 - **Go to its space** selects the space, or opens the run's worktree as a space again.
 
@@ -136,13 +159,15 @@ cp mods/runs/run-{state,store,ui,detail}.js mods/factory/
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
 follow in short: without events, and with the start of each stage's text. The oldest of those are left out when the list
-would pass 6 MiB, because Herdr reads at most 8. `diff` gives the size of one run's changes, and `stages` what its
+would pass 6 MiB, because Herdr reads at most 8. Each run keeps its last 3 reviews there (one in short), with notes and
+comments cut to 200 characters; `reviews` gives all of one run's, which its details and the review window read. `diff` gives the size of one run's changes, and `stages` what its
 runbook says per stage.
 
 ```sh
 node mods/runs/helper/runs.mjs list
 node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs stages <run>
+node mods/runs/helper/runs.mjs reviews <run>
 node mods/runs/helper/runs.mjs show <run> --space <id>
 node mods/runs/helper/runs.mjs reap <run>
 node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>

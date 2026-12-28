@@ -47,6 +47,19 @@ test("menu: Dashboard, the Projects heading with +, then the projects; no sugges
   assert.match(s.text("page-dashboard"), /^Dashboard\nPast runs…\nNo runs yet\./);
 });
 
+test("menu's foot: Connections and Configuration; the Configuration page stays when the projects file changes", async () => {
+  const s = await open(one());
+  assert.ok(byId(s.draw(), "menu-connections"));
+  await s.tap("menu-configuration");
+  s.w.files.set(FILE, file());
+  s.cx.timers[0][1](s.cx);
+  await settle();
+  assert.match(s.text("page-configuration"), /^Configuration\n/);
+  assert.equal(byId(s.draw(), "past-runs"), null);
+  s.escape();
+  assert.deepEqual(s.closed, ["o1"]);
+});
+
 test("empty screen: it says what a project is and offers +, without suggestions", async () => {
   const s = await open({ folders: { "/code/app": APP }, open: ["/code/app"] });
   assert.match(s.text("empty"), /one repository on this computer.*issues/);

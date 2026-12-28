@@ -1,6 +1,6 @@
 // The Factory screen: covers the whole window. A side menu has the Dashboard (dashboard-tab.js: every
-// factory run), the projects, and Connections at its foot (connections.js); a
-// project has the tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs)
+// factory run), the projects, and at its foot Connections (connections.js)
+// and Configuration (configuration.js); a project has the tabs Issues and Setup (setup.js). The Factory button in the tab row (mods/factory-tabs)
 // opens it with mod.open, and From an issue… of New space (mods/issues) with { project: "here" }: on
 // the current space's project. The X and Escape close it; Escape first leaves a text field, the choice
 // list or the remove question, closes a run's details, or clears the search.
@@ -12,6 +12,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import { addProject } from "./add-project.js";
+import { CONFIGURATION, configurationPage, Gates } from "./configuration.js";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
 import { needing } from "./dashboard.js";
 import { dashboardTab, keepRun, loadRun, refilter, runKey, runsOf } from "./dashboard-tab.js";
@@ -45,7 +46,7 @@ export default class Factory extends View {
   init(_props, cx) {
     this.focus = cx.focus_handle();
     this.store = new Store();
-    this.page = null; // a project's id or CONNECTIONS; null: the Dashboard
+    this.page = null; // a project's id, CONNECTIONS or CONFIGURATION; null: the Dashboard
     this.tab = "issues";
     this.landing = props()?.project === "here"; // the current space's project is still to be shown
     this.places = []; // the folders of the open spaces
@@ -63,6 +64,7 @@ export default class Factory extends View {
     };
     this.fields.token.set_masked(true);
     this.logins = new Logins(this);
+    this.gates = new Gates(this);
     this.closed = false;
     this.issues = new IssueStore();
     this.comments = new CommentStore();
@@ -119,6 +121,7 @@ export default class Factory extends View {
 
   /** Reads the projects again and has git look at the folders that are new. */
   async refresh(cx, first = false) {
+    if (this.page === CONFIGURATION) this.gates.check(cx); // another window may have switched one
     const changed = await this.store.read(), places = openPlaces();
     const moved = places.join("\n") !== this.places.join("\n");
     this.places = places;
@@ -193,7 +196,7 @@ export default class Factory extends View {
     keepRun(this);
     const project = this.project();
     if (!project) {
-      if (this.page === null || this.page === CONNECTIONS) return;
+      if ([null, CONNECTIONS, CONFIGURATION].includes(this.page)) return;
       const { dialog } = this;
       this.go(null); // closes the dialog: Start work was for that project
       if (dialog?.anyPage) this.dialog = dialog;
@@ -240,12 +243,14 @@ export default class Factory extends View {
     this.fields.jira.set_value("");
     this.fields.token.set_value("");
     this.logins.forget();
+    this.gates.forget();
     this.sync();
   }
 
   show(page, cx) {
     this.go(page);
     if (page === CONNECTIONS) this.logins.check(cx);
+    if (page === CONFIGURATION) this.gates.check(cx);
     this.redrawIssues(cx); // also the way back from a project's Setup
   }
 
@@ -443,7 +448,8 @@ export default class Factory extends View {
     return v_flex().w(240).flex_none().min_h(0).bg(t.chrome).border_r(1).border_color(t.border)
       .child(list)
       .child(v_flex().flex_none().p(8).border_t(1).border_color(t.border)
-        .child(this.row(t, "menu-connections", this.page === CONNECTIONS, (_e, cx) => this.show(CONNECTIONS, cx)).child("Connections")));
+        .child(this.row(t, "menu-connections", this.page === CONNECTIONS, (_e, cx) => this.show(CONNECTIONS, cx)).child("Connections"))
+        .child(this.row(t, "menu-configuration", this.page === CONFIGURATION, (_e, cx) => this.show(CONFIGURATION, cx)).child("Configuration")));
   }
 
   noProjects() { return this.store.loaded && !this.store.error && !this.store.projects.length; }
@@ -457,6 +463,7 @@ export default class Factory extends View {
 
   content(t, project, runs) {
     if (this.page === CONNECTIONS) return connectionsPage(this, t);
+    if (this.page === CONFIGURATION) return configurationPage(this, t);
     if (!project) return dashboardTab(this, t, runs, this.noProjects() ? this.firstProject(t) : null);
     if (this.tab === "setup") return setup(this, t, project);
     return issueTab(this, t, project);
@@ -468,15 +475,15 @@ export default class Factory extends View {
       .bg(this.tab === id ? t.selected : t.background).text_color(this.tab === id ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);
     const note = this.store.error || (this.note?.page === this.page ? this.note.text : "");
-    const connections = this.page === CONNECTIONS;
+    const foot = { [CONNECTIONS]: "connections", [CONFIGURATION]: "configuration" }[this.page]; // a page of the menu's foot
     return h_flex().id("factory").relative().size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => this.key(e, cx))
       .on_key_up(() => { if (this.dialog?.from) this.dialog.from.swallow = false; }) // the press is over
       .child(this.menu(t, needing(runs)))
-      .child(v_flex().id(project ? `page-project-${project.id}` : connections ? "page-connections" : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
+      .child(v_flex().id(project ? `page-project-${project.id}` : foot ? "page-" + foot : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()
-          .child(div().min_w(0).truncate().text_size(15).font_semibold().child(project?.name ?? (connections ? "Connections" : "Dashboard")))
+          .child(div().min_w(0).truncate().text_size(15).font_semibold().child(project?.name ?? (foot ? foot[0].toUpperCase() + foot.slice(1) : "Dashboard")))
           .when(!!project, (el) => el.children(TABS.map(tab)))
           .child(div().flex_1())
           .when(this.page === null, (el) => el.child(button(t, "past-runs", "Past runs…", () => this.pastRuns())))

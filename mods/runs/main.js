@@ -4,6 +4,7 @@
 //   { part: "strip" }    the strip above the terminals: that run's stages and question (strip.js)
 //   { part: "hand" }     the band above the Changes tab, with Hand to the factory… (hand.js)
 //   { part: "handover", space }    what that opens: a goal for the agents to work on in the space's folder (handover.js)
+//   { part: "review", run }    what Review opens: the document a run waits to have approved (review.js)
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
 //   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the Factory
 //                        (mods/factory) open it
@@ -16,6 +17,7 @@ import { checking, closeOverlay, nextCommand, props, run, terminals, theme, wind
 import { HandView } from "./hand.js";
 import { HandOver } from "./handover.js";
 import { IssueView } from "./issue.js";
+import { ReviewView } from "./review.js";
 import { RunDetail, goes } from "./run-detail.js";
 import { condition, refOf, titleOf } from "./run-state.js";
 import { join, refresh, runsError, runsNow } from "./run-store.js";
@@ -39,6 +41,11 @@ export default class Runs extends View {
     if (part === "hand") { this.view = new HandView(); return; }
     if (part === "handover") {
       this.view = new HandOver(p.space, this.focus, () => this.close());
+      if (!checking()) this.view.open(cx);
+      return;
+    }
+    if (part === "review") {
+      this.view = new ReviewView(p.run, p.under, this.focus, () => this.close());
       if (!checking()) this.view.open(cx);
       return;
     }

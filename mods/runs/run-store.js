@@ -24,6 +24,7 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   waiters: [], // wakes the copies that wait for a change
   stage: {}, // run id -> the stage the person selected
   answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
+  reviews: {}, // run id/review id -> { answer, at, error }: the last answer pressed in the review window, see reviewOf
 });
 
 /** Every run, or null before the first list. */
@@ -92,6 +93,29 @@ export async function answer(run, option) {
   catch (e) { mine.error = e.message; }
   refresh();
   changed();
+}
+
+/** What the list says was answered to a review of a run, or null: the open one's answer, else what its history kept. */
+export const answeredOf = (run, id) => (run.review?.id === id && run.answered) || (run.reviews?.find((r) => r.id === id)?.answer ?? null);
+
+/** Like answerOf, for the answer the person pressed for review `id`: { answer, sending, error }. */
+export function reviewOf(run, id = run.review?.id) {
+  const a = store().reviews?.[run.id + "/" + id], answered = a && answeredOf(run, id);
+  if (!a || (answered && (a.error || !answered.claimed))) return null;
+  return { answer: a.answer, sending: !a.error && Date.now() - a.at < ANSWER_TIMEOUT + LIST_EVERY, error: a.error };
+}
+
+/** Sends "approve", or "comment" with its text, for review `id` to the run's orchestrator, unless an answer is on its way. True when this call's command succeeded. */
+export async function review(run, id, answer, text = "") {
+  if (reviewOf(run, id)?.sending) return false;
+  const mine = { answer, at: Date.now(), error: "" };
+  (store().reviews ??= {})[run.id + "/" + id] = mine; // a store made by an older copy has none
+  changed();
+  try { await command(["review", run.id, id, answer, ...(answer === "comment" ? ["--text", text] : [])], ANSWER_TIMEOUT); }
+  catch (e) { mine.error = e.message; }
+  refresh();
+  changed();
+  return !mine.error;
 }
 
 // ---------- one copy's part ----------
