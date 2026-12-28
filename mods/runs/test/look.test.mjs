@@ -120,11 +120,16 @@ for (const [theme, colors] of THEMES) test(`${theme}: every text reads, every ma
   assert.deepEqual(found, []);
 });
 
-test("the contrast check finds the old waiting bar, waiting name and failed border text", () => {
+test("the contrast check finds what is too faint: an old look, a later colour, a field's text, a pulse's low point", () => {
   const [, colors] = THEMES.find(([name]) => name === "paper"), div = () => globalThis.fakeElement("div");
   assert.equal(faint(div().child(div().h(4).bg(colors.border)), colors).length, 1);
   assert.equal(faint(div().bg(colors.selected).text_color(colors.dim).child("deliver"), colors).length, 1);
   assert.equal(faint(div().bg(colors.selected).text_color(colors.muted).child("1 min"), colors, "chrome").length, 1);
+  assert.equal(faint(div().bg(colors.background).bg(colors.blocked).text_color(colors.muted).child("On"), colors).length, 1); // muted on the fill that counts
+  assert.equal(faint(div().text_color(colors.foreground).text_color(colors.dim).bg(colors.selected).child("Off"), colors).length, 1);
+  assert.equal(faint(globalThis.fakeElement("input").bg(colors.background).text_color(colors.border), colors).length, 1);
+  const dot = (from) => div().bg(colors.selected).child(div().loop("opacity", { from }).text_color(colors.working).child("●"));
+  assert.deepEqual([0.35, 0.8].map((from) => faint(dot(from), colors).length), [1, 0]);
 });
 
 const STATES = ["needs", "working", "done", "failed", "stopped"];
@@ -156,6 +161,37 @@ test("the sidebar's run line: a mark or a word per state, and only asks you is f
   const lines = STATES.map((kind) => list.runLine({ kind, word: kind === "needs" ? "asks you" : "review", bars: [] }, colors, 24, false));
   assert.deepEqual(lines.map(says), ["asks you", "●\nreview", "✓\nreview", "✕\nreview", "–\nreview"]);
   assert.deepEqual(lines.map((line) => all(line).filter((x) => called(x, "bg")?.[0] === colors.blocked).map(says)), [["asks you"], [], [], [], []]);
+});
+
+test("a stage that nobody works on any more shows the run's state, in the Run tab and the details", async () => {
+  const colors = THEMES[0][1];
+  for (const [id, sign, word] of [["needs", "!", "asks you"], ["stopped", "–", "stopped"], ["failed", "✕", "failed"], ["working", "●", null]]) {
+    const stages = STAGES("working"), r = { ...RUNS[id], stages };
+    for (const part of ["run", "list"]) {
+      const tree = await (await view({ part }, colors, { runs: [r], active: id })).draw(), row = byId(tree, `stage-${id}review`);
+      assert.ok(all(row).some((x) => says(x) === sign), `${part} ${id}: ${says(row)}`);
+      assert.ok(says(row).includes(word ? word + " · review text" : "review text"), says(row));
+      assert.ok(says(byId(tree, `stage-${id}fix`)).startsWith("○\n"), "skipped isn't stopped");
+      assert.ok(says(byId(tree, `stage-${id}fix`)).includes("skipped · fix text"));
+      const under = id === "needs" || id === "working" ? "Now" : "Result"; // over only once failed or stopped
+      if (part === "run") for (const text of [word ?? "in progress", under]) assert.ok(says(tree).includes(text), `${id}: ${text}`);
+      if (part === "run" && word) for (const text of ["in progress", under === "Now" ? "Result" : "Now"]) assert.ok(!says(tree).split("\n").includes(text), `${id}: not ${text}`);
+    }
+  }
+});
+
+test("a failed run says so beside its reason; what couldn't be read is an error line", async () => {
+  const colors = THEMES[0][1];
+  for (const part of ["run", "list"]) {
+    const w = await view({ part }, colors, { runs: [RUNS.failed], active: "failed" });
+    assert.ok(says(await w.draw()).includes("failed · Tests fail"), part);
+    const bare = await view({ part }, colors, { runs: [{ ...RUNS.failed, text: null }], active: "failed" });
+    const lines = says(await bare.draw()).split("\n"); // the ref is "A#failed"
+    assert.ok(lines.some((x) => x.endsWith("Failed")) && !lines.some((x) => /(^| )failed · Failed$/.test(x)), part);
+    const broken = await view({ part }, colors, { runs: [RUNS.working], exec: (name) => (name === "stages" || name === "diff" ? failing("node broke")() : null) });
+    const tree = await broken.draw(), why = part === "run" ? "node broke" : "Couldn't count the changes";
+    assert.ok(all(tree).some((x) => says(x) === "✕\n" + why), `${part}: ${says(tree)}`);
+  }
 });
 
 test("a selected hand-over choice has the border of the others, filled with selected", async () => {

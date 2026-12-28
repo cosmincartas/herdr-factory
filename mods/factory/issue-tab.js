@@ -4,7 +4,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { PROVIDERS, age, commentsTitle, emptyText, isWeb, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "./issues.js";
-import { errorLine, warnLine } from "./run-ui.js";
+import { errorLine, heading, warnLine } from "./run-ui.js";
 import { startWork } from "./start-work.js";
 import { button, choice, field, stop } from "./ui.js";
 
@@ -121,7 +121,7 @@ function comments(view, t, x) {
   const earlier = kept?.comments ? leftOut(kept.total, shown.length) : "";
   const retry = (_e, cx) => cx.spawn(async (cx) => view.comments.fetch(x, unitOf(view, x), redrawn(view), cx));
   return v_flex().id("issue-comments").gap(12).pt(12).border_t(1).border_color(t.border)
-    .when(!!kept?.comments, (el) => el.child(line("comments-title", commentsTitle(kept.total)).font_semibold()))
+    .when(!!kept?.comments, (el) => el.child(heading(t, commentsTitle(kept.total)).id("comments-title")))
     .when(!!earlier, (el) => el.child(line("comments-left", earlier).text_size(12)))
     // Numbered from the issue's first comment, so a new one doesn't move the others' ids.
     .children(shown.map((c, i) => {

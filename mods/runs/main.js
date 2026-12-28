@@ -23,7 +23,7 @@ import { condition, refOf, titleOf } from "./run-state.js";
 import { join, refresh, runsError, runsNow } from "./run-store.js";
 import { RunView } from "./run.js";
 import { StripView } from "./strip.js";
-import { button, errorLine, hold, mark, openTerminal } from "./run-ui.js";
+import { button, errorLine, hold, mark, openTerminal, stateText } from "./run-ui.js";
 
 export default class Runs extends View {
   init(_props, cx) {
@@ -77,7 +77,7 @@ export default class Runs extends View {
       .bg(on ? t.selected : t.surface).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click((_e, cx) => { this.selected = r.id; this.detail.stopper.asked = null; this.load(cx); cx.notify(); })
       .child(h_flex().gap(8).items_center().child(mark(t, c.kind)).child(div().flex_1().min_w(0).truncate().child(titleOf(r))))
-      .child(div().truncate().text_size(12).text_color(c.kind === "needs" || c.kind === "failed" ? t.foreground : t.muted).child(`${refOf(r)} · ${c.text}`));
+      .child(div().truncate().text_size(12).text_color(c.kind === "needs" || c.kind === "failed" ? t.foreground : t.muted).child(`${refOf(r)} · ${stateText(c)}`));
   }
 
   render(cx) {

@@ -28,7 +28,7 @@ export class StripView {
       .when(name, (el) => el.flex_1().min_w(0).hover((x) => x.bg(t.hover))).when(!name, (el) => el.flex_none().w(18))
       .tooltip([s.id, s.text ?? s.state].join(": "))
       .on_mouse_down("left", hold).on_click(() => { pickStage(r, s); openRunTab(); })
-      .child(stageBar(t, state))
+      .child(stageBar(t, state, name))
       .when(name, (el) => el.child(div().truncate().text_size(12).text_color(on ? t.foreground : t.muted).child(s.id)));
   }
 

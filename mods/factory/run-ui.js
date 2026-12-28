@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
 import { exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
-import { currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
+import { bars, currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
 import { command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
@@ -52,10 +52,10 @@ export function button(id, text, onClick, t, primary = false) {
 }
 
 // One meaning per colour, and a shape of its own per state: colour is never all that tells one.
-const MARKS = { needs: "!", blocked: "!", failed: "✕", error: "✕", stopped: "–", skipped: "–", working: "●", done: "✓" };
+const MARKS = { needs: "!", blocked: "!", failed: "✕", error: "✕", stopped: "–", working: "●", done: "✓" };
 const color = (t, kind) =>
   ({ working: t.working, needs: t.blocked, blocked: t.blocked, error: t.blocked, failed: t.blocked, done: t.done })[kind] ?? t.muted;
-const pulse = (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1400 });
+const pulse = (el) => el.loop("opacity", { from: 0.8, to: 1, period: 1400 });
 
 /** What waits for the person, and nothing else, is filled in `blocked`, written in `background`. */
 export const filled = (el, t) => el.bg(t.blocked).text_color(t.background);
@@ -66,17 +66,17 @@ export const stateBox = (el, t, needs) => {
   return needs ? filled(box, t) : box.bg(t.surface);
 };
 
-/** The mark of a run's, agent's or stage's state. `still`: nobody works on it any more. */
-export function mark(t, kind, still = false) {
+/** The mark of a run's, agent's or stage's state. */
+export function mark(t, kind) {
   const m = h_flex().flex_none().w(14).h(14).items_center().justify_center().text_size(12).line_height("14px").child(MARKS[kind] ?? "○");
   if (kind === "needs" || kind === "blocked") return filled(m, t).rounded(4).font_bold();
   m.text_color(color(t, kind));
-  return kind === "working" && !still ? pulse(m) : m;
+  return kind === "working" ? pulse(m) : m;
 }
 
-/** A stage's bar, hollow while nobody has worked on it. Failed or stopped: its mark, in the same slot. */
-export function stageBar(t, state) {
-  const slot = h_flex().w_full().h(4).items_center().justify_center();
+/** A stage's bar, hollow while nobody has worked on it. Failed or stopped: its mark, in the same slot; `wide`: at its start. */
+export function stageBar(t, state, wide = false) {
+  const slot = h_flex().w_full().h(4).items_center().when(!wide, (el) => el.justify_center());
   if (state === "failed" || state === "stopped") return slot.text_size(12).line_height("12px").text_color(color(t, state)).child(MARKS[state]);
   return state === "waiting" || state === "skipped" ? slot.rounded(2).border(1).border_color(t.muted) : slot.rounded(2).bg(color(t, state));
 }
@@ -91,13 +91,23 @@ export const warnLine = (t, text) => flagged(t, "!", t.foreground, text);
 
 export const heading = (t, text) => div().text_size(15).font_semibold().text_color(t.muted).child(text);
 
+/** A run's state in its own words. A failed one's reason alone doesn't say that it failed. */
+export const stateText = (c) => (c.kind === "failed" && c.text !== "Failed" ? "failed · " + c.text : c.text);
+
+/** The stages as their bars show them: one that nobody works on any more takes the run's state. */
+export const stagesNow = (r, kind) => bars(r, kind).map((b, i) => ({ ...r.stages[i], state: b.state }));
+
+// What a row says besides its text, for a state that the person shouldn't read off the mark alone.
+const ROW_WORDS = { needs: "asks you", failed: "failed", stopped: "stopped", skipped: "skipped" };
+
 /** `ended`: when the run ended, for a stage it left unfinished. `clip`: one line, for a narrow view. */
 export function stageRow(t, r, s, ended, clip = false) {
   const time = s.started && (s.ended ?? ended ?? Date.now()) - s.started;
-  return h_flex().id("stage-" + r.id + s.id).gap(8).items_start().text_size(13)
-    .child(mark(t, s.state, !!ended))
+  // The mark is 14 px high: 3 px down, it is level with the first line.
+  return h_flex().id("stage-" + r.id + s.id).gap(8).items_start().text_size(13).line_height("20px")
+    .child(mark(t, s.state).mt(3))
     .child(div().flex_none().w(84).text_color(s.state === "waiting" ? t.muted : t.foreground).when(s.state === "working", (el) => el.font_semibold()).child(s.id))
-    .child(div().flex_1().min_w(0).when(clip, (el) => el.truncate()).text_color(t.muted).child(s.text ?? (s.state === "skipped" ? "skipped" : "")))
+    .child(div().flex_1().min_w(0).when(clip, (el) => el.truncate()).text_color(t.muted).child([ROW_WORDS[s.state], s.text].filter(Boolean).join(" · ")))
     .when(!!time, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(duration(time))));
 }
 

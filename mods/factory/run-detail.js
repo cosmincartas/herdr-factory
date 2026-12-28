@@ -8,7 +8,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { spaces } from "herdr";
 import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command } from "./run-store.js";
-import { Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stateBox } from "./run-ui.js";
+import { Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
 
 export const goes = (r) => ["running", "needs-you"].includes(r.status);
 
@@ -90,15 +90,15 @@ export class RunDetail {
     // A claim isn't recorded and can go without an event: it shows from the list, never from the history read.
     const answers = (history ?? r.reviews ?? []).filter((x) => x.answer && !x.answer.claimed), review = reviewButton(t, r, c);
     const claimed = r.reviews?.find((x) => x.answer?.claimed);
-    const needs = c.kind === "needs";
+    const needs = c.kind === "needs", sign = mark(t, c.kind);
     if (claimed && !answers.some((x) => x.id === claimed.id)) answers.push(claimed);
     return v_flex().p(16).gap(16)
       .child(v_flex().gap(4)
         .child(div().text_size(20).font_semibold().child(titleOf(r)))
         .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle} · ${duration((r.ended ?? now) - r.created)}`)))
       .child(stateBox(h_flex().gap(10).items_center().px(12).py(9), t, needs)
-        .child(mark(t, c.kind))
-        .child(div().flex_1().min_w(0).when(needs, (el) => el.text_size(15)).when(c.kind === "stopped", (el) => el.text_color(t.muted)).child(c.text))
+        .child(needs ? sign.text_size(15) : sign)
+        .child(div().flex_1().min_w(0).when(needs, (el) => el.text_size(15)).when(c.kind === "stopped", (el) => el.text_color(t.muted)).child(stateText(c)))
         .when(!!review, (el) => el.child(review))
         .when(!review && !!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal), t, true))))
       .when(answers.length > 0 || !!historyError, (el) => el.child(v_flex().gap(7).child(heading(t, "Approvals"))
@@ -108,14 +108,15 @@ export class RunDetail {
           .child(div().text_size(12).text_color(t.muted).child(date(x.answer.at) + (x.answer.via === "terminal" ? " in the orchestrator's terminal" : "")))
           .when(x.answer.answer === "comment", (y) => y.child(div().text_color(t.muted).child(x.answer.text ?? "")))
           .when(x.answer.answer === "comment" && x.answer.text?.length >= 500 && !!x.answer.file, (y) => y.child(div().text_size(12).text_color(t.muted).child(`All of it: ${r.dir}/${x.answer.file}`)))))))
-      .child(v_flex().gap(7).child(heading(t, "Stages")).children(r.stages.map((s) => stageRow(t, r, s, over))))
+      .child(v_flex().gap(7).child(heading(t, "Stages")).children(stagesNow(r, c.kind).map((s) => stageRow(t, r, s, over))))
       .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))
         .when(!!lead, (x) => x.child(this.agent(t, lead, "orchestrator")))
         .children(agents.map((x) => this.agent(t, x, label(x))))))
       .child(v_flex().gap(3).child(heading(t, "Changes"))
         .child(div().text_size(12).child(r.branch))
         .when(!!r.startedFrom, (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(`Started from ${r.startedFrom}`)))
-        .child(div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff === undefined ? "Counting…" : diff ?? "Couldn't count the changes")))
+        .child(!r.gone && diff === null ? errorLine(t, "Couldn't count the changes").text_size(12)
+          : div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff ?? "Counting…")))
       .child(h_flex().flex_wrap().gap(8)
         .when(!!to, (el) => el.child(button("go", "Go to its space", () => this.go(to), t)))
         .when(isWeb(r.issue?.url), (el) => el.child(button("issue", "Open issue", () => browse(r.issue.url), t)))

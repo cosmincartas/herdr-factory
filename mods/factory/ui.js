@@ -39,7 +39,7 @@ export function choiceList(t, { title, repos, busy, error, onPick, onFolder, onC
     .child(div().flex_none().child(label)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(about));
   return v_flex().id("choices").flex_none().gap(2).p(8).rounded(8).border(1).border_color(t.border).bg(t.surface)
     .child(h_flex().flex_none().px(10).pb(4).items_center().justify_between()
-      .child(div().font_semibold().child(title)).child(button(t, "choices-cancel", "Cancel", onCancel)))
+      .child(div().text_size(15).font_semibold().child(title)).child(button(t, "choices-cancel", "Cancel", onCancel)))
     .children(repos.map((r) => row(`choice-${r.folder}`, r.name, tilde(r.folder), (_e, cx) => onPick(r, cx))))
     .child(row("choose-folder", "Choose folder…", "", (_e, cx) => onFolder(cx)))
     .when(busy, (el) => el.child(div().px(10).pt(4).text_size(12).text_color(t.muted).child("Checking…")))

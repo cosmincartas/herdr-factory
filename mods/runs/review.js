@@ -103,7 +103,7 @@ export class ReviewView {
     const root = v_flex().id("review-window").size_full().p(18).gap(10).bg(t.surface).text_color(t.foreground).text_size(13);
     const line = (id, el) => el.id(id).flex_none().text_size(13);
     const quiet = (text) => div().text_color(t.muted).child(text);
-    const done = (text) => h_flex().gap(6).items_start().child(mark(t, "done")).child(div().flex_1().min_w(0).child(text));
+    const done = (text) => h_flex().gap(6).items_start().line_height("20px").child(mark(t, "done").mt(3)).child(div().flex_1().min_w(0).child(text));
     const off = (b, is) => b.when(is, (el) => el.opacity(0.45));
 
     const pending = r && s ? reviewOf(r, s.id) : null, past = this.past?.answer;

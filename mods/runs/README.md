@@ -80,7 +80,8 @@ Each state has a mark of its own, so that colour is never all that tells it: `!`
 working (it pulses), `✓` done, `○` not started or idle. Only what asks you is filled in the theme's `blocked` colour: the
 question in the strip, the Run tab and a run's details. A failed run or an error has a red `✕` and ordinary words; a
 warning has a plain `!`. A stage's bar is filled when done or being worked on, and hollow before; a failed or stopped one
-has its mark in place of the bar. A selected item has another fill, never another border.
+has its mark in place of the bar. A selected item has another fill, never another border. In the sidebar the filled
+`asks you` stands for the `!`, and the dot of a working run doesn't pulse.
 
 In the sidebar, the run's space shows the issue's title (unless you named the space) and, under it, a bar per stage, the
 state's mark and the state in words: the current stage, `asks you`, `ready to push` (`done` when the runbook has no `deliver` stage),

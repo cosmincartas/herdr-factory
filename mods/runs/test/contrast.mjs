@@ -3,6 +3,9 @@
 import { readFileSync } from "node:fs";
 import { called } from "./fakes.mjs";
 
+// The app keeps what was set last, as `bg` after `bg` in a chosen button.
+const last = (el, name) => el.fake.calls.findLast(([k]) => k === name)?.slice(1);
+
 const { _note, ...all } = JSON.parse(readFileSync(new URL("./themes.json", import.meta.url), "utf8"));
 export const THEMES = Object.entries(all);
 
@@ -35,28 +38,32 @@ const kids = (el) => {
 /** What is too faint in `tree`, drawn on the theme's `page` colour: [sentence, …]. */
 export function faint(tree, colors, page = "background") {
   const found = [];
-  const walk = (el, behind, ink, path) => {
+  // `seen`: the opacity of the faintest frame, for what pulses and all inside it.
+  const walk = (el, behind, ink, path, seen) => {
     if (exempt(el)) return;
     const id = called(el, "id")?.[0], where = id ? `${path} ${id}` : path;
-    const fill = called(el, "bg")?.[0], bg = fill ? over(rgba(fill), behind) : behind;
-    const color = called(el, "text_color")?.[0] ?? ink;
+    const fill = last(el, "bg")?.[0], bg = fill ? over(rgba(fill), behind) : behind;
+    const color = last(el, "text_color")?.[0] ?? ink;
+    const loop = last(el, "loop"), faintest = seen * (loop?.[0] === "opacity" ? loop[1].from : 1);
     const check = (front, back, least, what) => {
-      const r = ratio(over(rgba(front), back), back);
+      const [red, green, blue, alpha] = rgba(front), r = ratio(over([red, green, blue, alpha * faintest], back), back);
       if (r < least) found.push(`${what} in${where}: ${r.toFixed(2)}, under ${least}`);
     };
     if (fill === colors.blocked && bg.join() !== behind.join()) check(fill, behind, 3, "a filled mark or panel");
-    if (called(el, "h")?.[0] === 4) {
-      const shape = fill ?? called(el, "border_color")?.[0];
+    // A field's text is the host's to draw: its ink on its fill.
+    if (el.fake.tag === "input") check(color, bg, 4.5, "the text of a field");
+    if (last(el, "h")?.[0] === 4) {
+      const shape = fill ?? last(el, "border_color")?.[0];
       if (shape) check(shape, behind, 3, "a bar");
     }
     for (const kid of kids(el)) {
-      if (kid?.fake) walk(kid, bg, color, where);
+      if (kid?.fake) walk(kid, bg, color, where, faintest);
       else if (typeof kid === "string" && kid && !exempt(el, kid)) {
         if (!color) found.push(`"${kid}" in${where} has no colour`);
         else check(color, bg, MARKS.includes(kid) ? 3 : 4.5, `"${kid.slice(0, 40)}"`);
       }
     }
   };
-  walk(tree, rgba(colors[page]), undefined, "");
+  walk(tree, rgba(colors[page]), undefined, "", 1);
   return found;
 }

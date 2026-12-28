@@ -6,9 +6,9 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, openOverlay, terminals } from "herdr";
 import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, runsError, runsNow, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stateBox } from "./run-ui.js";
+import { Stopper, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
 
-const STATES = { waiting: "not started", working: "in progress", done: "done", skipped: "skipped", failed: "failed" };
+const STATES = { waiting: "not started", working: "in progress", needs: "asks you", done: "done", skipped: "skipped", failed: "failed", stopped: "stopped" };
 
 // A plain button's hover is see-through: over the filled panel it needs the page behind it.
 const backed = (b, t) => div().flex_none().rounded(6).bg(t.background).child(b);
@@ -42,17 +42,19 @@ export class RunView {
     cx.spawn(async (cx) => { read.report = r.reportAt ? await readRunFile(r, "report.md") : ""; cx.notify(); });
   }
 
-  stage(t, r) {
-    const s = r.stages.find((x) => x.id === selectedStage(r)), { stages, problem } = this.read;
+  /** The selected one of `now`, the run's stages as they show. */
+  stage(t, r, now) {
+    const s = now.find((x) => x.id === selectedStage(r)), { stages, problem } = this.read;
     if (!s) return div();
     const text = stages?.[s.id];
-    const none = stages === undefined ? "Loading…" : problem || "The runbook's text wasn't kept for this run.";
+    const none = problem ? errorLine(t, problem).text_size(12)
+      : div().text_size(12).text_color(t.muted).child(stages === undefined ? "Loading…" : "The runbook's text wasn't kept for this run.");
     return v_flex().gap(8)
-      .child(h_flex().gap(8).items_center().child(mark(t, s.state, true)).child(div().font_semibold().child(s.id))
+      .child(h_flex().gap(8).items_center().child(mark(t, s.state)).child(div().font_semibold().child(s.id))
         .child(div().text_size(12).text_color(t.muted).child(STATES[s.state] ?? s.state)))
-      .when(!!s.text, (el) => el.child(v_flex().gap(3).child(heading(t, s.state === "working" ? "Now" : "Result")).child(div().text_size(13).child(s.text))))
+      .when(!!s.text, (el) => el.child(v_flex().gap(3).child(heading(t, s.state === "working" || s.state === "needs" ? "Now" : "Result")).child(div().text_size(13).child(s.text))))
       .child(v_flex().gap(3).child(heading(t, "Runbook"))
-        .child(text ? markdown(`runbook-${r.id}-${s.id}`, text) : div().text_size(12).text_color(t.muted).child(none)));
+        .child(text ? markdown(`runbook-${r.id}-${s.id}`, text) : none));
   }
 
   render(t, cx) {
@@ -70,6 +72,7 @@ export class RunView {
     const leadOpens = lead?.state === "live" && (!!c.review || lead.address !== c.terminal);
     const answer = reviewButton(t, r, c) ?? answerButton(t, c), needs = c.kind === "needs";
     const plain = (b) => (needs ? backed(b, t) : b);
+    const stages = stagesNow(r, c.kind), sign = mark(t, c.kind);
     return root.child(v_flex().p(12).gap(14)
       .when(!!error, (el) => el.child(failure))
       .when(!!this.id, (el) => el.child(div().text_size(12).text_color(t.muted).child("Runs now show in their space's Run tab. You can close this pane.")))
@@ -80,15 +83,15 @@ export class RunView {
       .when(!!goal, (el) => el.child(v_flex().gap(3).child(heading(t, "Goal")).child(div().text_size(13).child(goal))))
       .when(r.adopted, (el) => el.child(div().text_size(12).text_color(t.muted).child(`Works in your own folder, on ${r.branch}. It started at commit ${r.base.slice(0, 8)}.`)))
       .child(stateBox(v_flex().gap(9).px(10).py(9), t, needs)
-        .child(h_flex().gap(9).items_start().child(mark(t, c.kind).mt(needs ? 5 : 3))
-          .child(div().flex_1().min_w(0).when(needs, (el) => el.text_size(15)).when(c.kind === "stopped", (el) => el.text_color(t.muted)).child(c.text)))
+        .child(h_flex().gap(9).items_start().line_height(needs ? "22px" : "20px").child((needs ? sign.text_size(15) : sign).mt(needs ? 4 : 3))
+          .child(div().flex_1().min_w(0).when(needs, (el) => el.text_size(15)).when(c.kind === "stopped", (el) => el.text_color(t.muted)).child(stateText(c))))
         .when(!!answer || leadOpens || going, (el) => el.child(h_flex().flex_wrap().gap(8).when(!!answer, (x) => x.child(answer))
           .when(leadOpens, (x) => x.child(plain(button("lead", "Orchestrator", () => openTerminal(lead.address), t).tooltip("Open the orchestrator's terminal"))))
           .when(going, (x) => x.child(plain(this.stopper.button(r, t)))))))
-      .child(v_flex().gap(1).child(heading(t, "Stages").mb(4)).children(r.stages.map((s) => stageRow(t, r, s, over, true)
+      .child(v_flex().gap(1).child(heading(t, "Stages").mb(4)).children(stages.map((s) => stageRow(t, r, s, over, true)
         .px(6).py(4).mx(-6).rounded(5).cursor_pointer().bg(s.id === selectedStage(r) ? t.selected : t.background)
         .hover((x) => x.bg(t.hover)).on_click(() => pickStage(r, s)))))
-      .child(this.stage(t, r))
+      .child(this.stage(t, r, stages))
       .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("run-report-" + r.id, report))))
       .child(pastRuns(t)));
   }
