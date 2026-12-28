@@ -181,6 +181,21 @@ export function readStatus(out) {
 }
 
 /**
+ * The last commit of a checkout and what came after the base → { head, time (s), since, changed, files }.
+ * These three calls only read and take no option that lets the repository's settings name a program. Throws git's words.
+ */
+export async function commitFacts(path, base) {
+  await access(path); // without the folder, execFile would blame git for not being there
+  const read = async (...args) => { const r = await git(path, args, 10000); if (!r.ok) throw new Error(r.err.slice(0, 300)); return r.out; };
+  const [last, since, status] = await Promise.all([
+    read("rev-list", "-1", "--no-commit-header", "--format=%H%x20%ct", "HEAD"), read("rev-list", "--count", `${base}..HEAD`),
+    read("--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--untracked-files=all"),
+  ]);
+  const [head, time] = last.split(" "), { changed, files } = readStatus(status);
+  return { head, time: Number(time), since: Number(since), changed, files };
+}
+
+/**
  * The checkout a folder is in, or null outside git:
  *   { top, repo, branch (null: detached), head (null: no commits), isDefault, from, busy, changed, files, conflicted }
  * `from`: where the branch left the default one, or null. Only reads. Throws when git can't tell.
