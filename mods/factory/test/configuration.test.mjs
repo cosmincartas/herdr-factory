@@ -117,7 +117,7 @@ test("a press that can't be saved says why, and the switch shows what is saved",
   const s = await openPage(t);
   s.answer = ([, verb]) => (verb === "set" ? { code: 1, stderr: "the disk is full" } : null);
   await s.tap("gate-feature-specs");
-  assert.equal(s.text("gates-save-error"), "Couldn't save the switch. the disk is full");
+  assert.equal(s.text("gates-save-error"), "✕\nCouldn't save the switch. the disk is full");
   assert.deepEqual(s.shown(), ["Off", "Off", "Off"]);
   assert.equal(s.calls.at(-1), "gates", "read again");
   s.answer = () => null;
@@ -169,7 +169,7 @@ test("a helper that fails or answers nothing says so, and the next read recovers
   for (const [answer, why] of [[{ code: 1, stderr: "node broke" }, "node broke"], [{ code: 0, stdout: "" }, "The helper gave no answer."]]) {
     s.answer = () => answer;
     await s.tap("menu-configuration");
-    assert.equal(s.text("gates-read-error"), "Couldn't read the gates. " + why);
+    assert.equal(s.text("gates-read-error"), "✕\nCouldn't read the gates. " + why);
   }
   s.answer = () => null;
   await s.tick();

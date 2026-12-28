@@ -24,7 +24,10 @@ Every factory run, of all projects, also when its space is closed or its worktre
 - **Ended:** all else that is over: done without a deliver stage or without its worktree, failed and stopped, also
   a run whose orchestrator died. It shows the 10 latest; **Show all** shows the rest until you leave the Dashboard.
 
-A card has the project, reference, runbook, time, title, a bar per stage, the state in words and its button.
+A card has the state's mark, the project, reference, runbook, time, title, a bar per stage, the state in words and its
+button. The question of a run that needs you is filled in the theme's `blocked` colour, and the side menu's count of
+those runs too; see [Factory runs](../runs/README.md#what-you-see) for the marks and bars. The selected card has another
+fill and the same border.
 A run moves to another column by itself. Needs you and Working are newest first by start, Ready to push and Ended
 by end. The side menu says how many runs need you. **Go to its space** isn't there when both the space and the
 worktree are gone. Whether a worktree is there is as of when the Dashboard was opened: one removed while it shows

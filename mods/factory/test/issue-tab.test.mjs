@@ -449,7 +449,7 @@ test("comments: a failure says why, keeps the page, isn't retried by itself; Try
   const s = await talk(() => say());
   await s.tap(A);
   await s.wait();
-  assert.equal(s.panel(), "Couldn't load the comments: HTTP 500\nTry again");
+  assert.equal(s.panel(), "✕\nCouldn't load the comments: HTTP 500\nTry again");
   for (let i = 0; i < 3; i++) { s.draw(); await s.tick(); await s.wait(); }
   await s.tap("sort-status");
   assert.equal(s.asked.length, 1);
@@ -470,7 +470,7 @@ test("comments: a failed refetch keeps the older ones, with the failure and Try 
   say = () => ({ stdout: "not JSON" });
   await s.updated(1);
   await s.wait();
-  assert.match(s.panel(), /^1 comment\n[\s\S]*comment 1\nCouldn't load the comments: .*\nTry again$/);
+  assert.match(s.panel(), /^1 comment\n[\s\S]*comment 1\n✕\nCouldn't load the comments: .*\nTry again$/);
   await s.tick();
   await s.wait();
   assert.equal(s.asked.length, 2);
@@ -542,5 +542,5 @@ test("comments: a failure that no wait was pending for stays after leaving and r
   await s.tap("tab-issues");
   await s.wait();
   assert.equal(s.asked.length, 1);
-  assert.equal(s.panel(), "Couldn't load the comments: HTTP 500\nTry again");
+  assert.equal(s.panel(), "✕\nCouldn't load the comments: HTTP 500\nTry again");
 });

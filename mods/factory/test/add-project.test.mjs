@@ -107,7 +107,7 @@ test("the root, a subfolder or a linked worktree of a project's repository is re
   const s = await open();
   for (const folder of ["/code/app", "/code/app/src", "/trees/fix"]) {
     await s.choose(folder);
-    assert.deepEqual([s.text("add-folder"), s.text("add-error"), s.off("add-go-ahead"), s.text("add-source")], [folder, taken, true, null]);
+    assert.deepEqual([s.text("add-folder"), s.text("add-error"), s.off("add-go-ahead"), s.text("add-source")], [folder, "✕\n" + taken, true, null]);
     await s.tap("add-go-ahead");
     await s.key("enter");
   }
@@ -125,7 +125,7 @@ test("outside git, a gone folder and no git say why; a good folder clears it, a 
   const s = await open();
   for (const [folder, why] of [["/plain", "It isn't in a git repository."], ["/nowhere", "There is no such folder."]]) {
     await s.choose(folder);
-    assert.deepEqual([s.text("add-error"), s.off("add-go-ahead")], [why, true]);
+    assert.deepEqual([s.text("add-error"), s.off("add-go-ahead")], ["✕\n" + why, true]);
     await s.choose("/code/lib");
     assert.deepEqual([s.text("add-error"), s.off("add-go-ahead")], [null, false]);
   }
@@ -134,7 +134,7 @@ test("outside git, a gone folder and no git say why; a good folder clears it, a 
   const exec = host.exec;
   host.exec = async (command, args) => { if (command === "git") throw new Error("not found"); return exec(command, args); };
   await s.choose("/code/lib");
-  assert.equal(s.text("add-error"), "Git couldn't be run: not found");
+  assert.equal(s.text("add-error"), "✕\nGit couldn't be run: not found");
   assert.deepEqual(s.w.writes, []);
 });
 
@@ -143,7 +143,7 @@ test("Add project has git look again: a folder that went is refused and the dial
   await s.choose("/code/lib");
   delete s.w.folders["/code/lib"];
   await s.tap("add-go-ahead");
-  assert.deepEqual([s.text("add-error"), s.off("add-go-ahead"), s.w.writes], ["There is no such folder.", true, []]);
+  assert.deepEqual([s.text("add-error"), s.off("add-go-ahead"), s.w.writes], ["✕\nThere is no such folder.", true, []]);
 });
 
 test("a project added elsewhere before Add gives the refusal, not a second project", async () => {
@@ -151,7 +151,7 @@ test("a project added elsewhere before Add gives the refusal, not a second proje
   await s.choose("/code/lib");
   elsewhere(s, project("app"), project("lib", { name: "Theirs" }));
   await s.tap("add-go-ahead");
-  assert.equal(s.text("add-error"), 'This repository is already in the Factory, as the project "Theirs".');
+  assert.equal(s.text("add-error"), '✕\nThis repository is already in the Factory, as the project "Theirs".');
   assert.ok(s.shown() && s.off("add-go-ahead"));
   assert.deepEqual([s.w.saved().length, s.w.writes], [2, []]);
 });

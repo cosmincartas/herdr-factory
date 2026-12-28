@@ -7,6 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, spaces } from "herdr";
 import { gatesText, goTo } from "./run-state.js";
 import { command, refresh, runsNow } from "./run-store.js";
+import { errorLine, heading, warnLine } from "./run-ui.js";
 import { short, StartFrom } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
 
@@ -122,33 +123,34 @@ class StartWork {
     const i = this.info, chosen = this.chosen(), going = i?.going, to = going && !this.busy ? this.there() : null;
     const from = this.from.usable(i) ? this.from.current(i) : null;
     const gates = gatesText(chosen); // read-only: Configuration switches them
-    const line = (id, text, color = t.blocked) => div().id(id).flex_none().text_size(12).text_color(color).child(text);
+    const line = (id, el) => el.id(id).flex_none().text_size(12);
+    const quiet = (text) => div().text_color(t.muted).child(text);
     const card = (r) => {
       const on = r.name === this.runbook && !r.error;
-      return v_flex().id("runbook-" + r.name).flex_none().gap(3).px(12).py(8).rounded(7).border(1).border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background)
+      return v_flex().id("runbook-" + r.name).flex_none().gap(3).px(12).py(8).rounded(7).border(1).border_color(t.border).bg(on ? t.selected : t.background)
         .when(!r.error, (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { if (!this.busy) this.runbook = r.name; cx.notify(); }))
-        .child(h_flex().gap(8).child(div().flex_1().font_semibold().child(r.title ?? r.name)).when(r.name === i.suggested, (el) => el.child(div().text_size(11).text_color(t.accent).child("suggested"))))
-        .child(div().text_size(12).text_color(r.error ? t.blocked : t.muted).child(r.error ? "Can't be used: " + r.error : r.description))
-        .when(on, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(r.stages.join("  →  "))));
+        .child(h_flex().gap(8).child(div().flex_1().font_semibold().child(r.title ?? r.name)).when(r.name === i.suggested, (el) => el.child(div().text_size(12).text_color(t.muted).child("suggested"))))
+        .child((r.error ? errorLine(t, "Can't be used: " + r.error) : quiet(r.description)).text_size(12))
+        .when(on, (el) => el.child(div().text_size(12).text_color(t.muted).child(r.stages.join("  →  "))));
     };
     const panel = v_flex().id("start-work").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
       .child(v_flex().flex_none().gap(3)
         .child(div().text_size(15).font_semibold().child("Start work"))
-        .child(div().truncate().text_size(12.5).text_color(t.muted).child(`${this.issue.ref} · ${this.issue.title}`)))
+        .child(div().truncate().text_size(12).text_color(t.muted).child(`${this.issue.ref} · ${this.issue.title}`)))
       .when(!!i, (el) => el
-        .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child("Runbook"))
+        .child(heading(t, "Runbook").flex_none())
         .child(v_flex().id("runbooks").flex_initial().min_h(0).gap(6).overflow_y_scroll().children(i.runbooks.map(card)))
         .when(this.from.usable(i), (el) => el.children(this.from.render(t, i, this.busy)))
-        .when(!!chosen?.branch, (el) => el.child(line("start-where",
-          `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}${from ? `, from ${short(from.name)}` : ""}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`, t.muted).min_w(0)))
-        .when(!!gates, (el) => el.child(line("start-gates", gates, chosen.gatesError ? t.blocked : t.muted)))
+        .when(!!chosen?.branch, (el) => el.child(line("start-where", quiet(
+          `Makes a new space under the root, in ${tilde(chosen.folder)} on branch ${chosen.branch}${from ? `, from ${short(from.name)}` : ""}, and starts Claude there in auto mode. It commits locally; it never pushes or opens a pull request.`)).min_w(0)))
+        .when(!!gates, (el) => el.child(line("start-gates", chosen.gatesError ? errorLine(t, gates) : quiet(gates))))
         .when(!!i.root.problem, (el) => el
-          .child(line("start-root", i.root.problem))
+          .child(line("start-root", errorLine(t, i.root.problem)))
           .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))
-        .when(!!going, (el) => el.child(line("start-going", `Run ${going} is already working on this issue. Starting makes a second one.`)))
-        .children(i.missing.map((text, k) => line("start-missing-" + k, text))))
-      .when(this.looking, (el) => el.child(line("start-looking", "Looking up the runbooks and the branch…", t.muted)))
-      .when(!!this.error, (el) => el.child(line("start-error", this.error)))
+        .when(!!going, (el) => el.child(line("start-going", warnLine(t, `Run ${going} is already working on this issue. Starting makes a second one.`))))
+        .children(i.missing.map((text, k) => line("start-missing-" + k, errorLine(t, text)))))
+      .when(this.looking, (el) => el.child(line("start-looking", quiet("Looking up the runbooks and the branch…"))))
+      .when(!!this.error, (el) => el.child(line("start-error", errorLine(t, this.error))))
       .child(h_flex().flex_none().gap(8).justify_end()
         .child(button(t, "start-cancel", "Cancel", (_e, cx) => this.view.closeDialog(cx), false, this.busy))
         .child(button(t, "start-go-ahead", this.busy ? "Starting…" : going ? "Start another" : "Start", (_e, cx) => cx.spawn(async (cx) => this.start(cx)), !going, !this.ready()))

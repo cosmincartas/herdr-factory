@@ -23,7 +23,7 @@ import { condition, refOf, titleOf } from "./run-state.js";
 import { join, refresh, runsError, runsNow } from "./run-store.js";
 import { RunView } from "./run.js";
 import { StripView } from "./strip.js";
-import { button, dot, hold, openTerminal } from "./run-ui.js";
+import { button, errorLine, hold, mark, openTerminal } from "./run-ui.js";
 
 export default class Runs extends View {
   init(_props, cx) {
@@ -76,8 +76,8 @@ export default class Runs extends View {
     return v_flex().id("run-" + r.id).flex_none().gap(3).px(12).py(9).border_b(1).border_color(t.border).cursor_pointer()
       .bg(on ? t.selected : t.surface).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click((_e, cx) => { this.selected = r.id; this.detail.stopper.asked = null; this.load(cx); cx.notify(); })
-      .child(h_flex().gap(8).items_center().child(dot(t, c.kind)).child(div().flex_1().min_w(0).truncate().child(titleOf(r))))
-      .child(div().truncate().text_size(11.5).text_color(c.kind === "needs" || c.kind === "failed" ? t.blocked : t.muted).child(`${refOf(r)} · ${c.text}`));
+      .child(h_flex().gap(8).items_center().child(mark(t, c.kind)).child(div().flex_1().min_w(0).truncate().child(titleOf(r))))
+      .child(div().truncate().text_size(12).text_color(c.kind === "needs" || c.kind === "failed" ? t.foreground : t.muted).child(`${refOf(r)} · ${c.text}`));
   }
 
   render(cx) {
@@ -86,7 +86,7 @@ export default class Runs extends View {
     const root = v_flex().id("root").size_full().text_color(t.foreground).text_size(13).track_focus(this.focus)
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.close(); } });
     const all = terminals(), list = runsNow() ?? [], loading = !runsNow(), error = this.detail.stopper.error(this.shown()) || runsError();
-    const failure = div().flex_none().px(16).py(6).text_size(12).bg(t.raised).text_color(t.blocked).child(error);
+    const failure = errorLine(t, error).flex_none().px(16).py(6).text_size(12).bg(t.raised);
     const side = (r) => div().id("detail").flex_1().min_w(0).min_h(0).bg(t.background).overflow_y_scrollbar()
       .child(r ? this.detail.draw(t, r, all) : div().p(20).text_color(t.muted).child(loading ? "Loading…" : "No run selected."));
     return root.bg(t.surface)

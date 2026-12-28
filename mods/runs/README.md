@@ -76,8 +76,14 @@ Hand to the factory shows, under the runbook, the gates the run will stop at.
 
 ## What you see
 
-In the sidebar, the run's space shows the issue's title (unless you named the space) and, under it, a bar per stage and
-the run's state in words: the current stage, `asks you`, `ready to push` (`done` when the runbook has no `deliver` stage),
+Each state has a mark of its own, so that colour is never all that tells it: `!` asks you, `✕` failed, `–` stopped, `●`
+working (it pulses), `✓` done, `○` not started or idle. Only what asks you is filled in the theme's `blocked` colour: the
+question in the strip, the Run tab and a run's details. A failed run or an error has a red `✕` and ordinary words; a
+warning has a plain `!`. A stage's bar is filled when done or being worked on, and hollow before; a failed or stopped one
+has its mark in place of the bar. A selected item has another fill, never another border.
+
+In the sidebar, the run's space shows the issue's title (unless you named the space) and, under it, a bar per stage, the
+state's mark and the state in words: the current stage, `asks you`, `ready to push` (`done` when the runbook has no `deliver` stage),
 `failed` or `stopped`. A folded machine group says how many of its runs ask you. When one of a run's agents needs you,
 a notification opens its terminal, also with the sidebar folded or hidden.
 
@@ -149,7 +155,7 @@ leads: it lists the runs when their files change, sends the notifications and as
 files and `hc` as they are then), and the others read its result. When it
 closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like. A mod can't
 import another mod's files, so the other three have exact copies of both: edit them here, then copy them.
-`factory` also has copies of `run-ui.js` (buttons, dots, stage rows, Stop) and `run-detail.js` (one run's details), so
+`factory` also has copies of `run-ui.js` (buttons, state marks, stage rows and bars, errors, Stop) and `run-detail.js` (one run's details), so
 that Past runs and its Dashboard show the same.
 
 ```sh

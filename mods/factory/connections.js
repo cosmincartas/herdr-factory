@@ -5,6 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, home, readTextFile, run, spaces } from "herdr";
+import { errorLine, heading } from "./run-ui.js";
 import { button, field, stop } from "./ui.js";
 
 export const CONNECTIONS = "@connections"; // a page; no project id has an @
@@ -176,8 +177,7 @@ export class Logins {
 // ---------- drawing ----------
 
 const line = (t, text, color = t.muted) => div().flex_none().text_size(12).text_color(color).child(text);
-
-const heading = (t, title) => div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(title);
+const failed = (t, text) => errorLine(t, text).flex_none().text_size(12);
 
 function source(c) {
   if (c.source === "env") return `From ${c.provider === "jira" ? "JIRA_API_TOKEN" : "GH_TOKEN, GITHUB_TOKEN or GH_ENTERPRISE_TOKEN"} in the environment.`;
@@ -196,7 +196,7 @@ function card(logins, t, c) {
     .child(h_flex().flex_none().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().child(c.site))
       .when(c.removable, (el) => el.child(button(t, `logout-${c.key}`, "Remove", (_e, cx) => logins.remove(c.key, cx)))))
-    .child(line(t, c.state === "works" && c.account ? `Connected as ${c.account}.` : STATES[c.state] ?? c.state, bad ? t.blocked : t.foreground))
+    .child(bad ? failed(t, STATES[c.state]) : line(t, c.state === "works" && c.account ? `Connected as ${c.account}.` : STATES[c.state] ?? c.state, t.foreground))
     .when(!!c.email, (el) => el.child(line(t, c.email)))
     .when(!!from, (el) => el.child(line(t, from)))
     .when(!!c.detail, (el) => el.child(line(t, c.detail)))
@@ -204,7 +204,7 @@ function card(logins, t, c) {
     .when(gh, (el) => el
       .child(line(t, `Run \`gh auth login${host}\` in a terminal, then Check again.`))
       .child(oauthButton(logins, t, `oauth-${c.key}`, "github", "GitHub", c.site)))
-    .when(logins.removeNote?.key === c.key, (el) => el.child(line(t, logins.removeNote.text, t.blocked)));
+    .when(logins.removeNote?.key === c.key, (el) => el.child(failed(t, logins.removeNote.text)));
 }
 
 function form(view, logins, t) {
@@ -221,20 +221,20 @@ function form(view, logins, t) {
       .on_mouse_down("left", stop).on_click((_e, cx) => cx.open_url(TOKEN_PAGE)).child("Create an API token at Atlassian")))
     .when(!!replaced.length, (el) => el.child(line(t, `Connecting ${replaced.join(", ")} with a token replaces its OAuth login.`)))
     .child(h_flex().flex_none().child(button(t, "connect", logins.connecting ? "Connecting…" : "Connect", (_e, cx) => logins.connect(cx), true)))
-    .when(!!note, (el) => el.child(div().id("connect-note").flex_none().text_size(12).text_color(note.ok ? t.foreground : t.blocked).child(note.text)))
+    .when(!!note, (el) => el.child((note.ok ? line(t, note.text, t.foreground) : failed(t, note.text)).id("connect-note")))
     .child(oauthButton(logins, t, "oauth-jira", "jira", "Jira", null));
 }
 
 export function connectionsPage(view, t) {
   const { logins } = view, of = (provider) => (logins.list ?? []).filter((c) => c.provider === provider);
-  const section = (title, provider) => v_flex().flex_none().gap(8).child(heading(t, title))
+  const section = (title, provider) => v_flex().flex_none().gap(8).child(heading(t, title).flex_none())
     .children(of(provider).map((c) => card(logins, t, c)));
   return v_flex().id("connections").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
     .child(h_flex().flex_none().gap(8).items_center()
       .child(div().flex_1().min_w(0).text_color(t.muted).child("Logins are shared by all projects."))
       .child(button(t, "check-again", logins.looking ? "Checking…" : "Check again", (_e, cx) => logins.check(cx))))
-    .when(!!logins.checkError, (el) => el.child(div().id("check-error").flex_none().text_color(t.blocked).child(logins.checkError)))
-    .when(!!logins.terminalError, (el) => el.child(div().flex_none().text_color(t.blocked).child(logins.terminalError)))
+    .when(!!logins.checkError, (el) => el.child(errorLine(t, logins.checkError).id("check-error").flex_none()))
+    .when(!!logins.terminalError, (el) => el.child(errorLine(t, logins.terminalError).flex_none()))
     .child(section("GitHub", "github")
       .when(!!logins.list && !of("github").length, (el) => el
         .child(line(t, "No GitHub source is set up. Run `gh auth login` in a terminal, or:"))

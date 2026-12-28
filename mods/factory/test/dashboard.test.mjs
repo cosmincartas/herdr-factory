@@ -109,13 +109,14 @@ test("a card: project, reference, runbook, time, title, a bar per stage, the sta
   for (const x of ["Title a", "A#a · Fix a bug", "2 h 0 min", "review · " + QUESTION, "Answer", "Go to its space"]) assert.ok(card.includes(x), x);
   assert.match(s.text("card-w"), /app\n1 h 12 min\nA#w · Fix a bug\nTitle w\nreview · Working on review\nGo to its space/);
   assert.match(s.text("card-p"), /4 h ago\nA#p · Fix a bug\nTitle p\nready to push · Fixed\n/);
-  assert.match(s.text("card-x"), /30 min ago\nA#x · Fix a bug\nTitle x\nfailed · The orchestrator's terminal ended before the run did/);
+  assert.match(s.text("card-x"), /30 min ago\nA#x · Fix a bug\nTitle x\n✕\nfailed · The orchestrator's terminal ended before the run did/);
   assert.match(s.text("card-s"), /(^|\n)stopped(\n|$)/);
   assert.equal(all(s.$("card-w")).filter((x) => called(x, "h")?.[0] === 4).length, 3, "a bar per stage");
   assert.ok(!called(s.$("run-state:a"), "truncate"), "the question is wrapped");
   assert.ok(called(s.$("run-state:x"), "truncate"));
   assert.deepEqual(called(s.$("run-state:x"), "tooltip"), ["failed · The orchestrator's terminal ended before the run did"]);
-  assert.notDeepEqual(called(s.$("card-a"), "border_color"), called(s.$("card-w"), "border_color"), "Needs you stands out");
+  assert.deepEqual(called(s.$("run-state:a"), "bg"), ["<blocked>"], "Needs you stands out: its question is filled");
+  assert.equal(called(s.$("run-state:w"), "bg"), undefined);
 });
 
 test("a card never cuts its reference; the project may be cut", async () => {
@@ -370,7 +371,7 @@ test("project choice: each project and Other folders, which only shows when a ru
   assert.equal(s.text("run-empty"), "No runs in lib.");
   await s.choose("run-project-other");
   assert.deepEqual(s.board().ready, ["o"]);
-  assert.match(s.text("card-o"), /^other\n1 h ago\nA#o ·/);
+  assert.match(s.text("card-o"), /^✓\nother\n1 h ago\nA#o ·/);
   const none = await open({ runs: [done("d", HOUR)] });
   called(none.$("run-projects"), "on_open_change")[0](true, none.cx);
   assert.equal(none.$("run-project-other"), null);
@@ -586,7 +587,7 @@ test("loading says so; a failed list says why and keeps the runs; no runs says h
   const fail = () => { host.exec = async (cmd, args, o) => (args[1] === "list" ? { code: 1, stdout: "", stderr: "disk on fire" } : real(cmd, args, o)); };
   fail();
   await s.relist([]);
-  assert.equal(s.text("runs-error"), "Couldn't list the runs: disk on fire");
+  assert.equal(s.text("runs-error"), "✕\nCouldn't list the runs: disk on fire");
   host.exec = real;
   await s.relist([done("d", HOUR)]);
   assert.equal(s.$("runs-error"), null);

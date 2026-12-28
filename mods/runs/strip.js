@@ -7,7 +7,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { run, terminals } from "herdr";
 import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "./run-state.js";
 import { runsError, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, color, dot, hold, inPane, openTerminal, pickStage, reviewButton } from "./run-ui.js";
+import { Stopper, activeRun, answerButton, button, errorLine, filled, hold, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "./run-ui.js";
 
 const GOING = ["running", "needs-you"];
 
@@ -23,13 +23,13 @@ export class StripView {
 
   /** A stage's bar; with `name` under it when there is room. */
   stage(t, r, s, state, name) {
-    const waits = state === "waiting" || state === "skipped", on = s.id === selectedStage(r);
+    const on = s.id === selectedStage(r);
     return v_flex().id("strip-stage-" + s.id).gap(4).py(name ? 3 : 8).cursor_pointer().rounded(4)
       .when(name, (el) => el.flex_1().min_w(0).hover((x) => x.bg(t.hover))).when(!name, (el) => el.flex_none().w(18))
       .tooltip([s.id, s.text ?? s.state].join(": "))
       .on_mouse_down("left", hold).on_click(() => { pickStage(r, s); openRunTab(); })
-      .child(div().h(4).w_full().rounded(2).bg(waits ? t.border : color(t, state)))
-      .when(name, (el) => el.child(div().truncate().text_size(11.5).text_color(on ? t.foreground : waits ? t.dim : t.muted).child(s.id)));
+      .child(stageBar(t, state))
+      .when(name, (el) => el.child(div().truncate().text_size(12).text_color(on ? t.foreground : t.muted).child(s.id)));
   }
 
   render(t) {
@@ -48,18 +48,20 @@ export class StripView {
     const stages = (names) => r.stages.map((s, i) => this.stage(t, r, s, states[i].state, names));
     return root
       .child(h_flex().h(22).flex_none().gap(8).items_center()
-        .child(dot(t, c.kind))
+        .child(mark(t, c.kind))
         .child(div().flex_none().max_w(200).truncate().text_size(12).text_color(t.muted).child(refOf(r)))
         .child(div().flex_1().min_w(0).truncate().font_medium().child(titleOf(r)))
         .when(asks || !!error, (el) => el.child(h_flex().flex_none().gap(3).children(stages(false))))
-        .child(div().flex_initial().min_w(0).truncate().text_size(12).text_color(t.muted).child(about))
+        .child(div().flex_initial().min_w(0).truncate().text_size(12).text_color(c.kind === "failed" ? t.foreground : t.muted).child(about))
         .when(hidden, (el) => el.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).py(2).tooltip("Open the orchestrator's terminal")))
         .when(!over, (el) => el.child(this.stopper.button(r, t).py(2))))
       .child(asks || error
-        ? h_flex().h(26).flex_none().gap(8).items_center()
-          .child(div().id("strip-says").flex_1().min_w(120).truncate().cursor_pointer().text_color(error || asks ? t.blocked : t.muted)
-            .tooltip(error || "Open the Run tab").on_mouse_down("left", hold).on_click(openRunTab).child(says))
-          .when(!!answer, (el) => el.child(answer))
+        // An error isn't the question: it stays out of the filled row, where its ✕ wouldn't show.
+        ? h_flex().h(26).flex_none().gap(8).items_center().when(!error, (el) => filled(el, t).px(8).rounded(6))
+          .child(div().id("strip-says").flex_1().min_w(120).cursor_pointer()
+            .tooltip(error || "Open the Run tab").on_mouse_down("left", hold).on_click(openRunTab)
+            .child(error ? errorLine(t, says, true) : div().truncate().text_size(15).child(says)))
+          .when(!!answer, (el) => el.child(answer.py(2)))
         : h_flex().h(26).flex_none().gap(6).items_center().children(stages(true)));
   }
 }

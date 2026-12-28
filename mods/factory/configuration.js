@@ -5,6 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
 import { command } from "./run-store.js";
+import { errorLine, heading } from "./run-ui.js";
 import { button } from "./ui.js";
 
 export const CONFIGURATION = "@configuration"; // a page; no project id has an @
@@ -80,7 +81,8 @@ export class Gates {
 
 export function configurationPage(view, t) {
   const { gates } = view, { data } = gates;
-  const line = (id, text, color = t.muted) => div().id(id).flex_none().text_size(12).text_color(color).child(text);
+  const line = (id, text) => div().id(id).flex_none().text_size(12).text_color(t.muted).child(text);
+  const failed = (id, text) => errorLine(t, text).id(id).flex_none().text_size(12);
   const row = (r, g) => {
     const on = gates.on(r.name, g), id = `gate-${r.name}-${g.id}`;
     return h_flex().flex_none().gap(8).items_center()
@@ -93,12 +95,12 @@ export function configurationPage(view, t) {
     .child(div().flex_none().text_color(t.muted)
       .child("Approval gates: a run stops at a gate until you approve what it wrote. These count for all projects, and for runs that start later."))
     .when(!data && gates.looking, (el) => el.child(line("gates-loading", "Loading…")))
-    .when(!!gates.readError, (el) => el.child(line("gates-read-error", gates.readError, t.blocked)))
-    .when(!!gates.saveError, (el) => el.child(line("gates-save-error", gates.saveError, t.blocked)))
-    .when(!!data?.error, (el) => el.child(line("gates-error", data.error, t.blocked)))
+    .when(!!gates.readError, (el) => el.child(failed("gates-read-error", gates.readError)))
+    .when(!!gates.saveError, (el) => el.child(failed("gates-save-error", gates.saveError)))
+    .when(!!data?.error, (el) => el.child(failed("gates-error", data.error)))
     .when(gates.wanted.size > 0, (el) => el.child(line("gates-saving", "Saving…")))
     .children((data?.runbooks ?? []).map((r) => v_flex().id("gates-" + r.name).flex_none().gap(8).max_w(520)
-      .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(r.title ?? r.name))
-      .when(!data.error && !!r.error, (el) => el.child(line("gates-error-" + r.name, r.error, t.blocked)))
+      .child(heading(t, r.title ?? r.name).flex_none())
+      .when(!data.error && !!r.error, (el) => el.child(failed("gates-error-" + r.name, r.error)))
       .children(r.gates.map((g) => row(r, g)))));
 }

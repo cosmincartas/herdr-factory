@@ -124,7 +124,7 @@ test("a failed Connect shows the helper's sentence; site and email stay", async 
     s.connect = { ok: false, error, message };
     s.fill();
     await s.tap("connect");
-    assert.equal(s.text("connect-note"), message);
+    assert.equal(s.text("connect-note"), "✕\n" + message);
     assert.deepEqual(s.values(), [SITE, "me@acme.com", ""]);
   }
 });
@@ -156,7 +156,7 @@ test("a listener that can't show the proof, or a helper that already ended, neve
   answer();
   await settle();
   assert.equal(ended.fetches.length, 1);
-  assert.equal(ended.text("connect-note"), "No token arrived.");
+  assert.equal(ended.text("connect-note"), "✕\nNo token arrived.");
 });
 
 test("what exec or the helper threw is never shown", async () => {
@@ -168,10 +168,10 @@ test("what exec or the helper threw is never shown", async () => {
   };
   s.fill();
   await s.tap("connect");
-  assert.equal(s.text("connect-note"), "The helper gave no answer.");
+  assert.equal(s.text("connect-note"), "✕\nThe helper gave no answer.");
   host.exec = async () => ({ code: 1, stdout: "", stderr: "trace " + TOKEN });
   await s.tap("check-again");
-  assert.equal(s.text("check-error"), "Couldn't check the logins. The helper gave no answer.");
+  assert.equal(s.text("check-error"), "✕\nCouldn't check the logins. The helper gave no answer.");
   assert.doesNotMatch(says(s.draw()), new RegExp(TOKEN));
 });
 
