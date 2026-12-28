@@ -173,7 +173,7 @@ test("refused: a run that is going in this checkout or space; an ended one doesn
   await assert.rejects(w.goal({ worktree: elsewhere }), /still going/); // the same space, another folder
   await report(one.id, { type: "finish", state: "needs-you", text: "?" }, w.at);
   await assert.rejects(w.goal({ space: "sp2" }), /still going/);
-  await report(one.id, { type: "finish", state: "done", text: "ok" }, w.at);
+  await report(one.id, { type: "finish", state: "failed", text: "no" }, w.at);
   assert.equal((await handOptions({ goal: "", worktree: w.repo, space: "sp1" }, w.deps)).problem, null);
 });
 

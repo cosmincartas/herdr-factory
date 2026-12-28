@@ -442,7 +442,7 @@ export async function answer(id, { asked, option }, at = paths(), run = exec, wa
   await claim(mine, { option, text, at: Date.now(), via: "button" });
   try { await check(); } catch (e) { await rm(mine, { force: true }); throw e; } // it can have changed meanwhile
 
-  const message = `Answer to question ${questionId(asked)} of factory run ${id}: "${text}". The person chose it with a button in Herdr. Go on, and report the stage as working again.`;
+  const message = `Answer to question ${questionId(asked)} of factory run ${id}: "${text}". The person chose it with a button in Herdr. Go on, and report the stage that is worked on as working; don't restart a finished one.`;
   // hc itself checks that the orchestrator still waits: after it ended, a shell would run the text.
   // Never --force. After -- a text that starts with a dash stays text.
   const sent = await run("hc", ["send", lead.address, "--if", "idle", "--", message], { timeout: SEND_TIMEOUT });

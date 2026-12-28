@@ -6,6 +6,10 @@ match: feature, story, enhancement, improvement, add, support, implement, allow
 default: true
 branch: feat
 stages: prepare, scope, design, build, review, verify, deliver
+needs: review < build, verify < build, deliver < review + verify
+optional: design
+retry: build 1
+evidence: scope criteria.md, build commit, review reviewer after commit, verify tester after build + check, deliver report.md + clean + current review + current verify
 ---
 
 ## prepare

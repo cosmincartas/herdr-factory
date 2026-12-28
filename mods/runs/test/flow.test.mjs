@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { begin, judge, nextMoves, open, questionId, step } from "../helper/flow.mjs";
-import { parseRunbook } from "../helper/runbooks.mjs";
+import { loadRunbooks, parseRunbook } from "../helper/runbooks.mjs";
 import { fold } from "../helper/runs.mjs";
 
 const HEADS = {
@@ -36,6 +36,12 @@ const facts = (more = {}) => ({
   results: ["scout", "oracle", "worker", "reviewer", "tester"].map((r) => role(r)), ...more,
 });
 const report = (mentions) => ({ "report.md": { size: 9, mentions } });
+
+test("the four runbooks declare these flows", async () => {
+  const all = await loadRunbooks();
+  assert.deepEqual(all.map((r) => r.name).sort(), Object.keys(HEADS).sort());
+  for (const r of all) assert.deepEqual([r.name, r.flow, r.stages], [r.name, book(HEADS[r.name]).flow, stagesOf(HEADS[r.name])]);
+});
 
 /** A run of one of the four runbooks, its view from today's `fold` and its state from `step`. */
 function run(name, gates = []) {

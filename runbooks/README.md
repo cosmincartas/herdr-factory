@@ -12,6 +12,41 @@ and **Hand to the factory…** offer them, and the orchestrator follows the chos
 
 `common.md` comes before every runbook: the rules on agents, progress, commits and what a run must never do.
 
+## Order and evidence
+
+Four optional header lines, a runbook's **flow**, say in which order its stages go and what each needs. With any of them,
+`progress` accepts a step only when they allow it. With none, it accepts every step, and the order is only an instruction.
+
+```
+needs: review < build, verify < build, deliver < review + verify
+optional: design
+retry: build 1
+evidence: scope criteria.md, build commit, review reviewer after commit, verify tester after build + check, deliver report.md + clean + current review + current verify
+```
+
+Each key is one line, its entries separated by `,`.
+
+- `needs`: what must be done or skipped before a stage starts. A stage that isn't named needs the one before it. Starting
+  a finished stage again takes back every stage that needs it.
+- `optional`: the stages that may be reported `skipped`. One with its approval gate on can't be.
+- `retry`: how often (0 to 9) a stage may start again after it was done; one that isn't named has no limit. It doesn't
+  count when the stage waits because an earlier one was started again, nor after `finish done`.
+- `evidence`: what `done` needs on a stage, its items joined by `+`:
+
+| Item | What has to be there |
+|---|---|
+| `criteria.md`, or any `.md` | that file in the run folder, not empty |
+| `commit`, `no-commit` | a commit since the base, or none |
+| `clean` | no uncommitted changes; in a handed-over space they are only recorded |
+| `check` | a `check` that passed at the last commit |
+| `scout`, `oracle`, `worker`, `reviewer`, `tester`, `agent` | a result named with `--result`, of an agent of that role (`agent`: any) |
+| … `after commit`, … `after <stage>` | that result was written after the last commit, or after that stage was done |
+| `current <stage>` | that stage is skipped, or was done for the last commit |
+
+`after <stage>` and `current <stage>` name a stage that this one needs, directly or not. A flow that names an unknown
+stage, has a cycle or is mistyped makes the runbook unusable, and the dialogs say why. What the rules can't see is in
+[Factory runs](../mods/runs/README.md#what-the-factory-cant-check).
+
 ## Approval gates
 
 A run can stop at a gate with a document for you to approve or comment on. `feature.md` has **Specs** (`criteria.md`)
@@ -48,6 +83,7 @@ description: One line for the dialog.
 match: dependency, upgrade, bump
 branch: chore
 stages: prepare, upgrade, verify, deliver
+evidence: upgrade commit, verify check, deliver report.md + clean
 ---
 
 ## prepare
@@ -61,4 +97,4 @@ stages: prepare, upgrade, verify, deliver
   is "the goal" and `{{url}}` is "none". `common.md` also uses `{{task}}` (where to read the issue or the goal) and
   `{{code}}` (what the code in the person's own folder is; empty for an issue).
 
-A run keeps the brief it started with, so editing a runbook changes only later runs.
+A run keeps the brief and the flow it started with, so editing a runbook changes only later runs.

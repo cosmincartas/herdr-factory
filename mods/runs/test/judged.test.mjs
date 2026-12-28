@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { append } from "../helper/log.mjs";
+import { loadRunbooks } from "../helper/runbooks.mjs";
 import { answer, gate, listRuns, report, stageWords, start, stop } from "../helper/runs.mjs";
-import { FLOW, HEADER, ISSUE, flowing, git, world } from "./flowing.mjs";
+import { ISSUE, flowing, git, world } from "./flowing.mjs";
 
 test("order: no stage before what it needs; review and verify side by side; finish done needs them all", async (t) => {
   const w = await flowing(t);
@@ -192,6 +193,9 @@ test("a handed-over space: uncommitted files don't block, and are named", async 
 
 test("a run without a flow: every word is text, any order, and it prints what it did", async (t) => {
   const w = await world(t), { id } = await start({ key: ISSUE.key, runbook: "feature", root: w.repo }, w.deps), dir = join(w.at.runs, id);
+  // As a run by a runbook without one, or one from before there were flows.
+  const { flow, ...made } = JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
+  await writeFile(join(dir, "run.json"), JSON.stringify(made));
   const progress = (...args) => execFileSync(join(dir, "progress"), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(progress("stage", "deliver", "done", "--result", "x"), "");
   assert.equal((await listRuns(w.at))[0].stages.at(-1).text, "--result x");
@@ -204,13 +208,11 @@ test("start: run.json keeps the flow of the runbook as it was", async (t) => {
   const w = await world(t), copy = join(w.dir, "copy");
   await cp(new URL("../helper", import.meta.url), join(copy, "mods/runs/helper"), { recursive: true });
   await cp(new URL("../../../runbooks", import.meta.url), join(copy, "runbooks"), { recursive: true });
-  const book = join(copy, "runbooks/feature.md");
-  const text = (await readFile(book, "utf8")).replace(/^(needs|optional|retry|evidence):.*\n/gm, "");
-  await writeFile(book, text.replace(/^stages:.*\n/m, (stages) => stages + HEADER + "\n"));
   const theirs = await import(pathToFileURL(join(copy, "mods/runs/helper/runs.mjs")));
-  const { id } = await theirs.start({ key: ISSUE.key, runbook: "feature", root: w.repo }, w.deps);
-  await writeFile(book, text);
-  assert.deepEqual(JSON.parse(await readFile(join(w.at.runs, id, "run.json"), "utf8")).flow, FLOW);
+  const { id } = await theirs.start({ key: ISSUE.key, runbook: "feature", root: w.repo }, w.deps), book = join(copy, "runbooks/feature.md");
+  await writeFile(book, (await readFile(book, "utf8")).replace(/^(needs|optional|retry|evidence):.*\n/gm, ""));
+  const feature = (await loadRunbooks()).find((r) => r.name === "feature");
+  assert.deepEqual(JSON.parse(await readFile(join(w.at.runs, id, "run.json"), "utf8")).flow, feature.flow);
   await assert.rejects(theirs.report(id, { type: "stage", stage: "deliver", state: "done", text: "x" }, w.at), /deliver needs/);
 });
 

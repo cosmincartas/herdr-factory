@@ -1,20 +1,13 @@
-// A run with a flow in a temp folder, for judged.test.mjs and check.test.mjs. Real git; no Herdr, hc or agents.
+// A run of the feature runbook, which has a flow, in a temp folder, for judged.test.mjs and check.test.mjs. Real git; no Herdr, hc or agents.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { append } from "../helper/log.mjs";
-import { parseRunbook } from "../helper/runbooks.mjs";
 import { listRuns, paths, start } from "../helper/runs.mjs";
 
 export const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const STAGES = ["prepare", "scope", "design", "build", "review", "verify", "deliver"];
-export const HEADER = `needs: review < build, verify < build, deliver < review + verify
-optional: design
-retry: build 1
-evidence: scope criteria.md, build commit, review reviewer after commit, verify tester after build + check, deliver report.md + clean + current review + current verify`;
-export const FLOW = parseRunbook(`---\nname: x\nstages: ${STAGES.join(", ")}\n${HEADER}\n---\n${STAGES.map((s) => `## ${s}\n`).join("\n")}`).flow;
 export const ISSUE = { key: "gh:Acme/Shop#7", ref: "Acme/Shop#7", title: "Checkout fails", url: "https://github.com/Acme/Shop/issues/7", status: "Open", type: null, priority: null, labels: [], body: "x" };
 
 export async function world(t) {
@@ -29,14 +22,13 @@ export async function world(t) {
   return { dir, repo, at, deps };
 }
 
-/** A run with the flow above, as if its runbook declared it, and what a test does with one. */
+/** A run by the feature runbook, and what a test does with one. */
 export async function flowing(t, { gates, handedOver } = {}) {
   const w = await world(t);
   if (gates) await writeFile(w.deps.gates, JSON.stringify({ version: 1, gates: { feature: gates } }));
   const run = await start(handedOver ? { goal: "Fix it", runbook: "feature", worktree: w.repo, space: "sp", existing: "keep", onDefault: true }
     : { key: ISSUE.key, runbook: "feature", root: w.repo }, w.deps);
-  const dir = join(w.at.runs, run.id), made = join(dir, "run.json");
-  await writeFile(made, JSON.stringify({ ...JSON.parse(await readFile(made, "utf8")), flow: FLOW }));
+  const dir = join(w.at.runs, run.id);
   const { id, worktree } = run;
   const log = () => readFile(join(dir, "events.jsonl"), "utf8").catch(() => "");
   const events = async () => (await log()).trimEnd().split("\n").map((l) => JSON.parse(l));

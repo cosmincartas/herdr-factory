@@ -5,6 +5,8 @@ description: Answer a question or assess an issue with evidence. Changes no code
 match: spike, question, research, investigate, investigation, analysis, epic, discovery
 branch: chore
 stages: prepare, gather, analyze, report
+optional: analyze
+evidence: gather agent, analyze oracle, report report.md + clean + no-commit
 ---
 
 This runbook changes nothing in the repository: no edits, no commits.

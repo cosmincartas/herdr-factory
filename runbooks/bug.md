@@ -5,6 +5,9 @@ description: Reproduce it, find the root cause, fix it with a test, review and v
 match: bug, defect, regression, incident, error, crash, broken, fails, failing, wrong, fix
 branch: fix
 stages: prepare, reproduce, diagnose, fix, review, verify, deliver
+needs: review < fix, verify < fix, deliver < review + verify
+retry: fix 1
+evidence: reproduce tester, fix commit, review reviewer after commit, verify tester after fix + check, deliver report.md + clean + current review + current verify
 ---
 
 ## prepare
