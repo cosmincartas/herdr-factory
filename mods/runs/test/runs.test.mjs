@@ -1353,6 +1353,16 @@ test("gate-answer: a claim that goes is taken before the answer is written; one 
   assert.deepEqual(await answered(odd), []);
 });
 
+test("gate-answer: a claim that is there and can't be read is given up on, and nothing is recorded", async (t) => {
+  const w = await gated(t), claim = join(w.dir, "review-specs-1.json");
+  await symlink(join(w.dir, "nothing"), claim); // stays: a link to nothing
+  // As a program, with a time limit: trying for ever fails the test instead of hanging it.
+  assert.throws(() => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "gate-answer", w.id, "specs", "approved"],
+    { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000 }),
+    /review-specs-1\.json is there but can't be read, so this answer isn't recorded/);
+  assert.deepEqual([await answered(w), (await readdir(join(w.dir, "reviews"))).filter((f) => f.includes("answer")), (await w.files()).filter((f) => f.includes(".tmp-"))], [[], [], []]);
+});
+
 test("list: reviewsVersion changes with each gate and answer, also one that the preview doesn't show", async (t) => {
   const w = await gated(t), version = async () => (await w.run()).reviewsVersion;
   assert.equal(await version(), 1);

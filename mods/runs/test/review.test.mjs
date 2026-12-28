@@ -401,3 +401,17 @@ test("details: an answer to a review the list has dropped is read: the list's ve
   has(await w.relist([{ ...run, reviewsVersion: 3 }]), "Specs, revision 1: commented", "Arrived late");
   assert.equal(w.reads.length, 2);
 });
+
+test("details: a claim that comes or goes without an event reads the history again", async () => {
+  const run = { ...RUN, ...WAITS, short: true, reviewsVersion: 1 };
+  const claim = given("comment", { text: "On its way", delivered: false, claimed: true });
+  const claimed = { ...run, answered: claim, reviews: [specs(1, { answer: claim })] };
+  const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
+  w.history = run.reviews;
+  lacks(await w.relist([run]), "Approvals");
+  w.history = claimed.reviews;
+  has(await w.relist([claimed]), "Specs, revision 1: not sure that the answer arrived", "On its way");
+  w.history = run.reviews; // refused: the claim is removed, and no event says so
+  lacks(await w.relist([run]), "Approvals", "On its way");
+  assert.equal(w.reads.length, 3);
+});

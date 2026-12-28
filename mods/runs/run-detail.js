@@ -38,8 +38,10 @@ export class RunDetail {
         cx.notify();
       });
     }
-    // Not the listed reviews: an answer can come to one the list has already dropped.
-    const version = r.reviewsVersion ?? 0; // 0: there is no history
+    // Not the listed reviews: an answer can come to one the list has already dropped. A claim of the
+    // current review comes and goes without an event, so it counts too.
+    const claim = r.answered?.claimed && r.answered.review ? ` claimed ${r.answered.at}` : "";
+    const version = r.reviewsVersion ? r.reviewsVersion + claim : 0; // 0: there is no history
     if (x.version !== version) {
       x.version = version;
       const n = ++x.histories;

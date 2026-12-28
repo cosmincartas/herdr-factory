@@ -57,6 +57,7 @@ const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
 const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
 // How long a button answer can be on its way: two looks and two sends.
 const CLAIM_FOR = 2 * (LS_TIMEOUT + SEND_TIMEOUT);
+const CLAIM_WAIT = 2000, CLAIM_EVERY = 20; // how long a claim may be in the way and gone when read
 const END_WAIT = 8000, END_EVERY = 400; // how long a killed terminal may take to end
 const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to become "idle" once its terminal is shown
 const ENDED_FOR = 10e3; // as END_MS in run-state.js: how long a run is over before reap ends its orchestrator
@@ -461,11 +462,15 @@ export async function gateAnswer(id, name, answer, text, at = paths()) {
   const { open, last } = first, given = { answer, text: comment, via: "terminal", at: Date.now() };
   const claimed = reviewClaim(dir, open.id);
   // Written only under a claim of its own, or an abandoned one: that and its answer file stay.
-  for (;;) {
+  for (const until = Date.now() + CLAIM_WAIT; ;) {
     try { await place(claimed, JSON.stringify(given)); break; }
     catch (e) { if (e.code !== "EEXIST") throw e; }
     const sending = await beingSent(claimed);
-    if (sending === null) continue; // removed meanwhile, as nothing was typed: take it
+    if (sending === null) { // removed meanwhile, as nothing was typed: take it. A link to nothing stays.
+      if (Date.now() >= until) throw new Error(`${claimed} is there but can't be read, so this answer isn't recorded: look at what it is, then record the answer again.`);
+      await new Promise((go) => setTimeout(go, CLAIM_EVERY));
+      continue;
+    }
     // With an answer on record the send is over.
     if (sending && !last?.answer) throw new Error(`An answer from the Review window to ${open.id} is being sent, so this one isn't recorded. Wait for the message "Factory run ${id}: review ${open.id} has an answer" and follow it. If none has come in ${Math.ceil(CLAIM_FOR / 60e3)} minutes, record this answer again.`);
     break;
