@@ -31,12 +31,13 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, appendFile, link, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG, addWorktree, defaultStart, diffStat, exec, freeName, listBranches, mainCheckout, readJson, treeProblem, treeState, worktreeRoot } from "./repos.mjs";
 import { GATES, gateSettings, gatesFor, gatesOf, readGates, setGate } from "./gates.mjs";
+import { append, place, readEvents, readMade } from "./log.mjs";
 import { FOLDER, brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
 
 // A run's progress script names the state folder it was started from.
@@ -125,19 +126,6 @@ export function fold(run, events) {
     else if (e.type === "stop") Object.assign(out, { status: "stopped", ended: e.at, ...NO_QUESTION });
   }
   return out;
-}
-
-const readMade = async (dir) => JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
-async function readEvents(dir) {
-  // Only a log that isn't there is empty: an answer must not be decided on one that can't be read.
-  const lines = (await readFile(join(dir, "events.jsonl"), "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; })).split("\n");
-  return lines.flatMap((l) => { try { return l ? [JSON.parse(l)] : []; } catch { return []; } }); // a line being written
-}
-
-async function append(dir, event) {
-  const line = { at: Date.now(), ...event };
-  await appendFile(join(dir, "events.jsonl"), JSON.stringify(line) + "\n");
-  return line;
 }
 
 /** Every run there is, newest first: { dir, events, run }. */
@@ -409,13 +397,6 @@ export async function gate(id, name, text, at = paths()) {
 
 // Keeps new lines and tabs: a comment goes to a file, never into the terminal.
 const plain = (s) => (s ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trim();
-
-/** A file that is complete or not there, also when the disk is full; never over one that is there. */
-async function place(path, text) {
-  const temp = `${path}.tmp-${randomUUID().slice(0, 8)}`;
-  try { await writeFile(temp, text, { flag: "wx", mode: 0o600 }); await link(temp, path); }
-  finally { await rm(temp, { force: true }); }
-}
 
 /** Writes a review's answer for the orchestrator to read. */
 function writeAnswer(dir, id, review, { answer, text, via, at }, file = answerDoc(review.id)) {
