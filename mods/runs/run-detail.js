@@ -38,10 +38,8 @@ export class RunDetail {
         cx.notify();
       });
     }
-    // Not the listed reviews: an answer can come to one the list has already dropped. A claim of the
-    // current review comes and goes without an event, so it counts too.
-    const claim = r.answered?.claimed && r.answered.review ? ` claimed ${r.answered.at}` : "";
-    const version = r.reviewsVersion ? r.reviewsVersion + claim : 0; // 0: there is no history
+    // Not the listed reviews: an answer can come to one the list has already dropped.
+    const version = r.reviewsVersion ?? 0; // 0: there is no history
     if (x.version !== version) {
       x.version = version;
       const n = ++x.histories;
@@ -89,7 +87,10 @@ export class RunDetail {
     const said = (a) => (!a.delivered ? "not sure that the answer arrived" : a.answer === "approved" ? "approved" : "commented");
     const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type === "gate" ? `${e.gate} waits for approval` : e.type === "review" ? `${e.review} ${said(e)}` : e.type);
     // The list has a run's last reviews only, with short comments: those show until the history is read.
-    const answers = (history ?? r.reviews ?? []).filter((x) => x.answer), review = reviewButton(t, r, c);
+    // A claim isn't recorded and can go without an event: it shows from the list, never from the history read.
+    const answers = (history ?? r.reviews ?? []).filter((x) => x.answer && !x.answer.claimed), review = reviewButton(t, r, c);
+    const claimed = r.reviews?.find((x) => x.answer?.claimed);
+    if (claimed && !answers.some((x) => x.id === claimed.id)) answers.push(claimed);
     return v_flex().p(16).gap(16)
       .child(v_flex().gap(4)
         .child(div().text_size(16).font_semibold().child(titleOf(r)))

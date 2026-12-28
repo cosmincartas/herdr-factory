@@ -402,16 +402,24 @@ test("details: an answer to a review the list has dropped is read: the list's ve
   assert.equal(w.reads.length, 2);
 });
 
-test("details: a claim that comes or goes without an event reads the history again", async () => {
+test("details: a claim that comes or goes without an event shows from the list, without another read", async () => {
   const run = { ...RUN, ...WAITS, short: true, reviewsVersion: 1 };
   const claim = given("comment", { text: "On its way", delivered: false, claimed: true });
   const claimed = { ...run, answered: claim, reviews: [specs(1, { answer: claim })] };
   const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
   w.history = run.reviews;
   lacks(await w.relist([run]), "Approvals");
-  w.history = claimed.reviews;
   has(await w.relist([claimed]), "Specs, revision 1: not sure that the answer arrived", "On its way");
-  w.history = run.reviews; // refused: the claim is removed, and no event says so
-  lacks(await w.relist([run]), "Approvals", "On its way");
-  assert.equal(w.reads.length, 3);
+  lacks(await w.relist([run]), "Approvals", "On its way"); // refused: the claim is removed, and no event says so
+  assert.equal(w.reads.length, 1);
+});
+
+test("details: a claim that only the history read has isn't shown: it can be gone already", async () => {
+  const run = { ...RUN, ...WAITS, short: true, reviewsVersion: 1 };
+  const claim = given("comment", { text: "Sent again", delivered: false, claimed: true });
+  const w = await view({ part: "list", overlay: "o1" }, { runs: [{ ...RUN, id: "none" }] });
+  w.history = [specs(1, { answer: claim })]; // begun after the list, and refused before the next one
+  lacks(await w.relist([run]), "Approvals", "Sent again");
+  lacks(await w.relist([{ ...run, text: "changed" }]), "Approvals", "Sent again");
+  assert.equal(w.reads.length, 1);
 });
