@@ -167,7 +167,7 @@ const BUSY = { MERGE_HEAD: "merge", "rebase-merge": "rebase", "rebase-apply": "r
 const SHOWN_FILES = 5;
 
 /** `git status --porcelain=v2 -z` → { changed, files: the first few names, conflicted }. */
-export function readStatus(out) {
+export function readStatus(out, shown = SHOWN_FILES) {
   const names = [], parts = out.split("\0");
   let conflicted = 0;
   for (let i = 0; i < parts.length; i++) {
@@ -177,7 +177,7 @@ export function readStatus(out) {
     if (kind === "2") i++; // a renamed file's old name follows
     if (kind === "u") conflicted++;
   }
-  return { changed: names.length, files: names.slice(0, SHOWN_FILES), conflicted };
+  return { changed: names.length, files: names.slice(0, shown), conflicted };
 }
 
 /**
@@ -193,6 +193,13 @@ export async function commitFacts(path, base) {
   ]);
   const [head, time] = last.split(" "), { changed, files } = readStatus(status);
   return { head, time: Number(time), since: Number(since), changed, files };
+}
+
+/** All tracked files with uncommitted changes, by their path from the top. As commitFacts, it only reads. */
+export async function trackedChanges(path) {
+  const r = await git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--untracked-files=no"], 10000);
+  if (!r.ok) throw new Error(r.err.slice(0, 300));
+  return readStatus(r.out, Infinity).files;
 }
 
 /**

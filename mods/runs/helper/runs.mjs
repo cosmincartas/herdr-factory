@@ -29,7 +29,8 @@
 // A run is a folder in ~/.local/state/herdr-factory/runs/: run.json (never changes), events.jsonl
 // (append-only, the state is read from it), issue.md or goal.md, brief.md, report.md and agents/. With
 // approval gates also reviews/: each document as it was shown (<gate>-<random>.md, named by its event) and each
-// answer (<gate>-<n>.answer.md, one given in the terminal <gate>-<n>.terminal-<random>.answer.md).
+// answer (<gate>-<n>.answer.md, one given in the terminal <gate>-<n>.terminal-<random>.answer.md). `check`, a
+// script for check.mjs, puts what its commands printed into checks/.
 //
 // A run whose run.json has a `flow` (from its runbook's header) accepts a move only as flow.mjs judges it: a
 // stage, a gate and `finish done` are judged and written while events.lock is held.
@@ -946,6 +947,9 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     await writeFile(join(dir, "brief.md"), await brief(runbook, facts(run, dir), FOLDER, on), { mode: 0o600 });
     const progress = join(dir, "progress"), self = fileURLToPath(import.meta.url);
     await writeFile(progress, `#!/bin/sh\n# Reports this run's progress: progress ${PROGRESS.join("|")} …\nc="$1"; shift\ncase "$c" in ${PROGRESS.join("|")}) ;; *) echo "usage: progress ${PROGRESS.join("|")} …" >&2; exit 1 ;; esac\nHERDR_FACTORY_STATE=${quote(at.state)} exec ${quote(process.execPath)} ${quote(self)} "$c" ${id} "$@"\n`, { mode: 0o700 });
+    // Not in --allowedTools: a check runs any command, so each one is judged like the orchestrator's own.
+    const checker = fileURLToPath(new URL("check.mjs", import.meta.url));
+    await writeFile(join(dir, "check"), `#!/bin/sh\n# Runs a command in the run's worktree and records how it ended: check <command> [arguments]\nHERDR_FACTORY_STATE=${quote(at.state)} exec ${quote(process.execPath)} ${quote(checker)} ${id} "$@"\n`, { mode: 0o700 });
     await writeFile(join(dir, "run.json"), JSON.stringify(run, null, 2) + "\n", { mode: 0o600 });
     if (tree.warning) await record(dir, { type: "note", text: tree.warning });
     const argv = [...base, firstMessage({ id, dir })];
