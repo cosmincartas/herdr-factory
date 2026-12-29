@@ -5,7 +5,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
 import { command } from "./run-store.js";
-import { button } from "./ui.js";
+import { errorLine } from "./run-ui.js";
+import { setting, settings, toggle } from "./ui.js";
 
 export const CONFIGURATION = "@configuration"; // a page; no project id has an @
 const NO_ANSWER = "The helper gave no answer.";
@@ -80,25 +81,28 @@ export class Gates {
 
 export function configurationPage(view, t) {
   const { gates } = view, { data } = gates;
-  const line = (id, text, color = t.muted) => div().id(id).flex_none().text_size(12).text_color(color).child(text);
+  const line = (id, text) => div().id(id).flex_none().text_size(12).text_color(t.muted).child(text);
+  const failed = (id, text) => errorLine(t, text).id(id).flex_none().text_size(12);
   const row = (r, g) => {
-    const on = gates.on(r.name, g), id = `gate-${r.name}-${g.id}`;
-    return h_flex().flex_none().gap(8).items_center()
-      .child(div().flex_1().min_w(0).child(g.title))
-      // What can't be read can't be switched either.
-      .child(button(t, id, on === null ? "Unknown" : on ? "On" : "Off", (_e, cx) => gates.toggle(r.name, g.id, cx), false, !!(data.error || r.error))
-        .bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted));
+    const on = gates.on(r.name, g);
+    const about = `${on === null ? "Unknown. " : ""}Stops after the ${g.stage} stage, for you to approve ${g.file}.`;
+    // What can't be read can't be switched either.
+    return setting(t, g.title, about, toggle(t, `gate-${r.name}-${g.id}`, `${r.title ?? r.name}: ${g.title}`, on,
+      (_on, cx) => gates.toggle(r.name, g.id, cx), !!(data.error || r.error)));
   };
-  return v_flex().id("configuration").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
-    .child(div().flex_none().text_color(t.muted)
-      .child("Approval gates: a run stops at a gate until you approve what it wrote. These count for all projects, and for runs that start later."))
-    .when(!data && gates.looking, (el) => el.child(line("gates-loading", "Loading…")))
-    .when(!!gates.readError, (el) => el.child(line("gates-read-error", gates.readError, t.blocked)))
-    .when(!!gates.saveError, (el) => el.child(line("gates-save-error", gates.saveError, t.blocked)))
-    .when(!!data?.error, (el) => el.child(line("gates-error", data.error, t.blocked)))
-    .when(gates.wanted.size > 0, (el) => el.child(line("gates-saving", "Saving…")))
-    .children((data?.runbooks ?? []).map((r) => v_flex().id("gates-" + r.name).flex_none().gap(8).max_w(520)
-      .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(r.title ?? r.name))
-      .when(!data.error && !!r.error, (el) => el.child(line("gates-error-" + r.name, r.error, t.blocked)))
-      .children(r.gates.map((g) => row(r, g)))));
+  return v_flex().id("configuration").flex_1().min_h(0).py(14).overflow_y_scrollbar()
+    .child(v_flex().flex_none().w_full().max_w(640).gap(20)
+      .child(v_flex().flex_none().gap(4)
+        .child(div().font_semibold().child("Approval gates"))
+        .child(div().text_size(12).text_color(t.muted)
+          .child("A run stops at a gate until you approve what it wrote. These count for all projects, and for runs that start later.")))
+      .when(!data && gates.looking, (el) => el.child(line("gates-loading", "Loading…")))
+      .when(!!gates.readError, (el) => el.child(failed("gates-read-error", gates.readError)))
+      .when(!!gates.saveError, (el) => el.child(failed("gates-save-error", gates.saveError)))
+      .when(!!data?.error, (el) => el.child(failed("gates-error", data.error)))
+      .children((data?.runbooks ?? []).map((r) => v_flex().id("gates-" + r.name).flex_none().gap(8)
+        .child(settings(t, r.title ?? r.name, r.gates.map((g) => row(r, g))))
+        .when(!data.error && !!r.error, (el) => el.child(failed("gates-error-" + r.name, r.error)))))
+      // Last: it comes and goes with every press, and nothing should move then.
+      .when(gates.wanted.size > 0, (el) => el.child(line("gates-saving", "Saving…"))));
 }

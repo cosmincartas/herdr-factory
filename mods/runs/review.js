@@ -8,7 +8,7 @@ import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { closeOverlay, readTextFile, terminals } from "herdr";
 import { orchestratorOf, titleOf } from "./run-state.js";
 import { answeredOf, command, join, refresh, review, reviewOf, runsError, runsNow } from "./run-store.js";
-import { button, hold, markdown, openTerminal } from "./run-ui.js";
+import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "./run-ui.js";
 
 const MAX_DOC = 64 << 10; // bytes; helper/runs.mjs refuses a longer document, so this only guards
 const MAX_COMMENT = 8000; // as in helper/runs.mjs
@@ -101,7 +101,9 @@ export class ReviewView {
   render(t, cx) {
     const r = this.run(), s = this.shown;
     const root = v_flex().id("review-window").size_full().p(18).gap(10).bg(t.surface).text_color(t.foreground).text_size(13);
-    const line = (id, text, ink = t.foreground) => div().id(id).flex_none().text_size(12.5).text_color(ink).child(text);
+    const line = (id, el) => el.id(id).flex_none().text_size(13);
+    const quiet = (text) => div().text_color(t.muted).child(text);
+    const done = (text) => h_flex().gap(6).items_start().line_height("20px").child(mark(t, "done").mt(3)).child(div().flex_1().min_w(0).child(text));
     const off = (b, is) => b.when(is, (el) => el.opacity(0.45));
 
     const pending = r && s ? reviewOf(r, s.id) : null, past = this.past?.answer;
@@ -118,29 +120,29 @@ export class ReviewView {
     const newerName = newer && (newer.gate === s.gate ? `revision ${newer.rev}` : `${newer.title}, revision ${newer.rev}`);
 
     const says = [];
-    if (!s || (!r && !answered)) says.push(line("state", !runsNow() ? "Loading…" : "This review isn't open any more", t.muted));
-    else if (sending) says.push(line("state", "Sending… This waits while someone types in the orchestrator's terminal.", t.muted));
-    else if (answered && !answered.delivered) says.push(line("state", "Not sure that your answer arrived: look at the orchestrator's terminal", t.blocked));
-    else if (answered && answered.via === "terminal") says.push(line("state", answered.answer === "approved" ? "Approved in the orchestrator's terminal" : "Commented there", t.done));
-    else if (answered) says.push(line("state", answered.answer === "approved" ? "Approved" : "Comment sent: the orchestrator revises the document", t.done));
+    if (!s || (!r && !answered)) says.push(line("state", quiet(!runsNow() ? "Loading…" : "This review isn't open any more")));
+    else if (sending) says.push(line("state", quiet("Sending… This waits while someone types in the orchestrator's terminal.")));
+    else if (answered && !answered.delivered) says.push(line("state", warnLine(t, "Not sure that your answer arrived: look at the orchestrator's terminal")));
+    else if (answered && answered.via === "terminal") says.push(line("state", done(answered.answer === "approved" ? "Approved in the orchestrator's terminal" : "Commented there")));
+    else if (answered) says.push(line("state", done(answered.answer === "approved" ? "Approved" : "Comment sent: the orchestrator revises the document")));
     else {
-      if (pending?.error) says.push(line("refused", pending.error, t.blocked));
-      if (!open && !newer) says.push(line("state", r.status === "stopped" ? "This run was stopped" : "This review isn't open any more", t.muted));
+      if (pending?.error) says.push(line("refused", errorLine(t, pending.error)));
+      if (!open && !newer) says.push(line("state", quiet(r.status === "stopped" ? "This run was stopped" : "This review isn't open any more")));
     }
-    if (!answered && this.pastError) says.push(line("history-error", `Couldn't read what was answered: ${this.pastError}`, t.blocked));
-    if (runsError()) says.push(line("list-error", runsError(), t.blocked));
+    if (!answered && this.pastError) says.push(line("history-error", errorLine(t, `Couldn't read what was answered: ${this.pastError}`)));
+    if (runsError()) says.push(line("list-error", errorLine(t, runsError())));
 
     return root
       .track_focus(this.focus).on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); if (!sending) this.close(); } })
       .child(v_flex().flex_none().gap(3)
         .child(div().text_size(15).font_semibold().child(s ? `${s.title}, revision ${s.rev}` : "Review"))
-        .when(!!r, (el) => el.child(div().truncate().text_size(12.5).text_color(t.muted).child(titleOf(r))))
-        .when(!!s?.note, (el) => el.child(div().text_size(12.5).child(s.note))))
+        .when(!!r, (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(titleOf(r))))
+        .when(!!s?.note, (el) => el.child(div().text_size(13).child(s.note))))
       .child(div().id("review-doc").flex_1().min_h(0).p(12).rounded(7).border(1).border_color(t.border).bg(t.background).overflow_y_scrollbar()
         .child(this.doc?.text !== undefined ? markdown(`review-${this.id}-${s.id}`, this.doc.text)
-          : div().text_color(this.doc ? t.blocked : t.muted).child(this.doc?.problem ?? (s || !runsNow() ? "Loading…" : ""))))
+          : this.doc ? errorLine(t, this.doc.problem) : div().text_color(t.muted).child(s || !runsNow() ? "Loading…" : "")))
       .when(!!newer, (el) => el.child(h_flex().flex_none().gap(8).items_center()
-        .child(div().flex_1().min_w(0).text_color(t.blocked).child(`The orchestrator sent ${newerName}.` + (typed && !mineWent && !sending ? " Your comment wasn't sent." : "")))
+        .child(warnLine(t, `The orchestrator sent ${newerName}.` + (typed && !mineWent && !sending ? " Your comment wasn't sent." : "")).flex_1())
         .child(off(button("newer", `Show ${newerName}`, (_e, cx) => {
           if (sending) return;
           if (mineWent) { this.comment.set_value(""); this.commenting = false; }
@@ -150,7 +152,7 @@ export class ReviewView {
       .children(says)
       .when(writing, (el) => el.child(div().flex_none().on_mouse_down("left", hold)
         .child(Textarea.new(this.comment).w_full().h(120).p(8).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))))
-      .when(writing && length > MAX_COMMENT, (el) => el.child(line("length", `At most ${MAX_COMMENT} characters: this has ${length}.`, t.blocked)))
+      .when(writing && length > MAX_COMMENT, (el) => el.child(line("length", errorLine(t, `At most ${MAX_COMMENT} characters: this has ${length}.`))))
       .child(h_flex().flex_none().gap(8).items_center()
         // Not while it sends: a refusal would have no window left to show it, and the comment would be lost.
         .when(lead?.state === "live", (el) => el.child(off(button("lead", "Open the orchestrator's terminal", () => { if (!s || !reviewOf(r, s.id)?.sending || past) this.terminal(lead.address); }, t), sending)))

@@ -5,6 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { pickFolder } from "herdr";
+import { errorLine, heading } from "./run-ui.js";
 import { add, inFactory, mainGithub, taken } from "./projects.js";
 import { short } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
@@ -116,20 +117,21 @@ class AddProject {
     const checking = !!this.looking || this.adding;
     const github = this.repo && mainGithub(this.repo.remotes);
     // The one part that gives way: a long message scrolls, and the buttons stay.
-    const line = (id, text, color = t.blocked) => div().id(id).flex_initial().min_h(0).min_w(0).overflow_y_scroll().text_size(12).text_color(color).child(text);
+    const line = (id, el) => div().id(id).flex_initial().min_h(0).min_w(0).overflow_y_scroll().text_size(12).child(el);
+    const quiet = (text) => div().text_color(t.muted).child(text);
     const panel = v_flex().id("add-project").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(15).font_semibold().child("Add a project"))
       .child(v_flex().flex_none().gap(6)
-        .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Folder"))
+        .child(heading(t, "Folder"))
         .child(h_flex().gap(8).items_center()
           .child(div().id("add-folder").flex_1().min_w(0).text_color(this.folder ? t.foreground : t.muted)
             .child(this.folder ? short(tilde(this.folder)) : "No folder chosen"))
           .child(button(t, "add-choose", "Choose folder…", (_e, cx) => cx.spawn(async (cx) => this.choose(cx)), false, this.picking || this.adding))))
-      .when(checking, (el) => el.child(line("add-checking", "Checking…", t.muted)))
-      .when(!checking && !!this.error, (el) => el.child(line("add-error", this.error)))
-      .when(!checking && !this.error && !!this.repo, (el) => el.child(line("add-source", github
+      .when(checking, (el) => el.child(line("add-checking", quiet("Checking…"))))
+      .when(!checking && !!this.error, (el) => el.child(line("add-error", errorLine(t, this.error))))
+      .when(!checking && !this.error && !!this.repo, (el) => el.child(line("add-source", quiet(github
         ? `Issues will come from GitHub ${github}. You can change this in Setup.`
-        : "It has no GitHub remote. You can add an issue source in Setup.", t.muted)))
+        : "It has no GitHub remote. You can add an issue source in Setup."))))
       .child(h_flex().flex_none().gap(8).justify_end()
         .child(button(t, "add-cancel", "Cancel", (_e, cx) => this.escape(cx), false, this.writing))
         .child(button(t, "add-go-ahead", "Add project", (_e, cx) => cx.spawn(async (cx) => this.add(cx)), true, !this.ready())));

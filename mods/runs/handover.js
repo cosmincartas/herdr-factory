@@ -7,7 +7,7 @@ import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { home, panes, spaces, window } from "herdr";
 import { gatesText, placeOf } from "./run-state.js";
 import { command, refresh } from "./run-store.js";
-import { button, heading, hold } from "./run-ui.js";
+import { button, errorLine, heading, hold, warnLine } from "./run-ui.js";
 
 const START_TIMEOUT = 480000;
 const MAX_GOAL = 4000; // as in helper/runs.mjs
@@ -110,17 +110,17 @@ export class HandOver {
   // ---------- pieces ----------
 
   option(t, id, title, about, on, pick) {
-    return v_flex().id(id).flex_none().gap(2).px(12).py(7).rounded(7).border(1).border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background)
+    return v_flex().id(id).flex_none().gap(2).px(12).py(7).rounded(7).border(1).border_color(t.border).bg(on ? t.selected : t.background)
       .on_mouse_down("left", hold)
       .when(!!pick, (el) => el.cursor_pointer().on_click((_e, cx) => { if (!this.busy) pick(); cx.notify(); }))
-      .child(title).when(!!about, (el) => el.child(div().text_size(11.5).text_color(pick ? t.muted : t.blocked).child(about)));
+      .child(title).when(!!about, (el) => el.child((pick ? div().text_color(t.muted).child(about) : errorLine(t, about)).text_size(12)));
   }
 
   /** Files to commit first: how many, the first ones, and Look again. */
   uncommitted(t, tree) {
     const { changed, files } = tree, more = changed - files.length;
-    return v_flex().id("uncommitted").flex_none().gap(4).px(12).py(9).rounded(7).border(1).border_color(t.blocked)
-      .child(div().text_color(t.blocked).child(changed === 1 ? "1 uncommitted file" : `${changed} uncommitted files`))
+    return v_flex().id("uncommitted").flex_none().gap(4).px(12).py(9).rounded(7).border(1).border_color(t.border)
+      .child(warnLine(t, changed === 1 ? "1 uncommitted file" : `${changed} uncommitted files`))
       .children(files.map((f, i) => div().id("file-" + i).truncate().text_size(12).text_color(t.muted).child(f)))
       .when(more > 0, (el) => el.child(div().text_size(12).text_color(t.muted).child(`and ${more} more`)))
       .child(div().text_size(12).child("Commit them first, for example in the Changes tab. The factory never commits your changes."));
@@ -129,12 +129,12 @@ export class HandOver {
   render(t) {
     const i = this.info, tree = i?.tree, length = this.goal.value().trim().length, blockers = this.blockers();
     const book = this.runbookChosen(), gates = gatesText(book);
-    const warn = (text, k) => div().id("warn-" + k).flex_none().text_size(12).text_color(t.blocked).child(text);
+    const warn = (text, k) => errorLine(t, text).id("warn-" + k).flex_none().text_size(12);
     return v_flex().id("handover").size_full().p(18).gap(12).bg(t.surface).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); if (!this.busy) this.close(); } })
       .child(v_flex().flex_none().gap(3)
         .child(div().text_size(15).font_semibold().child("Hand to the factory"))
-        .child(div().truncate().text_size(12.5).text_color(t.muted).child(tree ? `${tilde(tree.top)} · ${tree.branch ?? "no branch"}` : i || this.error ? "" : "Looking at its folder…")))
+        .child(div().truncate().text_size(12).text_color(t.muted).child(tree ? `${tilde(tree.top)} · ${tree.branch ?? "no branch"}` : i || this.error ? "" : "Looking at its folder…")))
       .child(v_flex().id("handover-form").flex_1().min_h(0).gap(12).overflow_y_scrollbar()
         .child(v_flex().flex_none().gap(6).child(heading(t, "Goal"))
           .child(div().on_mouse_down("left", hold).child(Textarea.new(this.goal).w_full().h(110).p(8).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground)))
@@ -149,9 +149,9 @@ export class HandOver {
           .when(!!gates, (x) => x.child(book.gatesError ? warn(gates, "gates") : div().id("gates").flex_none().text_size(12).child(gates))))))
       .when(!!tree?.isDefault, (el) => el.child(h_flex().id("on-default").flex_none().gap(8).items_center().cursor_pointer().on_mouse_down("left", hold)
         .on_click((_e, cx) => { if (!this.busy) this.onDefault = !this.onDefault; cx.notify(); })
-        .child(div().flex_none().w(16).h(16).rounded(4).border(1).border_color(this.onDefault ? t.accent : t.input).text_size(11).text_center().child(this.onDefault ? "✓" : ""))
+        .child(div().flex_none().w(16).h(16).rounded(4).border(1).border_color(t.input).text_size(12).text_center().child(this.onDefault ? "✓" : ""))
         .child(`The run commits on ${tree.branch}, the default branch.`)))
-      .child(div().flex_none().text_size(11.5).text_color(t.muted).child("Starts Claude in auto mode in a new tab of this space, working in this folder and on this branch. It commits locally; it never pushes or opens a pull request."))
+      .child(div().flex_none().text_size(12).text_color(t.muted).child("Starts Claude in auto mode in a new tab of this space, working in this folder and on this branch. It commits locally; it never pushes or opens a pull request."))
       .when(!!this.error, (el) => el.child(warn(this.error, "error")))
       .child(h_flex().flex_none().gap(8).justify_end()
         .child(button("cancel", "Close", () => { if (!this.busy) this.close(); }, t))

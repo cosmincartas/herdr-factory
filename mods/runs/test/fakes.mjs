@@ -43,6 +43,7 @@ const KIT = make(["div", "svg", "image"]) + "\nexport class View {}";
 const BASE = make(["h_flex", "v_flex"]) + `
 export const TextView = { markdown: (...a) => globalThis.fakeElement("markdown", ...a) };
 export const Button = { new: (id) => globalThis.fakeElement("button").id(id) };
+export const Switch = { new: (id) => globalThis.fakeElement("switch").id(id) };
 export const Scrollbar = { horizontal: () => globalThis.fakeElement("scrollbar"), vertical: () => globalThis.fakeElement("scrollbar") };
 export const Popover = { new: (id) => globalThis.fakeElement("popover").id(id) };
 export const Input = { new: (state) => globalThis.fakeElement("input", state) };
