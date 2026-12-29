@@ -1,6 +1,7 @@
-// Runbooks: <repo>/runbooks/<name>.md, a header and one "## <stage>" section per stage.
-// common.md holds the rules every run gets, before the runbook; flow.md those of a runbook with a flow, whose brief
-// has only its first stage's text; gates.md those of a run with an approval gate.
+// Runbooks: <repo>/skills/runbooks/<name>.md, a header and one "## <stage>" section per stage. That folder is also
+// a skill, so the runbooks can be followed without the Factory. What only the Factory needs is beside the helper, in
+// brief/: common.md holds the rules every run gets, before the runbook; flow.md those of a runbook with a flow, whose
+// brief has only its first stage's text; gates.md those of a run with an approval gate.
 // An approval gate is a block that ends its stage's section, part of the text only when it is switched on:
 //   <!-- gate <id>: <Title> -> <file>.md -->
 //   …what the orchestrator is told…
@@ -11,7 +12,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFlow } from "./flow.mjs";
 
-export const FOLDER = fileURLToPath(new URL("../../../runbooks/", import.meta.url));
+// Both in the checkout the helper is in, never an installed copy of the skill.
+export const FOLDER = fileURLToPath(new URL("../../../skills/runbooks/", import.meta.url));
+export const RULES = fileURLToPath(new URL("../brief/", import.meta.url));
 const list = (s) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
 const BLOCK = /^<!-- gate ([a-z0-9-]+): (.+?) -> ([a-z0-9][a-z0-9-]*\.md) -->\n([\s\S]*?)^<!-- \/gate -->$/gm;
@@ -63,7 +66,7 @@ export function parseRunbook(text) {
 
 /** Every runbook; one that can't be read has { name, error } instead. */
 export async function loadRunbooks(folder = FOLDER) {
-  const files = (await readdir(folder)).filter((f) => f.endsWith(".md") && !["common.md", "flow.md", "gates.md", "README.md"].includes(f)).sort();
+  const files = (await readdir(folder)).filter((f) => f.endsWith(".md") && !["SKILL.md", "README.md"].includes(f)).sort();
   return Promise.all(files.map(async (f) => {
     const name = f.slice(0, -3);
     try {
@@ -98,8 +101,8 @@ function firstOnly({ body, stages, flow, render }, on) {
 }
 
 /** `on`: the ids of the run's gates. Without one, the text is the same as if there were no gates. */
-export async function brief(runbook, facts, folder = FOLDER, on = []) {
-  const read = (file) => readFile(join(folder, file), "utf8");
+export async function brief(runbook, facts, on = []) {
+  const read = (file) => readFile(join(RULES, file), "utf8");
   const rules = on.length ? "\n" + (await read("gates.md")) : "";
   const order = runbook.flow ? await read("flow.md") : "";
   const text = runbook.flow ? firstOnly(runbook, on) : on.length ? runbook.render(on) : runbook.body;

@@ -14,13 +14,13 @@ evidence: reproduce tester, fix commit, review reviewer after commit, verify tes
 
 Read the issue and the repository's instructions (`AGENTS.md`, `CLAUDE.md`, `README.md`). Install dependencies the way
 the repository says, and find out how to start and test the system. Write down the observed behavior, the expected
-behavior and the known steps. If the expected behavior isn't clear, finish with `needs-you`.
+behavior and the known steps. If the expected behavior isn't clear, ask the person.
 
 ## reproduce
 
 Start a `tester` in **Reproduction** mode with the bug report and how to start the system. Continue only with a
 reproduction or a failing check you have read. If it can't be reproduced, try once more with what the first attempt
-taught you, then finish with `needs-you` and what was tried.
+taught you, then ask the person, with what was tried.
 
 ## diagnose
 
@@ -29,7 +29,7 @@ components, give the evidence to an `oracle`. End with one stated root cause and
 symptom shows is not a root cause.
 
 <!-- gate fix: Fix path -> fix.md -->
-**Approval gate: Fix path.** Write `{{dir}}/fix.md`: root cause with evidence, proposed change and files, the test,
+**Approval gate: Fix path.** Write `fix.md`: root cause with evidence, proposed change and files, the test,
 risks, rejected alternatives. Then stop for approval as the approval gate rules say. Don't change code before it is
 approved.
 <!-- /gate -->
@@ -44,7 +44,7 @@ fails without the fix, and makes the smallest change that corrects the cause. Re
 Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD`, with the expected behavior and
 the root cause as the requirement. Judge each finding against the code. Send the accepted ones, with their evidence, to
 the worker as a correction, commit, and ask the same reviewer for a **Verification review** of the correction only.
-At most 2 correction rounds; findings still open after that go to the person with `needs-you`.
+At most 2 correction rounds; findings still open after that go to the person.
 
 ## verify
 

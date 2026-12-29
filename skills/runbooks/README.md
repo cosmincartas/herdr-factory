@@ -1,7 +1,11 @@
 # Runbooks
 
-How the factory works through an issue, or a goal you wrote, one file per scenario. **Start work…** on a project's issue in the Factory
-and **Hand to the factory…** offer them, and the orchestrator follows the chosen one with the `shepherd` skill.
+How an issue, or a goal you wrote, is worked through, one file per scenario. **Start work…** on a project's issue in the
+Factory and **Hand to the factory…** offer them, and the orchestrator follows the chosen one with the `shepherd` skill.
+
+This folder is also the `runbooks` skill: with [`SKILL.md`](SKILL.md) an agent follows a runbook without the Factory, and
+keeps its rules on trust. [`install.sh`](../../install.sh) links it into `~/.agents/skills` and `~/.claude/skills`. The
+Factory reads the runbooks from the repository, installed or not.
 
 | Runbook | For | Ends with |
 |---|---|---|
@@ -10,8 +14,9 @@ and **Hand to the factory…** offer them, and the orchestrator follows the chos
 | `docs.md` | Pages to write or change | Commits, and a report |
 | `investigate.md` | A question, spike or epic | A report; no code changes |
 
-`common.md` comes before every runbook: the rules on agents, progress, commits and what a run must never do. A runbook
-with a [flow](#order-and-evidence) also gets `flow.md`.
+In a Factory run, [`common.md`](../../mods/runs/brief/common.md) comes before every runbook: the rules on agents,
+progress, commits and what a run must never do. A runbook with a [flow](#order-and-evidence) also gets
+[`flow.md`](../../mods/runs/brief/flow.md).
 
 ## Order and evidence
 
@@ -50,7 +55,7 @@ stage, has a cycle or is mistyped makes the runbook unusable, and the dialogs sa
 With a flow, the orchestrator starts with the names of the stages and the text of the first one only; `progress` prints a
 stage's text when a report unlocks it. So a stage's section has to say all that the stage needs. The words before the
 first stage are always there. What the rules can't see is in
-[Factory runs](../mods/runs/README.md#what-the-factory-cant-check).
+[Factory runs](../../mods/runs/README.md#what-the-factory-cant-check).
 
 ## Approval gates
 
@@ -74,7 +79,7 @@ What the orchestrator is told: the document to write and what not to do before i
 - The id is `a-z`, `0-9` and `-`, the title at most 40 characters, the file a `.md` in the run folder (not `brief.md`,
   `issue.md`, `goal.md` or `report.md`). A block that is mistyped or doesn't end its stage makes the runbook unusable.
 - With a gate off, its block and the blank lines before it aren't part of the run's instructions. With one on, the
-  rules in `gates.md` also follow the runbook.
+  rules in [`gates.md`](../../mods/runs/brief/gates.md) also follow the runbook.
 
 ## Add one
 
@@ -101,5 +106,7 @@ evidence: upgrade commit, verify check, deliver report.md + clean
 - `{{run}}`, `{{dir}}`, `{{ref}}`, `{{url}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` are filled in. For a goal, `{{ref}}`
   is "the goal" and `{{url}}` is "none". `common.md` also uses `{{task}}` (where to read the issue or the goal) and
   `{{code}}` (what the code in the person's own folder is; empty for an issue).
+- The four here use no placeholder and name no Factory command, so that they also work as a skill: they say "ask the
+  person" or "skip this stage", and `common.md` says what that is in a run.
 
 A run keeps the brief and the flow it started with, so editing a runbook changes only later runs.

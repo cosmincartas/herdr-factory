@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gateSettings, gatesFor, parseGates, setGate } from "../helper/gates.mjs";
-import { FOLDER, brief, loadRunbooks, parseRunbook, stageTexts } from "../helper/runbooks.mjs";
+import { FOLDER, RULES, brief, loadRunbooks, parseRunbook, stageTexts } from "../helper/runbooks.mjs";
 
 const all = await loadRunbooks();
 const byName = (name) => all.find((r) => r.name === name);
@@ -115,7 +115,7 @@ test("gates: the CLI reads and switches them, in the person's config folder", as
 });
 
 test("instructions: without a flow and with no gate on, they are what the files say without their gate blocks", async () => {
-  const common = await readFile(join(FOLDER, "common.md"), "utf8");
+  const common = await readFile(join(RULES, "common.md"), "utf8");
   for (const r of all) {
     const text = (await readFile(join(FOLDER, r.name + ".md"), "utf8")).replace(/\n*\n<!-- gate [\s\S]*?<!-- \/gate -->/g, "");
     const body = /^---\n[\s\S]*?\n---\n([\s\S]*)$/.exec(text)[1], texts = body.split(/^## .+$/m).slice(1);
@@ -126,7 +126,7 @@ test("instructions: without a flow and with no gate on, they are what the files 
 
 test("instructions: a gate that is on ends its stage, and the gate rules follow once", async () => {
   for (const [name, gates] of [["feature", ["specs"]], ["feature", ["plan"]], ["feature", ["specs", "plan"]], ["bug", ["fix"]]]) {
-    const r = byName(name), text = await brief({ ...r, flow: null }, FACTS, FOLDER, gates), off = stageTexts(r, FACTS), now = stageTexts(r, FACTS, gates);
+    const r = byName(name), text = await brief({ ...r, flow: null }, FACTS, gates), off = stageTexts(r, FACTS), now = stageTexts(r, FACTS, gates);
     const raw = await readFile(join(FOLDER, name + ".md"), "utf8");
     assert.equal(text.split("# Approval gates").length, 2);
     assert.ok(!text.includes("{{") && !text.includes("<!--") && text.includes("This run stops for the person's approval at: <gates>."));
@@ -138,12 +138,12 @@ test("instructions: a gate that is on ends its stage, and the gate rules follow 
     }
     assert.deepEqual(now, expected);
   }
-  assert.match(stageTexts(byName("feature"), FACTS, ["plan"]).design, /Never report this stage `skipped`/);
+  assert.match(stageTexts(byName("feature"), FACTS, ["plan"]).design, /Never skip this stage/);
 });
 
 test("instructions: with a flow the brief names every stage and has the text of the first only, for every runbook", async () => {
   for (const r of all) {
-    const on = r.gates.map((g) => g.id), b = await brief(r, FACTS, FOLDER, on), texts = stageTexts(r, FACTS, on), [first, ...later] = r.stages;
+    const on = r.gates.map((g) => g.id), b = await brief(r, FACTS, on), texts = stageTexts(r, FACTS, on), [first, ...later] = r.stages;
     assert.ok(b.includes(`## ${first}\n\n${texts[first]}\n`), r.name);
     for (const s of r.stages) assert.ok(b.includes(`\n- \`${s}\``), s);
     // Not one line of a later stage or of its gate.
@@ -156,8 +156,22 @@ test("instructions: with a flow the brief names every stage and has the text of 
   assert.ok((await brief(byName("investigate"), FACTS)).includes("This runbook changes nothing in the repository: no edits, no commits.\n\nIts stages"));
 });
 
+test("runbooks: the four are read from the repository, and none of them speaks of the Factory", async () => {
+  // Not from where the skill is installed: that may be nowhere, or another checkout.
+  assert.equal(FOLDER, join(import.meta.dirname, "../../../skills/runbooks/"));
+  assert.deepEqual(all.map((r) => [r.name, r.error]), [["bug", undefined], ["docs", undefined], ["feature", undefined], ["investigate", undefined]]);
+  for (const r of all) {
+    const text = await readFile(join(FOLDER, r.name + ".md"), "utf8");
+    assert.doesNotMatch(text, /progress|needs-you|\{\{|run folder|`(finish|skipped|working|done|failed)/i, r.name);
+    assert.ok((await brief(r, FACTS)).includes("to ask the person is `finish needs-you`"), r.name);
+  }
+  const skill = await readFile(join(FOLDER, "SKILL.md"), "utf8");
+  assert.match(skill, /^---\nname: runbooks\ndescription: ".*Use when .*Do not use in a Factory run.*"\n---\n/);
+  for (const r of all) assert.ok(skill.includes(`\`${r.name}.md\``), r.name);
+});
+
 test("instructions: without a flow the brief says nothing of what only a flow has", async () => {
-  const b = await brief({ ...byName("feature"), flow: null }, FACTS, FOLDER, ["specs", "plan"]);
+  const b = await brief({ ...byName("feature"), flow: null }, FACTS, ["specs", "plan"]);
   for (const word of ["--result", "/check ", "--exception", "question-answer", "progress instructions", "as evidence", "oracle` first"]) assert.ok(!b.includes(word), word);
   assert.ok(b.includes("## deliver") && b.includes("in the order of the runbook"));
 });

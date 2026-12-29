@@ -606,7 +606,7 @@ test("stages: the runbook's text as it was at the start; an old run gets today's
   const w = await world(t), { id, worktree } = await start({ ...w.on, runbook: "feature" }, w.deps), dir = join(w.at.runs, id), file = join(dir, "run.json");
   const kept = await runStages(id, w.at), made = JSON.parse(await readFile(file, "utf8"));
   assert.deepEqual(Object.keys(kept), made.stages);
-  assert.ok(kept.scope.includes(`${dir}/criteria.md`) && !JSON.stringify(kept).includes("{{"));
+  assert.ok(kept.scope.includes("`criteria.md`") && !JSON.stringify(kept).includes("{{"));
   assert.ok(!("stageInfo" in (await listRuns(w.at))[0])); // the list stays small
   const save = (more) => writeFile(file, JSON.stringify({ ...made, ...more }));
   await save({ stageInfo: { prepare: "As it was" } });
@@ -1014,7 +1014,7 @@ test("gates: a start keeps the ones that are on, with their instructions; option
   assert.deepEqual(run.gates, [{ id: "plan", title: "Implementation plan", stage: "design", file: "plan.md" }]);
   assert.ok(!b.includes("**Approval gate: Implementation plan.**") && b.includes("approval at: Implementation plan (`plan.md`).")); // design comes later
   const { scope, design } = await runStages(run.id, w.at);
-  assert.ok(design.includes("**Approval gate: Implementation plan.**") && design.includes(`write \`${dir}/plan.md\``) && !scope.includes("Approval gate"));
+  assert.ok(design.includes("**Approval gate: Implementation plan.**") && design.includes("write `plan.md`") && !scope.includes("Approval gate"));
   await gatesOn(w, {}); // a later change doesn't touch the run
   assert.deepEqual((await listRuns(w.at))[0].gates, run.gates);
   assert.equal(await readFile(join(dir, "brief.md"), "utf8"), b);

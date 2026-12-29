@@ -52,6 +52,10 @@ results, what is left, and for a code change a proposed pull request title and d
 The person answers in this terminal: Herdr shows them the question with a button that opens it. So after `finish needs-you`,
 end your message with the question and, when the answers are a few clear choices, those as a numbered list.
 
+A runbook is also written to be followed without Herdr. In this run, to ask the person is `finish needs-you`, to skip a
+stage is to report it `skipped`, to finish is `finish done` once the last stage is reported, and the documents it names,
+such as `criteria.md` and `report.md`, are in `{{dir}}`.
+
 ## Commits
 
 In a runbook that changes files, you make the commits, on the branch above, following the repository's conventions.

@@ -14,7 +14,7 @@ This runbook changes nothing in the repository: no edits, no commits.
 ## prepare
 
 Read the issue and the repository's instructions. Write down the exact question, and what an answer must contain
-for the person to act on it. If there is no answerable question in the issue, finish with `needs-you`.
+for the person to act on it. If there is no answerable question in the issue, ask the person.
 
 ## gather
 
@@ -23,8 +23,8 @@ not read, start a `tester` in **Reproduction** mode. Check the citations that ma
 
 ## analyze
 
-Give the question and the collected evidence to an `oracle` for a recommendation with its trade-offs. Report the stage
-`skipped` when the evidence already answers the question.
+Give the question and the collected evidence to an `oracle` for a recommendation with its trade-offs. Skip this stage
+when the evidence already answers the question.
 
 ## report
 

@@ -14,7 +14,7 @@ Works through an issue, or a goal you write, on its own, and shows what is happe
    When the branch or its folder exists already, the name gets `-2`, `-3`, …
 2. Starts an orchestrator (Claude Code) in a terminal without a pane, and opens the worktree as a space that shows
    it. The space's **Run** tab opens beside it, once per run.
-3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
+3. The orchestrator follows the [runbook](../../skills/runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
 
 The worktree of an issue's run is made from the repository of the project's root workspace, whatever its remote is.
@@ -56,7 +56,7 @@ terminals, those that show its orchestrator included, and the space is a plain o
 
 ## Order and evidence
 
-The orchestrator reports its stages with the run's `progress` script. A runbook's [flow](../../runbooks/README.md#order-and-evidence)
+The orchestrator reports its stages with the run's `progress` script. A runbook's [flow](../../skills/runbooks/README.md#order-and-evidence)
 says in which order they go and what each needs, and a step that doesn't fit is refused: nothing is written, and the
 answer says what is missing and what can be done next. The four runbooks here have one.
 
@@ -183,7 +183,8 @@ whether the answer arrived, so it is never sent again. Agents are found by sheph
 shows the orchestrator runs `hc attach` and labels itself `factory.view=<id>` for as long as it does (`show` opens one).
 Once `hc attach` returns, it ends its own terminal if `hc get` says that the orchestrator was killed.
 
-`run.json` keeps the flow the run started with. `helper/flow.mjs` has the rules and no file access, `facts.mjs` reads git
+The runbooks are in [`skills/runbooks/`](../../skills/runbooks/README.md), and the rules that a brief puts around one in
+`brief/`. `run.json` keeps the flow the run started with. `helper/flow.mjs` has the rules and no file access, `facts.mjs` reads git
 and the run folder, and `check.mjs` runs checks. A step is judged and written while `events.lock` is held, so of two
 reports at once that can't both be right, one is refused. A lock that is left over is never taken over.
 

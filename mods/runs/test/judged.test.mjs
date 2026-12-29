@@ -211,9 +211,9 @@ test("a run without a flow: every word is text, any order, and it prints what it
 test("start: run.json keeps the flow of the runbook as it was", async (t) => {
   const w = await world(t), copy = join(w.dir, "copy");
   await cp(new URL("../helper", import.meta.url), join(copy, "mods/runs/helper"), { recursive: true });
-  await cp(new URL("../../../runbooks", import.meta.url), join(copy, "runbooks"), { recursive: true });
+  for (const part of ["mods/runs/brief", "skills/runbooks"]) await cp(new URL(`../../../${part}`, import.meta.url), join(copy, part), { recursive: true });
   const theirs = await import(pathToFileURL(join(copy, "mods/runs/helper/runs.mjs")));
-  const { id } = await theirs.start({ key: ISSUE.key, runbook: "feature", root: w.repo }, w.deps), book = join(copy, "runbooks/feature.md");
+  const { id } = await theirs.start({ key: ISSUE.key, runbook: "feature", root: w.repo }, w.deps), book = join(copy, "skills/runbooks/feature.md");
   await writeFile(book, (await readFile(book, "utf8")).replace(/^(needs|optional|retry|evidence):.*\n/gm, ""));
   const feature = (await loadRunbooks()).find((r) => r.name === "feature");
   assert.deepEqual(JSON.parse(await readFile(join(w.at.runs, id, "run.json"), "utf8")).flow, feature.flow);

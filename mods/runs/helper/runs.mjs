@@ -47,7 +47,7 @@ import { GATES, gateSettings, gatesFor, gatesOf, readGates, setGate } from "./ga
 import { append, locked, place, readEvents, readMade } from "./log.mjs";
 import { begin, judge, open as openStages, questionId, step } from "./flow.mjs";
 import { gather } from "./facts.mjs";
-import { FOLDER, brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
+import { brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
 
 // A run's progress script names the state folder it was started from.
 const STATE = process.env.HERDR_FACTORY_STATE || join(homedir(), ".local/state/herdr-factory");
@@ -965,7 +965,7 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     run.stageInfo = stageTexts(runbook, facts(run, dir), on);
     await mkdir(join(dir, "agents"), { mode: 0o700 });
     await writeFile(join(dir, job.file[0]), job.file[1], { mode: 0o600 });
-    await writeFile(join(dir, "brief.md"), await brief(runbook, facts(run, dir), FOLDER, on), { mode: 0o600 });
+    await writeFile(join(dir, "brief.md"), await brief(runbook, facts(run, dir), on), { mode: 0o600 });
     const progress = join(dir, "progress"), self = fileURLToPath(import.meta.url);
     await writeFile(progress, `#!/bin/sh\n# Reports this run's progress: progress ${PROGRESS.join("|")} …\nc="$1"; shift\ncase "$c" in ${PROGRESS.join("|")}) ;; *) echo "usage: progress ${PROGRESS.join("|")} …" >&2; exit 1 ;; esac\nHERDR_FACTORY_STATE=${quote(at.state)} exec ${quote(process.execPath)} ${quote(self)} "$c" ${id} "$@"\n`, { mode: 0o700 });
     // Not in --allowedTools: a check runs any command, so each one is judged like the orchestrator's own.
