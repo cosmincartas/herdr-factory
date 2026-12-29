@@ -40,10 +40,19 @@ async function open(t, { saved, home } = {}) {
   view.init({}, cx);
   await settle();
   const draw = () => view.render(cx);
-  const press = (id) => { assert.ok(byId(draw(), id), "no " + id); click(draw(), id, cx); };
+  // As Herdr's Switch: a press reports the other value, and nothing while it is disabled.
+  const press = (id) => {
+    const el = byId(draw(), id);
+    assert.ok(el, "no " + id);
+    if (el.fake.tag !== "switch") return click(draw(), id, cx);
+    if (!called(el, "disabled")[0]) called(el, "on_change")[0](!called(el, "checked")[0], cx);
+  };
   const tap = async (id) => { press(id); await settle(); };
   const text = (id) => (byId(draw(), id) ? says(byId(draw(), id)) : null);
-  const shown = () => SWITCHES.map(text);
+  const shown = () => SWITCHES.map((id) => {
+    const el = byId(draw(), id);
+    return called(el, "disabled")[0] ? "Disabled" : called(el, "checked")[0] ? "On" : "Off";
+  });
   const file_ = () => { try { return readFileSync(path, "utf8"); } catch { return null; } };
   const tick = async () => { cx.timers[0][1](cx); await settle(); };
   return Object.assign(s, { cx, view, draw, press, tap, text, shown, saved: file_, tick, path });
@@ -129,7 +138,8 @@ test("a press that can't be saved says why, and the switch shows what is saved",
 test("settings that can't be used show the error; the switches are off and nothing is written", async (t) => {
   const s = await openPage(t, { saved: "{ nope" });
   assert.match(s.text("gates-error"), /gates\.json can't be used: it isn't JSON/);
-  assert.deepEqual(s.shown(), ["Unknown", "Unknown", "Unknown"]);
+  assert.deepEqual(s.shown(), ["Disabled", "Disabled", "Disabled"]);
+  assert.match(s.text("gates-feature"), /Unknown\. Stops/, "off isn't claimed");
   s.calls.length = 0;
   for (const id of SWITCHES) await s.tap(id);
   assert.deepEqual([s.calls, s.saved()], [[], "{ nope"]);
@@ -146,7 +156,7 @@ test("a gate the runbook doesn't have: its error shows with that runbook, whose 
   await s.tap("gate-bug-fix");
   assert.deepEqual(s.calls, []);
   await s.tap("gate-feature-specs");
-  assert.deepEqual(s.shown(), ["On", "Off", "Off"]);
+  assert.deepEqual(s.shown(), ["On", "Off", "Disabled"]);
 });
 
 test("a slow helper: Loading…, one read at a time, and the screen still works", async (t) => {

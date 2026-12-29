@@ -2,7 +2,7 @@
 // folders that Change… offers.
 
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input } from "gpui-base";
+import { h_flex, v_flex, Input, Switch } from "gpui-base";
 import { home } from "herdr";
 import { fillOf } from "./projects.js";
 
@@ -23,6 +23,28 @@ export function button(t, id, label, onClick, primary = false, off = false) {
 
 /** A button that shows whether it is chosen. */
 export const choice = (t, id, label, on, onClick) => button(t, id, label, onClick).bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted);
+
+/** An on/off switch, drawn as in Herdr's Settings; its knob slides. `on` null: not known. `label`: what a screen reader says. */
+export function toggle(t, id, label, on, onChange, off = false) {
+  return Switch.new(id).checked(!!on).disabled(off).accessibility_label(label)
+    .relative().flex_none().w(36).h(20).rounded(10).bg(on ? t.accent : t.hover)
+    .when(!off, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)))
+    .when(off, (el) => el.opacity(0.45))
+    .on_mouse_down("left", stop).on_change(onChange)
+    .child(div().id(id + "-knob").absolute().top(2).left(on ? 18 : 2).size(16).rounded(8).bg(on ? t.accent_foreground : t.muted)
+      .transition("left", { duration: 120, easing: "ease-out" }));
+}
+
+/** A titled card of settings, a line between them. */
+export const settings = (t, title, rows) => v_flex().flex_none().gap(8)
+  .child(div().flex_none().px(2).text_size(12).font_semibold().text_color(t.muted).child(title))
+  .child(v_flex().flex_none().rounded(11).border(1).border_color(t.border).bg(t.surface)
+    .children(rows.map((row, i) => row.when(i > 0, (el) => el.border_t(1).border_color(t.border)))));
+
+/** One setting: what it is on the left, its control on the right. */
+export const setting = (t, title, about, control) => h_flex().flex_none().min_h(52).px(16).py(12).gap(16).items_center()
+  .child(v_flex().flex_1().min_w(0).gap(3).child(div().child(title)).child(div().text_size(12).text_color(t.muted).child(about)))
+  .child(control);
 
 /** A colored square with the project's first letter. */
 export const square = (project) => h_flex().size(18).flex_none().rounded(5).bg(fillOf(project)).items_center().justify_center()
