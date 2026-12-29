@@ -92,7 +92,7 @@ export const warnLine = (t, text) => flagged(t, "!", t.foreground, text);
 export const heading = (t, text) => div().text_size(15).font_semibold().text_color(t.muted).child(text);
 
 /** A run's state in its own words. A failed one's reason alone doesn't say that it failed. */
-export const stateText = (c) => (c.kind === "failed" && c.text !== "Failed" ? "failed · " + c.text : c.text);
+export const stateText = (c) => (c.kind === "failed" && c.text.toLowerCase() !== "failed" ? "failed · " + c.text : c.text);
 
 /** The stages as their bars show them: one that nobody works on any more takes the run's state. */
 export const stagesNow = (r, kind) => bars(r, kind).map((b, i) => ({ ...r.stages[i], state: b.state }));

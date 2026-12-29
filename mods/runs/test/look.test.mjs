@@ -188,6 +188,8 @@ test("a failed run says so beside its reason; what couldn't be read is an error 
     const bare = await view({ part }, colors, { runs: [{ ...RUNS.failed, text: null }], active: "failed" });
     const lines = says(await bare.draw()).split("\n"); // the ref is "A#failed"
     assert.ok(lines.some((x) => x.endsWith("Failed")) && !lines.some((x) => /(^| )failed · Failed$/.test(x)), part);
+    const lower = says(await (await view({ part }, colors, { runs: [{ ...RUNS.failed, text: "failed" }], active: "failed" })).draw()).split("\n");
+    assert.ok(lower.some((x) => x.endsWith("failed")) && !lower.some((x) => /(^| )failed · failed$/.test(x)), part);
     const broken = await view({ part }, colors, { runs: [RUNS.working], exec: (name) => (name === "stages" || name === "diff" ? failing("node broke")() : null) });
     const tree = await broken.draw(), why = part === "run" ? "node broke" : "Couldn't count the changes";
     assert.ok(all(tree).some((x) => says(x) === "✕\n" + why), `${part}: ${says(tree)}`);
