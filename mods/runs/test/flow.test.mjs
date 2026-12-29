@@ -417,3 +417,48 @@ test("flow: an exception on deliver itself must be in report.md already", () => 
   refused(r.try(stageMove("deliver", "done", { exception: id }), facts(dirty)), `deliver needs report.md to name the exception ${id}`);
   assert.equal(r.done("deliver", facts({ ...dirty, docs: report([id]) }), { exception: id }).used, id);
 });
+
+test("flow gates: a finish after a gate report doesn't drop the unanswered review", () => {
+  for (const state of ["needs-you", "failed"]) {
+    const r = run("feature", ["specs"]);
+    r.done("prepare");
+    r.gate("specs");
+    r.add({ type: "finish", state, text: "?" });
+    if (state === "needs-you") {
+      // The open question is answered first.
+      refused(r.try({ type: "gate", gate: "specs" }), `No gate is reported while question ${r.st.question.id} has no answer`);
+      r.answer(r.st.question.id);
+    }
+    refused(r.try(stageMove("scope", "working")), "No stage moves while specs-1 has no answer: report that gate again", ["gate specs"]);
+    assert.equal(r.try({ type: "finish", state: "done" }).ok, false);
+    assert.deepEqual(nextMoves(r.flow, r.view(), r.st), ["gate specs"]);
+    r.gate("specs"); // replaces it
+    refused(r.try(stageMove("scope", "working")), "No stage moves while specs-2 waits for approval");
+    r.review("specs-2");
+    r.done("scope");
+  }
+});
+
+test("flow: after finish done a stage taken back to waiting counts its next return (criterion 5)", () => {
+  const r = run("feature");
+  r.upTo("deliver");
+  r.done("deliver");
+  r.move({ type: "finish", state: "done" });
+  r.working("design"); // takes build back to waiting
+  r.move(stageMove("design", "skipped"));
+  r.working("build");
+  r.done("build");
+  r.working("build"); // the one return
+  r.done("build");
+  assert.equal(r.try(stageMove("build", "working")).ok, false);
+});
+
+test("flow header: a misspelled key makes the runbook unusable", () => {
+  const read = (line) => () => book(`stages: a, b\n${line}`, ["a", "b"]);
+  // Without a flow: one letter off a flow key, so that a runbook with other keys stays usable.
+  for (const key of ["evidnce", "retrry", "optionol", "nedes", "Evidnce"]) assert.throws(read(`${key}: b commit`), new RegExp(`"${key}" isn't a key of the header`), key);
+  assert.equal(read("owner: me\nnotes: x")().flow, null);
+  // With one: any key that isn't a header's.
+  for (const key of ["evidnce", "owner", "Title"]) assert.throws(read(`retry: b 1\n${key}: b commit`), new RegExp(`"${key}" isn't a key of the header`), key);
+  assert.ok(read("retry: b 1\ntitle: T\ndescription: d\nmatch: m\nbranch: fix\ndefault: true")().flow);
+});

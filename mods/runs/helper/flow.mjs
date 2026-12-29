@@ -7,8 +7,9 @@
 //              | { kind: "result", role, after?: { commit: true } | { stage } } | { kind: "current", stage }] } }
 //   st     from begin(flow, run.stages, run.gates): { order: [stage], gates, stages: { stage: { state, started, ended, text, doneAt, commit } },
 //            returns: { stage: n }, question: { id, answered } | null, answers: Map(id → { text, via, delivered, at }),
+//            review: { id, gate } | null (the unanswered one, whatever the view shows), revs: Map(gate → reports),
 //            used: Map(id → stage), checks: [{ key, command, code, signal, commit, moved, at, output }], stopped }
-//   view   what `fold` of runs.mjs gives; read here: status, review, answered, reviews, gates (those that are on)
+//   view   what `fold` of runs.mjs gives; read here: status, review, reviews, gates (those that are on)
 //   facts  { head, headTime (seconds), since, changed, files, adopted, docs: { file: { size, mentions: [id] } | null },
 //            results: [{ file, role, mtime } | { file, error }], error }; only `done` reads them
 //   move   the event as it would be written: { type: "stage", stage, state, text, exception } | { type: "gate", gate }
@@ -19,6 +20,7 @@
 const KEYS = ["needs", "optional", "retry", "evidence"];
 const ROLES = ["scout", "oracle", "worker", "reviewer", "tester", "agent"];
 const PLAIN = ["commit", "no-commit", "clean", "check"];
+const HEADER = ["name", "title", "description", "match", "branch", "stages", "default", ...KEYS];
 
 // ---------- the header ----------
 
@@ -41,6 +43,14 @@ function cycle(needs, stages) {
   return null;
 }
 
+/** One letter off: missing, added, changed, or two swapped. */
+function near(a, b) {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const x = a.slice(i), y = b.slice(i);
+  return x !== y && (x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2)));
+}
+
 /** The header parser keeps the last of two equal keys and drops a line without a colon: a rule would be lost unseen. */
 function checkLines(raw) {
   const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
@@ -53,6 +63,9 @@ function checkLines(raw) {
   }
   const lost = lines.find((l) => !l.includes(":") && (flowing || /^(needs|optional|retry|evidence)\b/i.test(l)));
   if (lost) throw new Error(`the header line "${lost}" has no colon (a key and its value are one line)`);
+  // A misspelled key would drop its rules just as silently. Without a flow, other keys stay as they were.
+  const unknown = keys.find((k) => !HEADER.includes(k) && (flowing || KEYS.some((key) => near(k.toLowerCase(), key))));
+  if (unknown !== undefined) throw new Error(`"${unknown}" isn't a key of the header: ${HEADER.join(", ")}`);
 }
 
 /** A runbook's header → its flow, with every default filled in; null when it declares none. Throws what is wrong. */
@@ -129,7 +142,7 @@ const WAITING = { state: "waiting", started: null, ended: null, text: null, done
 export function begin(flow, stages, gates = []) {
   return {
     order: [...stages], gates, stages: Object.fromEntries(stages.map((s) => [s, { ...WAITING }])), returns: Object.fromEntries(stages.map((s) => [s, 0])),
-    question: null, answers: new Map(), used: new Map(), checks: [], stopped: false,
+    question: null, answers: new Map(), used: new Map(), checks: [], stopped: false, review: null, revs: new Map(),
   };
 }
 
@@ -139,7 +152,10 @@ const finished = (s) => s.state === "done" || s.state === "skipped";
 function work(flow, st, stage, at) {
   const s = st.stages[stage];
   if (s.state === "working") return;
-  if (finished(s)) for (const other of st.order) if (allNeeds(flow.needs, other).has(stage)) Object.assign(st.stages[other], { state: "waiting", started: null, ended: null, doneAt: null, commit: null });
+  if (finished(s)) for (const other of st.order) if (allNeeds(flow.needs, other).has(stage)) {
+    Object.assign(st.stages[other], { state: "waiting", started: null, ended: null, doneAt: null, commit: null });
+    st.returns[other] = Math.max(st.returns[other], 0); // done once more, its next return counts again
+  }
   Object.assign(s, { state: "working", started: s.started ?? at, ended: null, doneAt: null, commit: null });
 }
 
@@ -159,7 +175,14 @@ export function step(flow, st, e) {
     }
   } else if (e.type === "gate") {
     const gate = st.gates.find((g) => g.id === e.gate);
-    if (gate && !st.stopped) work(flow, st, gate.stage, e.at);
+    const rev = (st.revs.get(e.gate) ?? 0) + 1; // as `fold` numbers them
+    st.revs.set(e.gate, rev);
+    if (gate && !st.stopped) {
+      work(flow, st, gate.stage, e.at);
+      st.review = { id: `${e.gate}-${rev}`, gate: e.gate };
+    }
+  } else if (e.type === "review") {
+    if (st.review?.id === e.review) st.review = null;
   } else if (e.type === "finish") {
     if (e.state === "needs-you") st.question = { id: questionId(e.at), answered: false };
     // A new round: the first return after this one doesn't count.
@@ -189,7 +212,6 @@ export function open(flow, st) {
 
 const isStopped = (view, st) => st.stopped || view.status === "stopped";
 const asking = (st) => st.question && !st.question.answered;
-const waiting = (view) => (view.review && !view.answered ? view.review : null);
 const newest = (view, gate) => view.reviews.findLast((r) => r.gate === gate);
 /** The gate of `stage` that isn't approved, or null. */
 const unapproved = (view, stage) => view.gates.find((g) => g.stage === stage && newest(view, g.id)?.answer?.answer !== "approved") ?? null;
@@ -201,7 +223,8 @@ const answerReview = (review) => `wait for the person, then gate-answer ${review
 function moves(flow, view, st) {
   if (isStopped(view, st)) return [];
   if (asking(st)) return [[null, ANSWER_QUESTION]];
-  if (waiting(view)) return [[null, answerReview(view.review)]];
+  // After another finish the view shows the review no more: reporting the gate again replaces it.
+  if (st.review) return [[null, view.review?.id === st.review.id ? answerReview(st.review) : `gate ${st.review.gate}`]];
   const { working, startable } = open(flow, st);
   if (st.order.every((s) => finished(st.stages[s]))) return [[null, "finish done"]];
   return [
@@ -220,7 +243,8 @@ const clock = (ms) => new Date(ms).toTimeString().slice(0, 8);
 const a = (role) => (/^[ao]/.test(role) ? "an " : "a ") + role;
 const commands = (check) => `"${check.command.join(" ")}"`;
 const how = (check) => (check.signal ? `was ended there by ${check.signal} (${check.output})` : `failed there (exit ${check.code}, ${check.output})`);
-const listed = (facts) => facts.files.join(", ") + (facts.changed > facts.files.length ? ` and ${facts.changed - facts.files.length} more` : "");
+const NAMED = 20; // files that a reply names; the log has more
+export const listed = ({ files, changed }) => files.slice(0, NAMED).join(", ") + (changed > Math.min(files.length, NAMED) ? ` and ${changed - Math.min(files.length, NAMED)} more` : "");
 
 /**
  * One item of a stage's evidence → { held: [entry], note? } or { what, detail, remedy }. `detail(it)` says
@@ -305,10 +329,11 @@ export function judge(flow, view, st, move, facts = {}) {
     const what = type === "stage" ? "No stage moves" : type === "gate" ? "No gate is reported" : "The run can't finish done";
     return no(`${what} while question ${st.question.id} has no answer`, [ANSWER_QUESTION]);
   }
-  const review = waiting(view);
+  const review = st.review;
   if (review && !(type === "gate" && move.gate === review.gate)) {
     const what = type === "stage" ? "No stage moves" : type === "gate" ? "No other gate is reported" : "The run can't finish done";
-    return no(`${what} while ${review.id} waits for approval`, [answerReview(review)]);
+    if (view.review?.id === review.id) return no(`${what} while ${review.id} waits for approval`, [answerReview(review)]);
+    return no(`${what} while ${review.id} has no answer: report that gate again`, [`gate ${review.gate}`]);
   }
 
   if (finishing) {

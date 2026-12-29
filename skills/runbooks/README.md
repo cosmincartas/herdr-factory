@@ -30,7 +30,8 @@ retry: build 1
 evidence: scope criteria.md, build commit, review reviewer after commit, verify tester after build + check, deliver report.md + clean + current review + current verify
 ```
 
-Each key is one line, its entries separated by `,`.
+Each key is one line, its entries separated by `,`. A misspelled key makes the runbook unusable: in a header with a flow
+any key that isn't a header's, in one without, a key one letter off one of these four.
 
 - `needs`: what must be done or skipped before a stage starts. A stage that isn't named needs the one before it. Starting
   a finished stage again takes back every stage that needs it.

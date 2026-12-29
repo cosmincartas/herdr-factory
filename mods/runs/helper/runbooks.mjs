@@ -93,9 +93,10 @@ const fill = (text, facts) => text.replace(/\{\{(\w+)\}\}/g, (_all, k) => {
 });
 
 /** The stages of a runbook with a flow by name, and the text of the first: `progress` gives the others as they unlock. */
-function firstOnly({ body, stages, flow, render }, on) {
+function firstOnly({ body, stages, flow, gates, render }, on) {
   const first = stages[0], intro = body.split(/^## .+$/m)[0].trim();
-  const listed = stages.map((s) => `- \`${s}\`${flow.optional.includes(s) ? " (optional)" : ""}${flow.needs[s].length ? `, after ${flow.needs[s].join(" and ")}` : ""}`);
+  const gated = gates.filter((g) => on.includes(g.id)).map((g) => g.stage); // a stage with its gate on can't be skipped
+  const listed = stages.map((s) => `- \`${s}\`${flow.optional.includes(s) && !gated.includes(s) ? " (optional)" : ""}${flow.needs[s].length ? `, after ${flow.needs[s].join(" and ")}` : ""}`);
   return [intro, `Its stages, in order, each after those that have to be done or skipped before it:\n\n${listed.join("\n")}`,
     `## ${first}\n\n${split(render(on), stages)[first]}`].filter(Boolean).join("\n\n");
 }

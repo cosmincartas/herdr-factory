@@ -1,4 +1,4 @@
-// What a move is judged by: git and the files of the run folder. Only reads.
+// What a move is judged by: git and the files of the run folder. Only reads; git may run a filter of the person's.
 
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
@@ -23,7 +23,7 @@ export async function resultFile(dir, given) {
   // Judged by where it really is, so that a link can't bring in a file from elsewhere or give it another role.
   const nowhere = () => { throw new Error(`${given} doesn't exist`); };
   const real = await realpath(resolve(dir, given)).catch(nowhere);
-  const root = await realpath(join(dir, "agents")).catch(nowhere);
+  const root = join(await realpath(dir).catch(nowhere), "agents"); // not where a link at agents/ leads
   const parts = relative(root, real).split(sep);
   if (!real.startsWith(root + sep) || parts.length < 2) throw new Error(`${given} isn't a file under agents/<name>/ of this run`);
   const role = ROLE.exec(parts[0])?.[1];

@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { append } from "../helper/log.mjs";
 import { loadRunbooks } from "../helper/runbooks.mjs";
-import { answer, gate, listRuns, report, runStages, stageWords, start, stop } from "../helper/runs.mjs";
+import { answer, gate, listRuns, questionAnswer, report, runStages, stageWords, start, stop } from "../helper/runs.mjs";
 import { ISSUE, flowing, git, world } from "./flowing.mjs";
 
 const STAGES = ["prepare", "scope", "design", "build", "review", "verify", "deliver"];
@@ -269,4 +269,19 @@ test("stageWords: --result and --exception are taken out of the words", () => {
   assert.throws(() => stageWords(["--result"]), /--result needs a file/);
   assert.throws(() => stageWords(["--exception="]), /--exception needs a question id/);
   assert.throws(() => stageWords(["--exception", "a", "--exception", "b"]), /one --exception/);
+});
+
+test("question-answer: past a leftover lock two answers at once give the one that counts", async (t) => {
+  const w = await flowing(t);
+  w.ask();
+  await writeFile(join(w.dir, "events.lock"), "");
+  const [a, b] = await Promise.all(["yes", "no"].map((words) => questionAnswer(w.id, words, w.at)));
+  const first = (await w.events()).find((e) => e.type === "answer").text;
+  assert.deepEqual([a.text, b.text, a.already, b.already], [first, first, first !== "yes", first !== "no"]);
+});
+
+test("a stage's result is one line in a run with a flow", async (t) => {
+  const w = await flowing(t);
+  w.progress("stage", "prepare", "done", "one\ntwo\r\nthree");
+  assert.equal((await w.events()).at(-1).text, "one two three");
 });

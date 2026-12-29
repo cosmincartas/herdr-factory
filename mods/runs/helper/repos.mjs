@@ -165,6 +165,7 @@ export async function addWorktree(repo, wanted, trees, shown = {}, start) {
 // What git keeps in its folder while something isn't finished.
 const BUSY = { MERGE_HEAD: "merge", "rebase-merge": "rebase", "rebase-apply": "rebase", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert" };
 const SHOWN_FILES = 5;
+export const RECORDED_FILES = 200; // what a run's log names
 
 /** `git status --porcelain=v2 -z` → { changed, files: the first few names, conflicted }. */
 export function readStatus(out, shown = SHOWN_FILES) {
@@ -182,7 +183,8 @@ export function readStatus(out, shown = SHOWN_FILES) {
 
 /**
  * The last commit of a checkout and what came after the base → { head, time (s), since, changed, files }.
- * These three calls only read and take no option that lets the repository's settings name a program. Throws git's words.
+ * These three calls only read. As any `git status`, the third can run a filter that the person's git settings name.
+ * Throws git's words.
  */
 export async function commitFacts(path, base) {
   await access(path); // without the folder, execFile would blame git for not being there
@@ -191,7 +193,7 @@ export async function commitFacts(path, base) {
     read("rev-list", "-1", "--no-commit-header", "--format=%H%x20%ct", "HEAD"), read("rev-list", "--count", `${base}..HEAD`),
     read("--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--untracked-files=all"),
   ]);
-  const [head, time] = last.split(" "), { changed, files } = readStatus(status);
+  const [head, time] = last.split(" "), { changed, files } = readStatus(status, RECORDED_FILES);
   return { head, time: Number(time), since: Number(since), changed, files };
 }
 

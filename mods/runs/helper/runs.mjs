@@ -169,8 +169,8 @@ const short = (run) => ({
 });
 
 const cut = (text) => text?.slice(0, LIST_TEXT) ?? null;
-/** An event as the list has it: without a stage's evidence, and with a check's command as one short text. */
-const listedEvent = ({ evidence, ...e }) => (e.type === "check" ? { ...e, command: cut(e.command?.join(" ")) } : e);
+/** An event as the list has it: without a stage's evidence or file names, and with a check's command as one short text. */
+const listedEvent = ({ evidence, files, ...e }) => (e.type === "check" ? { ...e, command: cut(e.command?.join(" ")) } : e);
 const listedReview = (x) => x && { ...x, note: cut(x.note) };
 const listedAnswer = (a) => {
   if (!a?.review) return a; // none, or an option of a question
@@ -298,7 +298,7 @@ const judged = (dir, run, move, facts, write) => locked(dir, async () => {
 async function buttonAnswer(dir, run) {
   for (const until = Date.now() + ON_ITS_WAY; ;) {
     const { view, st } = folded(run, await readEvents(dir));
-    const review = view.review && !view.answered ? view.review.id : null;
+    const review = st.review?.id ?? null;
     const question = st.question && !st.question.answered ? st.question.id : null;
     if (!review && !question) return;
     if (!(await beingSent(review ? reviewClaim(dir, review) : claimPath(dir, question)))) return;
@@ -337,7 +337,9 @@ export async function report(id, event, at = paths()) {
   if (event.type === "note" && !event.text) throw new Error("the note is empty");
   const options = event.options?.length ? checkOptions(event) : undefined;
   const { results, ...words } = event;
-  const move = { ...words, ...(event.text ? { text: event.text.slice(0, MAX_TEXT) } : { text: undefined }), options };
+  // With a flow a stage's result is one line.
+  const said = event.text && run.flow && event.type === "stage" ? clean(event.text) : event.text;
+  const move = { ...words, text: said ? said.slice(0, MAX_TEXT) : undefined, options };
   if (!run.flow || !(move.type === "stage" || (move.type === "finish" && move.state === "done"))) return record(dir, move);
 
   await buttonAnswer(dir, run);
@@ -615,7 +617,9 @@ export async function questionAnswer(id, words, at = paths()) {
     if (now.done) return now.done;
     if (now.question !== question) throw new Error(`${question} isn't open any more: ${now.question} waits`);
     await append(dir, { type: "answer", asked, option: null, text, delivered: true, via: "terminal" });
-    return { question, text, already: false };
+    // Past a leftover lock another can have written first: read which one counts.
+    const sure = (await readEvents(dir)).find((e) => e.type === "answer" && e.asked === asked && (e.via === "terminal" || e.delivered));
+    return { question, text: sure.text, already: sure.text !== text };
   }, { must: false });
 }
 

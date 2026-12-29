@@ -39,7 +39,10 @@ test("commitFacts: a base that is HEAD, commits since, and what is uncommitted",
   for (let n = 1; n <= 6; n++) await writeFile(join(w.tree, `new ${n}.txt`), "x");
   const dirty = await commitFacts(w.tree, w.base);
   assert.equal(dirty.changed, 7);
-  assert.ok(dirty.files.length < 7);
+  assert.equal(dirty.files.length, 7); // the log names them; a reply and a dialog name fewer
+  for (let n = 7; n <= 200; n++) await writeFile(join(w.tree, `new ${n}.txt`), "x");
+  const many = await commitFacts(w.tree, w.base);
+  assert.deepEqual([many.changed, many.files.length], [201, 200]);
 });
 
 test("commitFacts: the file monitor that the repository names isn't started", async (t) => {
@@ -72,6 +75,13 @@ test("resultFile: what doesn't count, and why", async (t) => {
     ["notes/scout-1/result.md", /under agents/], ["agents/scout-1/out.md", /under agents/], ["../elsewhere.md", /under agents/],
     ["agents/helper-1/result.md", /names no role/], ["agents/reviewers/result.md", /names no role/], ["agents/Scout-1/result.md", /names no role/],
   ]) await assert.rejects(resultFile(w.dir, given), why, given);
+});
+
+test("resultFile: agents/ that leads to another run's folder brings nothing in", async (t) => {
+  const w = await world(t), other = join(w.top, "other/agents");
+  await mkdir(join(other, "reviewer-1"), { recursive: true }); await writeFile(join(other, "reviewer-1/result.md"), "x\n");
+  await rm(join(w.dir, "agents"), { recursive: true }); await symlink(other, join(w.dir, "agents"));
+  await assert.rejects(resultFile(w.dir, "agents/reviewer-1/result.md"), /isn't a file under agents/);
 });
 
 test("resultFile: a link to another agent's file has that agent's role", async (t) => {

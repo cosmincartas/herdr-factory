@@ -4,9 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { start } from "../helper/runs.mjs";
+import { listRuns, start } from "../helper/runs.mjs";
 import { ISSUE, flowing, git, world } from "./flowing.mjs";
 
 /** flowing, with the run's check script: → { code, out, err, event: the one it wrote or null }. */
@@ -87,6 +87,62 @@ test("check: in a handed-over space it runs with uncommitted files, names them, 
   assert.match(got.out, /check passed: .*Uncommitted in this handed-over space: f1, new\.txt\./);
   // The file is listed as changed before and after: only what is in it tells.
   assert.equal((await w.sh("echo more >> f1")).event.moved, true);
+});
+
+test("check: a file that changes between its two looks at the worktree counts as uncommitted", async (t) => {
+  for (const handedOver of [false, true]) {
+    const w = await checking(t, { handedOver });
+    await w.commit();
+    // A git that edits f1 right after the first status.
+    const bin = join(w.dir, "bin"), real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    await mkdir(bin);
+    await writeFile(join(bin, "git"), `#!/bin/sh\n'${real}' "$@"; code=$?\ncase "$*" in *--untracked-files=all*) [ -e '${bin}/done' ] || { : > '${bin}/done'; echo late >> f1; };; esac\nexit $code\n`);
+    await chmod(join(bin, "git"), 0o755);
+    const r = spawnSync(w.script, ["touch", "ran"], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    if (handedOver) assert.match(r.stdout, /Uncommitted in this handed-over space: f1\./);
+    else {
+      assert.deepEqual([r.status, existsSync(join(w.worktree, "ran"))], [125, false]);
+      assert.match(r.stderr, /uncommitted changes: f1\. Commit first/);
+    }
+  }
+});
+
+test("check: a pipe in place of a tracked file doesn't stop it", async (t) => {
+  for (const handedOver of [false, true]) {
+    const w = await checking(t, { handedOver });
+    await w.commit();
+    execFileSync("sh", ["-c", "rm f1 && mkfifo f1"], { cwd: w.worktree });
+    const r = spawnSync(w.script, ["true"], { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
+    assert.equal(r.status, handedOver ? 0 : 125, r.signal ?? r.stderr);
+  }
+});
+
+test("check: the files are all in the log, twenty in the reply and none in the list of runs", async (t) => {
+  const w = await checking(t, { handedOver: true });
+  for (let n = 10; n < 35; n++) await writeFile(join(w.worktree, `new${n}`), "x\n");
+  const got = await w.check("true");
+  assert.deepEqual([got.event.changed, got.event.files.length], [25, 25]);
+  assert.match(got.out, /handed-over space: new10, .*new29 and 5 more\./);
+  const [listed] = await listRuns(w.at), event = listed.events.find((e) => e.type === "check");
+  assert.deepEqual([event.changed, event.files], [25, undefined]);
+});
+
+test("check: what ignores the signal with its output closed is killed before the check ends", async (t) => {
+  const w = await checking(t);
+  const child = spawn(w.script, ["sh", "-c", `sh -c 'trap "" TERM; echo $$; exec sleep 30 >/dev/null 2>&1' & wait`]);
+  const ended = new Promise((resolve) => child.on("exit", resolve));
+  let pid = 0;
+  while (!pid) {
+    await new Promise((go) => setTimeout(go, 20));
+    for (const file of await readdir(join(w.dir, "checks")).catch(() => [])) pid ||= Number((await readFile(join(w.dir, "checks", file), "utf8")).trim());
+  }
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} });
+  child.kill("SIGTERM");
+  assert.equal(await ended, 143);
+  // A killed one can be listed for a moment, until it is reaped.
+  const alive = () => readFile(`/proc/${pid}/stat`, "utf8").then((s) => !/\) [ZX] /.test(s), () => false);
+  for (let n = 0; n < 50 && await alive(); n++) await new Promise((go) => setTimeout(go, 20));
+  assert.equal(await alive(), false);
 });
 
 test("check: a signal reaches the command and is recorded; a check that is killed records nothing", async (t) => {

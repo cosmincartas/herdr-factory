@@ -23,9 +23,9 @@ missing and what you can do next. Besides the commands above:
 - A step refused for missing evidence or for going back too often can pass once on the person's word: ask with
   `finish needs-you`, and when their answer is recorded, repeat the step with `--exception <question id>`. Nothing else
   can be excepted.
-- After `finish needs-you`, no stage moves until the answer is recorded. A button records it itself; record what they say
-  here with `question-answer`, as one argument in single quotes, each apostrophe written as `'\''`, so that the shell runs
-  nothing in it.
+- After `finish needs-you`, no stage moves until the answer is recorded. Only an answer that arrives as the message
+  "Answer to question …" is recorded already. Record what the person says here, in the terminal, with `question-answer`,
+  as one argument in single quotes, each apostrophe written as `'\''`, so that the shell runs nothing in it.
 - A technical question that you can't settle goes to an `oracle` first, in any stage.
 - At an approval gate: it is reported when its stage may start, no stage moves until its review has an answer, no
   exception gets past it, and reporting an earlier gate again takes back the stages after its own: report them again.

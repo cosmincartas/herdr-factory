@@ -153,6 +153,9 @@ test("instructions: with a flow the brief names every stage and has the text of 
   }
   const feature = await brief(byName("feature"), FACTS);
   assert.ok(feature.includes("- `design` (optional), after scope\n") && feature.includes("- `deliver`, after review and verify\n"));
+  // With its gate on a stage can't be skipped, so it isn't called optional.
+  assert.ok((await brief(byName("feature"), FACTS, ["plan"])).includes("- `design`, after scope\n"));
+  assert.ok(/Only an answer that arrives as the message\s+"Answer to question …" is recorded already/.test(feature), "a button that only opens the terminal records nothing");
   assert.ok((await brief(byName("investigate"), FACTS)).includes("This runbook changes nothing in the repository: no edits, no commits.\n\nIts stages"));
 });
 

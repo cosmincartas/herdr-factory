@@ -74,7 +74,8 @@ open stages again. The **Run** tab shows all of them.
 A review and a check count only for the last commit. After a question, no stage moves until your answer is recorded. An
 exception passes only the retry limit or missing evidence, never the order, a gate or an open question. It names the
 answer to the run's last question, works once, shows in the activity log, and `report.md` has to mention it. `progress`
-runs no command, so `check` is a script of its own, which the orchestrator isn't allowed ahead: its permission check
+starts no command that it is given, and only reads with git, which may run a filter that your git settings name, as any
+`git status` does. So `check` is a script of its own, which the orchestrator isn't allowed ahead: its permission check
 judges each call.
 
 Notes, `finish needs-you`, `finish failed` and **Stop** work in every state. If a process was killed while it wrote, stages
@@ -88,6 +89,7 @@ flows, accepts every step, and gets the whole runbook in its brief.
 - Who wrote a file: the role is the folder's name, and file times, the results and `events.jsonl` itself can be forged.
 - Whether a command tests anything. One command that passed at the last commit is enough; others that failed there are
   only named. Untracked files that change while a check runs don't void it.
+- A command that switches the commit or edits tracked files and puts them back itself: a check looks before and after.
 - What your answer meant: a "no" also works for an exception. The activity log shows the words.
 - A needless restart of an earlier stage gets around the retry limit (`design working`, `design skipped`,
   `build working`), as a stage that waits for that reason isn't counted as going back.
