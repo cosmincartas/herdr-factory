@@ -9,12 +9,15 @@
 //   node runs.mjs list                                            the newest runs (JSON), without reports or diffs
 //   node runs.mjs diff <run>                                      the size of its changes (JSON)
 //   node runs.mjs stages <run>                                    what its runbook says per stage (JSON)
+//   node runs.mjs instructions <run>                              the same as text, of the stages that are open now
 //   node runs.mjs stage <run> <stage> working|done|skipped|failed [text]
+//                              with a flow also [--result agents/<name>/<file>]… [--exception <question id>]
 //   node runs.mjs note <run> <text>
 //   node runs.mjs finish <run> done|needs-you|failed [text] [--option <answer>]…   (options: needs-you only, 1 to 4)
 //   node runs.mjs show <run> [--space <id>]                       opens a viewer of the orchestrator's terminal
 //   node runs.mjs reap <run>                                      ends the orchestrator of a run that is over and not shown
 //   node runs.mjs answer <run> <option's index> --asked <at>      sends the person's answer to the orchestrator
+//   node runs.mjs question-answer <run> <text>                    an answer the person gave in the terminal
 //   node runs.mjs stop <run>                                      ends its agents, keeps its files
 //   node runs.mjs gates                                           the approval gates and which are on (JSON)
 //   node runs.mjs gates set <runbook> <gate> on|off               switches one, then the same JSON
@@ -27,17 +30,24 @@
 // A run is a folder in ~/.local/state/herdr-factory/runs/: run.json (never changes), events.jsonl
 // (append-only, the state is read from it), issue.md or goal.md, brief.md, report.md and agents/. With
 // approval gates also reviews/: each document as it was shown (<gate>-<random>.md, named by its event) and each
-// answer (<gate>-<n>.answer.md, one given in the terminal <gate>-<n>.terminal-<random>.answer.md).
+// answer (<gate>-<n>.answer.md, one given in the terminal <gate>-<n>.terminal-<random>.answer.md). `check`, a
+// script for check.mjs, puts what its commands printed into checks/.
+//
+// A run whose run.json has a `flow` (from its runbook's header) accepts a move only as flow.mjs judges it: a
+// stage, a gate and `finish done` are judged and written while events.lock is held.
 
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, appendFile, link, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG, addWorktree, defaultStart, diffStat, exec, freeName, listBranches, mainCheckout, readJson, treeProblem, treeState, worktreeRoot } from "./repos.mjs";
 import { GATES, gateSettings, gatesFor, gatesOf, readGates, setGate } from "./gates.mjs";
-import { FOLDER, brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
+import { append, locked, place, readEvents, readMade } from "./log.mjs";
+import { begin, judge, open as openStages, questionId, step } from "./flow.mjs";
+import { gather } from "./facts.mjs";
+import { brief, loadRunbooks, stageTexts, suggest } from "./runbooks.mjs";
 
 // A run's progress script names the state folder it was started from.
 const STATE = process.env.HERDR_FACTORY_STATE || join(homedir(), ".local/state/herdr-factory");
@@ -51,13 +61,14 @@ const LIST_BYTES = 6 << 20, SHORT_TEXT = 100; // see `short`
 const MAX_OPTIONS = 4, MAX_OPTION = 80, MAX_GOAL = 4000, MAX_TITLE = 200;
 const MAX_DOC = 60000, MAX_COMMENT = 8000; // bytes a review shows; characters of a comment
 const LIST_REVIEWS = 3, LIST_TEXT = 200; // the history and its texts in the list; `reviews` has all of it
-const PROGRESS = ["stage", "note", "finish", "gate", "gate-answer"]; // all that a run's own script may do
+const PROGRESS = ["stage", "note", "finish", "gate", "gate-answer", "question-answer", "instructions"]; // all that a run's own script may do
 const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
 // hc waits up to 60 s while someone types in the terminal. All three stay under run-store.js's ANSWER_TIMEOUT.
 const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
 // How long a button answer can be on its way: two looks and two sends.
 const CLAIM_FOR = 2 * (LS_TIMEOUT + SEND_TIMEOUT);
 const CLAIM_WAIT = 2000, CLAIM_EVERY = 20; // how long a claim may be in the way and gone when read
+const ON_ITS_WAY = 3000, ON_ITS_WAY_EVERY = 100; // how long a move waits for a typed button answer to be written
 const END_WAIT = 8000, END_EVERY = 400; // how long a killed terminal may take to end
 const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to become "idle" once its terminal is shown
 const ENDED_FOR = 10e3; // as END_MS in run-state.js: how long a run is over before reap ends its orchestrator
@@ -88,11 +99,16 @@ function folder(at, id) {
 const unsure = (a) => a.via === "button" && !a.delivered;
 
 /** run.json + its events → the run as the view shows it. */
-export function fold(run, events) {
+export const fold = (run, events) => folded(run, events).view;
+
+/** As fold → { view, st }: `st` is what the moves of a run with a flow are judged by, else null. */
+function folded(run, events) {
+  const st = run.flow ? begin(run.flow, run.stages, run.gates) : null;
   const stages = run.stages.map((id) => ({ id, state: "waiting", started: null, ended: null, text: null }));
   const out = { ...DEFAULTS, ...run, status: "running", text: null, ended: null, terminal: null, space: null, detached: false, stages };
   const revs = new Map(); // gate → how often it was reported: that is a review's number. A gate may be "constructor".
   for (const e of events) {
+    if (st) step(run.flow, st, e);
     if (e.type === "gate" || e.type === "review") out.reviewsVersion++; // the history changed: read `reviews` again
     if (e.type === "launched") Object.assign(out, { terminal: e.terminal, space: e.space, detached: e.detached === true });
     else if (e.type === "stage") {
@@ -121,23 +137,16 @@ export function fold(run, events) {
       const answered = { option: null, text: e.text ?? null, delivered: e.delivered, at: e.at, review: e.review, answer: e.answer, via: e.via, file: e.file };
       entry.answer = answered;
       if (out.review?.id === e.review) out.answered = answered;
-    } else if (e.type === "answer" && e.asked === out.asked) out.answered = { option: e.option, text: e.text, delivered: e.delivered, at: e.at };
-    else if (e.type === "stop") Object.assign(out, { status: "stopped", ended: e.at, ...NO_QUESTION });
+    } else if (e.type === "answer" && e.asked === out.asked) {
+      const via = e.via ?? "button";
+      // With a flow an exception can stand on an answer: the first sure one stays, as with a review.
+      if (st && out.answered && !(via === "terminal" && unsure(out.answered))) continue;
+      out.answered = { option: e.option, text: e.text, delivered: e.delivered, at: e.at, ...(st && { via }) };
+    } else if (e.type === "stop") Object.assign(out, { status: "stopped", ended: e.at, ...NO_QUESTION });
   }
-  return out;
-}
-
-const readMade = async (dir) => JSON.parse(await readFile(join(dir, "run.json"), "utf8"));
-async function readEvents(dir) {
-  // Only a log that isn't there is empty: an answer must not be decided on one that can't be read.
-  const lines = (await readFile(join(dir, "events.jsonl"), "utf8").catch((e) => { if (e.code === "ENOENT") return ""; throw e; })).split("\n");
-  return lines.flatMap((l) => { try { return l ? [JSON.parse(l)] : []; } catch { return []; } }); // a line being written
-}
-
-async function append(dir, event) {
-  const line = { at: Date.now(), ...event };
-  await appendFile(join(dir, "events.jsonl"), JSON.stringify(line) + "\n");
-  return line;
+  // With a flow a stage can also go back to waiting: the rules know, not the lines above.
+  if (st) for (const s of stages) { const { state, started, ended, text } = st.stages[s.id]; Object.assign(s, { state, started, ended, text }); }
+  return { view: out, st };
 }
 
 /** Every run there is, newest first: { dir, events, run }. */
@@ -160,6 +169,8 @@ const short = (run) => ({
 });
 
 const cut = (text) => text?.slice(0, LIST_TEXT) ?? null;
+/** An event as the list has it: without a stage's evidence or file names, and with a check's command as one short text. */
+const listedEvent = ({ evidence, files, ...e }) => (e.type === "check" ? { ...e, command: cut(e.command?.join(" ")) } : e);
 const listedReview = (x) => x && { ...x, note: cut(x.note) };
 const listedAnswer = (a) => {
   if (!a?.review) return a; // none, or an option of a question
@@ -182,12 +193,12 @@ export async function listRuns(at = paths(), budget = LIST_BYTES) {
   const runs = await Promise.all(shown.map(async ({ dir, events, run }, i) => {
     try {
       const written = await stat(join(dir, "report.md")).catch(() => null);
-      const { stageInfo, ...lean } = await withClaim(dir, run); // `stages` gives a run's texts
+      const { stageInfo, flow, ...lean } = await withClaim(dir, run); // `stages` gives a run's texts; the views judge nothing
       const listed = {
         ...lean, ...fewReviews(lean, i < MAX_RUNS ? LIST_REVIEWS : 1), goal: run.goal?.split("\n")[0].slice(0, MAX_TITLE) ?? null, // goal.md has all of it
         dir, reportAt: written?.size ? written.mtimeMs : null,
         gone: await access(run.worktree).then(() => false, () => true),
-        events: events.filter((e) => e.type !== "launched").slice(-MAX_EVENTS),
+        events: events.filter((e) => e.type !== "launched").slice(-MAX_EVENTS).map(listedEvent),
       };
       return i < MAX_RUNS ? listed : short(listed);
     } catch { return null; }
@@ -243,6 +254,21 @@ export async function runStages(id, at = paths()) {
   return runbook?.stages?.join() === run.stages.join() ? stageTexts(runbook, facts(run, dir)) : null;
 }
 
+const sections = (stages, texts) => stages.map((s) => `## ${s}\n\n${texts[s]}`).join("\n\n");
+
+/**
+ * The instructions an orchestrator goes by now, for when it lost them: in a run with a flow those of the stages that
+ * are worked on or may start, in any state of the run; else all of them.
+ */
+export async function instructions(id, at = paths()) {
+  const dir = folder(at, id), run = await known(dir, id), texts = await runStages(id, at);
+  if (!texts) return "This run has no stage texts: see brief.md.";
+  if (!run.flow) return sections(run.stages, texts);
+  const { working, startable } = openStages(run.flow, folded(run, await readEvents(dir)).st);
+  const now = run.stages.filter((s) => working.includes(s) || startable.includes(s));
+  return now.length ? sections(now, texts) : "No stage is open: every one is done or skipped.";
+}
+
 // One line of plain text: an answer is typed into a terminal.
 const clean = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
 
@@ -256,7 +282,51 @@ function checkOptions(event) {
   return options;
 }
 
-/** Called by the orchestrator through its run's `progress` script → the event as written. */
+/** Writes an event that nothing judges: in turn with the others, but a leftover lock never stops it. */
+const record = (dir, event) => locked(dir, () => append(dir, event), { must: false });
+
+/** Judges a move and writes it as one step on the log → { written, st (after it), was (open before it), notes }. */
+const judged = (dir, run, move, facts, write) => locked(dir, async () => {
+  const { view, st } = folded(run, await readEvents(dir, { strict: true }));
+  const got = judge(run.flow, view, st, move, facts);
+  if (!got.ok) throw new Error(got.next.length ? `${got.why}. Next: ${got.next.join(", ")}` : got.why);
+  const was = openStages(run.flow, st), written = await write(got.extra);
+  return { written, st: step(run.flow, st, written), was, notes: got.notes };
+}, { must: true });
+
+/** A button answer is written after it was typed, so a move made on it can come first: wait for it. */
+async function buttonAnswer(dir, run) {
+  for (const until = Date.now() + ON_ITS_WAY; ;) {
+    const { view, st } = folded(run, await readEvents(dir));
+    // An open question is what a move waits for first; a review can be open behind it.
+    const question = st.question && !st.question.answered ? st.question.id : null;
+    const review = question ? null : st.review?.id ?? null;
+    if (!review && !question) return;
+    if (!(await beingSent(question ? claimPath(dir, question) : reviewClaim(dir, review)))) return;
+    if (Date.now() >= until) throw new Error(`An answer from Herdr to ${question ?? review} is on its way but isn't recorded yet: run this again in a few seconds.`);
+    await new Promise((go) => setTimeout(go, ON_ITS_WAY_EVERY));
+  }
+}
+
+/**
+ * What an accepted move says: what was done, what to know about it and what is open now, and the instructions of the
+ * stages that it unlocked: those that may start now and were not open before.
+ */
+function accepted({ flow, stageInfo }, { written: e, st, was, notes }, facts) {
+  if (e.type === "finish") return "The run is finished.";
+  let done = `${e.stage} ${e.state}`;
+  if (e.commit) done += ` at ${e.commit.slice(0, 7)} (${facts.since} ${facts.since === 1 ? "commit" : "commits"} since the base)`;
+  if (e.exception) done += `, as an exception on answer ${e.exception} ("${e.answer}")`;
+  const { working, startable } = openStages(flow, st), now = st.order.filter((s) => working.includes(s) || startable.includes(s));
+  const line = [done + ".", ...notes, now.length ? `Open now: ${now.join(", ")}.` : "Every stage is done or skipped: finish done."].join(" ");
+  const unlocked = now.filter((s) => startable.includes(s) && !was.working.includes(s) && !was.startable.includes(s));
+  return unlocked.length ? `${line}\n\n${sections(unlocked, stageInfo)}` : line;
+}
+
+/**
+ * Called by the orchestrator through its run's `progress` script → the event as written and, for a judged move,
+ * `reply`. In a run with a flow a stage takes `results` (the files of its evidence) and `exception` (a question id).
+ */
 export async function report(id, event, at = paths()) {
   const dir = folder(at, id);
   const run = await known(dir, id);
@@ -267,7 +337,21 @@ export async function report(id, event, at = paths()) {
   if (event.type === "finish" && !ENDINGS.includes(event.state)) throw new Error(`a run finishes ${ENDINGS.join(", ")}`);
   if (event.type === "note" && !event.text) throw new Error("the note is empty");
   const options = event.options?.length ? checkOptions(event) : undefined;
-  return append(dir, { ...event, ...(event.text ? { text: event.text.slice(0, MAX_TEXT) } : { text: undefined }), options });
+  const { results, ...words } = event;
+  // With a flow a stage's result is one line.
+  const said = event.text && run.flow && event.type === "stage" ? clean(event.text) : event.text;
+  const move = { ...words, text: said ? said.slice(0, MAX_TEXT) : undefined, options };
+  if (!run.flow || !(move.type === "stage" || (move.type === "finish" && move.state === "done"))) return record(dir, move);
+
+  await buttonAnswer(dir, run);
+  let facts;
+  // Read before the lock: it guards the log, not the worktree, and is held only for milliseconds.
+  if (move.type === "stage" && move.state === "done") {
+    const { st } = folded(run, await readEvents(dir));
+    facts = await gather(run, dir, { results, ids: [...st.answers.keys(), move.exception].filter(Boolean) });
+  }
+  const made = await judged(dir, run, move, facts, (extra) => append(dir, { ...move, ...extra }));
+  return { ...made.written, reply: accepted(run, made, facts) };
 }
 
 // ---------- answers ----------
@@ -288,11 +372,24 @@ export function finishWords(words) {
   return { text: (options.length || escaped ? text : words).filter(Boolean).join(" "), options };
 }
 
-/** What a question is called in its answer. */
-const questionId = (asked) => "q" + asked.toString(36);
+/** The words after `stage <run> <stage> <state>` of a run with a flow → { text, results, exception }. */
+export function stageWords(words) {
+  const text = [], results = [], exceptions = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === "--") { text.push(...words.slice(i + 1)); break; }
+    const [, name, given] = /^--(result|exception)(?:=([\s\S]*))?$/.exec(w) ?? [];
+    if (!name) { text.push(w); continue; }
+    const value = given ?? words[++i];
+    if (!value) throw new Error(`--${name} needs ${name === "result" ? "a file" : "a question id"}`);
+    (name === "result" ? results : exceptions).push(value);
+  }
+  if (exceptions.length > 1) throw new Error("a move takes one --exception");
+  return { text: text.filter(Boolean).join(" "), results, exception: exceptions[0] };
+}
 
 /** The file that says someone began to send an answer to a question. */
-const claimPath = (dir, asked) => join(dir, `answer-${questionId(asked)}.json`);
+const claimPath = (dir, question) => join(dir, `answer-${question}.json`);
 
 /**
  * Made before the answer is sent, by one sender only, and kept: without an answer event it says that
@@ -310,7 +407,7 @@ async function claim(path, answer) {
 /** An open question whose answer was begun and never recorded: shown as not confirmed. */
 async function withClaim(dir, run) {
   if (run.status !== "needs-you" || run.answered) return run;
-  const path = run.review ? reviewClaim(dir, run.review.id) : claimPath(dir, run.asked);
+  const path = run.review ? reviewClaim(dir, run.review.id) : claimPath(dir, questionId(run.asked));
   const text = await readFile(path, "utf8").catch((e) => (e.code === "ENOENT" ? null : ""));
   if (text === null) return run;
   let begun = {};
@@ -365,17 +462,17 @@ export async function answer(id, { asked, option }, at = paths(), run = exec, wa
     if (text === undefined) throw new Error("The question has no such option");
     return text;
   };
-  const text = await check(), lead = await waitingLead(id, run, wait), mine = claimPath(dir, asked);
-  await claim(mine, { option, text, at: Date.now() });
+  const text = await check(), lead = await waitingLead(id, run, wait), mine = claimPath(dir, questionId(asked));
+  await claim(mine, { option, text, at: Date.now(), via: "button" });
   try { await check(); } catch (e) { await rm(mine, { force: true }); throw e; } // it can have changed meanwhile
 
-  const message = `Answer to question ${questionId(asked)} of factory run ${id}: "${text}". The person chose it with a button in Herdr. Go on, and report the stage as working again.`;
+  const message = `Answer to question ${questionId(asked)} of factory run ${id}: "${text}". The person chose it with a button in Herdr. Go on, and report the stage that is worked on as working; don't restart a finished one.`;
   // hc itself checks that the orchestrator still waits: after it ended, a shell would run the text.
   // Never --force. After -- a text that starts with a dash stays text.
   const sent = await run("hc", ["send", lead.address, "--if", "idle", "--", message], { timeout: SEND_TIMEOUT });
   if (NOT_SENT[sent.code]) { await rm(mine, { force: true }); throw new Error(NOT_SENT[sent.code]); }
   // Any other failure may have come after the typing: don't offer to send it again.
-  await append(dir, { type: "answer", asked, option, text, delivered: sent.ok });
+  await record(dir, { type: "answer", asked, option, text, delivered: sent.ok, via: "button" });
 }
 
 // ---------- approval gates ----------
@@ -392,30 +489,29 @@ const readRun = async (made, dir) => fold(made, await readEvents(dir));
  * original, and an approval must keep its text.
  */
 export async function gate(id, name, text, at = paths()) {
-  const dir = folder(at, id), r = await readRun(await known(dir, id), dir);
+  const dir = folder(at, id), made = await known(dir, id), r = await readRun(made, dir);
   const found = r.gates.find((g) => g.id === name);
   if (!found) throw new Error(`this run has no approval gate "${name ?? ""}": ${r.gates.map((g) => g.id).join(", ") || "it has none"}`);
   const doc = await readFile(join(dir, found.file)).catch((e) => { if (e.code === "ENOENT") throw new Error(`${found.file} isn't in the run folder: write it first`); throw e; });
   if (!doc.toString().trim()) throw new Error(`${found.file} is empty`);
   if (doc.length > MAX_DOC) throw new Error(`${found.file} has ${doc.length} bytes; a review shows at most ${MAX_DOC}: shorten it`);
-  await mkdir(join(dir, "reviews"), { recursive: true, mode: 0o700 });
   // A name of its own, and never removed: two reports at once can't touch each other's document.
   const copy = reviewDoc(`${name}-${randomUUID().slice(0, 8)}`);
-  await writeFile(join(dir, copy), doc, { flag: "wx", mode: 0o600 });
-  await append(dir, { type: "gate", gate: name, doc: copy, sha256: sha256(doc), text: text?.slice(0, MAX_TEXT) || undefined });
+  const write = async () => {
+    await mkdir(join(dir, "reviews"), { recursive: true, mode: 0o700 });
+    await writeFile(join(dir, copy), doc, { flag: "wx", mode: 0o600 });
+    return append(dir, { type: "gate", gate: name, doc: copy, sha256: sha256(doc), text: text?.slice(0, MAX_TEXT) || undefined });
+  };
+  if (made.flow) {
+    await buttonAnswer(dir, made);
+    await judged(dir, made, { type: "gate", gate: name }, undefined, write);
+  } else await locked(dir, write, { must: false });
   const events = await readEvents(dir), mine = events.findIndex((e) => e.type === "gate" && e.doc === copy);
   return `${name}-${events.slice(0, mine + 1).filter((e) => e.type === "gate" && e.gate === name).length}`;
 }
 
 // Keeps new lines and tabs: a comment goes to a file, never into the terminal.
 const plain = (s) => (s ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").trim();
-
-/** A file that is complete or not there, also when the disk is full; never over one that is there. */
-async function place(path, text) {
-  const temp = `${path}.tmp-${randomUUID().slice(0, 8)}`;
-  try { await writeFile(temp, text, { flag: "wx", mode: 0o600 }); await link(temp, path); }
-  finally { await rm(temp, { force: true }); }
-}
 
 /** Writes a review's answer for the orchestrator to read. */
 function writeAnswer(dir, id, review, { answer, text, via, at }, file = answerDoc(review.id)) {
@@ -435,8 +531,27 @@ async function beingSent(path) {
   try { [text, file] = [await readFile(path, "utf8"), await stat(path)]; }
   catch (e) { if (e.code === "ENOENT") return null; throw e; }
   let via = "button";
-  try { via = JSON.parse(text).via; } catch {}
+  try { via = JSON.parse(text).via ?? via; } catch {}
   return via === "button" && Date.now() - file.mtimeMs < CLAIM_FOR;
+}
+
+/**
+ * Takes the claim for an answer given in the terminal, or finds an abandoned one, which stays. `answered`: one is
+ * on record, so no send goes on. Throws `busy` while a button answer may still be on its way.
+ */
+async function terminalClaim(path, given, answered, busy) {
+  for (const until = Date.now() + CLAIM_WAIT; ;) {
+    try { return await place(path, JSON.stringify(given)); }
+    catch (e) { if (e.code !== "EEXIST") throw e; }
+    const sending = await beingSent(path);
+    if (sending === null) { // removed meanwhile, as nothing was typed: take it. A link to nothing stays.
+      if (Date.now() >= until) throw new Error(`${path} is there but can't be read, so this answer isn't recorded: look at what it is, then record the answer again.`);
+      await new Promise((go) => setTimeout(go, CLAIM_EVERY));
+      continue;
+    }
+    if (sending && !answered) throw new Error(busy);
+    return;
+  }
 }
 
 /**
@@ -460,29 +575,53 @@ export async function gateAnswer(id, name, answer, text, at = paths()) {
   const first = await look();
   if (first.done) return first.done;
   const { open, last } = first, given = { answer, text: comment, via: "terminal", at: Date.now() };
-  const claimed = reviewClaim(dir, open.id);
   // Written only under a claim of its own, or an abandoned one: that and its answer file stay.
-  for (const until = Date.now() + CLAIM_WAIT; ;) {
-    try { await place(claimed, JSON.stringify(given)); break; }
-    catch (e) { if (e.code !== "EEXIST") throw e; }
-    const sending = await beingSent(claimed);
-    if (sending === null) { // removed meanwhile, as nothing was typed: take it. A link to nothing stays.
-      if (Date.now() >= until) throw new Error(`${claimed} is there but can't be read, so this answer isn't recorded: look at what it is, then record the answer again.`);
-      await new Promise((go) => setTimeout(go, CLAIM_EVERY));
-      continue;
-    }
-    // With an answer on record the send is over.
-    if (sending && !last?.answer) throw new Error(`An answer from the Review window to ${open.id} is being sent, so this one isn't recorded. Wait for the message "Factory run ${id}: review ${open.id} has an answer" and follow it. If none has come in ${Math.ceil(CLAIM_FOR / 60e3)} minutes, record this answer again.`);
-    break;
-  }
-  const now = await look(); // it can have been answered before the claim was ours
-  if (now.done) return now.done;
-  if (now.open.id !== open.id) throw new Error(`${open.id} isn't open any more: ${now.open.id} waits`);
-  const file = answerDoc(`${open.id}.terminal-${randomUUID().slice(0, 8)}`);
-  await writeAnswer(dir, id, open, given, file);
-  await append(dir, reviewEvent(open, given, { file, delivered: true }));
-  const entry = (await readRun(made, dir)).reviews.find((x) => x.id === open.id);
-  return counts(entry, entry.answer.file !== file);
+  await terminalClaim(reviewClaim(dir, open.id), given, last?.answer, `An answer from the Review window to ${open.id} is being sent, so this one isn't recorded. Wait for the message "Factory run ${id}: review ${open.id} has an answer" and follow it. If none has come in ${Math.ceil(CLAIM_FOR / 60e3)} minutes, record this answer again.`);
+  return locked(dir, async () => {
+    const now = await look(); // it can have been answered before the claim was ours
+    if (now.done) return now.done;
+    if (now.open.id !== open.id) throw new Error(`${open.id} isn't open any more: ${now.open.id} waits`);
+    const file = answerDoc(`${open.id}.terminal-${randomUUID().slice(0, 8)}`);
+    await writeAnswer(dir, id, open, given, file);
+    await append(dir, reviewEvent(open, given, { file, delivered: true }));
+    const entry = (await readRun(made, dir)).reviews.find((x) => x.id === open.id);
+    return counts(entry, entry.answer.file !== file);
+  }, { must: false });
+}
+
+/**
+ * As gateAnswer, for the answer to a question → { question, text, already }. In a run with a flow a question is
+ * still open after `finish failed`: it holds the stages until it is answered.
+ */
+export async function questionAnswer(id, words, at = paths()) {
+  const text = clean(words).slice(0, MAX_TEXT);
+  if (!text) throw new Error("the answer is empty");
+  const dir = folder(at, id), made = await known(dir, id);
+  /** → { done } when the question's answer stands, else { question, asked, answered }. */
+  const look = async () => {
+    const events = await readEvents(dir), { view, st } = folded(made, events);
+    if (view.review && !view.answered) throw new Error(`${view.review.id} waits for approval: record its answer with gate-answer.`);
+    const question = view.status === "needs-you" && !view.review ? questionId(view.asked)
+      : view.status !== "stopped" && st?.question && !st.question.answered ? st.question.id : null;
+    if (!question) throw new Error("No question is open.");
+    const asked = parseInt(question.slice(1), 36);
+    const answers = events.filter((e) => e.type === "answer" && e.asked === asked), sure = answers.find((e) => e.via === "terminal" || e.delivered);
+    return sure ? { done: { question, text: sure.text, already: true } } : { question, asked, answered: answers.length > 0 };
+  };
+  const first = await look();
+  if (first.done) return first.done;
+  const { question, asked, answered } = first;
+  await terminalClaim(claimPath(dir, question), { option: null, text, at: Date.now(), via: "terminal" }, answered,
+    `An answer from Herdr to question ${question} is being sent, so this one isn't recorded. Wait for the message "Answer to question ${question}…" and follow it. If none has come in ${Math.ceil(CLAIM_FOR / 60e3)} minutes, record this answer again.`);
+  return locked(dir, async () => {
+    const now = await look();
+    if (now.done) return now.done;
+    if (now.question !== question) throw new Error(`${question} isn't open any more: ${now.question} waits`);
+    await append(dir, { type: "answer", asked, option: null, text, delivered: true, via: "terminal" });
+    // Past a leftover lock another can have written first: read which one counts.
+    const sure = (await readEvents(dir)).find((e) => e.type === "answer" && e.asked === asked && (e.via === "terminal" || e.delivered));
+    return { question, text: sure.text, already: sure.text !== text };
+  }, { must: false });
 }
 
 /**
@@ -541,8 +680,10 @@ export async function review(id, { review: wanted, answer, text }, at = paths(),
   // Any other failure, or a program that was busy when the line went in: never sent again, never shown as approved.
   let typed = null;
   try { typed = JSON.parse(sent.out).status ?? null; } catch {}
-  if ((await readEvents(dir)).some((e) => e.type === "review" && e.review === open.id)) return; // answered in the terminal meanwhile
-  await append(dir, reviewEvent(open, given, { delivered: sent.ok && (typed === "idle" || typed === "done"), typed }));
+  await locked(dir, async () => {
+    if ((await readEvents(dir)).some((e) => e.type === "review" && e.review === open.id)) return; // answered in the terminal meanwhile
+    await append(dir, reviewEvent(open, given, { delivered: sent.ok && (typed === "idle" || typed === "done"), typed }));
+  }, { must: false });
 }
 
 // ---------- start and stop ----------
@@ -825,21 +966,24 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
   let tree = null, opening = false, opened = null;
   try {
     tree = await job.place(runbook);
-    const run = { id, created: Date.now(), runbook: runbook.name, runbookTitle: runbook.title, stages: runbook.stages, ...job.task, ...tree.where, gates: runbook.gates.filter((g) => on.includes(g.id)), machine: null };
+    const run = { id, created: Date.now(), runbook: runbook.name, runbookTitle: runbook.title, stages: runbook.stages, ...job.task, ...tree.where, gates: runbook.gates.filter((g) => on.includes(g.id)), machine: null, ...(runbook.flow && { flow: runbook.flow }) };
     run.stageInfo = stageTexts(runbook, facts(run, dir), on);
     await mkdir(join(dir, "agents"), { mode: 0o700 });
     await writeFile(join(dir, job.file[0]), job.file[1], { mode: 0o600 });
-    await writeFile(join(dir, "brief.md"), await brief(runbook, facts(run, dir), FOLDER, on), { mode: 0o600 });
+    await writeFile(join(dir, "brief.md"), await brief(runbook, facts(run, dir), on), { mode: 0o600 });
     const progress = join(dir, "progress"), self = fileURLToPath(import.meta.url);
     await writeFile(progress, `#!/bin/sh\n# Reports this run's progress: progress ${PROGRESS.join("|")} …\nc="$1"; shift\ncase "$c" in ${PROGRESS.join("|")}) ;; *) echo "usage: progress ${PROGRESS.join("|")} …" >&2; exit 1 ;; esac\nHERDR_FACTORY_STATE=${quote(at.state)} exec ${quote(process.execPath)} ${quote(self)} "$c" ${id} "$@"\n`, { mode: 0o700 });
+    // Not in --allowedTools: a check runs any command, so each one is judged like the orchestrator's own.
+    const checker = fileURLToPath(new URL("check.mjs", import.meta.url));
+    await writeFile(join(dir, "check"), `#!/bin/sh\n# Runs a command in the run's worktree and records how it ended: check <command> [arguments]\nHERDR_FACTORY_STATE=${quote(at.state)} exec ${quote(process.execPath)} ${quote(checker)} ${id} "$@"\n`, { mode: 0o700 });
     await writeFile(join(dir, "run.json"), JSON.stringify(run, null, 2) + "\n", { mode: 0o600 });
-    if (tree.warning) await append(dir, { type: "note", text: tree.warning });
+    if (tree.warning) await record(dir, { type: "note", text: tree.warning });
     const argv = [...base, firstMessage({ id, dir })];
     if (base[0].split("/").pop() === "claude") argv.push("--name", id, "--add-dir", dir, "--allowedTools", `Bash(${progress}:*)`);
     await job.ready(run);
     opening = true;
     const made = opened = await open({ ...run, dir }, argv, { space: job.space });
-    await append(dir, { type: "launched", ...made });
+    await record(dir, { type: "launched", ...made });
     return run;
   } catch (e) {
     // No orchestrator without a run: Herdr can have opened it and failed after that. While it may live, the run stays and is going.
@@ -851,7 +995,7 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
       } catch (x) { unsure = true; terminal = x.left?.[0] ?? terminal; e.message += ` (${x.message})`; }
       if (unsure) {
         const text = `The start failed, but its orchestrator may still run in ${terminal ? "terminal " + terminal : "a terminal that wasn't found"}. Stop ends it.`;
-        for (const event of [{ type: "launched", terminal, space: opened?.space ?? job.space, detached: true }, { type: "note", text }]) await append(dir, event).catch(() => {}); // what failed can be this
+        for (const event of [{ type: "launched", terminal, space: opened?.space ?? job.space, detached: true }, { type: "note", text }]) await record(dir, event).catch(() => {}); // what failed can be this
         e.message += `. ${text}`;
         throw e;
       }
@@ -874,7 +1018,7 @@ export async function stop(id, at = paths(), run = exec, wait = END_WAIT) {
     const agents = await live(run, "--label", "shepherd=" + id), leads = await live(run, "--label", "factory.run=" + id);
     return agents.length || leads.length ? [...agents, ...leads] : startedBy({ id, dir }, run);
   }, run, wait);
-  await append(dir, { type: "stop" });
+  await record(dir, { type: "stop" });
 }
 
 // ---------- CLI ----------
@@ -917,12 +1061,23 @@ async function main() {
     case "list": return print({ runs: await listRuns() });
     case "diff": return print({ diff: await runDiff(id) });
     case "stages": return print({ stages: await runStages(id) });
+    case "instructions": return process.stdout.write((await instructions(id)) + "\n");
     case "reviews": return print({ reviews: await runReviews(id) });
-    case "stage": return report(id, { type: "stage", stage: a, state: b, text: more.join(" ") });
+    case "stage": {
+      // Only a run with a flow has options among its words: without one every word is text, as it was.
+      const { flow } = await known(folder(paths(), id), id);
+      const { reply } = await report(id, { type: "stage", stage: a, state: b, ...(flow ? stageWords(more) : { text: more.join(" ") }) });
+      if (reply) process.stdout.write(reply + "\n");
+      return;
+    }
     case "note": return report(id, { type: "note", text: rest.slice(1).join(" ") });
     case "finish": {
-      const { at, options: choices } = await report(id, { type: "finish", state: a, ...finishWords(rest.slice(2)) });
-      if (choices) process.stdout.write(`Question ${questionId(at)} recorded. A button answer arrives as "Answer to question ${questionId(at)}…".\n`);
+      const { at, options: choices, reply } = await report(id, { type: "finish", state: a, ...finishWords(rest.slice(2)) });
+      if (reply) return process.stdout.write(reply + "\n");
+      const asked = a === "needs-you" && questionId(at);
+      const button = choices && `A button answer arrives as "Answer to question ${asked}…".`;
+      const here = asked && (await known(folder(paths(), id), id)).flow && "If the person answers here, record it before you go on: question-answer '<their words>'.";
+      if (button || here) process.stdout.write([`Question ${asked} recorded.`, button, here].filter(Boolean).join(" ") + "\n");
       return;
     }
     case "answer": return answer(id, { asked: Number(flag("--asked")), option: /^\d+$/.test(a ?? "") ? Number(a) : null });
@@ -949,8 +1104,14 @@ async function main() {
       process.stdout.write((got.already ? `Review ${got.review} has an answer already: ${got.answer}.` : `Review ${got.review} recorded as ${got.answer}.`) + ` Read ${got.file}.\n`);
       return;
     }
+    case "question-answer": {
+      const got = await questionAnswer(id, rest.slice(1).join(" "));
+      const use = (await known(folder(paths(), id), id)).flow ? ` A rejected move can name it: --exception ${got.question}.` : "";
+      process.stdout.write((got.already ? `Question ${got.question} has an answer already: "${got.text}".` : `Answer to question ${got.question} recorded.`) + use + "\n");
+      return;
+    }
     case "review": return review(id, { review: a, answer: b, text: flag("--text") });
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|reviews|stage|note|finish|show|reap|answer|stop|gates|gate|gate-answer|review (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|stage|note|finish|show|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
   }
 }
 

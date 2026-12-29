@@ -85,7 +85,10 @@ export class RunDetail {
     const date = (at) => { const d = new Date(at); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${time(at)}`; };
     // Never "approved" unless it was delivered.
     const said = (a) => (!a.delivered ? "not sure that the answer arrived" : a.answer === "approved" ? "approved" : "commented");
-    const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}` : e.type === "finish" ? e.state : e.type === "gate" ? `${e.gate} waits for approval` : e.type === "review" ? `${e.review} ${said(e)}` : e.type);
+    const checked = (e) => `check ${e.moved ? "doesn't count" : e.code === 0 && !e.signal ? "passed" : `failed (${e.signal ?? "exit " + e.code})`}: ${e.command}`;
+    const answered = (e) => (e.delivered ? "answered" + (e.via === "terminal" ? " in the orchestrator's terminal" : "") : "not sure that the answer arrived");
+    const excepted = (e) => (e.exception ? `, an exception on answer ${e.exception} “${e.answer}”` : "");
+    const word = (e) => (e.type === "stage" ? `${e.stage} ${e.state}${excepted(e)}` : e.type === "check" ? checked(e) : e.type === "answer" ? answered(e) : e.type === "finish" ? e.state : e.type === "gate" ? `${e.gate} waits for approval` : e.type === "review" ? `${e.review} ${said(e)}` : e.type);
     // The list has a run's last reviews only, with short comments: those show until the history is read.
     // A claim isn't recorded and can go without an event: it shows from the list, never from the history read.
     const answers = (history ?? r.reviews ?? []).filter((x) => x.answer && !x.answer.claimed), review = reviewButton(t, r, c);

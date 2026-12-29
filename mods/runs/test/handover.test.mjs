@@ -173,7 +173,7 @@ test("refused: a run that is going in this checkout or space; an ended one doesn
   await assert.rejects(w.goal({ worktree: elsewhere }), /still going/); // the same space, another folder
   await report(one.id, { type: "finish", state: "needs-you", text: "?" }, w.at);
   await assert.rejects(w.goal({ space: "sp2" }), /still going/);
-  await report(one.id, { type: "finish", state: "done", text: "ok" }, w.at);
+  await report(one.id, { type: "finish", state: "failed", text: "no" }, w.at);
   assert.equal((await handOptions({ goal: "", worktree: w.repo, space: "sp1" }, w.deps)).problem, null);
 });
 
@@ -321,5 +321,6 @@ test("goal: the dialog says which approval gates are on, and the run keeps them"
   assert.deepEqual(runbooks.map((r) => [r.name, r.gates, r.gatesError])[0], ["bug", [{ id: "fix", title: "Fix path", on: true }], null]);
   const run = await w.goal({ runbook: "bug" });
   assert.deepEqual(run.gates.map((g) => g.id), ["fix"]);
-  assert.match(await readFile(join(w.at.runs, run.id, "brief.md"), "utf8"), /Approval gate: Fix path[\s\S]*# Approval gates/);
+  assert.match(await readFile(join(w.at.runs, run.id, "brief.md"), "utf8"), /# Approval gates\n\nThis run stops for the person's approval at: Fix path/);
+  assert.match(run.stageInfo.diagnose, /Approval gate: Fix path/);
 });

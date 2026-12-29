@@ -233,6 +233,17 @@ test("Activity: hours and minutes, two digits each, whatever the engine's locale
   } finally { Date.prototype.toLocaleTimeString = real; }
 });
 
+test("Activity: a check, an answer and an exception in words", async () => {
+  const events = [
+    { type: "check", command: "npm test", code: 0, at: 1 }, { type: "check", command: "npm run lint", code: 2, at: 2 }, { type: "check", command: "make", code: null, signal: "SIGINT", at: 3 },
+    { type: "check", command: "slow", code: 0, moved: true, at: 4 }, { type: "answer", text: "Go on", delivered: true, via: "button", at: 5 }, { type: "answer", text: "Once", delivered: true, via: "terminal", at: 6 },
+    { type: "answer", text: "Stop", delivered: false, at: 7 }, { type: "stage", stage: "build", state: "working", exception: "q1x2", answer: "Once more", text: "again", at: 8 },
+  ];
+  const el = await (await view({ part: "list" }, { runs: [{ ...RUN, events }] })).draw();
+  has(el, "check passed: npm test", "check failed (exit 2): npm run lint", "check failed (SIGINT): make", "check doesn't count: slow", "answered: Go on",
+    "answered in the orchestrator's terminal: Once", "not sure that the answer arrived: Stop", "build working, an exception on answer q1x2 “Once more”: again");
+});
+
 test("an older run that is going comes in short: its question and buttons are there, its activity says why not", async () => {
   const old = { ...ASKS, short: true, stages: RUN.stages.map((s) => ({ ...s, text: s.text && "Begins with…" })) };
   for (const part of ["strip", "run"]) {

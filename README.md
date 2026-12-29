@@ -30,7 +30,7 @@ Herdr's `main` layout plus:
 - **New space…** in the sidebar, the + menu and the command palette (`issues`): a repository on this computer
   or another machine, as a new worktree, an existing branch or the folder itself, with a terminal, an agent or
   Claude (ACP). Its **From an issue…** button opens the Factory on the current space's project.
-- **Factory runs** (`runs`, `runbooks/`): agents work through an issue by a runbook, in a worktree of its own.
+- **Factory runs** (`runs`, `skills/runbooks/`): agents work through an issue by a runbook, in a worktree of its own.
   In the sidebar, a run's space shows its stages and whether it asks you something. A strip above its
   terminals shows the stages and the question, with an **Answer** button that opens its terminal; its **Run**
   and **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes and in a
@@ -64,7 +64,7 @@ Herdr's `main` layout plus:
 | `mods/subagents/` | **Subagents** window: lists, adds and edits the templates `hc run` can start; see its README |
 | `mods/issues/` | **New space** dialog, and the issue connectors of the Factory: OAuth logins, one issue format for GitHub and Jira; see its README |
 | `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, the **Hand to the factory** window, and the helper that starts an orchestrator on an issue or a goal; see its README |
-| `runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; see its README |
+| `skills/runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; also the `runbooks` skill, for the same work without the Factory; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
 
 The `factory-*` mods are clones of Herdr's shipped mods (`cloned_from` in
@@ -79,8 +79,10 @@ update, compare them with `~/.config/herdr-app/mods/<name>/`.
 
 It links each layout file, theme file and mod folder into `~/.config/herdr-app`
 (`HERDR_APP_HOME` picks another), so Herdr runs the files in this repo, and
-`herdr-explorer`'s Helix helper into `~/.local/bin`. Anything it replaces
-that isn't a link is moved to `~/.config/herdr-app/.pre-herdr-factory/<time>/`.
+`herdr-explorer`'s Helix helper into `~/.local/bin`. It also links the `runbooks`
+skill into `~/.agents/skills`, and that link into `~/.claude/skills`. Anything it
+replaces that isn't a link is moved to
+`~/.config/herdr-app/.pre-herdr-factory/<time>/`.
 
 Herdr reloads a mod or layout when it sees a change in its own folder, and a
 change inside a symlinked folder doesn't reach it. While editing, keep this

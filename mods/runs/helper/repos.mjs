@@ -165,9 +165,10 @@ export async function addWorktree(repo, wanted, trees, shown = {}, start) {
 // What git keeps in its folder while something isn't finished.
 const BUSY = { MERGE_HEAD: "merge", "rebase-merge": "rebase", "rebase-apply": "rebase", CHERRY_PICK_HEAD: "cherry-pick", REVERT_HEAD: "revert" };
 const SHOWN_FILES = 5;
+export const RECORDED_FILES = 200; // what a run's log names
 
 /** `git status --porcelain=v2 -z` → { changed, files: the first few names, conflicted }. */
-export function readStatus(out) {
+export function readStatus(out, shown = SHOWN_FILES) {
   const names = [], parts = out.split("\0");
   let conflicted = 0;
   for (let i = 0; i < parts.length; i++) {
@@ -177,7 +178,30 @@ export function readStatus(out) {
     if (kind === "2") i++; // a renamed file's old name follows
     if (kind === "u") conflicted++;
   }
-  return { changed: names.length, files: names.slice(0, SHOWN_FILES), conflicted };
+  return { changed: names.length, files: names.slice(0, shown), conflicted };
+}
+
+/**
+ * The last commit of a checkout and what came after the base → { head, time (s), since, changed, files }.
+ * These three calls only read. As any `git status`, the third can run a filter that the person's git settings name.
+ * Throws git's words.
+ */
+export async function commitFacts(path, base, shown = RECORDED_FILES) {
+  await access(path); // without the folder, execFile would blame git for not being there
+  const read = async (...args) => { const r = await git(path, args, 10000); if (!r.ok) throw new Error(r.err.slice(0, 300)); return r.out; };
+  const [last, since, status] = await Promise.all([
+    read("rev-list", "-1", "--no-commit-header", "--format=%H%x20%ct", "HEAD"), read("rev-list", "--count", `${base}..HEAD`),
+    read("--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--untracked-files=all"),
+  ]);
+  const [head, time] = last.split(" "), { changed, files } = readStatus(status, shown);
+  return { head, time: Number(time), since: Number(since), changed, files };
+}
+
+/** All tracked files with uncommitted changes, by their path from the top. As commitFacts, it only reads. */
+export async function trackedChanges(path) {
+  const r = await git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--untracked-files=no"], 10000);
+  if (!r.ok) throw new Error(r.err.slice(0, 300));
+  return readStatus(r.out, Infinity).files;
 }
 
 /**

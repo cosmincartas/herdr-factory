@@ -5,18 +5,19 @@ description: Collect the facts from the source, write, and check every claim.
 match: docs, documentation, content, readme, guide, typo, article, page
 branch: docs
 stages: prepare, research, write, review, deliver
+evidence: research scout, write commit, review reviewer after commit, deliver report.md + clean + current review
 ---
 
 ## prepare
 
 Read the issue, the repository's instructions and its writing conventions. Find the pages concerned, and how the docs are
 built and checked. Decide who the reader is and what they must be able to do afterwards. If the issue doesn't
-say what the page should cover, finish with `needs-you`.
+say what the page should cover, ask the person.
 
 ## research
 
 Start a `scout` to collect the facts the text needs, each with its source. If the facts live in another repository or
-only in people's heads, finish with `needs-you` and the list of what is missing. Never fill a gap with a guess.
+only in people's heads, ask the person, with the list of what is missing. Never fill a gap with a guess.
 
 ## write
 

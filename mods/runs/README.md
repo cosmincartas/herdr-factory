@@ -14,7 +14,7 @@ Works through an issue, or a goal you write, on its own, and shows what is happe
    When the branch or its folder exists already, the name gets `-2`, `-3`, …
 2. Starts an orchestrator (Claude Code) in a terminal without a pane, and opens the worktree as a space that shows
    it. The space's **Run** tab opens beside it, once per run.
-3. The orchestrator follows the [runbook](../../runbooks/README.md) and starts scouts, workers, reviewers and testers
+3. The orchestrator follows the [runbook](../../skills/runbooks/README.md) and starts scouts, workers, reviewers and testers
    through the `shepherd` skill.
 
 The worktree of an issue's run is made from the repository of the project's root workspace, whatever its remote is.
@@ -53,6 +53,47 @@ press **Look again**. It also refuses on a detached HEAD, on conflicts, and duri
 
 A start that fails, and **Stop**, leave the folder, its branch and your changes as they are. Stop ends only the run's own
 terminals, those that show its orchestrator included, and the space is a plain one again. Commits that the agents made stay.
+
+## Order and evidence
+
+The orchestrator reports its stages with the run's `progress` script. A runbook's [flow](../../skills/runbooks/README.md#order-and-evidence)
+says in which order they go and what each needs, and a step that doesn't fit is refused: nothing is written, and the
+answer says what is missing and what can be done next. The four runbooks here have one.
+
+With a flow the orchestrator sees only the current stages: its brief has the names of all of them and the text of the
+first, `progress` prints the text of each stage that a report unlocks, and `progress instructions` prints those of the
+open stages again. The **Run** tab shows all of them.
+
+| The orchestrator runs, in the run folder | |
+|---|---|
+| `progress stage <stage> done "…" --result agents/<name>/<file>` | an agent's result as evidence; `<name>` starts with its role |
+| `check <command> [arguments]` | runs the command in the worktree and records command, exit code, output and commit |
+| `progress question-answer '<words>'` | records what you answered in its terminal |
+| `progress stage … --exception <question id>` | passes one refused step on the strength of that answer |
+
+A review and a check count only for the last commit. After a question, no stage moves until your answer is recorded. An
+exception passes only the retry limit or missing evidence, never the order, a gate or an open question. It names the
+answer to the run's last question, works once, shows in the activity log, and `report.md` has to mention it. `progress`
+starts no command that it is given, and only reads with git, which may run a filter that your git settings name, as any
+`git status` does. So `check` is a script of its own, which the orchestrator isn't allowed ahead: its permission check
+judges each call.
+
+Notes, `finish needs-you`, `finish failed` and **Stop** work in every state. If a process was killed while it wrote, stages
+are refused with the name of the `events.lock` to delete. A run by a runbook without a flow, or from before there were
+flows, accepts every step, and gets the whole runbook in its brief.
+
+### What the Factory can't check
+
+- Whether the work is good. A result only has to be there, from the right role and late enough; the tester's result for
+  `verify` may be older than the last commit, and may report a failure.
+- Who wrote a file: the role is the folder's name, and file times, the results and `events.jsonl` itself can be forged.
+- Whether a command tests anything. One command that passed at the last commit is enough; others that failed there are
+  only named. Untracked files that change while a check runs don't void it.
+- A command that switches the commit or edits tracked files and puts them back itself: a check looks before and after.
+- What your answer meant: a "no" also works for an exception. The activity log shows the words.
+- A needless restart of an earlier stage gets around the retry limit (`design working`, `design skipped`,
+  `build working`), as a stage that waits for that reason isn't counted as going back.
+- Commits made after the last stage was done, and an agent that acts without reporting.
 
 ## Approval gates
 
@@ -146,10 +187,15 @@ The roles run with the command in their own template. One without a permission m
 
 `helper/runs.mjs` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
 state is read from it), `issue.md` or `goal.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
-with, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
+with, the `check` script and its `checks/`, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
 whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`. A terminal that
 shows the orchestrator runs `hc attach` and labels itself `factory.view=<id>` for as long as it does (`show` opens one).
 Once `hc attach` returns, it ends its own terminal if `hc get` says that the orchestrator was killed.
+
+The runbooks are in [`skills/runbooks/`](../../skills/runbooks/README.md), and the rules that a brief puts around one in
+`brief/`. `run.json` keeps the flow the run started with. `helper/flow.mjs` has the rules and no file access, `facts.mjs` reads git
+and the run folder, and `check.mjs` runs checks. A step is judged and written while `events.lock` is held, so of two
+reports at once that can't both be right, one is refused. A lock that is left over is never taken over.
 
 `run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open copy
 leads: it lists the runs when their files change, sends the notifications and asks `reap` to end the orchestrators of runs that are over (it decides from the
@@ -188,7 +234,7 @@ node --test mods/runs/test/*.test.mjs
 
 ## Known gaps
 
-- Stages are what the orchestrator reports; only the agents' status is observed.
+- Stages are what the orchestrator reports, checked as [above](#order-and-evidence); only the agents' status is observed.
 - The no-push rule is an instruction checked by Claude's auto mode, not a technical block.
 - In a space you handed over, nothing but the brief stops an agent from running a destructive git command in your folder.
 - Blocked agents are only announced while a layout with `factory-tabs` or `factory-side`, or one of the dialogs here, is open.

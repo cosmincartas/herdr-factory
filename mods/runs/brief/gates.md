@@ -1,7 +1,7 @@
 # Approval gates
 
-This run stops for the person's approval at: {{gates}}. Each is marked **Approval gate** in its stage above, and that
-text wins over the rest of its stage.
+This run stops for the person's approval at: {{gates}}. Each is marked **Approval gate** in the instructions of its stage,
+and that text wins over the rest of that stage.
 
 1. At a gate, `progress gate` takes the place of `finish`: here these rules win over the rules above, which say never
    to leave your turn without a `finish` and to ask the person with `needs-you`. Write the document the gate names in

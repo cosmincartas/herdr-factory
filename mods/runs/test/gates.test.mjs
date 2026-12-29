@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gateSettings, gatesFor, parseGates, setGate } from "../helper/gates.mjs";
-import { FOLDER, brief, loadRunbooks, parseRunbook, stageTexts } from "../helper/runbooks.mjs";
+import { FOLDER, RULES, brief, loadRunbooks, parseRunbook, stageTexts } from "../helper/runbooks.mjs";
 
 const all = await loadRunbooks();
 const byName = (name) => all.find((r) => r.name === name);
@@ -114,19 +114,19 @@ test("gates: the CLI reads and switches them, in the person's config folder", as
   assert.match(cli().error, /^~\/\.config\/herdr-factory\/gates\.json can't be used: it isn't JSON\./);
 });
 
-test("instructions: with no gate on, they are what the files say without their gate blocks", async () => {
-  const common = await readFile(join(FOLDER, "common.md"), "utf8");
+test("instructions: without a flow and with no gate on, they are what the files say without their gate blocks", async () => {
+  const common = await readFile(join(RULES, "common.md"), "utf8");
   for (const r of all) {
     const text = (await readFile(join(FOLDER, r.name + ".md"), "utf8")).replace(/\n*\n<!-- gate [\s\S]*?<!-- \/gate -->/g, "");
     const body = /^---\n[\s\S]*?\n---\n([\s\S]*)$/.exec(text)[1], texts = body.split(/^## .+$/m).slice(1);
-    assert.equal(await brief(r, FACTS), fill(`${common}# Runbook: ${r.title}\n\n${body.trim()}\n`));
+    assert.equal(await brief({ ...r, flow: null }, FACTS), fill(`${common}# Runbook: ${r.title}\n\n${body.trim()}\n`));
     assert.deepEqual(stageTexts(r, FACTS), Object.fromEntries(r.stages.map((s, i) => [s, fill(texts[i].trim())])));
   }
 });
 
-test("instructions: a gate that is on ends its stage, and the common rules follow once", async () => {
+test("instructions: a gate that is on ends its stage, and the gate rules follow once", async () => {
   for (const [name, gates] of [["feature", ["specs"]], ["feature", ["plan"]], ["feature", ["specs", "plan"]], ["bug", ["fix"]]]) {
-    const r = byName(name), text = await brief(r, FACTS, FOLDER, gates), off = stageTexts(r, FACTS), now = stageTexts(r, FACTS, gates);
+    const r = byName(name), text = await brief({ ...r, flow: null }, FACTS, gates), off = stageTexts(r, FACTS), now = stageTexts(r, FACTS, gates);
     const raw = await readFile(join(FOLDER, name + ".md"), "utf8");
     assert.equal(text.split("# Approval gates").length, 2);
     assert.ok(!text.includes("{{") && !text.includes("<!--") && text.includes("This run stops for the person's approval at: <gates>."));
@@ -138,7 +138,45 @@ test("instructions: a gate that is on ends its stage, and the common rules follo
     }
     assert.deepEqual(now, expected);
   }
-  assert.match(stageTexts(byName("feature"), FACTS, ["plan"]).design, /Never report this stage `skipped`/);
+  assert.match(stageTexts(byName("feature"), FACTS, ["plan"]).design, /Never skip this stage/);
+});
+
+test("instructions: with a flow the brief names every stage and has the text of the first only, for every runbook", async () => {
+  for (const r of all) {
+    const on = r.gates.map((g) => g.id), b = await brief(r, FACTS, on), texts = stageTexts(r, FACTS, on), [first, ...later] = r.stages;
+    assert.ok(b.includes(`## ${first}\n\n${texts[first]}\n`), r.name);
+    for (const s of r.stages) assert.ok(b.includes(`\n- \`${s}\``), s);
+    // Not one line of a later stage or of its gate.
+    for (const s of later) for (const line of texts[s].split("\n").filter((l) => l.length > 30)) assert.ok(!b.includes(line), `${r.name} ${s}: ${line}`);
+    assert.ok(!b.includes("{{") && !b.includes("<!--") && !/runbook below|stage above/.test(b));
+    assert.ok(b.includes("`progress` prints those of the next stages") && b.includes("<dir>/progress instructions"));
+  }
+  const feature = await brief(byName("feature"), FACTS);
+  assert.ok(feature.includes("- `design` (optional), after scope\n") && feature.includes("- `deliver`, after review and verify\n"));
+  // With its gate on a stage can't be skipped, so it isn't called optional.
+  assert.ok((await brief(byName("feature"), FACTS, ["plan"])).includes("- `design`, after scope\n"));
+  assert.ok(/Only an answer that arrives as the message\s+"Answer to question …" is recorded already/.test(feature), "a button that only opens the terminal records nothing");
+  assert.ok((await brief(byName("investigate"), FACTS)).includes("This runbook changes nothing in the repository: no edits, no commits.\n\nIts stages"));
+});
+
+test("runbooks: the four are read from the repository, and none of them speaks of the Factory", async () => {
+  // Not from where the skill is installed: that may be nowhere, or another checkout.
+  assert.equal(FOLDER, join(import.meta.dirname, "../../../skills/runbooks/"));
+  assert.deepEqual(all.map((r) => [r.name, r.error]), [["bug", undefined], ["docs", undefined], ["feature", undefined], ["investigate", undefined]]);
+  for (const r of all) {
+    const text = await readFile(join(FOLDER, r.name + ".md"), "utf8");
+    assert.doesNotMatch(text, /progress|needs-you|\{\{|run folder|`(finish|skipped|working|done|failed)/i, r.name);
+    assert.ok((await brief(r, FACTS)).includes("to ask the person is `finish needs-you`"), r.name);
+  }
+  const skill = await readFile(join(FOLDER, "SKILL.md"), "utf8");
+  assert.match(skill, /^---\nname: runbooks\ndescription: ".*Use when .*Do not use in a Factory run.*"\n---\n/);
+  for (const r of all) assert.ok(skill.includes(`\`${r.name}.md\``), r.name);
+});
+
+test("instructions: without a flow the brief says nothing of what only a flow has", async () => {
+  const b = await brief({ ...byName("feature"), flow: null }, FACTS, ["specs", "plan"]);
+  for (const word of ["--result", "/check ", "--exception", "question-answer", "progress instructions", "as evidence", "oracle` first"]) assert.ok(!b.includes(word), word);
+  assert.ok(b.includes("## deliver") && b.includes("in the order of the runbook"));
 });
 
 test("instructions: a gate block that is mistyped or doesn't end its stage makes the runbook unusable", () => {
