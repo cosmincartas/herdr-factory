@@ -8,7 +8,7 @@ import { spaces, terminals } from "herdr";
 import { OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "./dashboard.js";
 import { bars, goTo, refOf, titleOf } from "./run-state.js";
 import { runsError, runsNow } from "./run-store.js";
-import { color, dot, reviewButton } from "./run-ui.js";
+import { errorLine, filled, heading, mark, reviewButton, stageBar } from "./run-ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
@@ -173,13 +173,12 @@ function filterBar(view, t, all) {
 }
 
 /** One bar per stage. */
-const stageBars = (t, e) => h_flex().flex_none().gap(3).children(bars(e.run, e.c.kind).map((b) =>
-  div().w(14).h(4).rounded(2).bg(b.state === "waiting" || b.state === "skipped" ? t.border : color(t, b.state))));
+const stageBars = (t, e) => h_flex().flex_none().gap(3).children(bars(e.run, e.c.kind).map((b) => div().w(14).child(stageBar(t, b.state))));
 
 /** Why its Stop failed. */
-const failure = (view, t, run) => {
+const stopFailure = (view, t, run) => {
   const text = view.runDetail.stopper.error(run);
-  return text ? div().id("failed-" + run.id).text_size(11.5).text_color(t.blocked).child(text) : null;
+  return text ? errorLine(t, text).id("failed-" + run.id).text_size(12) : null;
 };
 
 const goButton = (view, t, run, open) => {
@@ -190,24 +189,25 @@ const goButton = (view, t, run, open) => {
 /** One run. One that needs the person stands out, with its question in full and Review at an approval gate, else Answer when a terminal waits. */
 function card(view, t, e, open, now) {
   const { run: r, c } = e, on = r.id === view.runSelected, needs = e.group === "needs";
-  const review = reviewButton(t, r, c), go = goButton(view, t, r, open), failed = failure(view, t, r), said = stateOf(e);
-  const state = div().id("run-state:" + r.id).w_full().min_w(0).text_size(12).text_color(c.kind === "failed" ? t.blocked : needs ? t.foreground : t.muted);
+  const review = reviewButton(t, r, c), go = goButton(view, t, r, open), failed = stopFailure(view, t, r), said = stateOf(e);
+  const state = div().id("run-state:" + r.id).w_full().min_w(0);
   return v_flex().id("card-" + r.id).flex_none().gap(6).p(10).rounded(8).cursor_pointer()
-    .border(1).border_color(on ? t.accent : needs ? t.blocked : t.border).bg(on ? t.selected : t.surface)
+    .border(1).border_color(t.border).bg(on ? t.selected : t.surface)
     .on_mouse_down("left", stop).on_click((_e, cx) => {
       // Beside open details no new layout follows (see resized): another card comes into view now.
       const beside = view.runSelected && view.runSelected !== r.id;
       select(view, r.id, cx);
       if (beside) reveal(view);
     })
-    .child(h_flex().gap(8).items_center().child(dot(t, c.kind))
+    .child(h_flex().gap(8).items_center().child(mark(t, c.kind))
       .when(!!e.project, (el) => el.child(square(e.project)))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(e.place || "Other folders"))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(timeOf(e, now))))
-    .child(div().w_full().min_w(0).text_size(11.5).text_color(t.muted).child([refOf(r), r.runbookTitle].join(" · ")))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(e.place || "Other folders"))
+      .child(div().flex_none().text_size(12).text_color(t.muted).child(timeOf(e, now))))
+    .child(div().w_full().min_w(0).text_size(12).text_color(t.muted).child([refOf(r), r.runbookTitle].join(" · ")))
     .child(div().w_full().min_w(0).font_semibold().child(titleOf(r)))
     .child(stageBars(t, e))
-    .child(needs ? state.child(said) : state.truncate().tooltip(said).child(said))
+    .child(needs ? filled(state, t).px(8).py(6).rounded(6).text_size(15).child(said)
+      : state.truncate().tooltip(said).text_size(12).text_color(c.kind === "failed" ? t.foreground : t.muted).child(said))
     .when(!!failed, (el) => el.child(failed))
     .when(!!review || !!c.terminal || !!go, (el) => el.child(h_flex().flex_wrap().gap(8)
       .when(!!review, (row) => row.child(review)) // opens over the screen, which stays
@@ -218,10 +218,10 @@ function card(view, t, e, open, now) {
 /** A column: its heading, and its cards, one child each so that it can scroll to one. */
 function column(view, t, { id, name, none, entries: runs, cards }, { open, now, filtered }) {
   return v_flex().id("column-" + id).flex_1().min_w(COLUMN).min_h(0)
-    .child(div().id("head-" + id).flex_none().pt(4).pb(6).text_size(11.5).font_semibold().text_color(t.muted).child(`${name} ${runs.length}`))
+    .child(heading(t, `${name} ${runs.length}`).id("head-" + id).flex_none().pt(4).pb(6))
     .child(holdWheel(v_flex().id("cards-" + id).flex_1().min_h(0).gap(8).pb(12).overflow_y_scrollbar().track_scroll(view.runScrolls[id])
       .children(cards.map((e) => card(view, t, e, open, now)))
-      .when(!runs.length, (el) => el.child(div().id("none-" + id).flex_none().text_size(12).text_color(t.dim).child(filtered ? "Nothing matches." : none)))
+      .when(!runs.length, (el) => el.child(div().id("none-" + id).flex_none().text_size(12).text_color(t.muted).child(filtered ? "Nothing matches." : none)))
       .when(runs.length > cards.length, (el) => el.child(h_flex().flex_none().justify_center()
         .child(button(t, "show-all", `Show all ${runs.length}`, (_e, cx) => { view.runAll = true; cx.notify(); })))), upOrDown));
 }
@@ -237,7 +237,7 @@ function board(view, t, list, filtered) {
 }
 
 function side(view, t, r) {
-  const failed = failure(view, t, r);
+  const failed = stopFailure(view, t, r);
   return v_flex().id("run-side").w(400).min_w(320).flex_shrink_1().min_h(0).border_l(1).border_color(t.border)
     .child(h_flex().flex_none().gap(8).items_center().justify_end().px(16).pt(8)
       .child(div().flex_1().min_w(0).when(!!failed, (el) => el.child(failed)))
@@ -267,7 +267,7 @@ export function dashboardTab(view, t, all, offer) {
     // shrink), down to about a row, and only then the board below its least height.
     .child(v_flex().id("run-above").min_h(total || error ? ROW : 0).flex_shrink(1000).max_h_1_2().overflow_y_scroll()
       .when(!!total, (el) => el.child(filterBar(view, t, all)))
-      .when(!!error, (el) => el.child(div().id("runs-error").flex_none().pb(8).text_color(t.blocked).child("Couldn't list the runs: " + error)))
+      .when(!!error, (el) => el.child(errorLine(t, "Couldn't list the runs: " + error).id("runs-error").flex_none().pb(8)))
       .children(total ? notes : []))
     // The board and the details side by side; when both don't fit even at their least, the two scroll sideways.
     .child(v_flex().id("run-body").relative().flex_grow(1).flex_shrink(1).flex_basis(LEAST).min_h(0)

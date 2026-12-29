@@ -144,7 +144,7 @@ test("a root that is gone: Setup says so, and name, sources and Change… still 
   const s = await open({ ...one(), files: { [FILE]: file(project("app", { root: "/code/old" })) } });
   await s.tap("project-app");
   await s.tap("tab-setup");
-  assert.equal(s.text("root-remote"), "There is no such folder.");
+  assert.equal(s.text("root-remote"), "✕\nThere is no such folder.");
   await s.type("name", "Still here");
   await s.type("jira", "APP");
   await s.tap("root-change");

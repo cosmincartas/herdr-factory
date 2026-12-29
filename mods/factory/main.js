@@ -23,7 +23,7 @@ import { addSource, remove, removeSource, rename, setRoot } from "./projects.js"
 import { placeOf } from "./run-state.js";
 import { RunDetail } from "./run-detail.js";
 import { join, refresh, runsNow } from "./run-store.js";
-import { openTerminal } from "./run-ui.js";
+import { errorLine, filled, heading, openTerminal } from "./run-ui.js";
 import { setup } from "./setup.js";
 import { goThere } from "./start-work.js";
 import { Store } from "./store.js";
@@ -438,13 +438,13 @@ export default class Factory extends View {
       .child(h_flex().h(46).flex_none().px(8).items_center().font_semibold().child("Factory"))
       .child(this.row(t, "nav-dashboard", this.page === null, (_e, cx) => this.show(null, cx))
         .child(svg("mods/factory/dashboard.svg").size(15).flex_none()).child(div().flex_1().child("Dashboard"))
-        .when(waiting > 0, (el) => el.child(div().id("needs-count").flex_none().text_size(11).text_color(t.blocked).child(String(waiting)))))
+        .when(waiting > 0, (el) => el.child(filled(div().id("needs-count").flex_none().px(5).rounded(7).text_size(12).font_bold(), t).child(String(waiting)))))
       .child(h_flex().flex_none().px(8).pt(10).pb(2).items_center().justify_between()
-        .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Projects"))
+        .child(heading(t, "Projects"))
         .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => addProject(this, cx)))))
       .children(this.store.projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
         .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))
-        .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(11).text_color(t.dim).child(String(open.get(p.id)))))));
+        .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(12).child(String(open.get(p.id)))))));
     return v_flex().w(240).flex_none().min_h(0).bg(t.chrome).border_r(1).border_color(t.border)
       .child(list)
       .child(v_flex().flex_none().p(8).border_t(1).border_color(t.border)
@@ -483,14 +483,14 @@ export default class Factory extends View {
       .child(this.menu(t, needing(runs)))
       .child(v_flex().id(project ? `page-project-${project.id}` : foot ? "page-" + foot : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()
-          .child(div().min_w(0).truncate().text_size(15).font_semibold().child(project?.name ?? (foot ? foot[0].toUpperCase() + foot.slice(1) : "Dashboard")))
+          .child(div().min_w(0).truncate().text_size(20).font_semibold().child(project?.name ?? (foot ? foot[0].toUpperCase() + foot.slice(1) : "Dashboard")))
           .when(!!project, (el) => el.children(TABS.map(tab)))
           .child(div().flex_1())
           .when(this.page === null, (el) => el.child(button(t, "past-runs", "Past runs…", () => this.pastRuns())))
           .child(h_flex().id("close").size(28).mr(-8).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
             .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click(() => this.dismiss()).child(svg("mods/factory-tabs/win-close.svg").size(16))))
-        .when(!!note, (el) => el.child(div().id("note").flex_none().pt(8).text_color(t.blocked).child(note)))
+        .when(!!note, (el) => el.child(errorLine(t, note).id("note").flex_none().pt(8)))
         .child(this.content(t, project, runs)))
       .when(!!this.dialog, (el) => el.child(this.dialog.render(t)));
   }

@@ -8,7 +8,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { spaces } from "herdr";
 import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command } from "./run-store.js";
-import { Stopper, browse, button, color, dot, heading, hold, isWeb, markdown, readRunFile, reviewButton, stageRow } from "./run-ui.js";
+import { Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
 
 export const goes = (r) => ["running", "needs-you"].includes(r.status);
 
@@ -69,10 +69,10 @@ export class RunDetail {
     return h_flex().id("agent-" + x.address).gap(8).items_center().px(10).py(6).rounded(6).bg(t.raised)
       .when(x.state === "live", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Open its terminal")
         .on_mouse_down("left", hold).on_click(() => this.open(x.address)))
-      .child(dot(t, status))
+      .child(mark(t, status))
       .child(div().flex_none().child(name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(x.program?.name ?? ""))
-      .child(div().flex_none().text_size(11.5).text_color(color(t, status)).child(status === "blocked" ? "needs you" : status));
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(x.program?.name ?? ""))
+      .child(div().flex_none().text_size(12).text_color(t.muted).child(status === "blocked" ? "needs you" : status));
   }
 
   draw(t, r, all) {
@@ -90,31 +90,33 @@ export class RunDetail {
     // A claim isn't recorded and can go without an event: it shows from the list, never from the history read.
     const answers = (history ?? r.reviews ?? []).filter((x) => x.answer && !x.answer.claimed), review = reviewButton(t, r, c);
     const claimed = r.reviews?.find((x) => x.answer?.claimed);
+    const needs = c.kind === "needs", sign = mark(t, c.kind);
     if (claimed && !answers.some((x) => x.id === claimed.id)) answers.push(claimed);
     return v_flex().p(16).gap(16)
       .child(v_flex().gap(4)
-        .child(div().text_size(16).font_semibold().child(titleOf(r)))
+        .child(div().text_size(20).font_semibold().child(titleOf(r)))
         .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle} · ${duration((r.ended ?? now) - r.created)}`)))
-      .child(h_flex().gap(10).items_center().px(12).py(9).rounded(7).border(1).border_color(color(t, c.kind)).bg(t.surface)
-        .child(dot(t, c.kind))
-        .child(div().flex_1().min_w(0).child(c.text))
+      .child(stateBox(h_flex().gap(10).items_center().px(12).py(9), t, needs)
+        .child(needs ? sign.text_size(15) : sign)
+        .child(div().flex_1().min_w(0).when(needs, (el) => el.text_size(15)).when(c.kind === "stopped", (el) => el.text_color(t.muted)).child(stateText(c)))
         .when(!!review, (el) => el.child(review))
         .when(!review && !!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal), t, true))))
       .when(answers.length > 0 || !!historyError, (el) => el.child(v_flex().gap(7).child(heading(t, "Approvals"))
-        .when(!!historyError, (x) => x.child(div().id("history-error").text_size(12).text_color(t.blocked).child(`Couldn't read all of them: ${historyError}`)))
-        .children(answers.map((x) => v_flex().id("approval-" + x.id).gap(2).text_size(12.5)
+        .when(!!historyError, (x) => x.child(errorLine(t, `Couldn't read all of them: ${historyError}`).id("history-error").text_size(12)))
+        .children(answers.map((x) => v_flex().id("approval-" + x.id).gap(2).text_size(13)
           .child(div().child(`${x.title}, revision ${x.rev}: ${said(x.answer)}`))
-          .child(div().text_size(11.5).text_color(t.dim).child(date(x.answer.at) + (x.answer.via === "terminal" ? " in the orchestrator's terminal" : "")))
+          .child(div().text_size(12).text_color(t.muted).child(date(x.answer.at) + (x.answer.via === "terminal" ? " in the orchestrator's terminal" : "")))
           .when(x.answer.answer === "comment", (y) => y.child(div().text_color(t.muted).child(x.answer.text ?? "")))
-          .when(x.answer.answer === "comment" && x.answer.text?.length >= 500 && !!x.answer.file, (y) => y.child(div().text_size(11.5).text_color(t.dim).child(`All of it: ${r.dir}/${x.answer.file}`)))))))
-      .child(v_flex().gap(7).child(heading(t, "Stages")).children(r.stages.map((s) => stageRow(t, r, s, over))))
+          .when(x.answer.answer === "comment" && x.answer.text?.length >= 500 && !!x.answer.file, (y) => y.child(div().text_size(12).text_color(t.muted).child(`All of it: ${r.dir}/${x.answer.file}`)))))))
+      .child(v_flex().gap(7).child(heading(t, "Stages")).children(stagesNow(r, c.kind).map((s) => stageRow(t, r, s, over))))
       .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))
         .when(!!lead, (x) => x.child(this.agent(t, lead, "orchestrator")))
         .children(agents.map((x) => this.agent(t, x, label(x))))))
       .child(v_flex().gap(3).child(heading(t, "Changes"))
-        .child(div().text_size(12.5).child(r.branch))
+        .child(div().text_size(12).child(r.branch))
         .when(!!r.startedFrom, (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(`Started from ${r.startedFrom}`)))
-        .child(div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff === undefined ? "Counting…" : diff ?? "Couldn't count the changes")))
+        .child(!r.gone && diff === null ? errorLine(t, "Couldn't count the changes").text_size(12)
+          : div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff ?? "Counting…")))
       .child(h_flex().flex_wrap().gap(8)
         .when(!!to, (el) => el.child(button("go", "Go to its space", () => this.go(to), t)))
         .when(isWeb(r.issue?.url), (el) => el.child(button("issue", "Open issue", () => browse(r.issue.url), t)))
@@ -122,8 +124,8 @@ export class RunDetail {
       .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("report-" + r.id, report))))
       .child(v_flex().gap(4).child(heading(t, "Activity"))
         .children(r.events.slice().reverse().map((e, i) => h_flex().id("event-" + i).gap(8).items_start().text_size(12)
-          .child(div().flex_none().w(44).text_color(t.dim).child(time(e.at)))
+          .child(div().flex_none().w(44).text_color(t.muted).child(time(e.at)))
           .child(div().flex_1().min_w(0).text_color(t.muted).child(word(e) + (e.text ? ": " + e.text : "")))))
-        .when(!r.events.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(r.short ? "Not listed for an older run that is still going" : "Nothing reported yet"))));
+        .when(!r.events.length, (el) => el.child(div().text_size(12).text_color(t.muted).child(r.short ? "Not listed for an older run that is still going" : "Nothing reported yet"))));
   }
 }

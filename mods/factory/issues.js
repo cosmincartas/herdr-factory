@@ -90,7 +90,7 @@ export function problems(units, now = Date.now()) {
     const older = unit.fetched ? ` (showing issues from ${age(unit.fetched, now)})` : "";
     return [
       unit.error && { unit, text: `${name}: ${unit.error.text}${older}`, reconnect: unit.error.kind === "login" },
-      unit.truncated && { unit, text: `${name}: the list was cut off, not every open issue is here. Its "limit" in connectors.json is ${unit.limit}.`, reconnect: false },
+      unit.truncated && { unit, text: `${name}: the list was cut off, not every open issue is here. Its "limit" in connectors.json is ${unit.limit}.`, reconnect: false, cut: true },
     ].filter(Boolean);
   });
 }

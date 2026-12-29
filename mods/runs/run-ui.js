@@ -1,10 +1,10 @@
-// What the views of a run share: buttons, dots, stage rows, a run's files, Review, Answer and Stop.
+// What the views of a run share: buttons, state marks, stage rows and bars, errors and the panel that asks, a run's files, Review, Answer and Stop.
 // Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
 import { exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
-import { currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
+import { bars, currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
 import { command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
@@ -51,27 +51,64 @@ export function button(id, text, onClick, t, primary = false) {
     .hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))).on_mouse_down("left", hold).on_click(onClick).child(text);
 }
 
-export const color = (t, kind) =>
+// One meaning per colour, and a shape of its own per state: colour is never all that tells one.
+const MARKS = { needs: "!", blocked: "!", failed: "✕", error: "✕", stopped: "–", working: "●", done: "✓" };
+const color = (t, kind) =>
   ({ working: t.working, needs: t.blocked, blocked: t.blocked, error: t.blocked, failed: t.blocked, done: t.done })[kind] ?? t.muted;
+const pulse = (el) => el.loop("opacity", { from: 0.8, to: 1, period: 1400 });
 
-export function dot(t, kind) {
-  const d = div().flex_none().w(8).h(8).rounded(4).bg(color(t, kind));
-  return kind === "working" ? d.loop("opacity", { from: 0.35, to: 1, period: 1400 }) : d;
+/** What waits for the person, and nothing else, is filled in `blocked`, written in `background`. */
+export const filled = (el, t) => el.bg(t.blocked).text_color(t.background);
+
+/** The box that says a run's state: the one coloured panel of a page when it waits for the person. */
+export const stateBox = (el, t, needs) => {
+  const box = el.rounded(7).border(1).border_color(needs ? t.blocked : t.border);
+  return needs ? filled(box, t) : box.bg(t.surface);
+};
+
+/** The mark of a run's, agent's or stage's state. */
+export function mark(t, kind) {
+  const m = h_flex().flex_none().w(14).h(14).items_center().justify_center().text_size(12).line_height("14px").child(MARKS[kind] ?? "○");
+  if (kind === "needs" || kind === "blocked") return filled(m, t).rounded(4).font_bold();
+  m.text_color(color(t, kind));
+  return kind === "working" ? pulse(m) : m;
 }
 
-export const heading = (t, text) => div().text_size(11.5).font_semibold().text_color(t.muted).child(text);
+/** A stage's bar, hollow while nobody has worked on it. Failed or stopped: its mark, in the same slot; `wide`: at its start. */
+export function stageBar(t, state, wide = false) {
+  const slot = h_flex().w_full().h(4).items_center().when(!wide, (el) => el.justify_center());
+  if (state === "failed" || state === "stopped") return slot.text_size(12).line_height("12px").text_color(color(t, state)).child(MARKS[state]);
+  return state === "waiting" || state === "skipped" ? slot.rounded(2).border(1).border_color(t.muted) : slot.rounded(2).bg(color(t, state));
+}
+
+const flagged = (t, sign, ink, text, clip) => h_flex().min_w(0).gap(6).items_start()
+  .child(div().flex_none().text_color(ink).child(sign))
+  .child(div().flex_1().min_w(0).when(!!clip, (el) => el.truncate()).text_color(t.foreground).child(text));
+/** What went wrong: only the ✕ is coloured. */
+export const errorLine = (t, text, clip) => flagged(t, "✕", t.blocked, text, clip);
+/** What the person should know, and isn't a failure. */
+export const warnLine = (t, text) => flagged(t, "!", t.foreground, text);
+
+export const heading = (t, text) => div().text_size(15).font_semibold().text_color(t.muted).child(text);
+
+/** A run's state in its own words. A failed one's reason alone doesn't say that it failed. */
+export const stateText = (c) => (c.kind === "failed" && c.text.toLowerCase() !== "failed" ? "failed · " + c.text : c.text);
+
+/** The stages as their bars show them: one that nobody works on any more takes the run's state. */
+export const stagesNow = (r, kind) => bars(r, kind).map((b, i) => ({ ...r.stages[i], state: b.state }));
+
+// What a row says besides its text, for a state that the person shouldn't read off the mark alone.
+const ROW_WORDS = { needs: "asks you", failed: "failed", stopped: "stopped", skipped: "skipped" };
 
 /** `ended`: when the run ended, for a stage it left unfinished. `clip`: one line, for a narrow view. */
 export function stageRow(t, r, s, ended, clip = false) {
-  const mark = { done: "✓", failed: "✕", skipped: "–", working: "●" }[s.state] ?? "○";
-  const ink = s.state === "waiting" || s.state === "skipped" ? t.dim : color(t, s.state);
   const time = s.started && (s.ended ?? ended ?? Date.now()) - s.started;
-  const m = div().flex_none().w(14).text_color(ink).child(mark);
-  return h_flex().id("stage-" + r.id + s.id).gap(8).items_start().text_size(12.5)
-    .child(s.state === "working" && !ended ? m.loop("opacity", { from: 0.35, to: 1, period: 1400 }) : m)
-    .child(div().flex_none().w(84).text_color(s.state === "waiting" ? t.dim : t.foreground).when(s.state === "working", (el) => el.font_semibold()).child(s.id))
-    .child(div().flex_1().min_w(0).when(clip, (el) => el.truncate()).text_color(t.muted).child(s.text ?? (s.state === "skipped" ? "skipped" : "")))
-    .when(!!time, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration(time))));
+  // The mark is 14 px high: 3 px down, it is level with the first line.
+  return h_flex().id("stage-" + r.id + s.id).gap(8).items_start().text_size(13).line_height("20px")
+    .child(mark(t, s.state).mt(3))
+    .child(div().flex_none().w(84).text_color(s.state === "waiting" ? t.muted : t.foreground).when(s.state === "working", (el) => el.font_semibold()).child(s.id))
+    .child(div().flex_1().min_w(0).when(clip, (el) => el.truncate()).text_color(t.muted).child([ROW_WORDS[s.state], s.text].filter(Boolean).join(" · ")))
+    .when(!!time, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(duration(time))));
 }
 
 /** Only web addresses: an issue's text can name any other handler of the desktop. */

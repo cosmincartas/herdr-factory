@@ -5,6 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_virtual_list, Scrollbar } from "gpui-base";
 import { age } from "./issues.js";
+import { heading } from "./run-ui.js";
 import { field, stop } from "./ui.js";
 
 const ROW_H = 24, ROWS = 6;
@@ -96,14 +97,14 @@ export class StartFrom {
   /** The label, the field and, when open, the filter and the list: children of the dialog's panel. */
   render(t, info, busy) {
     const current = this.current(info), isDefault = !current || current.ref === info.defaultBase?.ref;
-    const mark = () => div().flex_none().text_size(11).text_color(t.accent).child("default");
+    const mark = () => div().flex_none().text_size(12).text_color(t.muted).child("default");
     const box = h_flex().id("start-from").flex_none().h(30).px(8).gap(8).items_center().rounded(6).border(1).border_color(this.open ? t.accent : t.input).bg(t.background)
       .when(!busy, (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => (this.open ? this.close(cx) : this.show(info, cx))))
       .when(busy, (el) => el.opacity(0.45))
       .child(div().flex_1().min_w(0).truncate().child(current?.name ?? "What is checked out"))
       .when(isDefault, (el) => el.child(mark()))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(this.open ? "▴" : "▾"));
-    const label = div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child("Start from");
+      .child(div().flex_none().text_size(12).text_color(t.dim).child(this.open ? "▴" : "▾"));
+    const label = heading(t, "Start from").flex_none();
     if (!this.open) return [label, box];
     return [label, box, h_flex().flex_none().child(field(t, "from-filter", this.view.fields.from, true)), this.list(t, info)];
   }
@@ -114,11 +115,11 @@ export class StartFrom {
     const row = (b, i) => h_flex().id(`from-row-${i}`).w_full().h(ROW_H).flex_none().px(8).gap(8).items_center().rounded(5).cursor_pointer()
       .when(i === this.at, (el) => el.bg(t.selected)).when(i !== this.at, (el) => el.hover((s) => s.bg(t.hover)))
       .child(div().flex_1().min_w(0).truncate().child(b.name))
-      .when(b.ref === def, (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child("default")))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(b.kind))
-      .child(div().flex_none().w(64).text_size(11).text_color(t.dim).child(b.at > 0 ? age(b.at * 1000) : ""));
+      .when(b.ref === def, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child("default")))
+      .child(div().flex_none().text_size(12).text_color(t.muted).child(b.kind))
+      .child(div().flex_none().w(64).text_size(12).text_color(t.muted).child(b.at > 0 ? age(b.at * 1000) : ""));
     const area = div().id("from-list").relative().flex_initial().h(ROW_H * ROWS).min_h(ROW_H * 2).on_mouse_down("left", stop);
-    if (!rows.length) return area.child(div().id("from-none").px(8).text_color(t.dim).child("No matching branches."));
+    if (!rows.length) return area.child(div().id("from-none").px(8).text_color(t.muted).child("No matching branches."));
     return area
       .child(v_virtual_list("from-rows", rows.length, ROW_H, (i) => rows[i].ref, (range) => rows.slice(range.start, range.end).map((b, n) => row(b, range.start + n)))
         .size_full().track_scroll(this.view.fromScroll)
