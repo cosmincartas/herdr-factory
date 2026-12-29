@@ -285,3 +285,13 @@ test("a stage's result is one line in a run with a flow", async (t) => {
   w.progress("stage", "prepare", "done", "one\ntwo\r\nthree");
   assert.equal((await w.events()).at(-1).text, "one two three");
 });
+
+test("a gate reported again waits for the answer to the question that is open, not for the review behind it", async (t) => {
+  const w = await flowing(t, { gates: { specs: true } });
+  w.stage("prepare"); await w.file("criteria.md");
+  w.progress("gate", "specs");
+  const q = w.ask(), asked = parseInt(q.slice(1), 36);
+  await w.file(`answer-${q}.json`, JSON.stringify({ option: 0, text: "A", at: Date.now(), via: "button" }));
+  setTimeout(() => append(w.dir, { type: "answer", asked, option: 0, text: "A", delivered: true, via: "button" }), 300);
+  assert.equal(await gate(w.id, "specs", "", w.at), "specs-2");
+});

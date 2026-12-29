@@ -298,11 +298,12 @@ const judged = (dir, run, move, facts, write) => locked(dir, async () => {
 async function buttonAnswer(dir, run) {
   for (const until = Date.now() + ON_ITS_WAY; ;) {
     const { view, st } = folded(run, await readEvents(dir));
-    const review = st.review?.id ?? null;
+    // An open question is what a move waits for first; a review can be open behind it.
     const question = st.question && !st.question.answered ? st.question.id : null;
+    const review = question ? null : st.review?.id ?? null;
     if (!review && !question) return;
-    if (!(await beingSent(review ? reviewClaim(dir, review) : claimPath(dir, question)))) return;
-    if (Date.now() >= until) throw new Error(`An answer from Herdr to ${review ?? question} is on its way but isn't recorded yet: run this again in a few seconds.`);
+    if (!(await beingSent(question ? claimPath(dir, question) : reviewClaim(dir, review)))) return;
+    if (Date.now() >= until) throw new Error(`An answer from Herdr to ${question ?? review} is on its way but isn't recorded yet: run this again in a few seconds.`);
     await new Promise((go) => setTimeout(go, ON_ITS_WAY_EVERY));
   }
 }

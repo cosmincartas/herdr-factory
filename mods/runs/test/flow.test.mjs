@@ -456,7 +456,7 @@ test("flow: after finish done a stage taken back to waiting counts its next retu
 test("flow header: a misspelled key makes the runbook unusable", () => {
   const read = (line) => () => book(`stages: a, b\n${line}`, ["a", "b"]);
   // Without a flow: one letter off a flow key, so that a runbook with other keys stays usable.
-  for (const key of ["evidnce", "retrry", "optionol", "nedes", "Evidnce"]) assert.throws(read(`${key}: b commit`), new RegExp(`"${key}" isn't a key of the header`), key);
+  for (const key of ["evidnce", "retrry", "optionol", "nedes", "Evidnce", "evedince"]) assert.throws(read(`${key}: b commit`), new RegExp(`"${key}" isn't a key of the header`), key);
   assert.equal(read("owner: me\nnotes: x")().flow, null);
   // With one: any key that isn't a header's.
   for (const key of ["evidnce", "owner", "Title"]) assert.throws(read(`retry: b 1\n${key}: b commit`), new RegExp(`"${key}" isn't a key of the header`), key);

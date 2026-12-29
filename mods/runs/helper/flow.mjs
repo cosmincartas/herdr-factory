@@ -48,7 +48,9 @@ function near(a, b) {
   let i = 0;
   while (i < a.length && a[i] === b[i]) i++;
   const x = a.slice(i), y = b.slice(i);
-  return x !== y && (x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2)));
+  const odd = [...a].flatMap((c, n) => (c === b[n] ? [] : [n]));
+  const swapped = a.length === b.length && odd.length === 2 && a[odd[0]] === b[odd[1]] && a[odd[1]] === b[odd[0]];
+  return swapped || (x !== y && (x.slice(1) === y || x === y.slice(1) || x.slice(1) === y.slice(1)));
 }
 
 /** The header parser keeps the last of two equal keys and drops a line without a colon: a rule would be lost unseen. */

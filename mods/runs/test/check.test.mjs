@@ -89,16 +89,21 @@ test("check: in a handed-over space it runs with uncommitted files, names them, 
   assert.equal((await w.sh("echo more >> f1")).event.moved, true);
 });
 
+/** An environment whose git edits the tracked f1 right after the first status. */
+async function editingGit(w) {
+  const bin = join(w.dir, "bin"), real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), `#!/bin/sh\n'${real}' "$@"; code=$?\ncase "$*" in *--untracked-files=all*) [ -e '${bin}/done' ] || { : > '${bin}/done'; echo late >> f1; };; esac\nexit $code\n`);
+  await chmod(join(bin, "git"), 0o755);
+  return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+}
+
 test("check: a file that changes between its two looks at the worktree counts as uncommitted", async (t) => {
   for (const handedOver of [false, true]) {
     const w = await checking(t, { handedOver });
     await w.commit();
-    // A git that edits f1 right after the first status.
-    const bin = join(w.dir, "bin"), real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-    await mkdir(bin);
-    await writeFile(join(bin, "git"), `#!/bin/sh\n'${real}' "$@"; code=$?\ncase "$*" in *--untracked-files=all*) [ -e '${bin}/done' ] || { : > '${bin}/done'; echo late >> f1; };; esac\nexit $code\n`);
-    await chmod(join(bin, "git"), 0o755);
-    const r = spawnSync(w.script, ["touch", "ran"], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    const env = await editingGit(w);
+    const r = spawnSync(w.script, ["touch", "ran"], { encoding: "utf8", env });
     if (handedOver) assert.match(r.stdout, /Uncommitted in this handed-over space: f1\./);
     else {
       assert.deepEqual([r.status, existsSync(join(w.worktree, "ran"))], [125, false]);
@@ -125,6 +130,16 @@ test("check: the files are all in the log, twenty in the reply and none in the l
   assert.match(got.out, /handed-over space: new10, .*new29 and 5 more\./);
   const [listed] = await listRuns(w.at), event = listed.events.find((e) => e.type === "check");
   assert.deepEqual([event.changed, event.files], [25, undefined]);
+});
+
+test("check: what the second look adds to more than 200 files is counted", async (t) => {
+  const w = await checking(t, { handedOver: true });
+  await w.commit();
+  for (let n = 100; n < 301; n++) await writeFile(join(w.worktree, `new${n}`), "x\n");
+  const r = spawnSync(w.script, ["true"], { encoding: "utf8", env: await editingGit(w) });
+  assert.match(r.stdout, / and 182 more\./);
+  const event = (await w.checks()).at(-1);
+  assert.deepEqual([event.changed, event.files.length], [202, 200]);
 });
 
 test("check: what ignores the signal with its output closed is killed before the check ends", async (t) => {

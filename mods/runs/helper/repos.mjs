@@ -186,14 +186,14 @@ export function readStatus(out, shown = SHOWN_FILES) {
  * These three calls only read. As any `git status`, the third can run a filter that the person's git settings name.
  * Throws git's words.
  */
-export async function commitFacts(path, base) {
+export async function commitFacts(path, base, shown = RECORDED_FILES) {
   await access(path); // without the folder, execFile would blame git for not being there
   const read = async (...args) => { const r = await git(path, args, 10000); if (!r.ok) throw new Error(r.err.slice(0, 300)); return r.out; };
   const [last, since, status] = await Promise.all([
     read("rev-list", "-1", "--no-commit-header", "--format=%H%x20%ct", "HEAD"), read("rev-list", "--count", `${base}..HEAD`),
     read("--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--untracked-files=all"),
   ]);
-  const [head, time] = last.split(" "), { changed, files } = readStatus(status, RECORDED_FILES);
+  const [head, time] = last.split(" "), { changed, files } = readStatus(status, shown);
   return { head, time: Number(time), since: Number(since), changed, files };
 }
 

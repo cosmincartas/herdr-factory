@@ -83,10 +83,10 @@ async function main() {
   const dir = join(paths().runs, id);
   const made = await readMade(dir).catch(() => { throw new Error(`no run ${id}`); });
   const { worktree, base, adopted } = made;
-  const before = await commitFacts(worktree, base), tracked = await trackedChanges(worktree);
-  // A file can change between the two looks: what either found is uncommitted. A cut list can't be added to.
-  const more = before.changed === before.files.length ? tracked.filter((path) => !before.files.includes(path)) : [];
-  const dirty = { changed: before.changed + more.length, files: [...before.files, ...more].slice(0, RECORDED_FILES) };
+  const before = await commitFacts(worktree, base, Infinity), tracked = await trackedChanges(worktree);
+  // A file can change between the two looks: what either found is uncommitted. Cut only after counting.
+  const found = [...new Set([...before.files, ...tracked])];
+  const dirty = { changed: found.length, files: found.slice(0, RECORDED_FILES) };
   // What is uncommitted in the person's own checkout is theirs: named, not held against the run.
   if (dirty.changed && !adopted) throw new Error(`check doesn't run with uncommitted changes: ${listed(dirty)}. Commit first.`);
   const held = await contents(worktree, tracked);
