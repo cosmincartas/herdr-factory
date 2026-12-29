@@ -544,14 +544,24 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  // A run's second line: a bar per stage, then its state in words.
-  runLine({ kind, word, bars }, t, indent) {
+  // A run's second line: a bar per stage, then its state in words. `on`: in the selected row.
+  // The marks and bars of mods/runs/run-ui.js, which a mod can't import.
+  runLine({ kind, word, bars }, t, indent, on) {
+    const marks = { working: "●", done: "✓", failed: "✕", stopped: "–" };
     const color = state => ({ done: t.done, working: t.working, needs: t.blocked, failed: t.blocked })[state] ?? t.muted;
+    const bar = ({ state }) => {
+      const slot = h_flex().flex_1().min_w(0).h(4).items_center().justify_center();
+      if (state === "failed" || state === "stopped") return slot.text_size(11).line_height("11px").text_color(color(state)).child(marks[state]);
+      return state === "waiting" || state === "skipped" ? slot.rounded(2).border(1).border_color(t.muted) : slot.rounded(2).bg(color(state));
+    };
+    const says = div().flex_none().text_size(11).line_height("14px").child(word);
     return h_flex().pl(indent).mt(2).gap(7).items_center()
-      .child(h_flex().flex_1().min_w(0).max_w(bars.length * 13).gap(3).items_center()
-        .children(bars.map(b => div().flex_1().min_w(0).h(3).rounded(1.5).bg(color(b.state)))))
-      .child(div().flex_none().text_size(11).line_height("14px")
-        .text_color(kind === "needs" || kind === "failed" ? t.blocked : t.muted).child(word));
+      .child(h_flex().flex_1().min_w(0).max_w(bars.length * 13).gap(3).items_center().children(bars.map(bar)))
+      .child(kind === "needs" ? says.px(4).rounded(3).bg(t.blocked).text_color(t.background)
+        : h_flex().flex_none().gap(4).items_center()
+          .child(div().text_size(11).line_height("14px").text_color(color(kind)).child(marks[kind] ?? "○"))
+          // muted is too pale on the selected fill of the side bar.
+          .child(says.text_color(on ? t.foreground : t.muted)));
   }
 
   row({ w, i, g, tree, factory }, t, fill, fromIndex, sp) {
@@ -613,7 +623,7 @@ export class SpaceList {
           .child(g ? this.gitTail(g, tree, factory?.title && g.branch === factory.branch ? g.branch : name, t) : div().flex_1()),
       )
       // Under the name: past the row's mark and gap.
-      .when(Boolean(factory), el => el.child(this.runLine(factory, t, tree ? 44 : letters ? 27 : 24)));
+      .when(Boolean(factory), el => el.child(this.runLine(factory, t, tree ? 44 : letters ? 27 : 24, on)));
   }
 
   compact({ w, factory }, t, fill) {

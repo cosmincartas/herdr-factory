@@ -118,7 +118,7 @@ test("gate settings that can't be used: the dialog says why, and Start is off fo
   const why = "~/.config/herdr-factory/gates.json can't be used: it isn't JSON.";
   const s = await open({ answer: options({ runbooks: [runbook("fix", { gates: [gate("fix", "Fix path", null)], gatesError: why }), runbook("docs", { gates: [], gatesError: null })] }) });
   await s.key("s");
-  assert.equal(s.text("start-gates"), why);
+  assert.equal(s.text("start-gates"), "✕\n" + why);
   assert.ok(s.off("start-go-ahead"));
   await s.key("enter");
   await s.tap("start-go-ahead");
@@ -213,7 +213,7 @@ test("a failed start keeps the reason, shows the new name, and can start again",
   s.started = new Error("the branch was taken meanwhile");
   s.options = options({ runbooks: [runbook("fix", { branch: "fix/app-1-2", folder: "/trees/fix-app-1-2" })] });
   await s.key("enter");
-  assert.equal(s.text("start-error"), "the branch was taken meanwhile");
+  assert.equal(s.text("start-error"), "✕\nthe branch was taken meanwhile");
   assert.match(s.text("start-where"), /on branch fix\/app-1-2,/);
   assert.deepEqual(s.closed, []);
   s.started = { id: "r2", worktree: TREES + "x", stages: [] };
@@ -225,7 +225,7 @@ test("a failed start keeps the reason, shows the new name, and can start again",
 test("what is missing for a run shows, and Start is disabled", async () => {
   const s = await open({ answer: options({ missing: ["The shepherd skill isn't installed.", "These shepherd roles aren't installed: worker."] }) });
   await s.key("s");
-  assert.equal(s.text("start-missing-0"), "The shepherd skill isn't installed.");
+  assert.equal(s.text("start-missing-0"), "✕\nThe shepherd skill isn't installed.");
   assert.match(s.text("start-missing-1"), /worker/);
   assert.ok(s.off("start-go-ahead"));
   await s.key("enter");
@@ -262,7 +262,7 @@ test("a run with no space to go to has no button, and Enter starts nothing", asy
 test("a gone root says so, offers Setup, and Start is disabled", async () => {
   const s = await open({ answer: options({ root: { folder: "/code/app", problem: "The project's root folder /code/app is gone." }, runbooks: [runbook("fix", { branch: null, folder: null })] }) });
   await s.key("s");
-  assert.equal(s.text("start-root"), "The project's root folder /code/app is gone.");
+  assert.equal(s.text("start-root"), "✕\nThe project's root folder /code/app is gone.");
   assert.equal(byId(s.draw(), "start-where"), null);
   assert.ok(s.off("start-go-ahead"));
   await s.key("enter");
@@ -416,7 +416,7 @@ test("another runbook and a failed start keep the branch, even one that is no lo
   s.started = new Error("that branch is gone");
   s.options = withBranches({ branches: [LOCAL, MAIN] });
   await s.key("enter");
-  assert.equal(s.text("start-error"), "that branch is gone");
+  assert.equal(s.text("start-error"), "✕\nthat branch is gone");
   assert.match(s.text("start-from"), /^origin\/release\/2\.4\n/);
   await s.key("down");
   assert.deepEqual([rows(s).length, s.view.dialog.from.at], [2, 0]);

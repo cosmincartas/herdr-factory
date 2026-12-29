@@ -4,12 +4,13 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { mainRemote, mismatch } from "./projects.js";
+import { errorLine, heading, warnLine } from "./run-ui.js";
 import { button, field, tilde } from "./ui.js";
 
 const KINDS = [["github", "GitHub repositories"], ["jira", "Jira projects"]];
 
 const section = (t, title) => v_flex().flex_none().gap(6)
-  .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(title));
+  .child(heading(t, title).flex_none());
 
 function root(view, t, project) {
   const found = view.store.seen.get(project.root), remote = found?.repo ? mainRemote(found.repo.remotes) : null;
@@ -17,8 +18,8 @@ function root(view, t, project) {
     .child(h_flex().flex_none().gap(8).items_center()
       .child(v_flex().flex_1().min_w(0)
         .child(div().id("root-folder").truncate().child(tilde(project.root)))
-        .child(div().id("root-remote").truncate().text_size(12).text_color(found?.problem ? t.blocked : t.muted)
-          .child(!found ? "Looking…" : found.problem ? found.why : remote ? `${remote.name}  ${remote.url}` : "No remote.")))
+        .child((found?.problem ? errorLine(t, found.why, true)
+          : div().truncate().text_color(t.muted).child(!found ? "Looking…" : remote ? `${remote.name}  ${remote.url}` : "No remote.")).id("root-remote").text_size(12)))
       .child(button(t, "root-change", "Change…", (_e, cx) => view.choose(cx))))
     .when(!!view.choosing, (el) => el.child(view.choices(t)));
 }
@@ -37,17 +38,17 @@ function warning(view, t, project) {
   const repo = view.store.seen.get(project.root)?.repo;
   if (!repo || !mismatch(project.github, repo.remotes)) return null;
   const remotes = repo.remotes.map((r) => `${r.name} (${r.url})`).join(", ");
-  return div().id("warning").flex_none().p(10).rounded(8).border(1).border_color(t.blocked).text_size(12)
-    .child(`None of the GitHub repositories (${project.github.join(", ")}) matches a remote of the root: ${remotes || "it has no remotes"}.`);
+  return warnLine(t, `None of the GitHub repositories (${project.github.join(", ")}) matches a remote of the root: ${remotes || "it has no remotes"}.`)
+    .id("warning").flex_none().p(10).rounded(8).border(1).border_color(t.border).text_size(12);
 }
 
 function removal(view, t, project) {
   if (!view.removing) return h_flex().flex_none().child(button(t, "remove", "Remove project", (_e, cx) => view.askRemove(cx)));
   return v_flex().id("remove-question").flex_none().gap(8).p(10).rounded(8).border(1).border_color(t.border)
-    .child(div().child(`Remove "${project.name}"? The Factory only forgets it: no folder, space or login is touched.`))
+    .child(div().text_size(15).child(`Remove "${project.name}"? The Factory only forgets it: no folder, space or login is touched.`))
     .child(h_flex().flex_none().gap(8)
-      .child(button(t, "remove-yes", "Remove", (_e, cx) => view.removeProject(cx), true))
-      .child(button(t, "remove-no", "Keep", (_e, cx) => view.keepProject(cx))));
+      .child(button(t, "remove-yes", "Remove", (_e, cx) => view.removeProject(cx)))
+      .child(button(t, "remove-no", "Keep", (_e, cx) => view.keepProject(cx), true)));
 }
 
 export function setup(view, t, project) {
