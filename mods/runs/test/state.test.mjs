@@ -213,3 +213,41 @@ test("viewed: each viewer and the orchestrator it shows", () => {
   assert.deepEqual([...state.viewed([LEAD, VIEWER, OTHER])], [["t8", "t7"]]);
   assert.deepEqual([...state.viewed([{ ...LEAD, state: "finished" }, VIEWER])], []);
 });
+
+test("another machine's run: its labels, spaces and terminals are only that machine's", () => {
+  const far = state.runFrom("jarvis", run("a", { machine: null, terminal: "t7" })), here = run("a", { terminal: "t7" });
+  assert.deepEqual([far.id, far.machine, far.space, far.terminal, state.machineOf(far.id), state.bareOf(far.id)], ["jarvis/a", "jarvis", "jarvis/s1", "jarvis/t7", "jarvis", "a"]);
+  assert.equal(state.runFrom("jarvis", run("a", { space: null })).space, null);
+  const ts = [{ ...lead("a"), address: "t7" }, { ...lead("a", "blocked"), address: "jarvis/t7" }, agent("t2", "a", "working"), agent("jarvis/t2", "a", "working")];
+  assert.deepEqual([far, here].map((r) => state.orchestratorOf(r, ts).address), ["jarvis/t7", "t7"]);
+  assert.deepEqual([far, here].map((r) => state.agentsOf(r, ts).map((t) => t.address)), [["jarvis/t2"], ["t2"]]);
+  assert.deepEqual([far, here].map((r) => state.condition(r, ts, NOW).kind), ["needs", "working"]);
+
+  const s1 = space("s1"), j1 = space("jarvis/s1", "/x", { machine: "jarvis" }), j2 = space("jarvis/s2", "/w/shop", { machine: "jarvis" }), s2 = space("s2", "/w/shop");
+  assert.deepEqual([runOf(s1, [far, here], [s1, j1]), runOf(j1, [far, here], [s1, j1])], [here, far]);
+  const unplaced = { ...far, space: null }; // a start from another machine doesn't know the space
+  assert.deepEqual([runOf(j2, [unplaced], [s2, j2]), runOf(s2, [unplaced], [s2, j2])], [unplaced, null]);
+  assert.deepEqual(goTo(unplaced, [s2]), { name: "space.new", args: { folder: "/w/shop", machine: "jarvis" } });
+  assert.deepEqual(goTo(unplaced, [s2, j2]), { name: "space.select", args: { id: "jarvis/s2" } });
+  assert.equal(canHandOver(j2, [], [j2]), false);
+
+  const viewer = (address) => ({ address, state: "live", labels: { "factory.view": "a" } });
+  assert.deepEqual([...state.viewed([...ts, viewer("t8"), viewer("jarvis/t8")])], [["t8", "t7"], ["jarvis/t8", "jarvis/t7"]]);
+});
+
+test("another machine's run: only that machine's terminals tell whether it ended", () => {
+  const far = state.runFrom("jarvis", run("a", { terminal: "t7" })), status = (...ts) => state.settled([far], ts, NOW)[0].status;
+  assert.equal(status({ address: "t1", state: "live", labels: {} }), "running");
+  assert.equal(status({ address: "jarvis/t1", state: "live", labels: {} }), "failed");
+  const over = { ...far, status: "done", ended: 0 }, idle = { address: "jarvis/t7", state: "live", status: "idle", labels: { "factory.run": "a" } };
+  assert.deepEqual(state.toEnd([over], [idle], NOW), ["jarvis/a"]);
+  assert.deepEqual(state.toEnd([over], [idle, { address: "jarvis/t8", state: "live", labels: { "factory.view": "a" } }], NOW), []);
+});
+
+test("condition: a going run of a machine that can't be reached says what was last seen; one that is over stays as it was", () => {
+  const away = (more) => ({ ...state.runFrom("jarvis", run("a", more)), away: NOW - 180e3 });
+  assert.deepEqual(state.condition(away(), [], NOW), { kind: "away", text: "Can't reach jarvis. Last seen 3 min ago, in fix. The run may still be going." });
+  assert.equal(state.condition(away({ status: "needs-you", text: "Which?" }), [], NOW).kind, "away");
+  assert.equal(state.condition(away({ status: "done" }), [], NOW).kind, "done");
+  assert.deepEqual([word(away(), [], NOW), goTo(away(), []), state.settled([away()], [{ address: "jarvis/t1", labels: {} }], NOW)[0].status], ["not reached", null, "running"]);
+});

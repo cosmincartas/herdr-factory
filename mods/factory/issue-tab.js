@@ -4,6 +4,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { PROVIDERS, age, commentsTitle, emptyText, isWeb, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "./issues.js";
+import { reached, refresh } from "./run-store.js";
 import { errorLine, heading, warnLine } from "./run-ui.js";
 import { startWork } from "./start-work.js";
 import { button, choice, field, stop } from "./ui.js";
@@ -67,7 +68,7 @@ export function issueKey(view, project, e, cx) {
   else if (e.key === "/") { view.fields.search.focus(); cx.stop_propagation(); }
   else if (e.key === "r") view.fetchIssues(cx);
   else if (e.key === "o" && at >= 0) open(view, rows[at].url, cx);
-  else if (e.key === "s" && at >= 0) startWork(view, project, rows[at], cx);
+  else if (e.key === "s" && at >= 0 && reached(project.machine)) startWork(view, project, rows[at], cx);
 }
 
 function filterRow(view, t, all) {
@@ -86,10 +87,14 @@ function filterRow(view, t, all) {
 }
 
 /** What went wrong, and what is missing from the list. */
-function lines(view, t, units, left) {
+function lines(view, t, project, units, left) {
   const line = (id, el) => h_flex().id(id).flex_none().gap(8).items_center().px(10).py(4).mb(4).rounded(6).bg(t.raised).text_size(12)
     .child(el.flex_1().min_w(0));
+  const { machine } = project, made = view.issues.data?.generated;
+  const again = (_e, cx) => { refresh(); cx.spawn(async (cx) => view.refreshFar(cx)); };
   return [
+    ...(reached(machine) ? [] : [line("issues-away", errorLine(t, `Can't reach ${machine}. ${made ? `The issues are from ${age(made)}, and ` : ""}Start work is off until it is back.`))
+      .child(button(t, "issues-again", "Try again", again))]),
     ...[view.issues.unreadable, view.issues.error].filter(Boolean).map((text, i) => line("issues-error-" + i, errorLine(t, text))),
     ...problems(units).map((p, i) => line("problem-" + i, (p.cut ? warnLine : errorLine)(t, p.text))
       .when(p.reconnect, (el) => el.child(button(t, "reconnect-" + i, "Reconnect", (_e, cx) => view.reconnect(p.unit, cx))))),
@@ -146,7 +151,7 @@ function details(view, t, project, x) {
     .child(h_flex().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(x.ref))
       .when(isWeb(x.url), (el) => el.child(button(t, "issue-open", "Open in " + PROVIDERS[x.provider], (_e, cx) => open(view, x.url, cx))))
-      .child(button(t, "issue-start", "Start work…", (_e, cx) => startWork(view, project, x, cx), true)))
+      .child(button(t, "issue-start", "Start work…", (_e, cx) => startWork(view, project, x, cx), true, !reached(project.machine))))
     .child(div().text_size(20).font_semibold().child(x.title))
     .child(v_flex().gap(2).text_size(12).children(facts.map(([name, value]) => h_flex().gap(8)
       .child(div().w(70).flex_none().text_color(t.muted).child(name))
@@ -166,7 +171,7 @@ export function issueTab(view, t, project) {
   const selected = found.find((x) => x.key === view.selected);
   return tab
     .child(filterRow(view, t, all))
-    .children(lines(view, t, units, left))
+    .children(lines(view, t, project, units, left))
     .child(h_flex().flex_1().min_h(0).items_stretch().border_t(1).border_color(t.border)
       .child(v_flex().w(380).flex_none().min_h(0).border_r(1).border_color(t.border)
         .child(v_flex().id("issue-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.listScroll)

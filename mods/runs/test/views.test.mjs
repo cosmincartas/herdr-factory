@@ -309,3 +309,34 @@ test("sidebar: a viewer's row has the helpers of the orchestrator it shows", () 
   const rows = new AgentList(fakeCx(), false).rows(host.theme(), false);
   assert.ok(rows.some((el) => byId(el, "helper-t9-t2")));
 });
+
+test("a run on another machine: its strip and tab, its files and commands there, and its viewer opened from here", async () => {
+  const calls = [], commands = [], reads = [], cx = fakeCx(), there = { ...RUN, reportAt: 5, id: "a", space: null };
+  const terminals = [{ ...LEAD, address: "jarvis/t1" }];
+  resetHost({
+    props: () => ({ part: "run" }), terminals: () => terminals, panes: () => [], run: (...a) => { commands.push(a); },
+    machines: () => [{ name: null, layout: "ready" }, { name: "jarvis", layout: "ready" }],
+    spaces: () => [{ id: "s1", folder: "/w/a", machine: null, active: false }, { id: "jarvis/s4", folder: "/w/a", machine: "jarvis", active: true }],
+    readTextFile: async (path, options) => { reads.push([path, options?.on ?? null]); return "All good"; },
+    exec: async (_cmd, args, { on } = {}) => {
+      const out = (x) => ({ code: 0, stdout: typeof x === "string" ? x : JSON.stringify(x), stderr: "" });
+      if (args[1] === "command -v node") return out("/bin/node");
+      if (!on) return out({ runs: [] });
+      if (args[1]?.includes("@herdr-factory")) return out("\n@herdr-factory\n/j/node\n/j/bin\n/j/app\n/home/j\n");
+      const [name, ...rest] = args.slice(3);
+      if (name === "list") return out({ runs: [there] });
+      calls.push([name, ...rest]);
+      return out(name === "viewer" ? { folder: "/w/a", argv: ["sh", "-c", "view"] } : name === "stages" ? { stages: { fix: "Change it." } } : "");
+    },
+  });
+  const v = new Runs(); v.init(null, cx); await settle();
+  v.render(cx); await settle();
+  const el = v.render(cx);
+  has(el, "Checkout fails", "Fixing it", "Change it.", "All good");
+  assert.deepEqual([calls, reads], [[["stages", "a"]], [["/runs/a/report.md", "jarvis"]]]);
+  openTerminal("jarvis/t1"); await settle();
+  assert.deepEqual(calls.at(-1), ["viewer", "a"]);
+  assert.deepEqual(commands, [["tab.new", { space: "jarvis/s4", name: "Factory", folder: "/w/a", argv: ["sh", "-c", "view"] }]]);
+  click(el, "stop", cx); click(v.render(cx), "stop", cx); await settle();
+  assert.deepEqual(calls.at(-1), ["stop", "a"]);
+});

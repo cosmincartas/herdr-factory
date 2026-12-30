@@ -39,7 +39,7 @@ export class StripView {
     if (!r) return root; // for the moment until it is hidden
     const now = Date.now(), c = condition(r, terminals(), now);
     const states = bars(r, c.kind), asks = c.kind === "needs", over = !GOING.includes(r.status), answer = reviewButton(t, r, c) ?? answerButton(t, c);
-    const error = this.stopper.error(r) || runsError();
+    const error = this.stopper.error(r) || runsError(r.machine);
     const about = [r.runbookTitle, over || c.kind === "failed" ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
     const says = (error || c.text).replace(/\s+/g, " ");
     // Its pane was closed, and no answer button leads there.
@@ -54,7 +54,7 @@ export class StripView {
         .when(asks || !!error, (el) => el.child(h_flex().flex_none().gap(3).children(stages(false))))
         .child(div().flex_initial().min_w(0).truncate().text_size(12).text_color(c.kind === "failed" ? t.foreground : t.muted).child(about))
         .when(hidden, (el) => el.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).py(2).tooltip("Open the orchestrator's terminal")))
-        .when(!over, (el) => el.child(this.stopper.button(r, t).py(2))))
+        .when(!over && c.kind !== "away", (el) => el.child(this.stopper.button(r, t).py(2))))
       .child(asks || error
         // An error isn't the question: it stays out of the filled row, where its ✕ wouldn't show.
         ? h_flex().h(26).flex_none().gap(8).items_center().when(!error, (el) => filled(el, t).px(8).rounded(6))
