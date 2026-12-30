@@ -42,8 +42,8 @@ const OPEN = { layout: tree() }, FILES = { layout: tree({ front: "files" }) }, H
 // Herdr's layout() leaves out what an option hides: the strip's node still says it is visible.
 const TAB_ONLY = { layout: tree(), option: "tab" }, NO_STRIP = { layout: tree({ node: false }) }, UNKNOWN = { layout: null };
 
-async function world({ runs = [RUN], terminals = [LEAD], place = OPEN, texts = {}, files = {}, listFails = false } = {}) {
-  const w = { runs, terminals, place, texts, files, listFails, calls: [], commands: [], stopFails: null, textsFail: false, held: null, props: null, cxs: [] };
+async function world({ runs = [RUN], terminals = [LEAD], place = OPEN, texts = {}, hash = null, files = {}, listFails = false } = {}) {
+  const w = { runs, terminals, place, texts, hash, files, listFails, calls: [], commands: [], stopFails: null, textsFail: false, held: null, props: null, cxs: [] };
   resetHost({
     props: () => w.props, terminals: () => w.terminals, panes: () => [{ pane: "p1", terminal: "t1" }],
     spaces: () => ["s1", "s2"].map((id) => ({ id, folder: "/x", machine: null, active: id === "s1" })),
@@ -55,12 +55,12 @@ async function world({ runs = [RUN], terminals = [LEAD], place = OPEN, texts = {
       if (name === "list") return w.listFails ? { code: 1, stdout: "", stderr: "couldn't read the runs" } : { code: 0, stdout: JSON.stringify({ runs: w.runs }), stderr: "" };
       w.calls.push([name, ...rest]);
       if (name === "texts" && w.textsFail) return { code: 1, stdout: "", stderr: "couldn't read" };
-      if (name === "texts" && w.held) { // answers when the test says, with what the texts were when it was asked
-        const out = { code: 0, stdout: JSON.stringify({ texts: w.texts }), stderr: "" };
-        return new Promise((done) => w.held.push(() => done(out)));
+      if (name === "texts" && w.held) { // answers when the test says: with what the texts were when it was asked, or (`late`) when it answers
+        const snap = () => ({ code: 0, stdout: JSON.stringify({ texts: w.texts, textHash: w.hash }), stderr: "" }), asked = snap();
+        return new Promise((done) => w.held.push((late) => done(late ? snap() : asked)));
       }
       if (name === "stop" && w.stopFails) return { code: 1, stdout: "", stderr: w.stopFails };
-      const out = { stages: { stages: { prepare: "Read it.", fix: "Change it.", deliver: "Hand over." } }, texts: { texts: w.texts }, diff: { diff: "1 file changed" } }[name];
+      const out = { stages: { stages: { prepare: "Read it.", fix: "Change it.", deliver: "Hand over." } }, texts: { texts: w.texts, textHash: w.hash }, diff: { diff: "1 file changed" } }[name];
       return { code: 0, stdout: out ? JSON.stringify(out) : "", stderr: "" };
     },
   });
@@ -167,7 +167,7 @@ const cutOf = (whole) => STAGES.map((s) => (whole[s.id] ? { ...s, text: whole[s.
 
 test("an older run that is still going: its cut texts show until the whole ones are read, again when it changes, and a failed read is tried later", async () => {
   const whole = { prepare: "Prepared " + "x".repeat(150), fix: "Working on it " + "y".repeat(150) }, cut = cutOf(whole);
-  const w = await world({ runs: [SHORT(cut, 5)], texts: whole });
+  const w = await world({ runs: [SHORT(cut, 5)], texts: whole, hash: 5 });
   const view = await w.open("run"), reads = () => w.calls.filter(([name]) => name === "texts").length;
   const el = await view.draw();
   has(el, whole.prepare, whole.fix); // the working text is in the box
@@ -176,12 +176,12 @@ test("an older run that is still going: its cut texts show until the whole ones 
   await view.draw();
   assert.equal(reads(), 1, "not again while nothing changed");
   // The same first 100 characters, and a new end: only what names the last change moves.
-  w.texts = { ...whole, fix: whole.fix.slice(0, 120) + " NEW END" };
+  w.texts = { ...whole, fix: whole.fix.slice(0, 120) + " NEW END" }; w.hash = 6;
   await w.relist([SHORT(cut, 6)]);
   has(await view.draw(), "NEW END");
   assert.equal(reads(), 2);
   // A read that fails isn't repeated at every redraw, and is tried again later.
-  w.textsFail = true; w.texts = { ...whole, fix: whole.fix.slice(0, 120) + " THIRD" };
+  w.textsFail = true; w.texts = { ...whole, fix: whole.fix.slice(0, 120) + " THIRD" }; w.hash = 7;
   await w.relist([SHORT(cut, 7)]);
   await view.draw(); await view.draw(); await view.draw();
   assert.equal(reads(), 3, "one try");
@@ -202,11 +202,11 @@ test("an older run that is still going: its cut texts show until the whole ones 
 
 test("the details of an older run that is still going read the whole texts too; a stage named like an Object method keeps its own text", async () => {
   const whole = { prepare: "Prepared " + "x".repeat(150) }, cut = cutOf(whole);
-  const w = await world({ runs: [SHORT(cut, 5)], texts: whole, place: UNKNOWN });
+  const w = await world({ runs: [SHORT(cut, 5)], texts: whole, hash: 5, place: UNKNOWN });
   has(byId(await (await w.open("list", { overlay: "o1" })).draw(), "detail"), whole.prepare);
   const odd = [{ id: "constructor", state: "skipped", started: null, ended: 2, text: null }, ...cut];
   for (const [place, part] of [[TAB_ONLY, "run"], [UNKNOWN, "list"]]) {
-    const x = await world({ runs: [SHORT(odd, 5)], texts: whole, place });
+    const x = await world({ runs: [SHORT(odd, 5)], texts: whole, hash: 5, place });
     const el = await (await x.open(part, { overlay: "o1" })).draw();
     lacks(el, "function"); assert.ok(byId(el, "stage-aconstructor"));
   }
@@ -403,20 +403,34 @@ test("an older run whose entry has no texts hash renders, and reads nothing", as
   assert.deepEqual(w.calls.filter(([name]) => name === "texts"), [], "no read, and no merge from a cache that isn't there");
 });
 
-test("an answer to an older full-text request doesn't displace a newer one", async () => {
-  const first = { fix: "First " + "a".repeat(150) }, second = { fix: "Second " + "b".repeat(150) }, cut = (t) => cutOf({ fix: t });
-  const w = await world({ runs: [SHORT(cut(first.fix), "h1")], texts: first });
-  w.held = [];
-  const view = await w.open("run");
-  await view.draw(); // asks for h1, which is slow
-  w.texts = second;
-  await w.relist([SHORT(cut(second.fix), "h2")]);
-  await view.draw(); // asks for h2
+test("an older run's whole texts are kept only for the hash of the latest entry, whatever the order of the answers", async () => {
+  const A = { fix: "Alpha " + "a".repeat(150) }, B = { fix: "Beta " + "b".repeat(150) }, cut = (t) => cutOf({ fix: t.fix });
+  const hold = async (hash, texts) => { const w = await world({ runs: [SHORT(cut(texts), hash)], texts, hash }); w.held = []; return w; };
+  const later = async (view) => { const real = Date.now; Date.now = () => real() + 11e3; try { return await view.draw(); } finally { Date.now = real; } };
+  // A is cached, B is asked for, the entry goes back to A, and B's answer comes late: A stays.
+  const w = await hold("hA", A), view = await w.open("run");
+  await view.draw(); w.held[0](); await settle();
+  has(await view.draw(), A.fix);
+  w.hash = "hB"; w.texts = B;
+  await w.relist([SHORT(cut(B), "hB")]);
+  lacks(await view.draw(), A.fix); // asks for B, which is slow; A's texts aren't B's
   assert.equal(w.held.length, 2);
+  w.hash = "hA"; w.texts = A;
+  await w.relist([SHORT(cut(A), "hA")]);
+  has(await view.draw(), A.fix);
   w.held[1](); await settle();
-  has(await view.draw(), second.fix);
-  w.held[0](); await settle();
-  has(await view.draw(), second.fix); lacks(await view.draw(), first.fix);
+  has(await view.draw(), A.fix);
+  // Nothing is cached, A is asked for, the entry goes to B and back to A, and the first answer holds B's texts: it isn't kept.
+  const x = await hold("hA", A), second = await x.open("run");
+  await second.draw();
+  x.hash = "hB"; x.texts = B;
+  await x.relist([SHORT(cut(B), "hB")]); await second.draw();
+  await x.relist([SHORT(cut(A), "hA")]); await second.draw();
+  x.held[0](true); await settle(); // read while the log said B
+  lacks(await second.draw(), B.fix, A.fix);
+  x.hash = "hA"; x.texts = A;
+  await later(second); x.held[1](true); await settle();
+  has(await second.draw(), A.fix); lacks(await second.draw(), B.fix);
 });
 
 test("the selected stage has its row after an answer ('Answer sent') and before anything has started", async () => {
@@ -439,4 +453,15 @@ test("a failed Stop is forgotten once the run no longer offers Stop, in every vi
   for (const [part, pick] of [["strip", (x) => x], ["run", (x) => x], ["list", (x) => byId(x, "detail")]]) {
     lacks(pick(await (await w.open(part, { overlay: "o1" })).draw()), "couldn't end t5");
   }
+});
+
+test("a second working stage with the same text as the first still has its row when selected", async () => {
+  const two = [STAGES[0], { id: "review", state: "working", started: 2, ended: null, text: "Checking changes" }, { id: "verify", state: "working", started: 2, ended: null, text: "Checking changes" }];
+  const view = await (await world({ runs: [{ ...RUN, stages: two }], place: TAB_ONLY })).open("run");
+  let el = await view.draw();
+  assert.equal(count(el, "Checking changes"), 1);
+  click(el, "strip-stage-verify", view.cx);
+  el = await view.draw();
+  assert.equal(count(el, "Checking changes"), 2, says(el));
+  assert.ok(byId(el, "stage-averify"));
 });

@@ -140,33 +140,33 @@ export const reviewButton = (t, r, c) => c.review
   ? button("review", "Review", () => openOverlay(reviewWindow(r.id, props()?.overlay)), t, true).tooltip("Read it, then approve or comment") : null;
 
 /**
- * An older run that is still going comes in the list with each stage's text cut. This reads the whole texts,
- * again whenever the entry's `textHash` moves (a failed read after a while), and puts them in place.
+ * An older run that is still going comes in the list with each stage's text cut, and a `textHash` of the whole ones.
+ * This reads them, and keeps what it read only when it has the hash of the latest entry, whatever the order of the answers.
  */
 export class FullTexts {
-  constructor() { this.id = null; this.key = null; this.texts = null; this.wanted = null; this.retryAt = 0; } // wanted: the key asked for last
+  constructor() { this.id = null; this.got = null; this.latest = null; this.asking = false; this.retryAt = 0; } // got: { texts, textHash }
 
   load(r, cx) {
-    if (!r.short || checking()) return;
-    if (this.id !== r.id) Object.assign(this, { id: r.id, key: null, texts: null, wanted: null, retryAt: 0 });
-    const key = r.textHash;
-    if (this.key === key || this.wanted === key || Date.now() < this.retryAt) return;
-    this.wanted = key;
+    if (!r.short || !r.textHash || checking()) return;
+    if (this.id !== r.id) Object.assign(this, { id: r.id, got: null, asking: false, retryAt: 0 });
+    this.latest = r.textHash;
+    if (this.got?.textHash === r.textHash || this.asking || Date.now() < this.retryAt) return;
+    this.asking = true;
     cx.spawn(async (cx) => {
       const got = await command(["texts", r.id]).catch(() => null);
-      if (this.id === r.id && this.wanted === key) { // an answer to an older request doesn't count
-        this.wanted = null;
-        if (got?.texts) Object.assign(this, { key, texts: got.texts });
-        else this.retryAt = Date.now() + TEXTS_RETRY_MS;
+      if (this.id === r.id) {
+        this.asking = false;
+        if (got?.textHash === this.latest) this.got = got;
+        else this.retryAt = Date.now() + TEXTS_RETRY_MS; // failed, or not the latest: a while before it is asked again
       }
       cx.notify();
     });
   }
 
-  /** `r` with the whole texts: only those read for its latest texts, and for a run that is still cut. */
+  /** `r` with the whole texts, when they are the ones of its hash. */
   apply(r) {
-    if (!r.short || !this.texts || this.id !== r.id || this.key !== r.textHash) return r;
-    return { ...r, stages: r.stages.map((s) => ({ ...s, text: Object.hasOwn(this.texts, s.id) ? this.texts[s.id] : s.text })) };
+    if (!r.short || this.id !== r.id || this.got?.textHash !== r.textHash) return r;
+    return { ...r, stages: r.stages.map((s) => ({ ...s, text: Object.hasOwn(this.got.texts, s.id) ? this.got.texts[s.id] : s.text })) };
   }
 }
 

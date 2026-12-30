@@ -97,8 +97,8 @@ export class RunView {
     const ended = (s) => s.ended ?? over ?? now;
     const finished = stages.filter((s) => FINISHED.includes(s.state)).reverse().sort((a, b) => ended(b) - ended(a));
     const next = stages.filter((s) => s.state === "waiting");
-    // The selected stage that nothing else shows: one not started, or one whose text isn't what the box says (a question, "Answer sent", a stopped run, another working stage).
-    const own = selected && !FINISHED.includes(selected.state) && (selected.state === "waiting" || (selected.text && selected.text !== c.text));
+    // The selected stage that nothing else shows: one not started, or one whose text the box doesn't say as its own (a question, "Answer sent", a stopped run, another working stage).
+    const own = selected && !FINISHED.includes(selected.state) && (selected.state === "waiting" || (selected.text && !(selected.id === at?.id && selected.text === c.text)));
     // Only the stage that the box takes its text from doesn't say it again.
     const said = (s) => (s.id === at?.id && c.kind !== "stopped" ? c.text : null);
     const row = (s, shows = s) => stageRow(t, r, shows, over, said(s))

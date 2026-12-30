@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { append } from "../helper/log.mjs";
 import { addWorktree, exec } from "../helper/repos.mjs";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runReviews, runDiff, runStages, slug, start, startWords, stop } from "../helper/runs.mjs";
+import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runReviews, runDiff, runStages, runTexts, slug, start, startWords, stop } from "../helper/runs.mjs";
 import { condition, duration, word } from "../run-state.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -1412,7 +1412,9 @@ test("texts: each stage's text in full, which list cuts for an older run; none f
   const events = [{ type: "launched", at: 0, terminal: "t1", space: "s1" }, { type: "stage", at: 1, stage: "prepare", state: "done", text: long }, { type: "stage", at: 2, stage: "fix", state: "working", text: "Fixing" }];
   await writeFile(join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
   const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  assert.deepEqual(JSON.parse(cli("texts", "r1")), { texts: { prepare: long, fix: "Fixing" } });
+  const got = JSON.parse(cli("texts", "r1"));
+  assert.deepEqual(got.texts, { prepare: long, fix: "Fixing" });
+  assert.match(got.textHash, /^[0-9a-f]{12}$/);
   assert.throws(() => cli("texts", "nope"), /no run nope/);
 });
 
@@ -1431,6 +1433,7 @@ test("list: an older run's entry has a hash of its stage texts that moves with a
   const [a, again] = [await hash(), await hash()];
   assert.match(a, /^[0-9a-f]{12}$/);
   assert.equal(again, a, "the same texts, the same hash");
+  assert.equal((await runTexts("r0", w.at)).textHash, a, "what texts reads has the hash that the list's entry has");
   await make(0, working("B")); // the same time and the same first 100 characters
   assert.notEqual(await hash(), a);
 });

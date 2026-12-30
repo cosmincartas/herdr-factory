@@ -225,7 +225,7 @@ cp mods/runs/run-{state,store,ui,detail}.js mods/factory/
 follow in short: without events, and with the start of each stage's text. The oldest of those are left out when the list
 would pass 6 MiB, because Herdr reads at most 8. Each run keeps its last 3 reviews there (one in short), with notes and
 comments cut to 200 characters; `reviews` gives all of one run's, which its details and the review window read. `diff` gives the size of one run's changes, `stages` what its
-runbook says per stage, and `texts` each stage's text in full, which the Run tab reads for an older run that is still going.
+runbook says per stage, and `texts` each stage's text in full with their `textHash` (the one that `list` gives an older run's entry), which the Run tab reads for an older run that is still going.
 
 ```sh
 node mods/runs/helper/runs.mjs list
