@@ -96,7 +96,7 @@ test("gates: a lock that stays is refused, however old, and names the file to de
   await utimes(file + ".lock", past, past);
   await assert.rejects(setGate(byName("bug"), "fix", true, file), /gates\.json is being written by someone else: try again\. .*gates\.json\.lock was left behind: delete it\.$/);
   await assert.rejects(readFile(file), /ENOENT/);
-  assert.equal((await stat(file + ".lock")).mtimeMs, past.getTime()); // not touched
+  assert.equal(Math.round((await stat(file + ".lock")).mtimeMs), past.getTime()); // not touched
   await rm(file + ".lock");
   await setGate(byName("bug"), "fix", true, file);
   assert.deepEqual(await gatesFor(byName("bug"), file), ["fix"]);
