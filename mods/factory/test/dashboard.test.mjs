@@ -333,6 +333,20 @@ test("details: an older run that is still going shows its stages' whole texts", 
   assert.ok(s.text("run-detail").includes(whole), s.text("run-detail"));
 });
 
+test("details: a failed read of an older run's texts is tried again by its timer, with no redraw", async () => {
+  const whole = "Whole result words ".repeat(12).trim(), stages = STAGES().map((s) => (s.id === "prepare" ? { ...s, text: whole.slice(0, 100) + "…" } : s));
+  let fails = true;
+  const s = await open({ runs: [run("w", { short: true, textHash: "h5", events: [], stages })], terminals: [lead("w")],
+    helper: (args) => (args[1] === "texts" ? (fails ? { code: 1, stderr: "no" } : { code: 0, stdout: JSON.stringify({ texts: { prepare: whole }, textHash: "h5" }) }) : null) });
+  await s.tap("card-w");
+  const reads = () => s.helped().filter(([c]) => c === "texts").length;
+  assert.equal(reads(), 1);
+  fails = false;
+  s.cx.timers.filter(([ms]) => ms === 10e3).at(-1)[1](s.cx); await settle(); // the delay ends; nothing else draws first
+  assert.equal(reads(), 2);
+  assert.ok(s.text("run-detail").includes(whole));
+});
+
 const FEATURE = { runbook: "feature", runbookTitle: "Build a feature" };
 
 test("runbook buttons, project and search combine; counts follow them; the state filter is gone", async () => {

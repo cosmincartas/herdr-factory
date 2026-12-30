@@ -187,9 +187,7 @@ test("an older run that is still going: its cut texts show until the whole ones 
   assert.equal(reads(), 3, "one try");
   lacks(await view.draw(), "THIRD");
   w.textsFail = false;
-  const real = Date.now;
-  Date.now = () => real() + 11e3;
-  try { has(await view.draw(), "THIRD"); } finally { Date.now = real; }
+  has(await retry(view), "THIRD");
   assert.equal(reads(), 4);
   // Once the list gives the run whole, its own texts show, and nothing is read.
   await w.relist([{ ...RUN, stages: STAGES.map((s) => (s.id === "fix" ? { ...s, text: "Own " + "o".repeat(150) } : s)) }]);
@@ -407,10 +405,10 @@ test("an older run whose entry has no texts hash renders, and reads nothing", as
 const A = { fix: "Alpha " + "a".repeat(150) }, B = { fix: "Beta " + "b".repeat(150) }, cutFix = (t) => cutOf({ fix: t.fix });
 const holding = async (hash, texts, more = {}) => { const w = await world({ runs: [SHORT(cutFix(texts), hash)], texts, hash, ...more }); w.held = []; return w; };
 const entry = (w, hash, texts) => { w.runs = [SHORT(cutFix(texts), hash)]; return w.relist(); }; // the list moves on; the helper's log is as it is
-const retry = (view) => { // the redraw that the delay set, after the delay
-  const real = Date.now, [, fire] = view.cx.timers.find(([ms]) => ms === 10e3), before = view.cx.redraws;
-  Date.now = () => real() + 11e3;
-  try { fire(view.cx); assert.ok(view.cx.redraws > before, "it redraws by itself"); return view.draw(); } finally { Date.now = real; }
+const retry = async (view) => { // what the delay set goes off, with no redraw of the view
+  for (const [ms, fire] of view.cx.timers.filter(([ms]) => ms === 10e3)) fire(view.cx);
+  await settle();
+  return view.draw();
 };
 const asked = (w) => w.held.length;
 
@@ -513,6 +511,40 @@ test("a failed read is asked for again by a redraw that the delay sets, once, an
   assert.equal(w.calls.filter(([name]) => name === "texts").length, 2);
   await view.draw(); await view.draw();
   assert.equal(view.cx.timers.filter(([ms]) => ms === 10e3).length, 1, "none is set once the texts are there");
+});
+
+test("Past runs: a failed read is tried again by its timer alone, with no redraw and no load; not once the run isn't cut any more", async () => {
+  const w = await world({ runs: [SHORT(cutFix(A), "hA")], texts: A, hash: "hA", place: UNKNOWN });
+  w.textsFail = true;
+  const view = await w.open("list", { overlay: "o1" }), reads = () => w.calls.filter(([name]) => name === "texts").length;
+  assert.equal(reads(), 1);
+  lacks(byId(await view.draw(), "detail"), A.fix);
+  w.textsFail = false;
+  await retry(view); // nothing draws the details with a load: only the timer reads
+  assert.equal(reads(), 2);
+  has(byId(await view.draw(), "detail"), A.fix);
+  assert.equal(view.cx.timers.filter(([ms]) => ms === 10e3).length, 1, "no timer is set again");
+  // The run isn't cut any more when the delay ends: nothing is read.
+  const x = await world({ runs: [SHORT(cutFix(A), "hA")], texts: A, hash: "hA", place: UNKNOWN });
+  x.textsFail = true;
+  const second = await x.open("list", { overlay: "o1" });
+  await x.relist([{ ...RUN, stages: STAGES.map((s) => (s.id === "fix" ? { ...s, text: A.fix } : s)) }]);
+  x.textsFail = false;
+  await retry(second);
+  assert.equal(x.calls.filter(([name]) => name === "texts").length, 1);
+  has(byId(await second.draw(), "detail"), A.fix);
+});
+
+test("the timer of another run's failed read reads nothing for the run that is shown now", async () => {
+  const other = { ...RUN, id: "b", dir: "/runs/b", created: NOW, short: true, textHash: "hA", events: [], stages: cutFix(B) };
+  const w = await holding("hA", A), view = await w.open("run"), reads = () => w.calls.filter(([name]) => name === "texts").length;
+  w.textsFail = true; const held = w.held; w.held = null;
+  await view.draw(); // a's read fails: a timer is set
+  w.textsFail = false; w.held = held;
+  w.runs = [other]; await w.relist(); await view.draw(); // b, which has the same hash, is being read
+  assert.equal(reads(), 2);
+  await retry(view);
+  assert.equal(reads(), 2, "b isn't read twice");
 });
 
 test("the selected stage has its row after an answer ('Answer sent') and before anything has started", async () => {

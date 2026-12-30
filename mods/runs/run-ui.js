@@ -142,26 +142,25 @@ export const reviewButton = (t, r, c) => c.review
 /**
  * An older run that is still going comes in the list with each stage's text cut, and a `textHash` of the whole ones.
  * This reads them, and keeps what it read only when it has the hash of the latest entry, whatever the order of the answers.
+ * A read that failed or didn't fit is tried again after a while by its own timer: that works in every view, whether or
+ * not it calls load again. The timer ends with its view (its cx throws then) and stops being set once nothing is left to read.
  */
 export class FullTexts {
-  // got: the helper's { texts, textHash }; until: hash -> when it may be asked for again (never, while a read for it is on its way)
-  constructor() { this.id = null; this.got = null; this.latest = null; this.until = {}; }
+  // got: the helper's { texts, textHash }; busy: the hashes with a read on its way or waiting out the delay; last: the entry given last
+  constructor() { this.id = null; this.got = null; this.latest = null; this.busy = new Set(); this.last = null; }
 
   load(r, cx) {
+    this.last = r; // what the timer reads again for, also when r is no longer short
     if (!r.short || !r.textHash || checking()) return;
-    if (this.id !== r.id) Object.assign(this, { id: r.id, got: null, until: {} });
+    if (this.id !== r.id) Object.assign(this, { id: r.id, got: null, busy: new Set() });
     const key = this.latest = r.textHash;
-    if (this.got?.textHash === key || Date.now() < (this.until[key] ?? 0)) return;
-    this.until[key] = Infinity;
+    if (this.got?.textHash === key || this.busy.has(key)) return;
+    this.busy.add(key);
     cx.spawn(async (cx) => {
       const got = await command(["texts", r.id]).catch(() => null);
       if (this.id !== r.id) return; // another run is shown now
-      if (got?.textHash === this.latest) { this.got = got; delete this.until[key]; }
-      else {
-        // Failed, or not the latest: this hash is asked for again after a while, which a redraw is set for.
-        this.until[key] = Date.now() + TEXTS_RETRY_MS;
-        cx.timer.after(TEXTS_RETRY_MS, (cx) => cx.notify());
-      }
+      if (got?.textHash === this.latest) { this.got = got; this.busy.delete(key); }
+      else cx.timer.after(TEXTS_RETRY_MS, (cx) => { if (this.id === r.id) { this.busy.delete(key); this.load(this.last, cx); } }); // failed, or not the latest
       cx.notify();
     });
   }
