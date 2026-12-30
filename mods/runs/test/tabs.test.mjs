@@ -64,13 +64,14 @@ test("tabs: Run and Issue are offered only in a space with a run", async () => {
 
 test("tabs: Factory comes first in every space, opens the whole window and leaves the panel alone", async () => {
   const w = await world({ runs: DONE, shown: "files" }), opened = [], { run } = host;
+  host.readTextFile = async () => "{}"; // every mod is linked; missing.test.mjs has the rest
   host.run = (name, args) => { if (name === "mod.open") opened.push(args.name); else run(name, args); };
   for (const id of ["s1", "s2"]) {
     w.go(id);
     const ids = all(w.draw()).map((el) => called(el, "id")?.[0]).filter((x) => x === "factory" || x?.startsWith("panel-"));
     assert.equal(ids[0], "factory");
     const before = w.shows();
-    click(w.draw(), "factory", w.cx);
+    click(w.draw(), "factory", w.cx); await settle();
     assert.deepEqual([w.settled(), w.shows()], [[], before]);
   }
   assert.deepEqual(opened, ["factory", "factory"]);

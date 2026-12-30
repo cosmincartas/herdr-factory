@@ -6,6 +6,10 @@ import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, prop
 const KNOWN = "new-menu.agents";
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+// factory-tabs keeps the list of this repository's mods that aren't linked, and asks to link them.
+const newSpace = () => (shared("herdr-factory.missing") ?? []).includes("issues") ? run("factory-tabs.missing:issues")
+  : openOverlay({ mod: "issues", kind: "dialog", modal: true, width: 1040, height: 680 });
+
 function shortcut(name) {
   const k = keys().find(b => b.section === "global" && b.action === name);
   if (!k?.keys.trim()) return "";
@@ -74,7 +78,7 @@ export default class NewMenu extends View {
           () => run("tab.new", { name: a.name, space: space?.id, argv: a.run }), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))
         .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : "Checking installed agents…"))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
-      .child(this.row("space", div().w(14).child("+"), "New space…", () => openOverlay({ mod: "issues", kind: "dialog", modal: true, width: 1040, height: 680 }), shortcut("mod.open:issues")))
+      .child(this.row("space", div().w(14).child("+"), "New space…", newSpace, shortcut("mod.open:issues")))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "factory-worktree", kind: "dialog", width: 460, height: 420, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))
       .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "factory-worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)));
   }
