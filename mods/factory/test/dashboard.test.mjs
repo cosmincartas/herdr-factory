@@ -323,6 +323,16 @@ test("details: a stage's text in full, and the working one's text once", async (
   assert.ok(s.$("stop"), "it keeps Stop");
 });
 
+test("details: an older run that is still going shows its stages' whole texts", async () => {
+  const whole = "Whole result words ".repeat(12).trim(), cut = whole.slice(0, 100) + "…";
+  const stages = STAGES().map((s) => (s.id === "prepare" ? { ...s, text: cut } : s));
+  const s = await open({ runs: [run("w", { short: true, changed: 5, events: [], stages })], terminals: [lead("w")],
+    helper: (args) => (args[1] === "texts" ? { code: 0, stdout: JSON.stringify({ texts: { prepare: whole } }) } : null) });
+  await s.tap("card-w");
+  await s.tap("card-w");
+  assert.ok(s.text("run-detail").includes(whole), s.text("run-detail"));
+});
+
 const FEATURE = { runbook: "feature", runbookTitle: "Build a feature" };
 
 test("runbook buttons, project and search combine; counts follow them; the state filter is gone", async () => {

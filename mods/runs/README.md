@@ -136,12 +136,14 @@ Above the terminals of a space with a run, a **strip** shows the issue, the runb
 (press twice). Click a stage to see it in the Run tab. While the Run tab isn't open (another tab of the side panel is in
 front, or the panel is hidden), a run that asks you something has its question in the strip in place of the stages, with
 **Answer**, which opens the terminal that waits for you: you answer there. At an approval gate it is **Review** instead.
-Click the question to open the Run tab. With the Run tab open, the strip shows the stages and the tab has the question;
-a layout that has no strip or Run tab to show it keeps the question in the strip. To do without the strip, choose
+Click the question to open the Run tab. When no Run tab is in front (also when the layout isn't known), the strip keeps the
+question. With the Run tab open, the strip shows the stages only, and the tab has the question and how the run stands
+(failed, stopped, ready to push). To do without the strip, choose
 **Run tab only** under Settings > Look > Run stages: the tab then has the title and the stages too.
 
 In the space's side panel (the tabs at the right end of the tab row, only in a space with a run), the strip and the Run tab
-say each thing once: the title, how the run stands, and **Stop** are in the strip, and not again in the tab.
+say each thing once: the title and **Stop** are in the strip and not again in the tab, and how the run stands is in the tab
+while it is open (the strip says it again only when the tab is closed).
 
 - **Run:** first what happens now, or the question with **Answer** or **Review**: the text, and under it the stage and
   its time. A failed run says why, a stopped one at which stage, and a finished one how it ended, with its report right
@@ -150,8 +152,8 @@ say each thing once: the title, how the run stands, and **Stop** are in the stri
   Under them two folds, shut until you open them and open as you left them while the run goes on: what the agent was told
   for the selected stage (the runbook's text; for a run from before that was kept, today's if the stages still match) and
   the branch and where it started. A run on a goal also shows the goal; a run that isn't done shows the report last, then
-  **Past runs…**. Click a stage to select it: its row is marked, and the first fold is about it; a stage that hasn't started
-  is a row of its own. Click the current one to follow the run again. **Stop** and an error (Stop that failed, runs that
+  **Past runs…**. Click a stage to select it: its row is marked, and the first fold is about it; a selected stage that the
+  list above doesn't show (not started, or whose own text the box leaves out) is a row of its own. Click the current one to follow the run again. **Stop** and an error (Stop that failed, runs that
   couldn't be read) are in the tab only when there is no strip above the terminals; the error is then under what
   happens now and never in place of the question. With the strip, they are in its first row.
 - **Issue:** the issue's text as it was at the start, and a button that opens it in the browser. Not for a goal.

@@ -3,12 +3,13 @@
 
 import { div } from "gpui-kit";
 import { h_flex, TextView, v_flex } from "gpui-base";
-import { exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
+import { checking, exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
 import { bars, currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
-import { command, refresh, runsNow, selectStage } from "./run-store.js";
+import { command, refresh, runsNow, selectStage, setStopError, stopError } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
 const STOP_MS = 5000; // how long Stop waits for its second press
+const TEXTS_RETRY_MS = 10e3; // before a failed read of an older run's texts is tried again
 
 /** The run of the space that is shown, or null. */
 export function activeRun() {
@@ -137,12 +138,39 @@ export const answerButton = (t, c) => c.kind === "needs" && c.terminal
 export const reviewButton = (t, r, c) => c.review
   ? button("review", "Review", () => openOverlay(reviewWindow(r.id, props()?.overlay)), t, true).tooltip("Read it, then approve or comment") : null;
 
+/**
+ * An older run that is still going comes in the list with each stage's text cut. This reads the whole texts,
+ * again whenever the run's last change moves on (a failed read after a while), and puts them in place.
+ */
+export class FullTexts {
+  constructor() { this.id = null; this.key = null; this.texts = null; this.retryAt = 0; }
+
+  load(r, cx) {
+    if (!r.short || checking()) return;
+    if (this.id !== r.id) Object.assign(this, { id: r.id, key: null, texts: null, retryAt: 0 });
+    if (this.key === r.changed || Date.now() < this.retryAt) return;
+    this.retryAt = Date.now() + TEXTS_RETRY_MS; // also while the read is on its way
+    const key = r.changed;
+    cx.spawn(async (cx) => {
+      const got = await command(["texts", r.id]).catch(() => null);
+      if (got?.texts && this.id === r.id) Object.assign(this, { key, texts: got.texts, retryAt: 0 });
+      cx.notify();
+    });
+  }
+
+  /** `r` with the whole texts: only when they are of its latest change, and for a run that is still cut. */
+  apply(r) {
+    if (!r.short || this.id !== r.id || this.key !== r.changed) return r;
+    return { ...r, stages: r.stages.map((s) => ({ ...s, text: Object.hasOwn(this.texts, s.id) ? this.texts[s.id] : s.text })) };
+  }
+}
+
 /** Stop, which takes two presses. */
 export class Stopper {
-  constructor() { this.asked = null; this.failed = null; } // asked: the run whose Stop was pressed once; failed: { id, text }
+  constructor() { this.asked = null; } // the run whose Stop was pressed once
 
   /** Why a run couldn't be stopped, or "". */
-  error(r) { return r && this.failed?.id === r.id ? this.failed.text : ""; }
+  error(r) { return r ? stopError(r.id) : ""; }
 
   button(r, t) {
     return button("stop", this.asked === r.id ? "Press again to end its agents" : "Stop", (_e, cx) => this.press(r, cx), t);
@@ -156,10 +184,10 @@ export class Stopper {
       return cx.notify();
     }
     this.asked = null;
-    this.failed = null;
+    setStopError(r.id, "");
     cx.notify();
     cx.spawn(async (cx) => {
-      try { await command(["stop", r.id]); } catch (e) { this.failed = { id: r.id, text: e.message }; }
+      try { await command(["stop", r.id]); } catch (e) { setStopError(r.id, e.message); }
       refresh();
       cx.notify();
     });

@@ -169,8 +169,8 @@ test("a stage that nobody works on any more shows the run's state, in the Run ta
     const stages = STAGES("working"), r = { ...RUNS[id], stages };
     for (const part of ["run", "list"]) {
       const tree = await (await view({ part }, colors, { runs: [r], active: id })).draw(), row = byId(tree, `stage-${id}review`);
-      // The Run tab lists finished stages: the one that is being worked on, or that waited for the person, is what the state box says.
-      if (part === "run" && id !== "failed") assert.equal(row, null, `${id} isn't finished`);
+      // The Run tab lists finished stages. The one being worked on is what the state box says; the selected one that the box leaves out has a row.
+      if (part === "run" && id === "working") assert.equal(row, null, "its text is in the box");
       else {
         assert.ok(all(row).some((x) => says(x) === sign), `${part} ${id}: ${says(row)}`);
         // The text of the stage that the run's state says already isn't said again.

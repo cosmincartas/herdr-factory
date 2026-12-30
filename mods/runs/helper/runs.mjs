@@ -165,7 +165,8 @@ const goingRuns = async (at) => (await everyRun(at)).map((x) => x.run).filter((r
 
 /** An older run that is still going, as the list has it: its question in full, the start of each stage's text, no events. */
 const short = (run) => ({
-  ...run, short: true, events: [],
+  // `changed`: when the last event came, which a stage's text that changes beyond its cut always moves.
+  ...run, short: true, changed: run.events.at(-1)?.at ?? null, events: [],
   stages: run.stages.map((s) => ({ ...s, text: s.text?.length > SHORT_TEXT ? s.text.slice(0, SHORT_TEXT) + "…" : s.text })),
 });
 

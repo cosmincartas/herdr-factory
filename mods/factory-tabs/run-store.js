@@ -24,8 +24,16 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   waiters: [], // wakes the copies that wait for a change
   stage: {}, // run id -> the stage the person selected
   answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
+  stops: {}, // run id -> why its Stop failed, see stopError
   reviews: {}, // run id/review id -> { answer, at, error }: the last answer pressed in the review window, see reviewOf
 });
+
+/** Why a run couldn't be stopped, or "": for every view, so that the one that has Stop now shows it. */
+export const stopError = (id) => store().stops?.[id] ?? "";
+export function setStopError(id, text) {
+  (store().stops ??= {})[id] = text; // a store made by an older copy has none
+  changed();
+}
 
 /** Every run, or null before the first list. */
 export const runsNow = () => settled(store().runs, store().runs && terminals(), Date.now());

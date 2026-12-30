@@ -7,17 +7,14 @@ import { checking, layout, layoutOptions, openOverlay, terminals } from "herdr";
 import { agentsOf, condition, currentStage, duration, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command, runsError, runsNow, selectedStage } from "./run-store.js";
 import { showing, stageButton } from "./strip.js";
-import { Stopper, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
+import { FullTexts, Stopper, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
 
 // A plain button's hover is see-through: over the filled panel it needs the page behind it.
 const backed = (b, t) => div().flex_none().rounded(6).bg(t.background).child(b);
 
 const FINISHED = ["done", "skipped", "failed"];
 // What an agent does, from the status Herdr reports.
-const doing = (x) => ({ blocked: "needs you", working: "working", error: "error" })[x.status] ?? (x.status ? "waiting" : "starting");
-
-/** An older run's list entry cuts each stage's text: the full texts, once read, in its place. */
-const whole = (r, texts) => (texts ? { ...r, stages: r.stages.map((s) => ({ ...s, text: texts[s.id] ?? s.text })) } : r);
+const doing = (x) => ({ blocked: "needs you", working: "working", error: "error", done: "done" })[x.status] ?? (x.status ? "waiting" : "starting");
 
 const pastRuns = (t) => div().id("past-runs").text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
   .on_click(() => openOverlay({ mod: "runs", kind: "dialog", width: 0.8, height: 0.8, props: { part: "list" } })).child("Past runs…");
@@ -26,33 +23,26 @@ export class RunView {
   constructor(id = null) {
     this.id = id;
     this.stopper = new Stopper();
-    this.read = {}; // the shown run's { id, stages, problem, goal, report, reportAt, texts, textsFor }
+    this.read = {}; // the shown run's { id, stages, problem, goal, report, reportAt }
+    this.texts = new FullTexts(); // an older run's list entry cuts its stages' texts
     this.unfolded = new Set(); // "<run id>/<fold>": the folds that were opened stay open while the run is updated
   }
 
   run() { return this.id ? runsNow()?.find((r) => r.id === this.id) ?? null : activeRun(); }
 
-  /** What the list of runs leaves out: the runbook's text per stage and the goal, once, the report when it changes, and an older run's whole texts. */
+  /** What the list of runs leaves out: the runbook's text per stage and the goal, once, and the report when it changes. */
   load(r, cx) {
+    this.texts.load(r, cx);
     if (checking()) return;
     if (this.read.id !== r.id) {
-      const read = (this.read = { id: r.id, stages: undefined, problem: "", goal: "", report: "", reportAt: null, texts: null, textsFor: null });
+      const read = (this.read = { id: r.id, stages: undefined, problem: "", goal: "", report: "", reportAt: null, });
       if (!r.issue) cx.spawn(async (cx) => { read.goal = await readRunFile(r, "goal.md"); cx.notify(); });
       cx.spawn(async (cx) => {
         try { read.stages = (await command(["stages", r.id])).stages; } catch (e) { read.stages = null; read.problem = e.message; }
         cx.notify();
       });
     }
-    const read = this.read, key = r.short ? JSON.stringify(r.stages) : null;
-    if (key && read.textsFor !== key) {
-      read.textsFor = key;
-      cx.spawn(async (cx) => {
-        // The cut texts show meanwhile, and when this fails.
-        const got = await command(["texts", r.id]).catch(() => null);
-        if (got?.texts && read.textsFor === key) read.texts = got.texts;
-        cx.notify();
-      });
-    }
+    const read = this.read;
     if (read.reportAt === r.reportAt) return;
     read.reportAt = r.reportAt;
     cx.spawn(async (cx) => { read.report = r.reportAt ? await readRunFile(r, "report.md") : ""; cx.notify(); });
@@ -92,7 +82,7 @@ export class RunView {
       .child(div().text_color(t.muted).child(!runsNow() ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
       .child(pastRuns(t)));
     this.load(shown, cx);
-    const r = whole(shown, this.read.texts);
+    const r = this.texts.apply(shown);
     const goal = r.issue ? "" : this.read.goal?.trim();
     const now = Date.now(), all = terminals(), c = condition(r, all, now);
     const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
@@ -107,7 +97,11 @@ export class RunView {
     const ended = (s) => s.ended ?? over ?? now;
     const finished = stages.filter((s) => FINISHED.includes(s.state)).reverse().sort((a, b) => ended(b) - ended(a));
     const next = stages.filter((s) => s.state === "waiting");
-    const row = (s, shows = s) => stageRow(t, r, shows, over, c.text)
+    // The selected stage that nothing else shows: one not started, or whose own text the box leaves out (a question, a stopped run, another working stage).
+    const own = selected && !FINISHED.includes(selected.state) && !(c.kind === "working" && selected.id === at?.id) && (selected.state === "waiting" || selected.text);
+    // Only the stage that the box takes its text from doesn't say it again.
+    const said = (s) => (s.id === at?.id && c.kind !== "stopped" ? c.text : null);
+    const row = (s, shows = s) => stageRow(t, r, shows, over, said(s))
       .px(6).py(4).mx(-6).rounded(5).cursor_pointer().bg(s === selected ? t.selected : t.background)
       .hover((x) => x.bg(t.hover)).on_click(() => pickStage(r, s));
     const live = [...agentsOf(r, all).map((x) => [x, label(x)]), [orchestratorOf(r, all), "orchestrator"]].filter(([x]) => x?.state === "live");
@@ -131,7 +125,7 @@ export class RunView {
       .when(live.length > 0, (el) => el.child(v_flex().gap(7).child(heading(t, "Agents")).children(live.map(([x, name]) => this.agent(t, x, name)))))
       .when(finished.length > 0, (el) => el.child(v_flex().gap(1).child(heading(t, "Finished").mb(4)).children(finished.map((s) => row(s)))))
       .when(next.length > 0, (el) => el.child(div().text_color(t.muted).child("Next: " + next.map((s) => s.id).join(", "))))
-      .when(selected?.state === "waiting", (el) => el.child(row(selected, { ...selected, text: "not started" })))
+      .when(!!own, (el) => el.child(row(selected, selected.state === "waiting" ? { ...selected, text: "not started" } : selected)))
       .when(!!selected, (el) => el.child(v_flex().gap(8).pt(10).border_t(1).border_color(t.border)
         .child(this.fold(t, r, "told", "What the agent was told for " + selected.id, this.told(t, r, selected)))
         .child(this.fold(t, r, "branch", "Branch and start point", v_flex().gap(3).text_size(12).text_color(t.muted)
