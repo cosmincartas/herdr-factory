@@ -15,16 +15,15 @@ export const HERE = ""; // the machine choice for this computer: no machine's na
 const endOf = (run) => run.ended ?? run.events?.at(-1)?.at ?? run.created;
 
 /**
- * The project whose root is in the same repository as the run's `repo`, or null. `keyOf(folder)`: the
+ * The project whose root is in the same repository as the run's `repo`, or null. `keyOf(folder, machine)`: the
  * folder's repository, null when git didn't say. Then the path counts: a bare repository, which runs
  * made from its worktrees name, is its own key and git says nothing inside it. A run and its project are on
- * the same machine; on another one the path decides, as git is only asked here.
+ * the same machine.
  */
 export function projectOf(run, all, keyOf) {
   const projects = all.filter((p) => (p.machine ?? null) === (run.machine ?? null));
-  if (run.machine) return projects.find((p) => p.root === run.repo) ?? null;
-  const key = keyOf(run.repo) ?? run.repo;
-  return projects.find((p) => p.root === run.repo) ?? (key && projects.find((p) => keyOf(p.root) === key)) ?? null;
+  const key = keyOf(run.repo, run.machine ?? null) ?? run.repo;
+  return projects.find((p) => p.root === run.repo) ?? (key && projects.find((p) => keyOf(p.root, run.machine ?? null) === key)) ?? null;
 }
 
 /** The name of a repository that is no project's. A bare one's folder is .bare inside it. */

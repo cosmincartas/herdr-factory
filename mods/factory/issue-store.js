@@ -1,20 +1,19 @@
 // Where the Issues tab's list comes from: project-issues.json, and the helper of mods/issues that
 // writes it. The same helper answers an open issue's comments, which are kept in memory only. Also what
 // leaves the screen: a web page, or a terminal for a new login. With a machine, all of it is that one's:
-// the file, the helper and its logins; its project ids get the machine's name, as in far.js.
+// the file, the helper and its logins; its project ids get the machine's name, as in store.js.
 
-import { exec, home, run, spaces } from "herdr";
+import { exec, run, spaces } from "herdr";
+import { homeOf } from "./files.js";
 import { PROVIDERS, isWeb, signature, stale, wantsComments } from "./issues.js";
 import { idOn } from "./run-state.js";
-import { argvOf, placeOn, script } from "./run-store.js";
+import { argvOf, script } from "./run-store.js";
 
 const RUN_MS = 180000;
 const COMMENTS_MS = 60000;
 const DEBOUNCE_MS = 300;
 const KEPT = 50; // issues whose comments stay in memory
 const ISSUES = "mods/issues/helper/issues.mjs", AUTH = "mods/issues/helper/auth.mjs";
-/** The home folder there. */
-const homeOf = async (machine) => (machine ? (await placeOn(machine)).home : home());
 const issuesFile = (home) => home + "/.local/state/herdr-factory/project-issues.json";
 const projectsFile = (home) => home + "/.config/herdr-factory/projects.json";
 const why = (e) => String(e?.message ?? e).trim().slice(0, 300);
