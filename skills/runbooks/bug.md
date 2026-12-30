@@ -51,9 +51,10 @@ report: whether the review is complete, what it didn't cover, and a line per fin
 full report at that ID alone, never the whole report.
 
 Send the worker the accepted IDs and the paths of the full report and of the requirement as a correction, without
-repeating the evidence. Commit, then ask the same reviewer for a **Verification review** of the correction only. Give it
-the two commit IDs of the correction, the accepted IDs and the path of the worker's result, and ask for a short list
-again. At most 2 correction rounds; findings still open after that go to the person.
+repeating the evidence. Compare and commit as in `fix`, without reading the correction's diff either: the reviewer checks
+it. Then ask the same reviewer for a **Verification review** of the correction only. Give it the two commit IDs of the
+correction, the accepted IDs and the path of the worker's result, and ask for a short list again. At most 2 correction
+rounds; findings still open after that go to the person.
 
 ## verify
 
