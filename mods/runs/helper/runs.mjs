@@ -9,6 +9,7 @@
 //   node runs.mjs list                                            the newest runs (JSON), without reports or diffs
 //   node runs.mjs diff <run>                                      the size of its changes (JSON)
 //   node runs.mjs stages <run>                                    what its runbook says per stage (JSON)
+//   node runs.mjs texts <run>                                     each stage's text in full; `list` cuts an older run's (JSON)
 //   node runs.mjs instructions <run>                              the same as text, of the stages that are open now
 //   node runs.mjs stage <run> <stage> working|done|skipped|failed [text]
 //                              with a flow also [--result agents/<name>/<file>]… [--exception <question id>]
@@ -1039,6 +1040,12 @@ export function startWords(words) {
   return out;
 }
 
+/** Each stage's text in full: what `list` cuts short for an older run that is still going. */
+export async function runTexts(id, at = paths()) {
+  const dir = folder(at, id), run = fold(await known(dir, id), await readEvents(dir));
+  return Object.fromEntries(run.stages.filter((s) => s.text).map((s) => [s.id, s.text]));
+}
+
 function checkWords({ root, worktree, branch, folder, base }) {
   if (root !== undefined && worktree !== undefined) throw new Error("--root doesn't go with --worktree");
   if (branch !== undefined && root === undefined) throw new Error("--branch needs --root");
@@ -1063,6 +1070,7 @@ async function main() {
     case "stages": return print({ stages: await runStages(id) });
     case "instructions": return process.stdout.write((await instructions(id)) + "\n");
     case "reviews": return print({ reviews: await runReviews(id) });
+    case "texts": return print({ texts: await runTexts(id) });
     case "stage": {
       // Only a run with a flow has options among its words: without one every word is text, as it was.
       const { flow } = await known(folder(paths(), id), id);
@@ -1111,7 +1119,7 @@ async function main() {
       return;
     }
     case "review": return review(id, { review: a, answer: b, text: flag("--text") });
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|stage|note|finish|show|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|texts|stage|note|finish|show|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
   }
 }
 

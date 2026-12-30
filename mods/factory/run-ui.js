@@ -2,7 +2,7 @@
 // Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
 import { div } from "gpui-kit";
-import { h_flex, TextView } from "gpui-base";
+import { h_flex, TextView, v_flex } from "gpui-base";
 import { exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
 import { bars, currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
 import { command, refresh, runsNow, selectStage } from "./run-store.js";
@@ -100,15 +100,20 @@ export const stagesNow = (r, kind) => bars(r, kind).map((b, i) => ({ ...r.stages
 // What a row says besides its text, for a state that the person shouldn't read off the mark alone.
 const ROW_WORDS = { needs: "asks you", failed: "failed", stopped: "stopped", skipped: "skipped" };
 
-/** `ended`: when the run ended, for a stage it left unfinished. `clip`: one line, for a narrow view. */
-export function stageRow(t, r, s, ended, clip = false) {
+/**
+ * A stage: its name and time, and under them its text in full, which wraps. `ended`: when the run ended, for a stage it
+ * left unfinished. `said`: what the view says already, which the row doesn't say again.
+ */
+export function stageRow(t, r, s, ended, said = null) {
   const time = s.started && (s.ended ?? ended ?? Date.now()) - s.started;
+  const text = [ROW_WORDS[s.state], s.text !== said && s.text].filter(Boolean).join(" · ");
   // The mark is 14 px high: 3 px down, it is level with the first line.
-  return h_flex().id("stage-" + r.id + s.id).gap(8).items_start().text_size(13).line_height("20px")
-    .child(mark(t, s.state).mt(3))
-    .child(div().flex_none().w(84).text_color(s.state === "waiting" ? t.muted : t.foreground).when(s.state === "working", (el) => el.font_semibold()).child(s.id))
-    .child(div().flex_1().min_w(0).when(clip, (el) => el.truncate()).text_color(t.muted).child([ROW_WORDS[s.state], s.text].filter(Boolean).join(" · ")))
-    .when(!!time, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(duration(time))));
+  return v_flex().id("stage-" + r.id + s.id).gap(1).text_size(13).line_height("20px")
+    .child(h_flex().gap(8).items_start()
+      .child(mark(t, s.state).mt(3))
+      .child(div().flex_1().min_w(0).text_color(s.state === "waiting" ? t.muted : t.foreground).when(s.state === "working", (el) => el.font_semibold()).child(s.id))
+      .when(!!time, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(duration(time)))))
+    .when(!!text, (el) => el.child(div().min_w(0).pl(22).text_color(t.muted).child(text)));
 }
 
 /** Only web addresses: an issue's text can name any other handler of the desktop. */

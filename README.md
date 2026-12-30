@@ -32,8 +32,8 @@ Herdr's `main` layout plus:
   Claude (ACP). Its **From an issue…** button opens the Factory on the current space's project.
 - **Factory runs** (`runs`, `skills/runbooks/`): agents work through an issue by a runbook, in a worktree of its own.
   In the sidebar, a run's space shows its stages and whether it asks you something. A strip above its
-  terminals shows the stages and the question, with an **Answer** button that opens its terminal; its **Run**
-  and **Issue** tabs beside Files and Changes show the rest. **Hand to the factory…**, above Changes and in a
+  terminals shows the title and the stages, and the question with an **Answer** button that opens its terminal while the
+  Run tab isn't open; its **Run** and **Issue** tabs beside Files and Changes show the rest, each thing once. **Hand to the factory…**, above Changes and in a
   space's menu, has agents go on from what you committed there, with a goal you write. With an approval gate on, a
   run stops with its specs, implementation plan or fix path until you **Review** it: approve, or comment.
 - **Factory**, in front of Files and Changes: a screen over the whole window with your projects, each a

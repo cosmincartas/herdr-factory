@@ -233,7 +233,7 @@
     "run_strip": {
       "kind": "choice",
       "label": "Run stages",
-      "description": "Where a factory run's stages and question show.",
+      "description": "Where a factory run's title and stages show: above the terminals, or in the Run tab only.",
       "default": "strip",
       "choices": [
         {

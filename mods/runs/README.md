@@ -22,8 +22,8 @@ The dialog shows the branch and folder beforehand: when that name is taken
 or the folder would be another one by then, the start fails and the dialog shows the new ones. It also fails when the root is gone or isn't in a git repository.
 A start that fails leaves no run, worktree or branch, except when its orchestrator can't be ended (see below).
 
-Closing that pane, tab or space leaves the orchestrator and its agents running: **Orchestrator** in the strip or the
-Run tab shows it again. Once the run is over, it ends 10 seconds after nothing shows it any more. When it is
+Closing that pane, tab or space leaves the orchestrator and its agents running: **Orchestrator** in the strip, or **Open terminal** beside it in the
+Run tab, shows it again. Once the run is over, it ends 10 seconds after nothing shows it any more. When it is
 stopped or killed, what shows it closes too; when it exits by itself, a plain shell stays there. One that ends without
 finishing its run (a crash, a kill) leaves a failed run, which is no longer in the way of another. A run that was
 started with its orchestrator in a pane of its own stays as it was: closing that pane ends it.
@@ -99,7 +99,7 @@ flows, accepts every step, and gets the whole runbook in its brief.
 
 A run can stop for your approval at its specs, implementation plan or fix path. Which gates are on is set in the
 [Factory](../factory/README.md); a run keeps the ones it started with. A run that waits at a gate asks you, says which
-gate it is, and has **Review** in place of **Answer**: on the strip, the Run tab, its details and the Factory's
+gate it is, and has **Review** in place of **Answer**: on the strip (while the Run tab isn't open), the Run tab, its details and the Factory's
 Dashboard. It opens one window over what you are looking at.
 
 The window shows the document as the orchestrator reported it, with **Approve** and **Add Comment**. A comment is one
@@ -119,7 +119,7 @@ Hand to the factory shows, under the runbook, the gates the run will stop at.
 
 Each state has a mark of its own, so that colour is never all that tells it: `!` asks you, `✕` failed, `–` stopped, `●`
 working (it pulses), `✓` done, `○` not started or idle. Only what asks you is filled in the theme's `blocked` colour: the
-question in the strip, the Run tab and a run's details. A failed run or an error has a red `✕` and ordinary words; a
+question in the strip or the Run tab (whichever shows it) and a run's details. A failed run or an error has a red `✕` and ordinary words; a
 warning has a plain `!`. A stage's bar is filled when done or being worked on, and hollow before; a failed or stopped one
 has its mark in place of the bar. A selected item has another fill, never another border. In the sidebar the filled
 `asks you` stands for the `!`, and the dot of a working run doesn't pulse.
@@ -133,18 +133,27 @@ A run belongs to the space it was started in. When that space is closed, it belo
 open in its worktree. With several runs, the newest shows.
 
 Above the terminals of a space with a run, a **strip** shows the issue, the runbook, the time, the stages and **Stop**
-(press twice). Click a stage to see it in the Run tab. When the run asks you something, the question takes the place of
-the stages, with **Answer**, which opens the terminal that waits for you: you answer there. At an approval
-gate it is **Review** instead. Click the
-question to read it in full in the Run tab. To do without the strip, choose **Run tab only** under Settings > Look >
-Run stages.
+(press twice). Click a stage to see it in the Run tab. While the Run tab isn't open (another tab of the side panel is in
+front, or the panel is hidden), a run that asks you something has its question in the strip in place of the stages, with
+**Answer**, which opens the terminal that waits for you: you answer there. At an approval gate it is **Review** instead.
+Click the question to open the Run tab. With the Run tab open, the strip shows the stages and the tab has the question;
+a layout that has no strip or Run tab to show it keeps the question in the strip. To do without the strip, choose
+**Run tab only** under Settings > Look > Run stages: the tab then has the title and the stages too.
 
-In the space's side panel (the tabs at the right end of the tab row, only in a space with a run):
+In the space's side panel (the tabs at the right end of the tab row, only in a space with a run), the strip and the Run tab
+say each thing once: the title, how the run stands, and **Stop** are in the strip, and not again in the tab.
 
-- **Run:** the state, the question in full with **Answer** or **Review**, buttons that open the terminals, **Stop**, the
-  stages, and the report. Click a stage to read what the runbook asks of it and what came out; click the current one to
-  follow the run again. The runbook's text is the one the run started with. For a run from before that was kept, it is
-  today's if the stages still match. For a run on a goal it also shows the goal.
+- **Run:** first what happens now, or the question with **Answer** or **Review**: the text, and under it the stage and
+  its time. A failed run says why, a stopped one at which stage, and a finished one how it ended, with its report right
+  after. Then the agents that are alive, with **Open terminal** (the orchestrator last, with what it does), the stages
+  that are finished, newest first, each with its result in full, and the stages that haven't started: "Next: …".
+  Under them two folds, shut until you open them and open as you left them while the run goes on: what the agent was told
+  for the selected stage (the runbook's text; for a run from before that was kept, today's if the stages still match) and
+  the branch and where it started. A run on a goal also shows the goal; a run that isn't done shows the report last, then
+  **Past runs…**. Click a stage to select it: its row is marked, and the first fold is about it; a stage that hasn't started
+  is a row of its own. Click the current one to follow the run again. **Stop** and an error (Stop that failed, runs that
+  couldn't be read) are in the tab only when there is no strip above the terminals; the error is then under what
+  happens now and never in place of the question. With the strip, they are in its first row.
 - **Issue:** the issue's text as it was at the start, and a button that opens it in the browser. Not for a goal.
 
 **Past runs…**, at the foot of the Run tab and on the Factory's Dashboard, lists the newest 200 runs and older ones that
@@ -213,13 +222,14 @@ cp mods/runs/run-{state,store,ui,detail}.js mods/factory/
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
 follow in short: without events, and with the start of each stage's text. The oldest of those are left out when the list
 would pass 6 MiB, because Herdr reads at most 8. Each run keeps its last 3 reviews there (one in short), with notes and
-comments cut to 200 characters; `reviews` gives all of one run's, which its details and the review window read. `diff` gives the size of one run's changes, and `stages` what its
-runbook says per stage.
+comments cut to 200 characters; `reviews` gives all of one run's, which its details and the review window read. `diff` gives the size of one run's changes, `stages` what its
+runbook says per stage, and `texts` each stage's text in full, which the Run tab reads for an older run that is still going.
 
 ```sh
 node mods/runs/helper/runs.mjs list
 node mods/runs/helper/runs.mjs diff <run>
 node mods/runs/helper/runs.mjs stages <run>
+node mods/runs/helper/runs.mjs texts <run>
 node mods/runs/helper/runs.mjs reviews <run>
 node mods/runs/helper/runs.mjs show <run> --space <id>
 node mods/runs/helper/runs.mjs reap <run>

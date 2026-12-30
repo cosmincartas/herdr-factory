@@ -1404,3 +1404,14 @@ test("gate-answer: the words in single quotes, as the brief says, arrive as they
   execFileSync("sh", ["-c", `${join(w.dir, "progress")} gate-answer specs comment '${words.replaceAll("'", "'\\''")}'`], { stdio: "ignore" });
   assert.equal((await w.run()).answered.text, words);
 });
+
+test("texts: each stage's text in full, which list cuts for an older run; none for a stage without one, an error for an unknown run", async (t) => {
+  const w = await world(t), dir = join(w.at.runs, "r1"), long = "Long result words. ".repeat(20).trim();
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "run.json"), JSON.stringify({ id: "r1", created: 1, stages: ["prepare", "fix", "deliver"], issue: { key: "k", ref: "A#1", title: "T" }, worktree: "/w1", branch: "b" }));
+  const events = [{ type: "launched", at: 0, terminal: "t1", space: "s1" }, { type: "stage", at: 1, stage: "prepare", state: "done", text: long }, { type: "stage", at: 2, stage: "fix", state: "working", text: "Fixing" }];
+  await writeFile(join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.deepEqual(JSON.parse(cli("texts", "r1")), { texts: { prepare: long, fix: "Fixing" } });
+  assert.throws(() => cli("texts", "nope"), /no run nope/);
+});

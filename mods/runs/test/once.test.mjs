@@ -1,0 +1,295 @@
+// Each thing once: the strip and the Run tab together say a run's title, its state and Stop one time. Both layouts
+// (the strip above the terminals, and the Run tab alone), each state, and the Run tab's order, folds and full texts.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { all, byId, called, click, fakeCx, resetHost, says, settle } from "./fakes.mjs";
+
+const { default: Runs } = await import("../main.js");
+const { showing } = await import("../strip.js");
+const STORE = Symbol.for("herdr-factory.runs.v1");
+
+const STAGES = [
+  { id: "prepare", state: "done", started: 1, ended: 2, text: "Ready to go" },
+  { id: "fix", state: "working", started: 2, ended: null, text: "Fixing it" },
+  { id: "deliver", state: "waiting", started: null, ended: null, text: null },
+];
+const NOW = Date.now();
+const RUN = {
+  id: "a", dir: "/runs/a", created: NOW - 60e3, status: "running", text: null, space: "s1", worktree: "/w/a", terminal: "t1", runbookTitle: "Fix a bug", reportAt: null, events: [],
+  branch: "feat/x", startedFrom: "origin/main", issue: { ref: "Acme/Shop#7", title: "Checkout fails", url: "https://example.com/7" }, stages: STAGES,
+};
+const GATE = { id: "specs-1", gate: "specs", rev: 1, title: "Specs", file: "criteria.md", doc: "reviews/specs-1.md", sha256: "x", at: 1, note: "n" };
+const at = (state, text) => STAGES.map((s) => (s.id === "fix" ? { ...s, state, ended: state === "working" ? null : NOW, text } : s));
+// `once`: what the state says, which the strip and the tab together say one time. `button`: what answers it.
+const STATES = {
+  working: { run: RUN, once: "Fixing it", stop: 1 },
+  question: { run: { ...RUN, status: "needs-you", text: "Keep it?", asked: 9, options: ["Keep it", "Drop it"], answered: null }, once: "Keep it?", button: "answer", stop: 1 },
+  review: { run: { ...RUN, status: "needs-you", text: "Specs waits for your approval", asked: 5, options: [], answered: null, review: GATE, reviews: [{ ...GATE, answer: null }] }, once: "Specs waits for your approval", button: "review", stop: 1 },
+  failed: { run: { ...RUN, status: "failed", text: "Tests fail", ended: NOW, stages: at("failed", "Tests fail") }, once: "Tests fail", stop: 0 },
+  stopped: { run: { ...RUN, status: "stopped", ended: NOW }, once: "Stopped at fix", stop: 0 },
+  done: { run: { ...RUN, status: "done", text: "Fixed", ended: NOW, stages: at("done", "Bug repaired") }, once: "Fixed", stop: 0 },
+};
+const LEAD = { address: "t1", state: "live", status: "working", labels: { "factory.run": "a" } };
+const HELPER = { address: "t2", name: "worker-1", state: "live", status: "working", labels: { shepherd: "a" } };
+
+/** The layout's nodes as Herdr gives them: the strip, and the panel with a stack of tabs. */
+const tree = ({ strip = false, front = "run", panel = false, node = true } = {}) => ({
+  id: "root",
+  children: [...(node ? [{ id: "run-strip", hidden: strip }] : []), { id: "panel", hidden: panel, children: [{ id: "panel-body", type: "stack", active: front, children: ["files", "changes", "run", "issue"].map((id) => ({ id })) }] }],
+});
+// The strip with the Run tab in front, in a way it isn't, and the Run tab alone.
+const OPEN = { layout: tree() }, FILES = { layout: tree({ front: "files" }) }, HIDDEN = { layout: tree({ panel: true }) };
+const TAB_ONLY = { layout: tree({ strip: true }), option: "tab" }, NO_STRIP = { layout: tree({ node: false }) }, UNKNOWN = { layout: null };
+
+async function world({ runs = [RUN], terminals = [LEAD], place = OPEN, texts = {}, files = {}, listFails = false } = {}) {
+  const w = { runs, terminals, place, texts, files, listFails, calls: [], stopFails: null, props: null, cxs: [] };
+  resetHost({
+    props: () => w.props, terminals: () => w.terminals, panes: () => [{ pane: "p1", terminal: "t1" }],
+    spaces: () => ["s1", "s2"].map((id) => ({ id, folder: "/x", machine: null, active: id === "s1" })),
+    layout: () => w.place.layout, layoutOptions: () => ({ run_strip: w.place.option }),
+    readTextFile: async (path) => w.files[path] ?? null, run: () => {},
+    exec: async (cmd, args) => {
+      if (args[1] === "command -v node") return { code: 0, stdout: "/bin/node", stderr: "" };
+      const [name, ...rest] = cmd === "/bin/node" ? args.slice(1) : [cmd, ...args];
+      if (name === "list") return w.listFails ? { code: 1, stdout: "", stderr: "couldn't read the runs" } : { code: 0, stdout: JSON.stringify({ runs: w.runs }), stderr: "" };
+      w.calls.push([name, ...rest]);
+      if (name === "stop" && w.stopFails) return { code: 1, stdout: "", stderr: w.stopFails };
+      const out = { stages: { stages: { prepare: "Read it.", fix: "Change it.", deliver: "Hand over." } }, texts: { texts: w.texts }, diff: { diff: "1 file changed" } }[name];
+      return { code: 0, stdout: out ? JSON.stringify(out) : "", stderr: "" };
+    },
+  });
+  /** A copy of the mod: `draw` gives its tree after the reads that it started. */
+  w.open = async (part, more = {}) => {
+    w.props = { part, ...more };
+    const cx = fakeCx(), v = new Runs();
+    w.cxs.push(cx);
+    v.init(null, cx); await settle();
+    const draw = async () => { v.render(cx); await settle(); return v.render(cx); };
+    return { cx, draw };
+  };
+  w.relist = async (list) => {
+    if (list) w.runs = list;
+    const s = globalThis[STORE]; s.wanted = s.loadedAt + 1;
+    for (const cx of w.cxs) for (const [ms, f] of cx.timers) if (ms === 2000) f(cx);
+    await settle();
+  };
+  return w;
+}
+
+const count = (el, text) => says(el).split(text).length - 1;
+const ids = (el, id) => all(el).filter((x) => called(x, "id")?.[0] === id).length;
+const has = (el, ...texts) => { for (const x of texts) assert.ok(says(el).includes(x), `says "${x}":\n${says(el)}`); };
+const lacks = (el, ...texts) => { for (const x of texts) assert.ok(!says(el).includes(x), `doesn't say "${x}":\n${says(el)}`); };
+const order = (el, ...texts) => {
+  const s = says(el); let from = 0;
+  for (const x of texts) { const i = s.indexOf(x, from); assert.ok(i >= 0, `"${x}" comes after the one before it:\n${s}`); from = i + x.length; }
+};
+const clipped = (el, text) => all(el).filter((x) => says(x).includes(text) && called(x, "truncate"));
+
+test("showing: only a block that is there, not hidden and in front", () => {
+  const body = (active, hidden) => ({ id: "root", children: [{ id: "panel", hidden, children: [{ id: "panel-body", type: "stack", active, children: [{ id: "files" }, { id: "run" }] }] }] });
+  assert.equal(showing(body("run"), "run"), true);
+  assert.equal(showing(null, "run"), false);
+  assert.equal(showing(body("run"), "issue"), false, "not in the layout");
+  assert.equal(showing(body("files"), "run"), false, "another tab in front");
+  assert.equal(showing(body("run", true), "run"), false, "a hidden panel");
+  assert.equal(showing({ id: "root", hidden: true, children: body("run").children }, "run"), false, "a hidden ancestor");
+  const stack = body(undefined); delete stack.children[0].children[0].active;
+  assert.equal(showing(stack, "run"), false, "a stack without a choice shows its first child");
+  assert.equal(showing(stack, "files"), true);
+  assert.equal(showing({ id: "root", children: [{ id: "run" }] }, "run"), true, "not in a stack");
+});
+
+for (const [state, { run, once, button, stop }] of Object.entries(STATES)) {
+  test(`${state}, strip above the terminals and the Run tab in front: the title, the state and Stop show once`, async () => {
+    const w = await world({ runs: [run], terminals: [LEAD] });
+    const strip = await (await w.open("strip")).draw(), tab = await (await w.open("run")).draw();
+    assert.equal(count(strip, "Checkout fails") + count(tab, "Checkout fails"), 1, "title");
+    assert.equal(count(strip, once) + count(tab, once), 1, `${once}\n--- strip\n${says(strip)}\n--- tab\n${says(tab)}`);
+    assert.equal(ids(strip, "stop") + ids(tab, "stop"), stop, "Stop");
+    assert.equal(ids(strip, button ?? "none") + ids(tab, button ?? "none"), button ? 1 : 0, "its button");
+    // The strip has the reference, title, stages, time and Stop; the tab none of them as a header.
+    has(strip, "Acme/Shop#7", "Fix a bug · 1 min", "prepare", "fix", "deliver");
+    lacks(tab, "Acme/Shop#7", "Fix a bug");
+    assert.equal(all(tab).filter((x) => /^strip-stage-/.test(called(x, "id")?.[0] ?? "")).length, 0, "no second row of stage bars");
+    lacks(strip, "ready to push", "failed", "stopped", once); // the tab says how the run stands
+    assert.ok(byId(tab, "past-runs"));
+  });
+
+  for (const [place, name] of [[TAB_ONLY, "the Run tab only"], [NO_STRIP, "a layout without the strip"], [UNKNOWN, "a layout that isn't known"]]) {
+    test(`${state}, ${name}: the tab has the title, reference, time, stages and Stop, and what the strip would`, async () => {
+      const w = await world({ runs: [run], terminals: [LEAD], place });
+      const tab = await (await w.open("run")).draw();
+      assert.equal(count(tab, "Checkout fails"), 1);
+      has(tab, "Acme/Shop#7 · Fix a bug · 1 min", once);
+      assert.equal(count(tab, once), 1, says(tab));
+      for (const id of ["prepare", "fix", "deliver"]) assert.ok(byId(tab, "strip-stage-" + id), id);
+      assert.equal(ids(tab, "stop"), stop);
+      if (button) assert.equal(ids(tab, button), 1);
+      // What happens now comes before the agents and the finished stages.
+      order(tab, once, ...(says(tab).includes("Agents") ? ["Agents"] : []), "Finished");
+    });
+  }
+
+  if (!button) continue;
+  for (const [place, shows, name] of [[OPEN, false, "the Run tab in front"], [FILES, true, "another tab in front"], [HIDDEN, true, "the panel hidden"], [UNKNOWN, true, "a layout that isn't known"]]) {
+    test(`${state}, ${name}: the question ${shows ? "is in the strip" : "is only in the tab"}, with its button`, async () => {
+      const w = await world({ runs: [run], place });
+      const strip = await (await w.open("strip")).draw(), tab = await (await w.open("run")).draw();
+      assert.equal(ids(strip, button), shows ? 1 : 0, "the strip's button");
+      assert.equal(count(strip, once), shows ? 1 : 0, "the strip's question");
+      assert.equal(ids(tab, button), 1, "the tab always has it, so that it is never nowhere");
+      assert.equal(count(tab, once), 1);
+      for (const id of ["prepare", "fix", "deliver"]) assert.ok(byId(strip, "strip-stage-" + id), id); // the stages, in the strip's header or its body
+      if (!shows) has(strip, "prepare", "deliver"); // with their names under the bars
+    });
+  }
+}
+
+test("a result of 200 characters shows in full in the tab and the details, and nothing clips it", async () => {
+  const result = "A result that is long enough ".repeat(8).slice(0, 200), stages = STAGES.map((s) => (s.id === "prepare" ? { ...s, text: result } : s));
+  for (const [place, part] of [[OPEN, "run"], [TAB_ONLY, "run"], [UNKNOWN, "list"]]) {
+    const w = await world({ runs: [{ ...RUN, stages }], place });
+    const el = await (await w.open(part)).draw();
+    assert.equal(count(el, result), 1, part);
+    assert.deepEqual(clipped(el, result).map((x) => x.fake.tag), [], `${part} clips it`);
+  }
+});
+
+test("an older run that is still going: its cut texts show until the whole ones are read, once per change", async () => {
+  const whole = { prepare: "Prepared " + "x".repeat(150), fix: "Working on it " + "y".repeat(150) };
+  const cut = STAGES.map((s) => (whole[s.id] ? { ...s, text: whole[s.id].slice(0, 100) + "…" } : s));
+  const w = await world({ runs: [{ ...RUN, short: true, events: [], stages: cut }], texts: whole });
+  const view = await w.open("run"), reads = () => w.calls.filter(([name]) => name === "texts");
+  const el = await view.draw();
+  has(el, whole.prepare, whole.fix); // the working text is in the box
+  assert.deepEqual(clipped(el, whole.prepare), []);
+  assert.deepEqual(reads(), [["texts", "a"]]);
+  await view.draw();
+  assert.equal(reads().length, 1, "not again while nothing changed");
+  w.texts = { ...whole, fix: "Done " + "z".repeat(150) };
+  await w.relist([{ ...RUN, short: true, events: [], stages: cut.map((s) => (s.id === "fix" ? { ...s, state: "done", text: "Done zzz…" } : s)) }]);
+  has(await view.draw(), w.texts.fix);
+  assert.equal(reads().length, 2, "again when a stage changed");
+  const plain = await world({ runs: [RUN] });
+  await (await plain.open("run")).draw();
+  assert.deepEqual(plain.calls.filter(([name]) => name === "texts"), [], "a run that the list gives whole isn't read again");
+});
+
+test("the folds start shut, stay as they were opened while the run is updated, and are per run", async () => {
+  const other = { ...RUN, id: "b", dir: "/runs/b", space: "s2", issue: { ref: "B#1", title: "Other" } };
+  const w = await world({ runs: [RUN, other] });
+  const view = await w.open("run");
+  let el = await view.draw();
+  has(el, "What the agent was told for fix", "Branch and start point");
+  lacks(el, "Change it.", "Started from origin/main", "feat/x");
+  click(el, "fold-told", view.cx); click(el, "fold-branch", view.cx);
+  has(await view.draw(), "Change it.", "Started from origin/main", "feat/x");
+  // The run goes on to its next stage and the tab is drawn again: what was opened stays open.
+  await w.relist([{ ...RUN, stages: STAGES.map((s) => (s.id === "fix" ? { ...s, state: "done", ended: NOW } : s.id === "deliver" ? { ...s, state: "working", started: NOW } : s)) }, other]);
+  el = await view.draw();
+  has(el, "What the agent was told for deliver", "Hand over.", "Started from origin/main");
+  click(el, "fold-told", view.cx); // and shut again by a click
+  lacks(await view.draw(), "Hand over.");
+  // Another run is folded, whatever this one's folds are.
+  w.place = UNKNOWN;
+  const second = await w.open("run", { run: "b" });
+  lacks(await second.draw(), "Hand over.", "Change it.", "Started from");
+});
+
+test("the Run tab's order: what happens now, the agents, the finished stages newest first, what is next, the folds, the goal, the report", async () => {
+  const stages = [
+    { id: "prepare", state: "done", started: 1, ended: 2, text: "Prepared it" }, { id: "build", state: "done", started: 2, ended: 5, text: "Built it" },
+    { id: "fix", state: "working", started: 5, ended: null, text: "Fixing it" }, { id: "deliver", state: "waiting", started: null, ended: null, text: null },
+  ];
+  const files = { "/runs/a/goal.md": "Add a dark mode\n", "/runs/a/report.md": "The report text" };
+  const w = await world({ runs: [{ ...RUN, issue: null, goal: "Add a dark mode", reportAt: 5, stages }], terminals: [LEAD, HELPER], place: TAB_ONLY, files });
+  const el = await (await w.open("run")).draw();
+  order(el, "Fixing it", "fix ·", "worker-1", "orchestrator", "Built it", "Prepared it", "Next: deliver", "What the agent was told for fix", "Branch and start point", "Goal", "Add a dark mode", "Report", "The report text", "Past runs…");
+  for (const x of ["worker-1", "orchestrator"]) assert.ok(byId(el, "open-" + (x === "orchestrator" ? "t1" : "t2")), `Open terminal for ${x}`);
+  assert.equal(count(el, "Open terminal"), 2);
+  const done = await world({ runs: [{ ...STATES.done.run, stages, reportAt: 5, issue: null, goal: "Add a dark mode" }], terminals: [LEAD], place: TAB_ONLY, files });
+  order(await (await done.open("run")).draw(), "Fixed", "The report text", "Agents", "Finished", "Built it", "Prepared it", "What the agent was told for");
+  assert.equal(count(await (await done.open("run")).draw(), "The report text"), 1, "the report once");
+});
+
+test("failed shows the reason first, stopped says where, the agents' needs show in words", async () => {
+  const failed = await world({ runs: [STATES.failed.run], place: TAB_ONLY });
+  const tab = await (await failed.open("run")).draw();
+  order(tab, "failed · Tests fail", "Finished");
+  assert.ok(byId(tab, "stage-afix"), "the failed stage is a finished one");
+  const stopped = await (await (await world({ runs: [STATES.stopped.run], place: TAB_ONLY })).open("run")).draw();
+  has(stopped, "Stopped at fix");
+  assert.equal(byId(stopped, "stage-afix"), null);
+  const asking = await (await (await world({ runs: [RUN], terminals: [LEAD, { ...HELPER, status: "blocked" }], place: TAB_ONLY })).open("run")).draw();
+  has(asking, "worker-1 is waiting for your answer", "needs you");
+  const idle = await (await (await world({ runs: [RUN], terminals: [{ ...LEAD, status: "idle" }, HELPER], place: TAB_ONLY })).open("run")).draw();
+  has(idle, "waiting");
+});
+
+test("a stage clicked in the strip shows in the tab: its result, its text under a fold; one that hasn't started is a row; the current one follows the run", async () => {
+  const w = await world();
+  const strip = await w.open("strip"), tab = await w.open("run");
+  click(await strip.draw(), "strip-stage-prepare", strip.cx);
+  let el = await tab.draw();
+  assert.deepEqual(called(byId(el, "stage-aprepare"), "bg"), ["<selected>"], "its row is marked");
+  assert.deepEqual(called(byId(el, "stage-afix") ?? byId(el, "stage-aprepare"), "bg").length, 1);
+  has(el, "What the agent was told for prepare", "Ready to go"); lacks(el, "Read it.");
+  click(el, "fold-told", tab.cx);
+  has(await tab.draw(), "Read it.");
+  click(await strip.draw(), "strip-stage-deliver", strip.cx);
+  el = await tab.draw();
+  has(el, "What the agent was told for deliver", "Hand over.", "not started");
+  assert.deepEqual(called(byId(el, "stage-adeliver"), "bg"), ["<selected>"]);
+  click(await strip.draw(), "strip-stage-fix", strip.cx); // the current one
+  has(await tab.draw(), "What the agent was told for fix", "Change it.");
+  // Alone, the tab's own bars do it.
+  const only = await world({ place: TAB_ONLY }), view = await only.open("run");
+  click(await view.draw(), "strip-stage-prepare", view.cx);
+  has(await view.draw(), "What the agent was told for prepare");
+  assert.deepEqual(called(byId(await view.draw(), "stage-aprepare"), "bg"), ["<selected>"]);
+});
+
+test("an error shows once, where its Stop is, and never hides the question", async () => {
+  const asks = STATES.question.run;
+  // The strip is up: the error is in the strip, beside Stop; its question stays when the tab isn't in front.
+  const w = await world({ runs: [asks], place: FILES });
+  w.stopFails = "couldn't end t5";
+  const strip = await w.open("strip"), tab = await w.open("run");
+  let el = await strip.draw();
+  click(el, "stop", strip.cx); click(el, "stop", strip.cx); await settle();
+  el = await strip.draw();
+  has(el, "Keep it?", "couldn't end t5"); assert.ok(byId(el, "answer"));
+  assert.equal(count(el, "couldn't end t5"), 1);
+  assert.equal(count(await tab.draw(), "couldn't end t5"), 0, "not in the tab, which has no Stop");
+  // With the tab in front the strip has the error and the tab the question.
+  w.place = OPEN;
+  const [s2, t2] = [await strip.draw(), await tab.draw()];
+  assert.equal(count(s2, "couldn't end t5") + count(t2, "couldn't end t5"), 1);
+  assert.ok(byId(t2, "answer")); lacks(s2, "Keep it?");
+  // Alone, the tab has Stop: the error is under what happens now, after the question.
+  const alone = await world({ runs: [asks], place: TAB_ONLY });
+  alone.stopFails = "couldn't end t5";
+  const view = await alone.open("run"), page = await view.draw();
+  click(page, "stop", view.cx); click(page, "stop", view.cx); await settle();
+  const failed = await view.draw();
+  order(failed, "Keep it?", "couldn't end t5");
+  assert.equal(count(failed, "couldn't end t5"), 1); assert.ok(byId(failed, "answer"));
+  // The runs that couldn't be read: once, over both, with the question where it is.
+  const broken = await world({ runs: [asks], place: FILES });
+  const [bs, bt] = [await broken.open("strip"), await broken.open("run")];
+  await bs.draw(); broken.listFails = true; await broken.relist();
+  const [x, y] = [await bs.draw(), await bt.draw()];
+  assert.equal(count(x, "couldn't read the runs"), 1); assert.ok(byId(x, "answer")); has(x, "Keep it?");
+  assert.equal(count(y, "couldn't read the runs"), 0, "the tab isn't in front");
+});
+
+test("details: the working text once, the result in full, the title and Stop; failed says its reason once", async () => {
+  const result = "Result words ".repeat(16).trim().slice(0, 200), stages = STAGES.map((s) => (s.id === "prepare" ? { ...s, text: result } : s));
+  const w = await world({ runs: [{ ...RUN, stages }], place: UNKNOWN });
+  const el = byId(await (await w.open("list", { overlay: "o1" })).draw(), "detail"); // the list beside it has the title and state too
+  assert.deepEqual([count(el, result), count(el, "Fixing it"), count(el, "Checkout fails"), ids(el, "stop")], [1, 1, 1, 1]);
+  assert.deepEqual(clipped(el, result), []);
+  const failed = await world({ runs: [STATES.failed.run], place: UNKNOWN });
+  assert.equal(count(byId(await (await failed.open("list", { overlay: "o1" })).draw(), "detail"), "Tests fail"), 1);
+});

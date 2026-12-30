@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { all, byId, called, fakeCx, host, resetHost, says, settle } from "./fakes.mjs";
+import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "./fakes.mjs";
 import { THEMES, faint } from "./contrast.mjs";
 
 const { default: Runs } = await import("../main.js");
@@ -169,13 +169,17 @@ test("a stage that nobody works on any more shows the run's state, in the Run ta
     const stages = STAGES("working"), r = { ...RUNS[id], stages };
     for (const part of ["run", "list"]) {
       const tree = await (await view({ part }, colors, { runs: [r], active: id })).draw(), row = byId(tree, `stage-${id}review`);
-      assert.ok(all(row).some((x) => says(x) === sign), `${part} ${id}: ${says(row)}`);
-      assert.ok(says(row).includes(word ? word + " · review text" : "review text"), says(row));
+      // The Run tab lists finished stages: the one that is being worked on, or that waited for the person, is what the state box says.
+      if (part === "run" && id !== "failed") assert.equal(row, null, `${id} isn't finished`);
+      else {
+        assert.ok(all(row).some((x) => says(x) === sign), `${part} ${id}: ${says(row)}`);
+        // The text of the stage that the run's state says already isn't said again.
+        assert.equal(says(row).includes("review text"), id !== "working", `${part} ${id}: ${says(row)}`);
+        if (word) assert.ok(says(row).includes(word), says(row));
+      }
+      assert.ok(says(tree).includes("review text") || id !== "working", "the working text shows once");
       assert.ok(says(byId(tree, `stage-${id}fix`)).startsWith("○\n"), "skipped isn't stopped");
       assert.ok(says(byId(tree, `stage-${id}fix`)).includes("skipped · fix text"));
-      const under = id === "needs" || id === "working" ? "Now" : "Result"; // over only once failed or stopped
-      if (part === "run") for (const text of [word ?? "in progress", under]) assert.ok(says(tree).includes(text), `${id}: ${text}`);
-      if (part === "run" && word) for (const text of ["in progress", under === "Now" ? "Result" : "Now"]) assert.ok(!says(tree).split("\n").includes(text), `${id}: not ${text}`);
     }
   }
 });
@@ -191,6 +195,7 @@ test("a failed run says so beside its reason; what couldn't be read is an error 
     const lower = says(await (await view({ part }, colors, { runs: [{ ...RUNS.failed, text: "failed" }], active: "failed" })).draw()).split("\n");
     assert.ok(lower.some((x) => x.endsWith("failed")) && !lower.some((x) => /(^| )failed · failed$/.test(x)), part);
     const broken = await view({ part }, colors, { runs: [RUNS.working], exec: (name) => (name === "stages" || name === "diff" ? failing("node broke")() : null) });
+    if (part === "run") click(await broken.draw(), "fold-told", broken.cx); // the runbook's text is under a fold
     const tree = await broken.draw(), why = part === "run" ? "node broke" : "Couldn't count the changes";
     assert.ok(all(tree).some((x) => says(x) === "✕\n" + why), `${part}: ${says(tree)}`);
   }

@@ -312,6 +312,17 @@ test("Stop: two presses, while the run is going; a failure shows on the run and 
   assert.equal(s.$("stop"), null, "one whose orchestrator ended is over");
 });
 
+test("details: a stage's text in full, and the working one's text once", async () => {
+  const result = "Result words ".repeat(16).trim().slice(0, 200), working = "Fixing the checkout page";
+  const stages = [{ id: "prepare", state: "done", started: 1, ended: 2, text: result }, { id: "review", state: "working", started: 2, ended: null, text: working }, { id: "deliver", state: "waiting", started: null, ended: null, text: null }];
+  const s = await open({ runs: [run("w", { stages })], terminals: [lead("w")] });
+  await s.tap("card-w");
+  const text = s.text("run-detail"), count = (x) => text.split(x).length - 1;
+  assert.deepEqual([count(result), count(working)], [1, 1], "the result in full, the working text in the box only");
+  assert.ok(!all(s.$("run-detail")).some((x) => says(x).includes(result) && called(x, "truncate")), "nothing clips the result");
+  assert.ok(s.$("stop"), "it keeps Stop");
+});
+
 const FEATURE = { runbook: "feature", runbookTitle: "Build a feature" };
 
 test("runbook buttons, project and search combine; counts follow them; the state filter is gone", async () => {
