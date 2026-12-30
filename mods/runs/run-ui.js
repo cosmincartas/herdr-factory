@@ -144,20 +144,23 @@ export const reviewButton = (t, r, c) => c.review
  * This reads them, and keeps what it read only when it has the hash of the latest entry, whatever the order of the answers.
  */
 export class FullTexts {
-  constructor() { this.id = null; this.got = null; this.latest = null; this.asking = false; this.retryAt = 0; } // got: { texts, textHash }
+  // got: the helper's { texts, textHash }; until: hash -> when it may be asked for again (never, while a read for it is on its way)
+  constructor() { this.id = null; this.got = null; this.latest = null; this.until = {}; }
 
   load(r, cx) {
     if (!r.short || !r.textHash || checking()) return;
-    if (this.id !== r.id) Object.assign(this, { id: r.id, got: null, asking: false, retryAt: 0 });
-    this.latest = r.textHash;
-    if (this.got?.textHash === r.textHash || this.asking || Date.now() < this.retryAt) return;
-    this.asking = true;
+    if (this.id !== r.id) Object.assign(this, { id: r.id, got: null, until: {} });
+    const key = this.latest = r.textHash;
+    if (this.got?.textHash === key || Date.now() < (this.until[key] ?? 0)) return;
+    this.until[key] = Infinity;
     cx.spawn(async (cx) => {
       const got = await command(["texts", r.id]).catch(() => null);
-      if (this.id === r.id) {
-        this.asking = false;
-        if (got?.textHash === this.latest) this.got = got;
-        else this.retryAt = Date.now() + TEXTS_RETRY_MS; // failed, or not the latest: a while before it is asked again
+      if (this.id !== r.id) return; // another run is shown now
+      if (got?.textHash === this.latest) { this.got = got; delete this.until[key]; }
+      else {
+        // Failed, or not the latest: this hash is asked for again after a while, which a redraw is set for.
+        this.until[key] = Date.now() + TEXTS_RETRY_MS;
+        cx.timer.after(TEXTS_RETRY_MS, (cx) => cx.notify());
       }
       cx.notify();
     });

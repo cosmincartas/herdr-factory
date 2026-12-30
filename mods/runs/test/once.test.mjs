@@ -403,34 +403,116 @@ test("an older run whose entry has no texts hash renders, and reads nothing", as
   assert.deepEqual(w.calls.filter(([name]) => name === "texts"), [], "no read, and no merge from a cache that isn't there");
 });
 
-test("an older run's whole texts are kept only for the hash of the latest entry, whatever the order of the answers", async () => {
-  const A = { fix: "Alpha " + "a".repeat(150) }, B = { fix: "Beta " + "b".repeat(150) }, cut = (t) => cutOf({ fix: t.fix });
-  const hold = async (hash, texts) => { const w = await world({ runs: [SHORT(cut(texts), hash)], texts, hash }); w.held = []; return w; };
-  const later = async (view) => { const real = Date.now; Date.now = () => real() + 11e3; try { return await view.draw(); } finally { Date.now = real; } };
-  // A is cached, B is asked for, the entry goes back to A, and B's answer comes late: A stays.
-  const w = await hold("hA", A), view = await w.open("run");
+// Older full-text reads, held and answered by the test. `hash`/`texts`: what the list entry and the helper say.
+const A = { fix: "Alpha " + "a".repeat(150) }, B = { fix: "Beta " + "b".repeat(150) }, cutFix = (t) => cutOf({ fix: t.fix });
+const holding = async (hash, texts, more = {}) => { const w = await world({ runs: [SHORT(cutFix(texts), hash)], texts, hash, ...more }); w.held = []; return w; };
+const entry = (w, hash, texts) => { w.runs = [SHORT(cutFix(texts), hash)]; return w.relist(); }; // the list moves on; the helper's log is as it is
+const retry = (view) => { // the redraw that the delay set, after the delay
+  const real = Date.now, [, fire] = view.cx.timers.find(([ms]) => ms === 10e3), before = view.cx.redraws;
+  Date.now = () => real() + 11e3;
+  try { fire(view.cx); assert.ok(view.cx.redraws > before, "it redraws by itself"); return view.draw(); } finally { Date.now = real; }
+};
+const asked = (w) => w.held.length;
+
+test("a read on its way for one hash doesn't hold back the next: the new entry is asked for at once, and the old answer isn't kept", async () => {
+  const w = await holding("hA", A), view = await w.open("run");
+  await view.draw(); // A, slow
+  w.hash = "hB"; w.texts = B;
+  await entry(w, "hB", B);
+  await view.draw();
+  assert.equal(asked(w), 2, "B is asked for without waiting for A");
+  w.held[1](); await settle();
+  has(await view.draw(), B.fix);
+  w.held[0](true); await settle(); // A's answer comes late, with what the log says now
+  has(await view.draw(), B.fix);
+  assert.equal(asked(w), 2, "nothing is asked again");
+});
+
+test("A is cached, B is asked for, the entry goes back to A, and B's answer comes late: A stays", async () => {
+  const w = await holding("hA", A), view = await w.open("run");
   await view.draw(); w.held[0](); await settle();
   has(await view.draw(), A.fix);
   w.hash = "hB"; w.texts = B;
-  await w.relist([SHORT(cut(B), "hB")]);
-  lacks(await view.draw(), A.fix); // asks for B, which is slow; A's texts aren't B's
-  assert.equal(w.held.length, 2);
+  await entry(w, "hB", B);
+  lacks(await view.draw(), A.fix); // A's texts aren't B's
+  assert.equal(asked(w), 2);
   w.hash = "hA"; w.texts = A;
-  await w.relist([SHORT(cut(A), "hA")]);
+  await entry(w, "hA", A);
   has(await view.draw(), A.fix);
   w.held[1](); await settle();
   has(await view.draw(), A.fix);
-  // Nothing is cached, A is asked for, the entry goes to B and back to A, and the first answer holds B's texts: it isn't kept.
-  const x = await hold("hA", A), second = await x.open("run");
-  await second.draw();
-  x.hash = "hB"; x.texts = B;
-  await x.relist([SHORT(cut(B), "hB")]); await second.draw();
-  await x.relist([SHORT(cut(A), "hA")]); await second.draw();
-  x.held[0](true); await settle(); // read while the log said B
-  lacks(await second.draw(), B.fix, A.fix);
-  x.hash = "hA"; x.texts = A;
-  await later(second); x.held[1](true); await settle();
-  has(await second.draw(), A.fix); lacks(await second.draw(), B.fix);
+  assert.equal(asked(w), 2, "A was never asked for again");
+});
+
+test("nothing is cached, A is asked for, then B, then A again, and the first answer holds B's texts: it isn't kept, and A is asked for again after the delay", async () => {
+  const w = await holding("hA", A), view = await w.open("run");
+  await view.draw();
+  w.hash = "hB"; w.texts = B;
+  await entry(w, "hB", B); await view.draw(); // B is asked for at once
+  await entry(w, "hA", A); await view.draw(); // A is on its way: not again
+  assert.equal(asked(w), 2);
+  w.held[0](true); w.held[1](true); await settle(); // both read while the log said B
+  lacks(await view.draw(), B.fix, A.fix);
+  assert.equal(asked(w), 2, "not at every redraw");
+  w.hash = "hA"; w.texts = A;
+  await retry(view);
+  assert.equal(asked(w), 3);
+  w.held[2](true); await settle();
+  has(await view.draw(), A.fix); lacks(await view.draw(), B.fix);
+});
+
+test("A was read, then B was, then the entry is A again: A is asked for again", async () => {
+  const w = await holding("hA", A), view = await w.open("run");
+  await view.draw(); w.held[0](); await settle();
+  w.hash = "hB"; w.texts = B;
+  await entry(w, "hB", B); await view.draw(); w.held[1](); await settle();
+  has(await view.draw(), B.fix);
+  w.hash = "hA"; w.texts = A;
+  await entry(w, "hA", A); await view.draw();
+  assert.equal(asked(w), 3);
+  w.held[2](); await settle();
+  has(await view.draw(), A.fix);
+});
+
+test("an answer that is newer than the entry isn't kept, and the next entry, which it fits, is asked for at once", async () => {
+  const w = await holding("hA", A), view = await w.open("run");
+  w.hash = "hB"; w.texts = B; // the log has moved on; the list has not
+  await view.draw(); w.held[0](); await settle();
+  lacks(await view.draw(), B.fix);
+  await entry(w, "hB", B);
+  await view.draw();
+  assert.equal(asked(w), 2, "without waiting for the delay of A");
+  w.held[1](); await settle();
+  has(await view.draw(), B.fix);
+});
+
+test("the shown run changes to another and back while a read is on its way: the old answer isn't kept for the other run", async () => {
+  const other = { ...RUN, id: "b", dir: "/runs/b", created: NOW, short: true, textHash: "hA", events: [], stages: cutFix(B) };
+  const w = await holding("hA", A), view = await w.open("run");
+  await view.draw(); // a, slow
+  w.runs = [other]; await w.relist();
+  await view.draw();
+  assert.equal(asked(w), 2);
+  w.held[0](); await settle(); // a's answer has the hash that b's entry has
+  lacks(await view.draw(), A.fix);
+  w.runs = [SHORT(cutFix(A), "hA")]; await w.relist();
+  await view.draw();
+  assert.equal(asked(w), 3, "a again, from the start");
+  w.held[2](); await settle();
+  has(await view.draw(), A.fix);
+});
+
+test("a failed read is asked for again by a redraw that the delay sets, once, and not at every redraw", async () => {
+  const w = await holding("hA", A, {}), view = await w.open("run");
+  w.textsFail = true; w.held = null;
+  await view.draw(); await view.draw(); await view.draw();
+  assert.equal(w.calls.filter(([name]) => name === "texts").length, 1);
+  assert.equal(view.cx.timers.filter(([ms]) => ms === 10e3).length, 1, "one redraw is set");
+  w.textsFail = false;
+  has(await retry(view), A.fix);
+  assert.equal(w.calls.filter(([name]) => name === "texts").length, 2);
+  await view.draw(); await view.draw();
+  assert.equal(view.cx.timers.filter(([ms]) => ms === 10e3).length, 1, "none is set once the texts are there");
 });
 
 test("the selected stage has its row after an answer ('Answer sent') and before anything has started", async () => {
