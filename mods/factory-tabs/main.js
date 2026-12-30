@@ -11,7 +11,7 @@ import { spaces, panes, checking, exec, run, openOverlay, theme, window, shared,
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 import { offeredPanels, planNode, planPanel, wantsStrip } from "./panels.js";
 import { canHandOver, placeOf, runOf } from "./run-state.js";
-import { join, runsNow } from "./run-store.js";
+import { join, runsKnown, runsNow } from "./run-store.js";
 import { command, note, openFactory } from "./install.js";
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -55,6 +55,9 @@ function mix(background, foreground, weight) {
     return Math.round(base + (ink - base) * weight).toString(16).padStart(2, "0");
   }).join("");
 }
+
+/** Whether the runs of a space's machine are listed yet. */
+const known = space => runsNow() !== null && runsKnown(space?.machine);
 
 function shownPanel(panel, body) {
   return panel && !panel.hidden ? body?.active ?? null : null;
@@ -165,7 +168,7 @@ export default class Tabs extends View {
     if (!space || !panel) return;
     const now = shownPanel(panel, body), opened = openedRuns();
     const plan = planPanel({
-      space: space.id, before: this.space, now, stored: savedPanels()[space.id], loaded: runsNow() !== null, run: foundRun, offered, opened,
+      space: space.id, before: this.space, now, stored: savedPanels()[space.id], loaded: known(space), run: foundRun, offered, opened,
       waiting: Boolean(this.pending) && this.pending.want !== now, dropped: this.dropped,
     });
     this.space = plan.space;
@@ -177,10 +180,10 @@ export default class Tabs extends View {
   }
 
   // Shows the run strip in spaces with a run. → whether it shows now.
-  syncStrip(strip, foundRun) {
+  syncStrip(strip, space, foundRun) {
     if (!strip) return false;
     const option = layoutOptions().run_strip, shown = !strip.hidden;
-    const { asked, send } = planNode({ want: wantsStrip({ loaded: runsNow() !== null, run: foundRun, option }), shown, asked: this.stripAsked });
+    const { asked, send } = planNode({ want: wantsStrip({ loaded: known(space), run: foundRun, option }), shown, asked: this.stripAsked });
     this.stripAsked = asked;
     if (send !== undefined) run(send ? "layout.show" : "layout.hide", { id: strip.id });
     return shown && option !== "tab"; // layout() doesn't tell what an option hides
@@ -237,7 +240,7 @@ export default class Tabs extends View {
     const foundRun = space ? runOf(space, runsNow(), allSpaces) : null;
     const offered = offeredPanels(foundRun, shared("workspace.panels") ?? ["files", "changes"], (body?.children ?? []).map(child => child.id));
     const buttons = Object.keys(PANELS).filter(id => offered.includes(id));
-    const stripShows = this.syncStrip(findNode(root, "run-strip"), foundRun);
+    const stripShows = this.syncStrip(findNode(root, "run-strip"), space, foundRun);
     this.syncHand(findNode(root, "panel-hand"), space, allSpaces, panel, body, cx);
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;

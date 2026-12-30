@@ -5,10 +5,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover, Scrollbar } from "gpui-base";
 import { spaces, terminals } from "herdr";
-import { OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "./dashboard.js";
+import { HERE, OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "./dashboard.js";
 import { bars, goTo, refOf, titleOf } from "./run-state.js";
-import { runsError, runsNow } from "./run-store.js";
-import { errorLine, filled, heading, mark, reviewButton, stageBar } from "./run-ui.js";
+import { farErrors, runsError, runsNow } from "./run-store.js";
+import { errorLine, filled, heading, machineChip, mark, reviewButton, stageBar } from "./run-ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 
@@ -30,13 +30,21 @@ const upOrDown = (d) => Math.abs(d.y) > Math.abs(d.x);
 
 /** Every run as the Dashboard sees it now. Once per draw: the side menu counts the same ones. */
 export const runsOf = (view) => entries(runsNow() ?? [], {
-  terminals: terminals(), now: Date.now(), projects: view.store.projects, keyOf: (folder) => view.store.keyOf(folder),
+  terminals: terminals(), now: Date.now(), projects: view.projects(), keyOf: (folder) => view.store.keyOf(folder),
 });
+
+/** The machines there is a choice of: this computer and those with herdr-factory. */
+const machinesOf = (view) => [HERE, ...view.far.machines()];
+/** The chosen machine: null for all, also when there is only one. */
+function machineChosen(view) {
+  const { machine } = view.runFilters, all = machinesOf(view);
+  return all.length > 1 && all.includes(machine) ? machine : null;
+}
 
 /** The chosen project: null for all, also once a chosen one was removed. */
 function projectChosen(view) {
   const { project } = view.runFilters;
-  return project === OTHER || view.store.projects.some((p) => p.id === project) ? project : null;
+  return project === OTHER || view.projects().some((p) => p.id === project) ? project : null;
 }
 
 /** The chosen runbook: null for all, also once no run has the chosen one. */
@@ -46,7 +54,7 @@ function runbookChosen(view) {
 }
 
 /** Those that the filters and the search keep. */
-const kept = (view, all) => matching(all, { project: projectChosen(view), runbook: runbookChosen(view), words: view.fields.runs.value() });
+const kept = (view, all) => matching(all, { machine: machineChosen(view), project: projectChosen(view), runbook: runbookChosen(view), words: view.fields.runs.value() });
 
 /** The board of what they keep. */
 const boardOf = (view, all) => columns(kept(view, all), view.runAll);
@@ -117,7 +125,7 @@ export function refilter(view, cx) {
 
 function filter(view, change, cx) {
   Object.assign(view.runFilters, change);
-  view.projectsOpen = false;
+  view.choiceOpen = null;
   refilter(view, cx);
 }
 
@@ -145,20 +153,32 @@ export function runKey(view, e, cx) {
   } else if (e.key === "/" && runsNow()?.length) { view.fields.runs.focus(); cx.stop_propagation(); } // without runs there is no field
 }
 
+/** A list to choose one of. `name`: "machine" or "project", its key in the filters. `options`: [[value, its text, its element's id], …]. */
+function choiceOf(view, t, name, title, chosen, options) {
+  return h_flex().flex_none().gap(6).items_center()
+    .child(div().text_size(12).text_color(t.muted).child(title))
+    .child(Popover.new(`run-${name}s`).anchor("top_right").open(view.choiceOpen === name)
+      .on_open_change((open, cx) => { if (open) view.choiceOpen = name; else if (view.choiceOpen === name) view.choiceOpen = null; cx.notify(); })
+      .trigger(h_flex().id("run-" + name).px(10).py(4).rounded(6).text_size(12).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover))
+        .child(options.find(([value]) => value === chosen)[1] + " ▾"))
+      .content(v_flex().id(`run-${name}-options`).mt(4).p(4).min_w(180).rounded(8).bg(t.raised).border(1).border_color(t.border).shadow_md().text_size(12)
+        .children(options.map(([value, text, key]) => div().id(key).px(8).py(5).rounded(4).cursor_pointer().text_color(t.foreground)
+          .when(value === chosen, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => filter(view, { [name]: value }, cx)).child(text)))));
+}
+
+const machineName = (machine) => (machine === HERE ? "this computer" : machine);
+
+function machineChoice(view, t) {
+  const options = [[null, "All machines", "run-machine-all"], ...machinesOf(view).map((m) => [m, m === HERE ? "This computer" : m, m === HERE ? "run-machine-here" : "run-machine:" + m])];
+  return choiceOf(view, t, "machine", "Machine", machineChosen(view), options);
+}
+
 function projectChoice(view, t, all) {
   const chosen = projectChosen(view), other = chosen === OTHER || all.some((e) => !e.project);
-  const options = [[null, "All projects", "run-project-all"], ...view.store.projects.map((p) => [p.id, p.name, "run-project:" + p.id]),
+  const options = [[null, "All projects", "run-project-all"], ...view.projects().map((p) => [p.id, p.name + (p.machine ? ` · ${p.machine}` : ""), "run-project:" + p.id]),
     ...(other ? [[OTHER, "Other folders", "run-project-other"]] : [])];
-  return h_flex().flex_none().gap(6).items_center()
-    .child(div().text_size(12).text_color(t.muted).child("Project"))
-    .child(Popover.new("run-projects").anchor("top_right").open(view.projectsOpen)
-      .on_open_change((open, cx) => { view.projectsOpen = open; cx.notify(); })
-      .trigger(h_flex().id("run-project").px(10).py(4).rounded(6).text_size(12).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover))
-        .child(options.find(([id]) => id === chosen)[1] + " ▾"))
-      .content(v_flex().id("run-project-options").mt(4).p(4).min_w(180).rounded(8).bg(t.raised).border(1).border_color(t.border).shadow_md().text_size(12)
-        .children(options.map(([id, name, key]) => div().id(key).px(8).py(5).rounded(4).cursor_pointer().text_color(t.foreground)
-          .when(id === chosen, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => filter(view, { project: id }, cx)).child(name)))));
+  return choiceOf(view, t, "project", "Project", chosen, options);
 }
 
 function filterBar(view, t, all) {
@@ -168,6 +188,7 @@ function filterBar(view, t, all) {
     .child(h_flex().id("run-runbooks").flex_1().min_w(200).flex_wrap().gap(6)
       .child(runbook(null, "All runbooks", "runbook-all"))
       .children(runbooksOf(all).map(([id, title]) => runbook(id, title, "runbook:" + id))))
+    .when(machinesOf(view).length > 1, (el) => el.child(machineChoice(view, t)))
     .child(projectChoice(view, t, all))
     .child(h_flex().w(220).flex_none().child(field(t, "run-search-field", view.fields.runs, view.editing === "runs")));
 }
@@ -202,11 +223,12 @@ function card(view, t, e, open, now) {
     .child(h_flex().gap(8).items_center().child(mark(t, c.kind))
       .when(!!e.project, (el) => el.child(square(e.project)))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(e.place || "Other folders"))
+      .when(!!r.machine, (el) => el.child(machineChip(t, r.machine)))
       .child(div().flex_none().text_size(12).text_color(t.muted).child(timeOf(e, now))))
     .child(div().w_full().min_w(0).text_size(12).text_color(t.muted).child([refOf(r), r.runbookTitle].join(" · ")))
     .child(div().w_full().min_w(0).font_semibold().child(titleOf(r)))
     .child(stageBars(t, e))
-    .child(needs ? filled(state, t).px(8).py(6).rounded(6).text_size(15).child(said)
+    .child(needs || c.kind === "away" ? (needs ? filled(state, t).px(8).py(6).rounded(6).text_size(15) : state.text_size(12).text_color(t.muted)).child(said)
       : state.truncate().tooltip(said).text_size(12).text_color(c.kind === "failed" ? t.foreground : t.muted).child(said))
     .when(!!failed, (el) => el.child(failed))
     .when(!!review || !!c.terminal || !!go, (el) => el.child(h_flex().flex_wrap().gap(8)
@@ -249,15 +271,16 @@ function side(view, t, r) {
 /** `all`: runsOf(view). `offer`: what comes above the runs while there is no project, or null. */
 export function dashboardTab(view, t, all, offer) {
   const total = runsNow() ? all.length : null, error = runsError();
-  const found = kept(view, all), project = projectChosen(view), runbook = runbookChosen(view), words = view.fields.runs.value();
+  const failed = [...farErrors().map(([name, why]) => [name, `Couldn't list the runs on ${name}: ${why}`]), ...view.far.errors().map(([name, why]) => [name + "-projects", `${name}: ${why}`])];
+  const found = kept(view, all), machine = machineChosen(view), project = projectChosen(view), runbook = runbookChosen(view), words = view.fields.runs.value();
   const selected = found.find((e) => e.run.id === view.runSelected);
   const empty = found.length ? "" : emptyText({
-    total, error, words,
-    project: project === null ? null : view.store.projects.find((p) => p.id === project)?.name ?? "other folders",
+    total, error, words, machine: machine === null ? null : machineName(machine),
+    project: project === null ? null : view.projects().find((p) => p.id === project)?.name ?? "other folders",
     runbook: runbook === null ? null : runbooksOf(all).find(([id]) => id === runbook)[1],
   });
   const why = empty ? div().id("run-empty").flex_none().py(8).text_color(t.muted).child(empty) : null;
-  const filtered = project !== null || runbook !== null || !!words.trim();
+  const filtered = machine !== null || project !== null || runbook !== null || !!words.trim();
   // Without any run there is no board: the offer and the line that says why fill its place and scroll.
   const notes = [offer, why].filter(Boolean);
   const column = total ? board(view, t, found, filtered)
@@ -265,9 +288,10 @@ export function dashboardTab(view, t, all, offer) {
   return v_flex().id("dashboard").flex_1().min_h(0).pt(14)
     // What is above the board takes half of the height at most. In a low window it gives way first (its
     // shrink), down to about a row, and only then the board below its least height.
-    .child(v_flex().id("run-above").min_h(total || error ? ROW : 0).flex_shrink(1000).max_h_1_2().overflow_y_scroll()
+    .child(v_flex().id("run-above").min_h(total || error || failed.length ? ROW : 0).flex_shrink(1000).max_h_1_2().overflow_y_scroll()
       .when(!!total, (el) => el.child(filterBar(view, t, all)))
       .when(!!error, (el) => el.child(errorLine(t, "Couldn't list the runs: " + error).id("runs-error").flex_none().pb(8)))
+      .children(failed.map(([id, text]) => errorLine(t, text).id("runs-error-" + id).flex_none().pb(8)))
       .children(total ? notes : []))
     // The board and the details side by side; when both don't fit even at their least, the two scroll sideways.
     .child(v_flex().id("run-body").relative().flex_grow(1).flex_shrink(1).flex_basis(LEAST).min_h(0)

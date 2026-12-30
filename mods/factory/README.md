@@ -3,7 +3,7 @@
 A screen over the whole window, opened by the **Factory** button in the tab row (`factory-tabs`), which shows the
 Dashboard, or by **From an issue…** in New space (`../issues`), which shows the Issues tab of the current space's
 project: the one whose root workspace is in the same git repository as the space's folder (a worktree counts). Else,
-also for a space on another machine, it shows the first project's, and without projects the Dashboard. A page you choose
+it shows the first project's, and without projects the Dashboard. A page you choose
 before git has answered stays.
 
 Its side menu has the Dashboard, your projects, and **Connections** and **Configuration** at its foot. The X or Escape closes
@@ -76,6 +76,16 @@ being written they wait for it.
 
 **Change…** offers the repositories of the open spaces on this computer, and **Choose folder…**. Git looks at what you
 pick again before it is saved, and only one pick is taken at a time.
+
+### Projects of other machines
+
+A machine from `hc machine ls` that has herdr-factory too shows its projects under its own name in the side menu. Their
+issues are fetched there, with that machine's logins, and **Start work** runs there (`../runs/README.md`, "Runs on
+another machine"). The Dashboard has the runs of all machines: a card says which other machine it is on, and
+**Machine** shows those of one.
+
+You change such a project, its approval gates and its Jira login in the Factory of its own machine. While the machine
+can't be reached, its issues stay as they were and Start work is off.
 
 ## Issues
 

@@ -9,25 +9,46 @@ const END_MS = 10e3; // how long the orchestrator of a run that is over stays wi
 const GOING = ["running", "needs-you"];
 const LOST = "The orchestrator's terminal ended before the run did";
 
+// A run of another machine is `jarvis/<its id there>`, as Herdr names that machine's spaces and terminals.
+// What is stored on a machine, such as a terminal's labels, has the id without it.
+
+/** The machine an id or a terminal's address belongs to; null: this computer. */
+export const machineOf = (id) => (id?.includes("/") ? id.slice(0, id.indexOf("/")) : null);
+/** The id as its own machine has it. */
+export const bareOf = (id) => (id?.includes("/") ? id.slice(id.indexOf("/") + 1) : id);
+/** An id of `machine` as this computer names it. */
+export const idOn = (machine, id) => (machine && id ? `${machine}/${id}` : id);
+/** A run from another machine's list, as this computer names it. */
+export const runFrom = (machine, run) => ({ ...run, id: idOn(machine, run.id), machine, space: idOn(machine, run.space), terminal: idOn(machine, run.terminal) });
+
+const sameMachine = (a, b) => (a.machine ?? null) === (b.machine ?? null);
+/** Whether a terminal has the run's id in a label. The same id can also exist on another machine. */
+const labelled = (t, name, run) => t.labels?.[name] === bareOf(run.id) && machineOf(t.address) === machineOf(run.id);
+
 /** A run's live agents (started by shepherd with its label), oldest first. */
 export const agentsOf = (run, terminals) => terminals
-  .filter((t) => t.labels?.shepherd === run.id)
+  .filter((t) => labelled(t, "shepherd", run))
   .sort((a, b) => (a.created_ms ?? 0) - (b.created_ms ?? 0));
 
 export const orchestratorOf = (run, terminals) =>
-  terminals.find((t) => t.labels?.["factory.run"] === run.id) ?? terminals.find((t) => run.terminal && t.address === run.terminal) ?? null;
+  terminals.find((t) => labelled(t, "factory.run", run)) ?? terminals.find((t) => run.terminal && t.address === run.terminal) ?? null;
 
 const live = (t) => t?.state === "live";
 export const label = (t) => t.name || t.template || t.address;
 
 /**
- * { kind, text, terminal?, review? }: kind is working | needs | done | failed | stopped.
+ * { kind, text, terminal?, review? }: kind is working | needs | done | failed | stopped, or away: it was going
+ * when its machine was last reached (`run.away`: when that was).
  * `terminal` is where the person can act; `review` is the review that waits for their approval.
  */
 export function condition(run, terminals, now) {
   if (run.status === "done") return { kind: "done", text: run.text ?? "Finished" };
   if (run.status === "failed") return { kind: "failed", text: run.text ?? "Failed" };
   if (run.status === "stopped") return { kind: "stopped", text: "Stopped" };
+  if (run.away !== undefined) {
+    const at = currentStage(run)?.id;
+    return { kind: "away", text: `Can't reach ${run.machine}. Last seen ${duration(now - run.away)} ago${at ? `, in ${at}` : ""}. The run may still be going.` };
+  }
   const lead = orchestratorOf(run, terminals);
   if (run.status === "needs-you") {
     const needs = (text) => ({ kind: "needs", text, terminal: live(lead) ? lead.address : null }), { answered } = run;
@@ -70,14 +91,14 @@ const inside = (folder, root) => {
 
 /**
  * The run a space shows, or null. A run belongs to the space it was launched in; once that space is
- * closed, to a space on this computer that is open in its worktree. The newest run decides: when that
+ * closed, to a space of the same machine that is open in its worktree. The newest run decides: when that
  * is a stopped one the space was handed over for, it is a plain space again, whatever ran there before.
  * `spaces`: every open space.
  */
 export function runOf(space, runs, spaces) {
   const mine = (runs ?? []).filter((r) => {
     if (r.space === space.id) return true;
-    return !space.machine && !spaces.some((s) => s.id === r.space) && inside(space.folder, r.worktree);
+    return sameMachine(space, r) && !spaces.some((s) => s.id === r.space) && inside(space.folder, r.worktree);
   });
   const newest = mine.reduce((best, r) => (!best || r.created > best.created ? r : best), null);
   return newest?.adopted && newest.status === "stopped" ? null : newest;
@@ -109,14 +130,14 @@ export function gatesText(runbook) {
   return on.length ? `Stops for your approval at: ${on.join(", ")}.` : "No approval gate is on.";
 }
 
-/** The open space of a run: the one it started in, else one on this computer in its worktree. */
-export const openSpace = (run, spaces) => spaces.find((s) => s.id === run.space) ?? spaces.find((s) => !s.machine && inside(s.folder, run.worktree)) ?? null;
+/** The open space of a run: the one it started in, else one of its machine in its worktree. */
+export const openSpace = (run, spaces) => spaces.find((s) => s.id === run.space) ?? spaces.find((s) => sameMachine(s, run) && inside(s.folder, run.worktree)) ?? null;
 
-/** The command that goes to a run's space: an open one, else its worktree as a new space. null when that is gone too. */
+/** The command that goes to a run's space: an open one, else its worktree as a new space. null when that is gone too, or its machine can't be reached. */
 export function goTo(run, spaces) {
   const open = openSpace(run, spaces);
   if (open) return { name: "space.select", args: { id: open.id } };
-  return run.gone ? null : { name: "space.new", args: { folder: run.worktree, machine: "" } };
+  return run.gone || run.away !== undefined ? null : { name: "space.new", args: { folder: run.worktree, machine: run.machine ?? "" } };
 }
 
 /** The stage a run is at: the one being worked on, else the last one that started. */
@@ -129,6 +150,7 @@ export function word(run, terminals, now) {
   if (kind === "needs") return "asks you";
   // Only a runbook that ends with commits has a "deliver" stage: investigate has nothing to push.
   if (kind === "done") return run.stages.some((s) => s.id === "deliver") ? "ready to push" : "done";
+  if (kind === "away") return "not reached";
   return kind === "working" ? currentStage(run)?.id ?? "working" : kind;
 }
 
@@ -143,15 +165,15 @@ export const asking = (some, runs, terminals, now, spaces = some) => some.filter
 
 /**
  * The runs as they are: a going one whose orchestrator ended without a finish event has failed. helper/runs.mjs
- * decides the same before a start (`leadAlive`). Only this computer's terminals count (another machine's are
- * `machine/t7`): with none of them Herdr can't tell. One that isn't listed at all may still be starting.
+ * decides the same before a start (`leadAlive`). Only the terminals of the run's own machine count (another
+ * one's are `machine/t7`): with none of them Herdr can't tell. One that isn't listed at all may still be starting.
  */
 export function settled(runs, terminals, now) {
-  const here = terminals?.filter((t) => !t.address.includes("/"));
-  if (!runs || !here?.length) return runs;
+  if (!runs || !terminals?.length) return runs;
+  const seen = new Set(terminals.map((t) => machineOf(t.address)));
   return runs.map((r) => {
-    if (!GOING.includes(r.status) || !r.terminal) return r;
-    const its = here.filter((t) => t.labels?.["factory.run"] === r.id || t.address === r.terminal);
+    if (!GOING.includes(r.status) || !r.terminal || r.away !== undefined || !seen.has(machineOf(r.id))) return r;
+    const its = terminals.filter((t) => labelled(t, "factory.run", r) || t.address === r.terminal);
     if (its.some(live) || (!its.length && now - r.created < STARTING_MS)) return r;
     return { ...r, status: "failed", text: LOST };
   });
@@ -164,15 +186,16 @@ export function settled(runs, terminals, now) {
 export function toEnd(runs, terminals, now) {
   return runs.flatMap((run) => {
     if (GOING.includes(run.status) || now - run.ended <= END_MS) return [];
-    if (terminals.some((t) => live(t) && t.labels?.["factory.view"] === run.id)) return [];
-    return terminals.some((t) => live(t) && t.labels?.["factory.run"] === run.id && !t.labels["herdr.space"] && t.status !== "working") ? [run.id] : [];
+    if (terminals.some((t) => live(t) && labelled(t, "factory.view", run))) return [];
+    return terminals.some((t) => live(t) && labelled(t, "factory.run", run) && !t.labels["herdr.space"] && t.status !== "working") ? [run.id] : [];
   });
 }
 
 /** Viewer's address -> the address of the orchestrator it shows. */
 export function viewed(terminals) {
-  const leads = new Map(terminals.filter((t) => live(t) && t.labels?.["factory.run"]).map((t) => [t.labels["factory.run"], t.address]));
-  return new Map(terminals.filter((t) => live(t) && leads.has(t.labels?.["factory.view"])).map((t) => [t.address, leads.get(t.labels["factory.view"])]));
+  const shows = (t, name) => (live(t) && t.labels?.[name] ? idOn(machineOf(t.address), t.labels[name]) : null);
+  const leads = new Map(terminals.filter((t) => shows(t, "factory.run")).map((t) => [shows(t, "factory.run"), t.address]));
+  return new Map(terminals.filter((t) => leads.has(shows(t, "factory.view"))).map((t) => [t.address, leads.get(shows(t, "factory.view"))]));
 }
 
 /**

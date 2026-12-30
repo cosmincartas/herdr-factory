@@ -5,8 +5,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, openOverlay, terminals } from "herdr";
 import { condition, duration, orchestratorOf, refOf, titleOf } from "./run-state.js";
-import { command, runsError, runsNow, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
+import { command, runsError, runsKnown, runsNow, selectedStage } from "./run-store.js";
+import { Stopper, activeMachine, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
 
 const STATES = { waiting: "not started", working: "in progress", needs: "asks you", done: "done", skipped: "skipped", failed: "failed", stopped: "stopped" };
 
@@ -58,17 +58,17 @@ export class RunView {
   }
 
   render(t, cx) {
-    const r = this.run(), error = this.stopper.error(r) || runsError();
+    const r = this.run(), error = this.stopper.error(r) || runsError(r ? r.machine : activeMachine());
     const root = div().id("run-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar();
     const failure = errorLine(t, error).text_size(12);
     if (!r) return root.child(v_flex().p(12).gap(10).when(!!error, (el) => el.child(failure))
-      .child(div().text_color(t.muted).child(!runsNow() ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
+      .child(div().text_color(t.muted).child(!runsNow() || (!this.id && !runsKnown(activeMachine())) ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
       .child(pastRuns(t)));
     this.load(r, cx);
     const goal = r.issue ? "" : this.read.goal?.trim();
     const now = Date.now(), all = terminals(), c = condition(r, all, now), lead = orchestratorOf(r, all);
     const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
-    const going = ["running", "needs-you"].includes(r.status), { report } = this.read;
+    const going = ["running", "needs-you"].includes(r.status) && c.kind !== "away", { report } = this.read;
     const leadOpens = lead?.state === "live" && (!!c.review || lead.address !== c.terminal);
     const answer = reviewButton(t, r, c) ?? answerButton(t, c), needs = c.kind === "needs";
     const plain = (b) => (needs ? backed(b, t) : b);

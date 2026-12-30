@@ -895,6 +895,29 @@ test("show: a viewer in the run's open space, else in a space of its own; none f
   assert.equal(calls.length, 2);
 });
 
+test("start --no-view: nothing is opened, and the answer says what opens a viewer", async (t) => {
+  const w = await world(t), asked = [];
+  const run = await start({ ...w.on, ...helper.startWords(["--no-view"]) }, { ...w.deps, open: async (_run, _argv, where) => { asked.push(where); return { terminal: "t1", space: null, detached: true }; } });
+  assert.deepEqual([asked, run.viewer.folder, run.viewer.argv.slice(0, 2), run.viewer.argv.slice(3)], [[{ space: null, shown: false }], run.worktree, ["sh", "-c"], ["sh", run.id, "t1"]]);
+  const hc = (state) => async () => ({ ok: true, out: JSON.stringify({ terminals: [{ address: "t1", state }] }) });
+  assert.deepEqual(await helper.viewer(run.id, w.at, hc("live")), run.viewer);
+  await assert.rejects(helper.viewer(run.id, w.at, hc("finished")), /orchestrator has ended/);
+  const made = JSON.parse(await readFile(join(w.at.runs, run.id, "run.json"), "utf8"));
+  assert.equal("viewer" in made, false);
+});
+
+test("list --unless: the stamp of the same list answers without it", async (t) => {
+  const w = await world(t);
+  const { id } = await start(w.on, w.deps);
+  const list = (...args) => JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "list", ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state } }));
+  assert.deepEqual(Object.keys(list()), ["runs"]);
+  const { stamp, runs } = list("--unless", "none");
+  assert.equal(runs[0].id, id);
+  assert.deepEqual(list("--unless", stamp), { same: true });
+  await report(id, { type: "note", text: "news" }, w.at);
+  assert.notEqual(list("--unless", stamp).stamp, stamp);
+});
+
 test("reap: ends the hidden orchestrator of a run that is over, decided from what is there now", async (t) => {
   const w = await world(t), open = (more) => async () => ({ terminal: "t1", space: "sp1", ...more });
   const { id } = await start(w.on, { ...w.deps, open: open({ detached: true }) }), file = join(w.at.runs, id, "events.jsonl");

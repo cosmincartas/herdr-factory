@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
 import { exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
-import { bars, currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
+import { bars, currentStage, duration, idOn, machineOf, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
 import { command, refresh, runsNow, selectStage } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
@@ -15,6 +15,9 @@ export function activeRun() {
   const all = spaces(), space = all.find((s) => s.active);
   return space ? runOf(space, runsNow(), all) : null;
 }
+
+/** The machine of the space that is shown; null: this computer. */
+export const activeMachine = () => spaces().find((s) => s.active)?.machine ?? null;
 
 /** Shows a stage in every view. The current one again: follow the run. */
 export const pickStage = (r, s) => selectStage(r.id, s.id === currentStage(r)?.id ? null : s.id);
@@ -31,15 +34,22 @@ const opening = new Set(); // the runs whose viewer is being opened
 export function openTerminal(address) {
   const there = inPane(address);
   if (there) return run("pane.focus", { terminal: there });
-  const id = terminals().find((t) => t.address === address)?.labels?.["factory.run"];
+  const id = idOn(machineOf(address), terminals().find((t) => t.address === address)?.labels?.["factory.run"]);
   if (!id) return run("terminal.peek", { terminal: address });
   if (opening.has(id)) return;
   opening.add(id);
   const r = runsNow()?.find((x) => x.id === id), space = r && openSpace(r, spaces());
-  command(["show", id, ...(space ? ["--space", space.id] : [])])
+  (r?.machine ? showFar(r, space) : command(["show", id, ...(space ? ["--space", space.id] : [])]))
     // Never the peek here: its Keep button gives the orchestrator a pane that a close ends.
     .catch((e) => notify({ title: "Couldn't open the orchestrator", body: e.message, level: "warning" }))
     .finally(() => opening.delete(id));
+}
+
+/** Opens a viewer of a run on its machine, in its space or a new one there: `show` would open it in that machine's own window. */
+export async function showFar(r, space, viewer = null) {
+  const { folder, argv } = viewer ?? await command(["viewer", r.id]);
+  if (space) run("tab.new", { space: space.id, name: "Factory", folder, argv });
+  else run("space.new", { folder, machine: r.machine, argv });
 }
 
 /** For on_mouse_down: a press on a control doesn't also press what is behind it. */
@@ -118,9 +128,9 @@ export function browse(url) { if (isWeb(url)) exec("xdg-open", [url]).catch(() =
 /** Text that agents or other people wrote. */
 export const markdown = (id, text) => TextView.markdown(id, text).raw_html(false).selectable(true).on_link_click((url) => browse(url));
 
-/** A text file of a run's folder, "" when it isn't there. */
+/** A text file of a run's folder, on the run's machine; "" when it isn't there. */
 export async function readRunFile(r, name) {
-  const text = await readTextFile(`${r.dir}/${name}`).catch(() => `Couldn't read \`${r.dir}/${name}\`.`);
+  const text = await readTextFile(`${r.dir}/${name}`, { on: r.machine }).catch(() => `Couldn't read \`${r.dir}/${name}\`.`);
   return (text ?? "").slice(0, MAX_TEXT);
 }
 
@@ -131,6 +141,9 @@ export const answerButton = (t, c) => c.kind === "needs" && c.terminal
 /** Opens the review window of a run that waits at an approval gate; null for any other. Views show it in place of Answer. */
 export const reviewButton = (t, r, c) => c.review
   ? button("review", "Review", () => openOverlay(reviewWindow(r.id, props()?.overlay)), t, true).tooltip("Read it, then approve or comment") : null;
+
+/** The name of a machine that isn't this computer, in small print beside what is there. */
+export const machineChip = (t, machine) => div().flex_none().px(5).rounded(4).border(1).border_color(t.border).text_size(12).text_color(t.muted).child(machine);
 
 /** Stop, which takes two presses. */
 export class Stopper {
