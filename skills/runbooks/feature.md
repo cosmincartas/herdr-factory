@@ -54,8 +54,8 @@ only where they differ: reading all of it is the reviewer's work. Then commit.
 Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD` against `criteria.md`. Give it the
 two commit IDs and the path of `criteria.md`, and let it read the rest itself: no diff, code or summary of the change.
 Ask for a short list at the top of its report: whether the review is complete, what it didn't cover, and a line per
-finding with a stable ID, its priority, `file:line` and the defect in one sentence. Judge each finding by the lines it
-names, and open its part of the full report only when those don't settle it.
+finding with a stable ID, its priority, `file:line`, the defect and when it happens. Judge each finding by the lines it
+names. When those don't settle it, open the full report at that ID alone, never the whole report.
 
 Send the worker the accepted IDs and the paths of the full report and of the requirement as a correction, without
 repeating the evidence. Commit, then ask the same reviewer for a **Verification review** of the correction only. Give it

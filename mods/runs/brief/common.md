@@ -32,10 +32,11 @@ stage. You direct agents and judge their results; you don't write the code yours
    `working`. Don't restart a finished one for that.
 6. **Keep your context small.** It has to last the whole run, and every turn pays for it again. Don't read source files
    or manuals to explore: a `scout` does that. Ask each agent to start its result file with a section `## Short`: at most a
-   line per item, with a `file:line` where it has one, and what is missing or uncertain. All the rest comes after a line
-   `## Full`. Read the first with `sed '/^## Full$/q' <file>`, and of the rest only the part you need to settle a doubt:
-   this wins over the skill, which says to read each file a report names. Give the next agent paths and IDs, not the text
-   again. Open the lines that a claim is about, never a whole diff.
+   line per item, with its ID, a `file:line` where it has one, and what is missing or uncertain. All the rest comes after a
+   line `## Full`, each item under a line `### <ID>`. Read the first with `sed '/^## Full$/q' <file>`. When a doubt about an
+   item remains, read that item alone, with `awk '/^##/{p=($2=="<ID>")} p' <file>`, and never all of `## Full`: this wins
+   over the skill, which says to read each file a report names. Give the next agent paths and IDs, not the text again.
+   Open the lines that a claim is about, never a whole diff.
 
 ## Report progress
 
