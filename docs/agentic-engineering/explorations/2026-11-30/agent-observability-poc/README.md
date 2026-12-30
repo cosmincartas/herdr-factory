@@ -16,5 +16,3 @@ Known gaps:
 - Waiting on the user inside a turn (AskUserQuestion, permission prompts) is counted as tool time.
 - Subagent time (Pi `Agent`, Claude Task) is a single tool interval; the subagent's own sessions are only expanded for Claude (`subagents/`).
 - Codex/Pi linking is inferred; the brief's start-hook registration would make it exact.
-
-`samples/` holds reports generated on 2026-11-30.
