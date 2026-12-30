@@ -8,6 +8,7 @@ import { bars, currentStage, duration, openSpace, reviewWindow, runOf, viewed } 
 import { command, refresh, runsNow, selectStage, setStopError, stopError } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
+const GOING = ["running", "needs-you"];
 const STOP_MS = 5000; // how long Stop waits for its second press
 const TEXTS_RETRY_MS = 10e3; // before a failed read of an older run's texts is tried again
 
@@ -140,27 +141,31 @@ export const reviewButton = (t, r, c) => c.review
 
 /**
  * An older run that is still going comes in the list with each stage's text cut. This reads the whole texts,
- * again whenever the run's last change moves on (a failed read after a while), and puts them in place.
+ * again whenever the entry's `textHash` moves (a failed read after a while), and puts them in place.
  */
 export class FullTexts {
-  constructor() { this.id = null; this.key = null; this.texts = null; this.retryAt = 0; }
+  constructor() { this.id = null; this.key = null; this.texts = null; this.wanted = null; this.retryAt = 0; } // wanted: the key asked for last
 
   load(r, cx) {
     if (!r.short || checking()) return;
-    if (this.id !== r.id) Object.assign(this, { id: r.id, key: null, texts: null, retryAt: 0 });
-    if (this.key === r.changed || Date.now() < this.retryAt) return;
-    this.retryAt = Date.now() + TEXTS_RETRY_MS; // also while the read is on its way
-    const key = r.changed;
+    if (this.id !== r.id) Object.assign(this, { id: r.id, key: null, texts: null, wanted: null, retryAt: 0 });
+    const key = r.textHash;
+    if (this.key === key || this.wanted === key || Date.now() < this.retryAt) return;
+    this.wanted = key;
     cx.spawn(async (cx) => {
       const got = await command(["texts", r.id]).catch(() => null);
-      if (got?.texts && this.id === r.id) Object.assign(this, { key, texts: got.texts, retryAt: 0 });
+      if (this.id === r.id && this.wanted === key) { // an answer to an older request doesn't count
+        this.wanted = null;
+        if (got?.texts) Object.assign(this, { key, texts: got.texts });
+        else this.retryAt = Date.now() + TEXTS_RETRY_MS;
+      }
       cx.notify();
     });
   }
 
-  /** `r` with the whole texts: only when they are of its latest change, and for a run that is still cut. */
+  /** `r` with the whole texts: only those read for its latest texts, and for a run that is still cut. */
   apply(r) {
-    if (!r.short || this.id !== r.id || this.key !== r.changed) return r;
+    if (!r.short || !this.texts || this.id !== r.id || this.key !== r.textHash) return r;
     return { ...r, stages: r.stages.map((s) => ({ ...s, text: Object.hasOwn(this.texts, s.id) ? this.texts[s.id] : s.text })) };
   }
 }
@@ -169,8 +174,8 @@ export class FullTexts {
 export class Stopper {
   constructor() { this.asked = null; } // the run whose Stop was pressed once
 
-  /** Why a run couldn't be stopped, or "". */
-  error(r) { return r ? stopError(r.id) : ""; }
+  /** Why a run couldn't be stopped, or "": only while it still offers Stop. */
+  error(r) { return r && GOING.includes(r.status) ? stopError(r.id) : ""; }
 
   button(r, t) {
     return button("stop", this.asked === r.id ? "Press again to end its agents" : "Stop", (_e, cx) => this.press(r, cx), t);

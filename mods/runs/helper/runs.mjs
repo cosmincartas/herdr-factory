@@ -165,8 +165,8 @@ const goingRuns = async (at) => (await everyRun(at)).map((x) => x.run).filter((r
 
 /** An older run that is still going, as the list has it: its question in full, the start of each stage's text, no events. */
 const short = (run) => ({
-  // `changed`: when the last event came, which a stage's text that changes beyond its cut always moves.
-  ...run, short: true, changed: run.events.at(-1)?.at ?? null, events: [],
+  // `textHash` names the full texts, which the cut hides: any change of one moves it, though the entry may not.
+  ...run, short: true, textHash: createHash("sha1").update(JSON.stringify(run.stages.map((s) => s.text))).digest("hex").slice(0, 12), events: [],
   stages: run.stages.map((s) => ({ ...s, text: s.text?.length > SHORT_TEXT ? s.text.slice(0, SHORT_TEXT) + "…" : s.text })),
 });
 

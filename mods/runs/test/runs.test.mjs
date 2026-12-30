@@ -1415,3 +1415,22 @@ test("texts: each stage's text in full, which list cuts for an older run; none f
   assert.deepEqual(JSON.parse(cli("texts", "r1")), { texts: { prepare: long, fix: "Fixing" } });
   assert.throws(() => cli("texts", "nope"), /no run nope/);
 });
+
+test("list: an older run's entry has a hash of its stage texts that moves with any one of them, also when two events have the same time", async (t) => {
+  const w = await world(t), text = (end) => "x".repeat(120) + end;
+  const make = async (i, events) => {
+    const dir = join(w.at.runs, "r" + i);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "run.json"), JSON.stringify({ id: "r" + i, created: i, stages: ["fix"], issue: { key: "k" + i, ref: "A#" + i, title: "T" }, worktree: "/w" + i, branch: "b" }));
+    await writeFile(join(dir, "events.jsonl"), [{ type: "launched", at: 0, terminal: "t1", space: "s" + i }, ...events].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  };
+  const working = (end) => [{ type: "stage", at: 5, stage: "fix", state: "working", text: text("one") }, { type: "stage", at: 5, stage: "fix", state: "working", text: text(end) }];
+  await Promise.all(Array.from({ length: 200 }, (_, n) => make(n + 1, [{ type: "finish", state: "done", at: 9 }])));
+  const hash = async () => { const old = (await listRuns(w.at)).at(-1); assert.deepEqual([old.id, old.short, old.stages[0].text.length], ["r0", true, 101]); return old.textHash; };
+  await make(0, working("A"));
+  const [a, again] = [await hash(), await hash()];
+  assert.match(a, /^[0-9a-f]{12}$/);
+  assert.equal(again, a, "the same texts, the same hash");
+  await make(0, working("B")); // the same time and the same first 100 characters
+  assert.notEqual(await hash(), a);
+});

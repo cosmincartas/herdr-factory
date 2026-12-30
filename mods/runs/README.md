@@ -137,13 +137,13 @@ Above the terminals of a space with a run, a **strip** shows the issue, the runb
 front, or the panel is hidden), a run that asks you something has its question in the strip in place of the stages, with
 **Answer**, which opens the terminal that waits for you: you answer there. At an approval gate it is **Review** instead.
 Click the question to open the Run tab. When no Run tab is in front (also when the layout isn't known), the strip keeps the
-question. With the Run tab open, the strip shows the stages only, and the tab has the question and how the run stands
-(failed, stopped, ready to push). To do without the strip, choose
+question. With the Run tab open, the strip keeps its first row (title, time and **Stop**) and shows the stages in its second, and
+the tab has the question and how the run stands (the outcome, why it failed, where it stopped). To do without the strip, choose
 **Run tab only** under Settings > Look > Run stages: the tab then has the title and the stages too.
 
 In the space's side panel (the tabs at the right end of the tab row, only in a space with a run), the strip and the Run tab
 say each thing once: the title and **Stop** are in the strip and not again in the tab, and how the run stands is in the tab
-while it is open (the strip says it again only when the tab is closed).
+while it is open (when the tab is closed, the strip says it in a word: ready to push, failed, stopped).
 
 - **Run:** first what happens now, or the question with **Answer** or **Review**: the text, and under it the stage and
   its time. A failed run says why, a stopped one at which stage, and a finished one how it ended, with its report right
