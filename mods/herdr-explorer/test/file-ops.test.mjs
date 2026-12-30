@@ -244,10 +244,10 @@ test("renaming an open folder keeps it and its open subfolders open under the ne
   assert.deepEqual(explorer.editInput.selected, { start: 0, end: 3 }, "a folder's whole name is selected");
   explorer.editInput.set_value("source");
   explorer.editInput.fire("submit", {}, cx);
-  await until(() => explorer.cursor === "source", "the renamed folder");
+  // The cursor moves before the folders have been listed again.
+  await until(() => explorer.cursor === "source" && explorer.rows().some(r => r.path === "source/lib/util.js"), "the renamed folder");
   assert.ok(existsSync(join(root, "source", "lib", "util.js")));
   assert.deepEqual([...explorer.open].sort(), ["source", "source/lib"]);
-  assert.ok(explorer.rows().some(r => r.path === "source/lib/util.js"));
 });
 
 test("an unchanged name ends the rename without running anything", async () => {
