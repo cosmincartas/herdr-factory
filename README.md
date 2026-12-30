@@ -84,6 +84,12 @@ skill into `~/.agents/skills`, and that link into `~/.claude/skills`. Anything i
 replaces that isn't a link is moved to
 `~/.config/herdr-app/.pre-herdr-factory/<time>/`.
 
+### On more than one machine
+
+Install it on each machine that should run or show factory runs, at the same version, and connect them with
+`hc machine add`. Each then shows the other's projects and runs and can start work there: see
+[mods/runs/README.md](mods/runs/README.md#runs-on-another-machine).
+
 ### Update
 
 ```sh

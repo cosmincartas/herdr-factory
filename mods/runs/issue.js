@@ -3,8 +3,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
-import { runsNow } from "./run-store.js";
-import { activeRun, browse, button, isWeb, markdown, readRunFile } from "./run-ui.js";
+import { runsKnown, runsNow } from "./run-store.js";
+import { activeMachine, activeRun, browse, button, isWeb, markdown, readRunFile } from "./run-ui.js";
 
 export class IssueView {
   constructor() { this.read = {}; } // the shown run's { id, text }
@@ -19,7 +19,7 @@ export class IssueView {
     const r = activeRun();
     const root = div().id("issue-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar();
     const say = (text) => div().text_color(t.muted).child(text);
-    if (!r?.issue) return root.child(div().p(12).child(say(runsNow() ? "This space's run has no issue." : "Loading…")));
+    if (!r?.issue) return root.child(div().p(12).child(say(runsNow() && runsKnown(activeMachine()) ? "This space's run has no issue." : "Loading…")));
     this.load(r, cx);
     const { text } = this.read;
     return root.child(v_flex().p(12).gap(12)

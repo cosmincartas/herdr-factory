@@ -54,7 +54,7 @@ export class RunDetail {
         cx.notify();
       });
     }
-    if (!r.gone) {
+    if (!r.gone && r.away === undefined) {
       const n = ++x.diffs;
       cx.spawn(async (cx) => {
         const diff = await command(["diff", r.id]).then((d) => d.diff, () => null);
@@ -100,7 +100,7 @@ export class RunDetail {
     return v_flex().p(16).gap(16)
       .child(v_flex().gap(4)
         .child(div().text_size(20).font_semibold().child(titleOf(r)))
-        .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle} · ${duration((r.ended ?? now) - r.created)}`)))
+        .child(div().text_size(12).text_color(t.muted).child(`${refOf(r)} · ${r.runbookTitle}${r.machine ? ` · on ${r.machine}` : ""} · ${duration((r.ended ?? now) - r.created)}`)))
       .child(stateBox(h_flex().gap(10).items_center().px(12).py(9), t, needs)
         .child(needs ? sign.text_size(15) : sign)
         .child(div().flex_1().min_w(0).when(needs, (el) => el.text_size(15)).when(c.kind === "stopped", (el) => el.text_color(t.muted)).child(stateText(c)))
@@ -121,11 +121,11 @@ export class RunDetail {
         .child(div().text_size(12).child(r.branch))
         .when(!!r.startedFrom, (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(`Started from ${r.startedFrom}`)))
         .child(!r.gone && diff === null ? errorLine(t, "Couldn't count the changes").text_size(12)
-          : div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff ?? "Counting…")))
+          : div().text_size(12).text_color(t.muted).child(r.gone ? "The worktree is gone" : diff ?? (r.away === undefined ? "Counting…" : "Not known now"))))
       .child(h_flex().flex_wrap().gap(8)
         .when(!!to, (el) => el.child(button("go", "Go to its space", () => this.go(to), t)))
         .when(isWeb(r.issue?.url), (el) => el.child(button("issue", "Open issue", () => browse(r.issue.url), t)))
-        .when(goes(r), (el) => el.child(this.stopper.button(r, t))))
+        .when(goes(r) && c.kind !== "away", (el) => el.child(this.stopper.button(r, t))))
       .when(!!report, (el) => el.child(v_flex().gap(6).child(heading(t, "Report")).child(markdown("report-" + r.id, report))))
       .child(v_flex().gap(4).child(heading(t, "Activity"))
         .children(r.events.slice().reverse().map((e, i) => h_flex().id("event-" + i).gap(8).items_start().text_size(12)

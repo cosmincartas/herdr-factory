@@ -579,3 +579,40 @@ test("a second working stage with the same text as the first still has its row w
   assert.equal(count(el, "Checking changes"), 2, says(el));
   assert.ok(byId(el, "stage-averify"));
 });
+
+test("another machine that can't be reached: the tab says it once, the strip in a word while the tab isn't open, and neither has Stop or its error", async () => {
+  const away = { ...RUN, id: "jarvis/a", machine: "jarvis", space: "s1", terminal: "jarvis/t1" };
+  for (const [place, word] of [[OPEN, 0], [FILES, 1]]) {
+    const w = await world({ runs: [], place, terminals: [] }), views = [await w.open("strip"), await w.open("run")];
+    Object.assign(globalThis[STORE], { far: { jarvis: { runs: [away], error: "", none: false, stamp: null, seen: NOW - 120e3, next: Infinity, busy: 0, place: null } }, stops: { "jarvis/a": "still running" } });
+    globalThis.fakeHost.machines = () => [{ name: null, layout: "ready" }, { name: "jarvis", layout: "connecting" }];
+    const strip = await views[0].draw(), tab = await views[1].draw();
+    assert.match(says(tab), /Can't reach jarvis\. Last seen 2 min ago, in fix/);
+    assert.equal(says(strip).split("not reached").length - 1, word, says(strip));
+    for (const el of [strip, tab]) assert.ok(!byId(el, "stop") && !says(el).includes("still running"), says(el));
+  }
+});
+
+test("an older run on another machine: its whole texts are read there, by its id there, and only once the machine is reached", async () => {
+  const w = await world({ runs: [], terminals: [] }), asked = [], { cx, draw } = await w.open("run");
+  let layout = "connecting";
+  const cut = { ...RUN, id: "jarvis/a", machine: "jarvis", space: "s1", terminal: "jarvis/t1", short: true, textHash: "h1", stages: at("done", "The start…") };
+  Object.assign(globalThis[STORE], { far: { jarvis: { runs: [cut], error: "", none: false, stamp: null, seen: NOW, next: Infinity, busy: 0, place: { node: "/j/node", path: "/j/bin", app: "/j/app", home: "/home/j" } } } });
+  const { exec } = globalThis.fakeHost;
+  Object.assign(globalThis.fakeHost, {
+    machines: () => [{ name: null, layout: "ready" }, { name: "jarvis", layout }],
+    exec: async (cmd, args, options) => {
+      if (!options?.on) return exec(cmd, args, options);
+      asked.push([options.on, ...args.slice(2)]);
+      const out = args[3] === "texts" ? { texts: { fix: "The start and the end" }, textHash: "h1" } : { stages: {} };
+      return { code: 0, stdout: JSON.stringify(out), stderr: "" };
+    },
+  });
+  const texts = () => asked.filter((x) => x.includes("texts"));
+  assert.ok(says(await draw()).includes("The start…"));
+  assert.deepEqual(texts(), []);
+  layout = "ready";
+  cx.timers.filter(([ms]) => ms === 10e3).at(-1)[1](cx); await settle();
+  assert.deepEqual(texts(), [["jarvis", "/j/app/mods/runs/helper/runs.mjs", "texts", "a"]]);
+  assert.ok(says(await draw()).includes("The start and the end"));
+});

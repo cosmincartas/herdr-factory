@@ -5,9 +5,9 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, layout, layoutOptions, openOverlay, terminals } from "herdr";
 import { agentsOf, condition, currentStage, duration, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
-import { command, runsError, runsNow, selectedStage } from "./run-store.js";
+import { command, runsError, runsKnown, runsNow, selectedStage } from "./run-store.js";
 import { showing, stageButton } from "./strip.js";
-import { FullTexts, Stopper, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
+import { FullTexts, Stopper, activeMachine, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
 
 // A plain button's hover is see-through: over the filled panel it needs the page behind it.
 const backed = (b, t) => div().flex_none().rounded(6).bg(t.background).child(b);
@@ -35,7 +35,7 @@ export class RunView {
     this.texts.load(r, cx);
     if (checking()) return;
     if (this.read.id !== r.id) {
-      const read = (this.read = { id: r.id, stages: undefined, problem: "", goal: "", report: "", reportAt: null, });
+      const read = (this.read = { id: r.id, stages: undefined, problem: "", goal: "", report: "", reportAt: null });
       if (!r.issue) cx.spawn(async (cx) => { read.goal = await readRunFile(r, "goal.md"); cx.notify(); });
       cx.spawn(async (cx) => {
         try { read.stages = (await command(["stages", r.id])).stages; } catch (e) { read.stages = null; read.problem = e.message; }
@@ -75,18 +75,18 @@ export class RunView {
   }
 
   render(t, cx) {
-    const shown = this.run(), error = this.stopper.error(shown) || runsError();
+    const shown = this.run(), error = this.stopper.error(shown) || runsError(shown ? shown.machine : activeMachine());
     const root = div().id("run-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar();
     const failure = errorLine(t, error).text_size(12);
     if (!shown) return root.child(v_flex().p(12).gap(10).when(!!error, (el) => el.child(failure))
-      .child(div().text_color(t.muted).child(!runsNow() ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
+      .child(div().text_color(t.muted).child(!runsNow() || (!this.id && !runsKnown(activeMachine())) ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
       .child(pastRuns(t)));
     this.load(shown, cx);
     const r = this.texts.apply(shown);
     const goal = r.issue ? "" : this.read.goal?.trim();
     const now = Date.now(), all = terminals(), c = condition(r, all, now);
     const over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
-    const going = ["running", "needs-you"].includes(r.status), { report } = this.read, needs = c.kind === "needs";
+    const going = ["running", "needs-you"].includes(r.status) && c.kind !== "away", { report } = this.read, needs = c.kind === "needs";
     // With the strip above the terminals the tab leaves out what the strip has: the title, the stages and Stop.
     const full = !!this.id || layoutOptions().run_strip === "tab" || !showing(layout(), "run-strip");
     const answer = reviewButton(t, r, c) ?? answerButton(t, c), sign = mark(t, c.kind);

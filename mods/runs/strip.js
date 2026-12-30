@@ -52,8 +52,8 @@ export class StripView {
     const now = Date.now(), c = condition(r, terminals(), now);
     // The Run tab has the question, and says how the run stands, while it is in front.
     const tabOpen = showing(layout(), "run"), states = bars(r, c.kind), ask = c.kind === "needs" && !tabOpen, over = !GOING.includes(r.status), answer = reviewButton(t, r, c) ?? answerButton(t, c);
-    const error = this.stopper.error(r) || runsError();
-    const about = [r.runbookTitle, (over || c.kind === "failed") && !tabOpen ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
+    const error = this.stopper.error(r) || runsError(r.machine);
+    const about = [r.runbookTitle, (over || c.kind === "failed" || c.kind === "away") && !tabOpen ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
     // Its pane was closed, and no answer button leads there.
     const lead = over ? null : orchestratorOf(r, terminals());
     const hidden = lead?.state === "live" && (!!c.review || lead.address !== c.terminal) && !inPane(lead.address);
@@ -68,7 +68,7 @@ export class StripView {
         .child(error ? div().id("strip-error").flex_initial().min_w(0).text_size(12).tooltip(error).child(errorLine(t, error.replace(/\s+/g, " "), true))
           : div().flex_initial().min_w(0).truncate().text_size(12).text_color(c.kind === "failed" ? t.foreground : t.muted).child(about))
         .when(hidden, (el) => el.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).py(2).tooltip("Open the orchestrator's terminal")))
-        .when(!over, (el) => el.child(this.stopper.button(r, t).py(2))))
+        .when(!over && c.kind !== "away", (el) => el.child(this.stopper.button(r, t).py(2))))
       .child(ask
         ? filled(h_flex().h(26).flex_none().gap(8).items_center(), t).px(8).rounded(6)
           .child(div().id("strip-says").flex_1().min_w(120).cursor_pointer()

@@ -1,9 +1,10 @@
 // The factory runs, shared by every mod that shows them. One copy, the leader, lists them, announces
 // blocked agents and ends the orchestrators of runs that are over; all copies read the result from one object on globalThis, because
-// mods run in one VM. Edit it in mods/runs: other mods hold exact copies (see run-state.js).
+// mods run in one VM. The runs of other machines that have herdr-factory are listed there, over Herdr's
+// connection, and everything about such a run is done there: its id is `jarvis/<id>` (see run-state.js). Edit it in mods/runs: other mods hold exact copies (see run-state.js).
 
-import { appHome, exec, home, notify, terminals, watchFolder, window } from "herdr";
-import { currentStage, settled, toEnd, toTell } from "./run-state.js";
+import { appHome, exec, home, machines, notify, terminals, watchFolder, window } from "herdr";
+import { bareOf, currentStage, machineOf, runFrom, settled, toEnd, toTell } from "./run-state.js";
 
 const FOLDER = () => home() + "/.local/state/herdr-factory/runs";
 const TICK = 2000, LEADER_GONE = 6000; // ms: the leader's heartbeat, and how long the others wait for one
@@ -11,6 +12,10 @@ const LIST_EVERY = 60e3; // a folder watch can be reclaimed without a word
 const MAX_WAITERS = 50;
 const ANSWER_TIMEOUT = 115e3; // runs.mjs gives up before this
 const END_AGAIN = 30e3; // before the helper is asked again to end an orchestrator
+// ms between two lists of another machine, whose folders can't be watched: with a run that goes there, without
+// one, while the window is hidden, after a failure, and of one without herdr-factory.
+const FAR_GOING = 5e3, FAR_IDLE = 15e3, FAR_HIDDEN = 60e3, FAR_FAILED = 15e3, FAR_NONE = 300e3;
+const FAR_TIMEOUT = 60e3, FAR_STUCK = 120e3; // how long such a list may take, and when a lost one is given up
 
 // Data only: copies built from different versions share it. Another shape needs another name than v1.
 const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
@@ -21,6 +26,7 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   leader: null, beat: 0, // the leader's token and its last heartbeat
   told: {}, // terminal address -> run id: the blocked agents already announced
   ending: {}, // run id -> when the helper was asked to end its orchestrator
+  far: {}, // another machine's name -> see farOf
   waiters: [], // wakes the copies that wait for a change
   stage: {}, // run id -> the stage the person selected
   answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
@@ -35,13 +41,40 @@ export function setStopError(id, text) {
   changed();
 }
 
-/** Every run, or null before the first list. */
-export const runsNow = () => settled(store().runs, store().runs && terminals(), Date.now());
-/** Why the last list failed, or "". */
-export const runsError = () => store().error;
+const allFar = () => (store().far ??= {}); // a store made by an older copy has none
+/** What is known of another machine: its runs (null: not listed yet), why its last list failed, and `none`: it has no herdr-factory. */
+const farOf = (machine) => (allFar()[machine] ??= { runs: null, error: "", none: false, stamp: null, seen: 0, next: 0, busy: 0, place: null });
 
-/** Asks the leader for a fresh list; it comes within its next tick. */
-export function refresh() { const s = store(); s.wanted = Math.max(Date.now(), s.loadedAt + 1); }
+/** The other machines Herdr knows: [{ name, layout }]. A `layout` that isn't "ready" can't be reached now, or not yet. */
+export const otherMachines = () => (machines() ?? []).filter((m) => m.name);
+/** Whether a machine answers now; this computer always does. */
+export const reached = (machine) => !machine || otherMachines().some((m) => m.name === machine && m.layout === "ready");
+/** Whether another machine is known to have herdr-factory. */
+export const hasFactory = (machine) => Boolean(allFar()[machine]?.runs);
+
+/** Every run, those of the other machines too, newest first; or null before this computer's first list. */
+export function runsNow() {
+  const s = store();
+  if (!s.runs) return null;
+  const far = Object.entries(allFar()).flatMap(([name, m]) => {
+    const there = m.runs ?? [];
+    return reached(name) ? there : there.map((r) => ({ ...r, away: m.seen }));
+  });
+  return settled(far.length ? [...s.runs, ...far].sort((a, b) => b.created - a.created) : s.runs, terminals(), Date.now());
+}
+/** Whether the runs of a machine are known; without one, this computer's. */
+export const runsKnown = (machine = null) => (machine ? Boolean(allFar()[machine]?.runs || allFar()[machine]?.none) : Boolean(store().runs));
+/** Why the last list of a machine failed, or "". Without a machine: this computer's. */
+export const runsError = (machine = null) => (machine ? allFar()[machine]?.error : store().error) || "";
+/** The other machines whose last list failed: [[name, why], …]. */
+export const farErrors = () => Object.entries(allFar()).filter(([name, m]) => m.error && reached(name)).map(([name, m]) => [name, m.error]);
+
+function want() { const s = store(); s.wanted = Math.max(Date.now(), s.loadedAt + 1); }
+/** Asks the leader for fresh lists, of the other machines too; they come within its next tick. */
+export function refresh() {
+  want();
+  for (const m of Object.values(allFar())) m.next = 0;
+}
 
 /** Selects a stage of a run in every view; null follows the run's current one again. */
 export function selectStage(run, stage) {
@@ -71,10 +104,58 @@ export async function nodePath() {
   throw new Error("node not found on PATH or in your login shell");
 }
 
-/** Runs a command of runs.mjs → its JSON, or null when it prints none. Throws its error. */
-export async function command(args, timeout = 60000) {
-  const r = await exec(await nodePath(), [appHome() + "/mods/runs/helper/runs.mjs", ...args], { timeout });
-  if (r.code) throw new Error((r.stderr || r.stdout).trim().slice(0, 400) || "runs.mjs failed");
+// Prints, after a line of its own (an rc file can print too): node, PATH, the app's folder and the home folder.
+const PLACE = 'n=$(command -v node) && command -v hc >/dev/null && printf "\\n@herdr-factory\\n%s\\n%s\\n%s\\n%s\\n" "$n" "$PATH" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}" "$HOME"';
+
+/** Where things are on another machine: { node, path, app, home }. Its login shell is asked once, as in nodePath. */
+export async function placeOn(machine) {
+  const m = farOf(machine);
+  if (m.place) return m.place;
+  let why = "", answered = false;
+  for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {
+    const r = await exec(shell, [flags, PLACE], { on: machine, timeout: 15000 }).catch((e) => { why ||= e.message; return null; });
+    const [node, path, app, home] = r?.stdout.split("\n@herdr-factory\n")[1]?.split("\n") ?? [];
+    if (r?.code === 0 && node?.startsWith("/")) return (m.place = { node, path, app, home });
+    answered ||= Boolean(r);
+  }
+  throw Object.assign(new Error(answered ? `node and hc weren't found on ${machine}, on PATH or in its login shell` : why || `Couldn't reach ${machine}`), { missing: answered });
+}
+
+/** What runs a script of the app's folder (`file`: its path in there) with node, here or on a machine: [program, …arguments]. */
+export async function argvOf(machine, file) {
+  if (!machine) return [await nodePath(), `${appHome()}/${file}`];
+  const { node, path, app } = await placeOn(machine);
+  // What starts it there may lack what the login shell adds to PATH: hc, git, gh.
+  return ["env", "PATH=" + path, node, `${app}/${file}`];
+}
+
+/** Runs such a script → what exec gives. */
+export async function script(machine, file, args, timeout) {
+  const [program, ...before] = await argvOf(machine, file);
+  return exec(program, [...before, ...args], machine ? { on: machine, timeout } : { timeout });
+}
+
+const HELPER = "mods/runs/helper/runs.mjs";
+/** Whether a script couldn't start because it isn't there. */
+const absent = (r, file) => r.code !== 0 && r.stderr.includes("Cannot find module") && r.stderr.includes(file);
+/** A failed command's own words, or what they mean when another machine has another version. */
+function failure(machine, r) {
+  const said = (r.stderr || r.stdout).trim().slice(0, 400);
+  if (machine && absent(r, HELPER)) return `herdr-factory isn't installed on ${machine}`;
+  if (machine && /^(there is no option|usage: runs\.mjs)/.test(said)) return `${machine} has an older herdr-factory: update it there`;
+  return said || "runs.mjs failed";
+}
+
+const OF_A_RUN = ["viewer", "reap", "stop", "diff", "stages", "texts", "reviews", "answer", "review"]; // their first word is a run's id
+/**
+ * Runs a command of runs.mjs → its JSON, or null when it prints none. Throws its error. One about a run is
+ * run on that run's machine, any other on `machine`; null: this computer.
+ */
+export async function command(args, timeout = 60000, machine = null) {
+  const [name, id, ...rest] = args, about = OF_A_RUN.includes(name);
+  const on = about ? machineOf(id) : machine;
+  const r = await script(on, HELPER, about ? [name, bareOf(id), ...rest] : args, timeout);
+  if (r.code) throw new Error(failure(on, r));
   return r.stdout.trim() ? JSON.parse(r.stdout) : null;
 }
 
@@ -156,7 +237,8 @@ function tick(cx, me) {
     if (now - s.beat < LEADER_GONE) return;
     me.watch?.cancel(); // from an earlier term
     const term = (s.leader = me.term = {});
-    refresh(); // the copy before may have ended in the middle of a list
+    want(); // the copy before may have ended in the middle of a list
+    for (const m of Object.values(allFar())) m.busy = 0; // of another machine's too
     cx.spawn(async (cx) => watch(cx, me, term));
   }
   s.beat = now;
@@ -164,22 +246,28 @@ function tick(cx, me) {
   reap(s, now);
   // Closed copies leave their waiter behind until the next list: don't let them pile up without one.
   if (s.waiters.length > MAX_WAITERS) wake();
-  if (now - s.loadedAt >= LIST_EVERY && window()?.visible) refresh();
+  if (now - s.loadedAt >= LIST_EVERY && window()?.visible) want();
   list(cx, me);
+  listFar(cx, me, now);
 }
 
+/** The runs of all machines as they were listed. */
+const everyRun = (s) => [...(s.runs ?? []), ...Object.values(allFar()).flatMap((m) => m.runs ?? [])];
+
 function announce(s) {
-  if (!s.runs?.length) return;
-  const { notes, told } = toTell(s.runs, terminals(), s.told);
+  const runs = everyRun(s);
+  if (!runs.length) return;
+  const { notes, told } = toTell(runs, terminals(), s.told);
   s.told = told;
   for (const note of notes) notify(note);
 }
 
 // Over, and no viewer shows it: nobody would ever close it.
 function reap(s, now) {
-  if (!s.runs?.length) return;
+  const runs = everyRun(s);
+  if (!runs.length) return;
   const ending = (s.ending ??= {}); // a store made by an older copy has none
-  for (const id of toEnd(s.runs, terminals() ?? [], now)) {
+  for (const id of toEnd(runs, terminals() ?? [], now)) {
     if (now - (ending[id] ?? 0) < END_AGAIN) continue;
     ending[id] = now;
     command(["reap", id]).catch(() => {}); // the list can be old: the helper looks again
@@ -206,6 +294,45 @@ function list(cx, me) {
   });
 }
 
+// Another machine's folders can't be watched: its runs are asked for again and again, one list at a time.
+function listFar(cx, me, now) {
+  const all = allFar(), here = otherMachines();
+  for (const name of Object.keys(all)) if (!here.some((m) => m.name === name)) { delete all[name]; changed(); }
+  for (const { name, layout } of here) {
+    const m = farOf(name);
+    if (layout !== "ready" || now < m.next || (m.busy && now - m.busy < FAR_STUCK)) continue;
+    m.busy = now;
+    m.next = now + FAR_FAILED; // refresh() can ask again while this one runs
+    cx.spawn(async (cx) => askFar(cx, name, m, now));
+  }
+}
+
+async function askFar(cx, name, m, asked) {
+  let answer = null, none = false, error = "";
+  try {
+    const r = await script(name, HELPER, ["list", "--unless", m.stamp ?? "none"], FAR_TIMEOUT);
+    none = absent(r, HELPER);
+    if (r.code && !none) throw new Error(failure(name, r));
+    if (!none) answer = JSON.parse(r.stdout);
+  } catch (e) {
+    if (e.missing && !m.runs) none = true; // herdr-factory needs both: it was never there
+    else error = e.message;
+  }
+  await cx.sleep(0);
+  if (m.busy !== asked || allFar()[name] !== m) return; // given up, or the machine is gone
+  m.busy = 0;
+  if (error || none) m.place = null; // it can have been installed or moved: look again
+  const known = Boolean(m.runs || m.none), before = JSON.stringify(answer?.same ? null : m.runs);
+  if (answer) m.seen = Date.now();
+  if (answer && !answer.same) Object.assign(m, { runs: answer.runs.map((r) => runFrom(name, r)), stamp: answer.stamp ?? null });
+  if (none) Object.assign(m, { runs: null, stamp: null });
+  const same = error === m.error && none === m.none && known === Boolean(m.runs || none) && (!answer || answer.same || JSON.stringify(m.runs) === before);
+  Object.assign(m, { error, none });
+  const going = m.runs?.some((r) => r.status === "running" || r.status === "needs-you");
+  if (m.next) m.next = Date.now() + (error ? FAR_FAILED : none ? FAR_NONE : !window()?.visible ? FAR_HIDDEN : going ? FAR_GOING : FAR_IDLE);
+  if (!same) changed();
+}
+
 // Agents write scratch files under a run's agents/ folder: only a run's own files matter.
 function matters(path) {
   const root = FOLDER() + "/";
@@ -222,7 +349,7 @@ async function watch(cx, me, term) {
     if (!paths.length) await cx.sleep(LIST_EVERY); // it can't be watched: look now and then
     else if (!paths.some(matters)) continue;
     if (store().leader !== term) return;
-    refresh();
+    want();
     list(cx, me);
   }
 }

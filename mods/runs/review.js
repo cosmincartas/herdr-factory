@@ -6,7 +6,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { closeOverlay, readTextFile, terminals } from "herdr";
-import { orchestratorOf, titleOf } from "./run-state.js";
+import { machineOf, orchestratorOf, titleOf } from "./run-state.js";
 import { answeredOf, command, join, refresh, review, reviewOf, runsError, runsNow } from "./run-store.js";
 import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "./run-ui.js";
 
@@ -72,7 +72,7 @@ export class ReviewView {
     cx.spawn(async (cx) => {
       let doc;
       try {
-        const text = await readTextFile(path), size = text === null ? 0 : bytes(text);
+        const text = await readTextFile(path, { on: r.machine }), size = text === null ? 0 : bytes(text);
         doc = text === null ? { problem: `The document isn't there: ${path}` }
           : size > MAX_DOC ? { problem: `The document has ${size} bytes, too many to show here: ${path}` } : { text };
       } catch (e) { doc = { problem: `Couldn't read ${path}: ${e.message}` }; }
@@ -130,7 +130,8 @@ export class ReviewView {
       if (!open && !newer) says.push(line("state", quiet(r.status === "stopped" ? "This run was stopped" : "This review isn't open any more")));
     }
     if (!answered && this.pastError) says.push(line("history-error", errorLine(t, `Couldn't read what was answered: ${this.pastError}`)));
-    if (runsError()) says.push(line("list-error", errorLine(t, runsError())));
+    const listError = runsError(machineOf(this.id));
+    if (listError) says.push(line("list-error", errorLine(t, listError)));
 
     return root
       .track_focus(this.focus).on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); if (!sending) this.close(); } })

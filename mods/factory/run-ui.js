@@ -4,8 +4,8 @@
 import { div } from "gpui-kit";
 import { h_flex, TextView, v_flex } from "gpui-base";
 import { checking, exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
-import { bars, currentStage, duration, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
-import { command, refresh, runsNow, selectStage, setStopError, stopError } from "./run-store.js";
+import { bars, currentStage, duration, idOn, machineOf, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
+import { command, reached, refresh, runsNow, selectStage, setStopError, stopError } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
 const GOING = ["running", "needs-you"];
@@ -17,6 +17,9 @@ export function activeRun() {
   const all = spaces(), space = all.find((s) => s.active);
   return space ? runOf(space, runsNow(), all) : null;
 }
+
+/** The machine of the space that is shown; null: this computer. */
+export const activeMachine = () => spaces().find((s) => s.active)?.machine ?? null;
 
 /** Shows a stage in every view. The current one again: follow the run. */
 export const pickStage = (r, s) => selectStage(r.id, s.id === currentStage(r)?.id ? null : s.id);
@@ -33,15 +36,22 @@ const opening = new Set(); // the runs whose viewer is being opened
 export function openTerminal(address) {
   const there = inPane(address);
   if (there) return run("pane.focus", { terminal: there });
-  const id = terminals().find((t) => t.address === address)?.labels?.["factory.run"];
+  const id = idOn(machineOf(address), terminals().find((t) => t.address === address)?.labels?.["factory.run"]);
   if (!id) return run("terminal.peek", { terminal: address });
   if (opening.has(id)) return;
   opening.add(id);
   const r = runsNow()?.find((x) => x.id === id), space = r && openSpace(r, spaces());
-  command(["show", id, ...(space ? ["--space", space.id] : [])])
+  (r?.machine ? showFar(r, space) : command(["show", id, ...(space ? ["--space", space.id] : [])]))
     // Never the peek here: its Keep button gives the orchestrator a pane that a close ends.
     .catch((e) => notify({ title: "Couldn't open the orchestrator", body: e.message, level: "warning" }))
     .finally(() => opening.delete(id));
+}
+
+/** Opens a viewer of a run on its machine, in its space or a new one there: `show` would open it in that machine's own window. */
+export async function showFar(r, space, viewer = null) {
+  const { folder, argv } = viewer ?? await command(["viewer", r.id]);
+  if (space) run("tab.new", { space: space.id, name: "Factory", folder, argv });
+  else run("space.new", { folder, machine: r.machine, argv });
 }
 
 /** For on_mouse_down: a press on a control doesn't also press what is behind it. */
@@ -125,9 +135,9 @@ export function browse(url) { if (isWeb(url)) exec("xdg-open", [url]).catch(() =
 /** Text that agents or other people wrote. */
 export const markdown = (id, text) => TextView.markdown(id, text).raw_html(false).selectable(true).on_link_click((url) => browse(url));
 
-/** A text file of a run's folder, "" when it isn't there. */
+/** A text file of a run's folder, on the run's machine; "" when it isn't there. */
 export async function readRunFile(r, name) {
-  const text = await readTextFile(`${r.dir}/${name}`).catch(() => `Couldn't read \`${r.dir}/${name}\`.`);
+  const text = await readTextFile(`${r.dir}/${name}`, { on: r.machine }).catch(() => `Couldn't read \`${r.dir}/${name}\`.`);
   return (text ?? "").slice(0, MAX_TEXT);
 }
 
@@ -141,7 +151,7 @@ export const reviewButton = (t, r, c) => c.review
 
 /**
  * An older run that is still going comes in the list with each stage's text cut, and a `textHash` of the whole ones.
- * This reads them, and keeps what it read only when it has the hash of the latest entry, whatever the order of the answers.
+ * This reads them on the run's machine, once that is reached, and keeps what it read only when it has the hash of the latest entry, whatever the order of the answers.
  * A read that failed or didn't fit is tried again after a while by its own timer: that works in every view, whether or
  * not it calls load again. The timer ends with its view (its cx throws then) and stops being set once nothing is left to read.
  */
@@ -157,7 +167,7 @@ export class FullTexts {
     if (this.got?.textHash === key || this.busy.has(key)) return;
     this.busy.add(key);
     cx.spawn(async (cx) => {
-      const got = await command(["texts", r.id]).catch(() => null);
+      const got = reached(machineOf(r.id)) ? await command(["texts", r.id]).catch(() => null) : null;
       if (this.id !== r.id) return; // another run is shown now
       if (got?.textHash === this.latest) { this.got = got; this.busy.delete(key); }
       else cx.timer.after(TEXTS_RETRY_MS, (cx) => { if (this.id === r.id) { this.busy.delete(key); this.load(this.last, cx); } }); // failed, or not the latest
@@ -172,12 +182,15 @@ export class FullTexts {
   }
 }
 
+/** The name of a machine that isn't this computer, in small print beside what is there. */
+export const machineChip = (t, machine) => div().flex_none().px(5).rounded(4).border(1).border_color(t.border).text_size(12).text_color(t.muted).child(machine);
+
 /** Stop, which takes two presses. */
 export class Stopper {
   constructor() { this.asked = null; } // the run whose Stop was pressed once
 
   /** Why a run couldn't be stopped, or "": only while it still offers Stop. */
-  error(r) { return r && GOING.includes(r.status) ? stopError(r.id) : ""; }
+  error(r) { return r && GOING.includes(r.status) && r.away === undefined ? stopError(r.id) : ""; }
 
   button(r, t) {
     return button("stop", this.asked === r.id ? "Press again to end its agents" : "Stop", (_e, cx) => this.press(r, cx), t);

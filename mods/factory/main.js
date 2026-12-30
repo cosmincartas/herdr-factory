@@ -4,6 +4,7 @@
 // opens it with mod.open, and From an issue… of New space (mods/issues) with { project: "here" }: on
 // the current space's project. The X and Escape close it; Escape first leaves a text field, the choice
 // list or the remove question, closes a run's details, or clears the search.
+// The projects of other machines that have herdr-factory (far.js) come after this computer's.
 // The Issues tab is in issue-tab.js, and takes keys of its own. A dialog, Add a project (add-project.js)
 // or Start work (start-work.js), lies over the whole screen and takes the keys and Escape before
 // anything else; in Start work, Escape closes its branch list (start-from.js) first.
@@ -18,12 +19,13 @@ import { needing } from "./dashboard.js";
 import { dashboardTab, keepRun, loadRun, refilter, runKey, runsOf } from "./dashboard-tab.js";
 import { CommentStore, IssueStore } from "./issue-store.js";
 import { issueKey, issueTab, readComments } from "./issue-tab.js";
+import { Far } from "./far.js";
 import { counts } from "./issues.js";
 import { addSource, remove, removeSource, rename, setRoot } from "./projects.js";
 import { placeOf } from "./run-state.js";
 import { RunDetail } from "./run-detail.js";
-import { join, refresh, runsNow } from "./run-store.js";
-import { errorLine, filled, heading, openTerminal } from "./run-ui.js";
+import { join, reached, refresh, runsNow } from "./run-store.js";
+import { errorLine, filled, heading, machineChip, openTerminal } from "./run-ui.js";
 import { setup } from "./setup.js";
 import { goThere } from "./start-work.js";
 import { Store } from "./store.js";
@@ -33,8 +35,8 @@ const REFRESH_MS = 10000, TICK_MS = 30e3;
 const TABS = [["issues", "Issues"], ["setup", "Setup"]];
 const ABOUT = "A project is one repository on this computer, its root workspace, and the places its issues come from: GitHub repositories and Jira projects.";
 
-/** The repositories the runs were made from. */
-const runRepos = () => (runsNow() ?? []).map((r) => r.repo).filter(Boolean);
+/** The repositories this computer's runs were made from. */
+const runRepos = () => (runsNow() ?? []).filter((r) => !r.machine).map((r) => r.repo).filter(Boolean);
 
 /** Where the open spaces of this computer are now. */
 function openPlaces() {
@@ -66,8 +68,8 @@ export default class Factory extends View {
     this.logins = new Logins(this);
     this.gates = new Gates(this);
     this.closed = false;
-    this.issues = new IssueStore();
-    this.comments = new CommentStore();
+    this.far = new Far();
+    this.here = { issues: new IssueStore(), comments: new CommentStore() }; // this computer's; far has the others'
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
     this.dialog = null; // the open dialog: Add a project or Start work
@@ -75,11 +77,11 @@ export default class Factory extends View {
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
     this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
-    this.runFilters = { project: null, runbook: null }; // null: all
+    this.runFilters = { machine: null, project: null, runbook: null }; // null: all
     this.runAll = false; // Ended shows all of its runs
     this.runSelected = null; // the selected run's id
     this.runOpened = false; // its details just opened: the board's next size brings it back into view
-    this.projectsOpen = false; // the project choice is open
+    this.choiceOpen = null; // the open choice above the board: "machine" or "project"
     this.runPairScroll = ScrollHandle.new(); // the board and the details beside it
     this.runBoardScroll = ScrollHandle.new();
     this.runScrolls = { needs: ScrollHandle.new(), working: ScrollHandle.new(), ready: ScrollHandle.new(), ended: ScrollHandle.new() };
@@ -103,6 +105,7 @@ export default class Factory extends View {
       cx.notify();
     });
     join(cx, (cx) => {
+      if (this.far.unread()) cx.spawn(async (cx) => this.refreshFar(cx)); // a machine whose runs just came
       cx.spawn(async (cx) => this.look(runRepos(), cx));
       keepRun(this); // on every page: a chosen runbook that this list no longer has is let go
       loadRun(this, cx);
@@ -119,6 +122,24 @@ export default class Factory extends View {
 
   // ---------- what there is ----------
 
+  /** Every project: this computer's, then the other machines'. */
+  projects() { return [...this.store.projects, ...this.far.projects()]; }
+
+  /** The machine of the shown project; null: this computer. */
+  machine() { return this.project()?.machine ?? null; }
+
+  /** The issues and the comments of a machine. */
+  trackers(machine) { return machine ? this.far.at(machine) : this.here; }
+  /** Those of the shown project's machine. */
+  get issues() { return this.trackers(this.machine()).issues; }
+  get comments() { return this.trackers(this.machine()).comments; }
+
+  /** Reads the other machines' projects again, then their issues. Beside this computer's: a connection can be slow. */
+  async refreshFar(cx) {
+    if (await this.far.read()) { this.sync(); cx.notify(); }
+    await Promise.all(this.far.ready().map((name) => this.syncIssues(cx, name)));
+  }
+
   /** Reads the projects again and has git look at the folders that are new. */
   async refresh(cx, first = false) {
     if (this.page === CONFIGURATION) this.gates.check(cx); // another window may have switched one
@@ -129,6 +150,7 @@ export default class Factory extends View {
     if (first && this.landing) cx.spawn(async (cx) => this.openHere(cx));
     if (changed || moved) cx.notify();
     cx.spawn(async (cx) => this.syncIssues(cx)); // beside git, which can be slow
+    cx.spawn(async (cx) => this.refreshFar(cx));
     await this.look([...this.store.projects.map((p) => p.root), ...places, ...runRepos()], cx);
   }
 
@@ -144,6 +166,11 @@ export default class Factory extends View {
   /** Shows the project whose root is in the current space's repository, else the first one. */
   async openHere(cx) {
     const { store } = this, space = spaces().find((s) => s.active);
+    if (space?.machine) {
+      const found = await this.far.projectAt(space.machine, placeOf(space, panes()));
+      if (!this.landing) return;
+      if (found) { this.landing = false; return this.show(found.id, cx); }
+    }
     const folder = space && !space.machine ? placeOf(space, panes()) : null;
     let text, projects;
     // A poll can bring another file while git looks: then the choice is made from that one.
@@ -158,13 +185,21 @@ export default class Factory extends View {
     this.show(((key && projects.find((p) => store.keyOf(p.root) === key)) || projects[0]).id, cx);
   }
 
-  /** Shows what the issues file holds now, then fetches when that is too old. */
-  async syncIssues(cx) {
-    if (!this.store.loaded || this.store.error) return;
-    const changed = await this.issues.load();
+  /** The projects a machine's issues are fetched for; null when its file can't be used. */
+  projectsOn(machine) {
+    const { loaded, error, projects } = machine ? this.far.at(machine) : this.store;
+    return loaded && !error ? projects : null;
+  }
+
+  /** Shows what the issues file of a machine holds now, then fetches when that is too old. */
+  async syncIssues(cx, machine = null) {
+    const { issues } = this.trackers(machine);
+    if (!this.projectsOn(machine)) return;
+    const changed = await issues.load();
     readComments(this, cx);
     if (changed || (this.page && this.tab === "issues")) cx.notify(); // the ages move on
-    if (this.issues.due(this.store.projects)) await this.issues.refresh(this.store.projects, () => this.redrawIssues(cx));
+    const projects = this.projectsOn(machine); // now: they can have changed meanwhile
+    if (projects && !this.closed && issues.due(projects)) await issues.refresh(projects, () => this.redrawIssues(cx));
   }
 
   /** After the list was or is being fetched, or a tab was chosen: the open issue may have changed. */
@@ -174,8 +209,9 @@ export default class Factory extends View {
   }
 
   fetchIssues(cx) {
-    if (this.store.error) return;
-    cx.spawn(async (cx) => this.issues.refresh(this.store.projects, () => this.redrawIssues(cx)));
+    const machine = this.machine(), projects = this.projectsOn(machine);
+    if (!projects || !reached(machine)) return;
+    cx.spawn(async (cx) => this.trackers(machine).issues.refresh(projects, () => this.redrawIssues(cx)));
   }
 
   reconnect(unit, cx) {
@@ -185,14 +221,14 @@ export default class Factory extends View {
     });
   }
 
-  project() { return this.store.projects.find((p) => p.id === this.page) ?? null; }
+  project() { return this.projects().find((p) => p.id === this.page) ?? null; }
 
   /** After the projects changed: the shown one may be gone, or have another name. A typed name stays. */
   sync() {
     if (this.store.error) this.choosing = null;
     // A removed project's id can go to a new one, which mustn't start out chosen. A file that can't be read removed nothing.
     const chosen = this.runFilters.project;
-    if (chosen && !this.store.error && !this.store.projects.some((p) => p.id === chosen)) this.runFilters.project = null;
+    if (chosen && !this.store.error && !this.projects().some((p) => p.id === chosen)) this.runFilters.project = null;
     keepRun(this);
     const project = this.project();
     if (!project) {
@@ -227,8 +263,8 @@ export default class Factory extends View {
       this.selected = null;
       this.runSelected = null;
       this.runAll = false;
-      this.projectsOpen = false;
-      this.comments.stop();
+      this.choiceOpen = null;
+      this.comments.stop(); // the page's before this one
       this.listScroll.scroll_to_item(0);
     }
     // The Dashboard loads: removing a worktree changes no file of its run, so the store doesn't see it by itself.
@@ -297,11 +333,11 @@ export default class Factory extends View {
 
   closeDialog(cx) { this.dialog = null; this.leave(); cx.notify(); }
 
-  /** Escape: closes the dialog's list, or the dialog unless it is starting or saving; else the project choice; else leaves the text field, the choice list or the remove question, closes a run's details or clears the search; else closes the screen. */
+  /** Escape: closes the dialog's list, or the dialog unless it is starting or saving; else an open choice; else leaves the text field, the choice list or the remove question, closes a run's details or clears the search; else closes the screen. */
   escape(cx) {
     if (this.dialog) return this.dialog.escape(cx);
     this.fields.token.set_value("");
-    if (this.projectsOpen) this.projectsOpen = false;
+    if (this.choiceOpen) this.choiceOpen = null;
     else if (this.editing) {
       this.fields[this.editing].set_value(this.editing === "name" ? this.project()?.name ?? "" : "");
       this.leave();
@@ -431,8 +467,25 @@ export default class Factory extends View {
       .on_mouse_down("left", stop).on_click(onClick);
   }
 
+  /** The projects of a machine in the menu; null: this computer's. */
+  projectRows(t, machine) {
+    const projects = machine ? this.far.at(machine).projects : this.store.projects, open = counts(this.trackers(machine).issues.data, projects);
+    return projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
+      .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))
+      .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(12).child(String(open.get(p.id))))));
+  }
+
+  /** The other machines' projects, each under its machine's name. */
+  farRows(t) {
+    return this.far.machines().flatMap((name) => {
+      const rows = this.projectRows(t, name), quiet = (id, text) => div().id(id).flex_none().px(8).py(4).text_size(12).text_color(t.muted).child(text);
+      return [quiet("machine-" + name, name + (reached(name) ? "" : " · not reached")).pt(10),
+        ...(rows.length || !this.far.at(name).loaded ? rows : [quiet("machine-empty-" + name, `No projects yet. Add them on ${name}.`)])];
+    });
+  }
+
   menu(t, waiting) {
-    const open = counts(this.issues.data, this.store.projects);
+    const far = this.farRows(t);
     const list = v_flex().id("factory-menu").flex_1().min_h(0).px(8).pb(8).gap(2)
       .overflow_y_scrollbar()
       .child(h_flex().h(46).flex_none().px(8).items_center().font_semibold().child("Factory"))
@@ -442,9 +495,9 @@ export default class Factory extends View {
       .child(h_flex().flex_none().px(8).pt(10).pb(2).items_center().justify_between()
         .child(heading(t, "Projects"))
         .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => addProject(this, cx)))))
-      .children(this.store.projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
-        .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))
-        .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(12).child(String(open.get(p.id)))))));
+      .when(far.length > 0, (el) => el.child(div().id("machine-here").flex_none().px(8).py(4).text_size(12).text_color(t.muted).child("This computer")))
+      .children(this.projectRows(t, null))
+      .children(far);
     return v_flex().w(240).flex_none().min_h(0).bg(t.chrome).border_r(1).border_color(t.border)
       .child(list)
       .child(v_flex().flex_none().p(8).border_t(1).border_color(t.border)
@@ -452,7 +505,7 @@ export default class Factory extends View {
         .child(this.row(t, "menu-configuration", this.page === CONFIGURATION, (_e, cx) => this.show(CONFIGURATION, cx)).child("Configuration")));
   }
 
-  noProjects() { return this.store.loaded && !this.store.error && !this.store.projects.length; }
+  noProjects() { return this.store.loaded && !this.store.error && !this.projects().length; }
 
   /** The offer to add a project, which comes above the runs while there is none. */
   firstProject(t) {
@@ -484,6 +537,7 @@ export default class Factory extends View {
       .child(v_flex().id(project ? `page-project-${project.id}` : foot ? "page-" + foot : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()
           .child(div().min_w(0).truncate().text_size(20).font_semibold().child(project?.name ?? (foot ? foot[0].toUpperCase() + foot.slice(1) : "Dashboard")))
+          .when(!!project?.machine, (el) => el.child(machineChip(t, project.machine)))
           .when(!!project, (el) => el.children(TABS.map(tab)))
           .child(div().flex_1())
           .when(this.page === null, (el) => el.child(button(t, "past-runs", "Past runs…", () => this.pastRuns())))
