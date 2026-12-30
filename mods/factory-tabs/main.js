@@ -2,15 +2,17 @@
 // Claude (ACP)). A space with a factory run also gets the Run and Issue panels, and the strip above
 // the terminals: a hidden block may not have started, so it can't show itself. The same goes for the
 // band above Changes that hands a plain space to the factory. The Factory button, before the panels',
-// opens the Factory screen (mods/factory) over the whole window.
+// opens the Factory screen (mods/factory) over the whole window. install.js asks to run install.sh when
+// that mod, or New space's, isn't linked.
 
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, exec, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings } from "herdr";
+import { spaces, panes, checking, exec, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings, nextCommand } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 import { offeredPanels, planNode, planPanel, wantsStrip } from "./panels.js";
 import { canHandOver, placeOf, runOf } from "./run-state.js";
 import { join, runsNow } from "./run-store.js";
+import { command, note, openFactory } from "./install.js";
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
@@ -83,7 +85,10 @@ export default class Tabs extends View {
     this.asking = null; // the folder asked for since the band was last out of the question
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     // The only block that always shows: with the sidebar hidden it is what announces blocked agents.
-    if (!checking()) join(cx);
+    if (checking()) return;
+    join(cx);
+    cx.spawn(note);
+    cx.spawn(async () => { for (;;) await command(await nextCommand()); });
   }
 
   savePanel(space, value) {
@@ -305,7 +310,7 @@ export default class Tabs extends View {
       .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
       .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
       .on_click(action).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
-    const factoryButton = () => rightButton("factory", FACTORY, false, () => run("mod.open", { name: "factory" }));
+    const factoryButton = () => rightButton("factory", FACTORY, false, (_e, cx) => cx.spawn(openFactory));
     const panelButton = id => {
       const on = panel && !panel.hidden && body?.active === id;
       return rightButton(`panel-${id}`, PANELS[id], on, (_e, cx) => this.choosePanel(space, on ? null : id, cx));

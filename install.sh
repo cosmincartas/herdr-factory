@@ -5,7 +5,18 @@
 # again. A link that points elsewhere is replaced; anything else already there
 # is moved to <home>/.pre-herdr-factory/<time>/ (outside mods/, so Herdr
 # doesn't load the backup as a mod).
+#
+#   ./install.sh             links what isn't linked yet
+#   ./install.sh --dry-run   changes nothing, and prints a line per link it would make ("link") or
+#                            thing it would replace ("replace" a link, "move" anything else)
 set -euo pipefail
+
+dry=
+case "${1-}" in
+  "") ;;
+  --dry-run) dry=1 ;;
+  *) echo "usage: install.sh [--dry-run]" >&2; exit 2 ;;
+esac
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
@@ -16,9 +27,15 @@ backup="$home/.pre-herdr-factory/$stamp"
 # link <source> <destination> <label>
 link() {
   local src="$1" dst="$2" label="$3"
-  mkdir -p "$(dirname "$dst")"
+  [ -n "$dry" ] || mkdir -p "$(dirname "$dst")"
   if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
-    echo "ok      $label"
+    [ -n "$dry" ] || echo "ok      $label"
+    return
+  fi
+  if [ -n "$dry" ]; then
+    if [ -L "$dst" ]; then echo "replace $label"
+    elif [ -e "$dst" ]; then echo "move    $label"
+    else echo "link    $label"; fi
     return
   fi
   if [ -L "$dst" ]; then
@@ -45,5 +62,6 @@ if ! [ "$HOME/.claude/skills" -ef "$HOME/.agents/skills" ]; then
   link "$HOME/.agents/skills/runbooks" "$HOME/.claude/skills/runbooks" "claude/skills/runbooks"
 fi
 
+[ -z "$dry" ] || exit 0
 echo
 echo "Switch to it: herdr-app do layout.switch '{\"name\":\"herdr-factory\"}'  (or ctrl-shift-l)"

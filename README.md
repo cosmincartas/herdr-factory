@@ -84,6 +84,18 @@ skill into `~/.agents/skills`, and that link into `~/.claude/skills`. Anything i
 replaces that isn't a link is moved to
 `~/.config/herdr-app/.pre-herdr-factory/<time>/`.
 
+### Update
+
+```sh
+git pull && ./install.sh
+```
+
+A pull updates what is linked, but a new mod is only there after `install.sh`. When the Factory's or New space's mod
+isn't linked, their buttons say so and offer to run it, after naming what it would replace.
+`./install.sh --dry-run` prints that without changing anything.
+
+### Edit
+
 Herdr reloads a mod or layout when it sees a change in its own folder, and a
 change inside a symlinked folder doesn't reach it. While editing, keep this
 running; it touches the link whenever a file under it changes:
@@ -118,6 +130,15 @@ Some mods also need setup outside this repo:
   ```json
   { "type": "command", "command": "~/.config/herdr-app/mods/acp-view/hooks/session-start.sh" }
   ```
+
+## Tests
+
+```sh
+./test.sh
+```
+
+It runs every test, without Herdr, and needs Node.js 22.15 or later, git and ripgrep. GitHub runs it on every pull
+request and on `main`.
 
 ## Known gaps
 

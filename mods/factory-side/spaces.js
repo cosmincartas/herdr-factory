@@ -101,8 +101,9 @@ function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
-/** The New space dialog (mods/issues). `machine`: null is this computer, undefined the shown space's. */
-export const newSpace = machine => openOverlay({ mod: "issues", kind: "dialog", modal: true, width: 1040, height: 680,
+/** The New space dialog (mods/issues). `machine`: null is this computer, undefined the shown space's.
+ *  When factory-tabs found that mod not linked, it asks to link it instead. */
+export const newSpace = machine => (shared("herdr-factory.missing") ?? []).includes("issues") ? run("factory-tabs.missing:issues") : openOverlay({ mod: "issues", kind: "dialog", modal: true, width: 1040, height: 680,
   props: machine === undefined ? {} : { machine } });
 
 export async function coreMachines() {

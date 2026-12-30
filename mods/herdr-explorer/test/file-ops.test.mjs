@@ -275,7 +275,8 @@ test("d asks Herdr's confirm dialog; its answer deletes and selects the next row
   await until(() => !existsSync(join(root, "src")), "src deleted");
   await until(() => explorer.cursor === "README.md", "the cursor on the next row");
   assert.ok(!explorer.open.has("src"));
-  assert.ok(!explorer.rows().some(r => r.path.startsWith("src")));
+  // The cursor moves before the folder has been listed again.
+  await until(() => !explorer.rows().some(r => r.path.startsWith("src")), "the row gone");
 });
 
 test("d then any key in the explorer: the dialog was dismissed, a late answer deletes nothing", async () => {
