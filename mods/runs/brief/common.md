@@ -25,13 +25,17 @@ stage. You direct agents and judge their results; you don't write the code yours
    `-` (`reviewer`, `worker-api`): the folder says whose result it is. At most 3 agents at the same time.
 3. **Stay local.** Don't push, open or merge a pull request, comment on or change the issue, deploy, or publish. Change
    nothing outside the worktree and the run folder.
-4. **Read results before you use them.** An agent saying it is done is not evidence; its output and the diff are.
+4. **Check results before you use them.** An agent saying it is done is not evidence; its result file, `git diff --stat`
+   and the lines you open are.
 5. **Stop instead of guessing.** When a decision belongs to a person, or two attempts at a stage failed, finish with
    `needs-you` and the exact question. The person answers here; then go on and report the stage that is worked on as
    `working`. Don't restart a finished one for that.
 6. **Keep your context small.** It has to last the whole run, and every turn pays for it again. Don't read source files
-   or manuals to explore: a `scout` does that. Ask each agent for a short result with `file:line` references, not file
-   contents. Open only the lines you need to check a claim, and the diffs you judge.
+   or manuals to explore: a `scout` does that. Ask each agent to start its result file with a section `## Short`: at most a
+   line per item, with a `file:line` where it has one, and what is missing or uncertain. All the rest comes after a line
+   `## Full`. Read the first with `sed '/^## Full$/q' <file>`, and of the rest only the part you need to settle a doubt:
+   this wins over the skill, which says to read each file a report names. Give the next agent paths and IDs, not the text
+   again. Open the lines that a claim is about, never a whole diff.
 
 ## Report progress
 

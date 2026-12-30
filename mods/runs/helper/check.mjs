@@ -15,6 +15,7 @@ import { RECORDED_FILES, commitFacts, trackedChanges } from "./repos.mjs";
 import { paths } from "./runs.mjs";
 
 const HEAD = 1 << 20, TAIL = 64 << 10, SHOWN = 4 << 10; // the output kept from its start and its end, and shown
+const PASSED = 512; // shown of one that passed: its summary. What the orchestrator reads stays in its context
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 const KILL_AFTER = 5000, DRAIN = 2000; // what is left running may hold the output open for good
 
@@ -107,8 +108,9 @@ async function main() {
   const said = [`check ${verdict}: ${command.join(" ")} (${signal ? "ended by " + signal : "exit " + code}) at ${before.head.slice(0, 7)}. Output: ${join(dir, output)}`];
   if (moved) said.push("The commit or a tracked file changed while it ran.");
   if (dirty.changed) said.push(`Uncommitted in this handed-over space: ${listed(dirty)}.`);
-  process.stdout.write(shown);
-  process.stdout.write((shown.length && shown.at(-1) !== 10 ? "\n" : "") + said.join(" ") + "\n");
+  const end = verdict === "passed" ? shown.subarray(-PASSED) : shown;
+  process.stdout.write(end);
+  process.stdout.write((end.length && end.at(-1) !== 10 ? "\n" : "") + said.join(" ") + "\n");
   process.exitCode = signal ? 128 + constants.signals[signal] : code;
 }
 

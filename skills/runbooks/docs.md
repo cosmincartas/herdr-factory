@@ -27,8 +27,11 @@ structure. Read the result as that reader would, then commit.
 ## review
 
 Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD`: every claim, command, path and
-link against its source, and the repository's writing rules. Send accepted findings to the worker as a correction, commit,
-and ask for a **Verification review**. At most 2 correction rounds. Run the docs build or link check when there is one.
+link against its source, and the repository's writing rules. Give it the two commit IDs and the path of the facts, not the
+text of the change. Ask for a short list at the top of its report: whether the review is complete, and a line per finding
+with a stable ID, `file:line` and the defect. Send the worker the accepted IDs and the path of the full report as a
+correction, commit, and ask for a **Verification review** of the correction, with its two commit IDs, the accepted IDs and
+the path of the worker's result. At most 2 correction rounds. Run the docs build or link check when there is one.
 
 ## deliver
 

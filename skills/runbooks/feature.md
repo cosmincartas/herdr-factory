@@ -46,14 +46,21 @@ risks. Then stop for approval as the approval gate rules say. Don't build before
 
 Split the work only where parts touch different files. Start a `worker` per part with the criteria it covers, its files
 and the patterns to follow, tests included. Workers share the worktree: run them at the same time only when their files
-don't overlap. Read the diff, then commit.
+don't overlap. Compare `git status` and `git diff --stat` with the files the worker lists and its scope, and open the diff
+only where they differ: reading all of it is the reviewer's work. Then commit.
 
 ## review
 
-Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD` against `criteria.md`. Judge each
-finding against the code. Send the accepted ones, with their evidence, to the worker as a correction, commit, and ask the
-same reviewer for a **Verification review** of the correction only. At most 2 correction rounds; findings still open after
-that go to the person.
+Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD` against `criteria.md`. Give it the
+two commit IDs and the path of `criteria.md`, and let it read the rest itself: no diff, code or summary of the change.
+Ask for a short list at the top of its report: whether the review is complete, what it didn't cover, and a line per
+finding with a stable ID, its priority, `file:line` and the defect in one sentence. Judge each finding by the lines it
+names, and open its part of the full report only when those don't settle it.
+
+Send the worker the accepted IDs and the paths of the full report and of the requirement as a correction, without
+repeating the evidence. Commit, then ask the same reviewer for a **Verification review** of the correction only. Give it
+the two commit IDs of the correction, the accepted IDs and the path of the worker's result, and ask for a short list
+again. At most 2 correction rounds; findings still open after that go to the person.
 
 ## verify
 

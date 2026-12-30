@@ -37,14 +37,23 @@ approved.
 ## fix
 
 Start a `worker` with the root cause, the reproduction, the files in scope and what is out of scope. It adds a test that
-fails without the fix, and makes the smallest change that corrects the cause. Read the diff, then commit.
+fails without the fix, and makes the smallest change that corrects the cause. Compare `git status` and `git diff --stat`
+with the files the worker lists and its scope, and open the diff only where they differ: reading all of it is the
+reviewer's work. Then commit.
 
 ## review
 
 Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD`, with the expected behavior and
-the root cause as the requirement. Judge each finding against the code. Send the accepted ones, with their evidence, to
-the worker as a correction, commit, and ask the same reviewer for a **Verification review** of the correction only.
-At most 2 correction rounds; findings still open after that go to the person.
+the root cause as the requirement. Give it the two commit IDs and that requirement, as the path of its document when there
+is one, and let it read the rest itself: no diff, code or summary of the change. Ask for a short list at the top of its
+report: whether the review is complete, what it didn't cover, and a line per finding with a stable ID, its priority,
+`file:line` and the defect in one sentence. Judge each finding by the lines it names, and open its part of the full report
+only when those don't settle it.
+
+Send the worker the accepted IDs and the paths of the full report and of the requirement as a correction, without
+repeating the evidence. Commit, then ask the same reviewer for a **Verification review** of the correction only. Give it
+the two commit IDs of the correction, the accepted IDs and the path of the worker's result, and ask for a short list
+again. At most 2 correction rounds; findings still open after that go to the person.
 
 ## verify
 
