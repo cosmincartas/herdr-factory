@@ -1,12 +1,11 @@
 // Budget scenario: four Find files queries over 50,000 paths stay inside the host's init budget
 // (C-3a).
 //
-// `sh test/budget.sh find-50k` installs this file as the mod's main.js, with the real one renamed
-// to explorer.js. It seeds a 50,000-path file list and runs findFiles('s') four times in init:
-// herdr-app check interrupts a script call at about 500 ms, so four calls that cost 230 ms each
+// `sh test/budget.sh find-50k` bundles this file as the mod's main.js. It seeds a 50,000-path
+// file list and runs findFiles('s') four times in init: herdr-app check interrupts a script call at about 500 ms, so four calls that cost 230 ms each
 // today cannot finish, and each must average under about 110 ms to pass.
-import Explorer from "./explorer.js";
-import { findFiles } from "./search.js";
+import Explorer from "../../main.ts";
+import { findFiles } from "../../logic/search.ts";
 
 const FILES = 50000;
 const paths = [];

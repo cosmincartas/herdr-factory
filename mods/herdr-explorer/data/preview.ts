@@ -7,15 +7,15 @@ export const PREVIEW_MOD = "md-preview";
 const SHOW = "md-preview.show";
 
 /** A file the preview can show. */
-export const isMarkdown = name => /\.(md|markdown|mdx)$/i.test(name);
+export const isMarkdown = (name: string): boolean => /\.(md|markdown|mdx)$/i.test(name);
 
 /** Shows `file` (on machine `on`, null here) in this tab's preview. `beside`: the pane a new
  *  preview splits from (else the focused one). */
-export function previewMarkdown(file, on, { beside } = {}) {
+export function previewMarkdown(file: string, on: string | null, { beside }: { beside?: string | null } = {}): void {
   const tab = focused()?.tab ?? null;
   const live = panes();
   if (tab) {
-    const tabs = new Set(live.map(p => p.tab)), req = {};
+    const tabs = new Set(live.map(p => p.tab)), req: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(shared(SHOW) ?? {})) if (tabs.has(k)) req[k] = v;  // closed tabs drop out
     req[tab] = { file, on: on ?? null, at: Date.now() };
     setShared(SHOW, req);

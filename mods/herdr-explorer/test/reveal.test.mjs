@@ -6,15 +6,14 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { onExec, reset, state } from "herdr";
-import Explorer from "../main.js";
-import { createCx, flush } from "./stubs/cx.mjs";
-import { resetUi } from "./stubs/ui.mjs";
+import { host, onExec, settle } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { default: Explorer } = await import("../main.ts");
 
 beforeEach(() => {
-  reset();
-  resetUi();
-  localStorage.clear();
+  scriptedHost();
 });
 
 const ROOT = "/repo";
@@ -32,15 +31,15 @@ const FOLDERS = {
 
 /** An Explorer rooted at /repo that has a reveal request waiting for /repo/a/b/c/d.js. */
 function seeded() {
-  state.checking = () => true;   // init starts no timers and no folder watch
-  const cx = createCx();
+  host.checking = () => true;   // init starts no timers and no folder watch
+  const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
   explorer.root = ROOT;
   explorer.gen = 1;
   explorer.runtime = "/run/herdr-explorer";
   const request = `term1\t${ROOT}/a/b/c/d.js\n`;
-  state.readTextFile = path => (String(path).endsWith("/reveal") ? request : null);
+  host.readTextFile = path => (String(path).endsWith("/reveal") ? request : null);
   return { explorer, cx };
 }
 
@@ -55,7 +54,7 @@ test("reveal starts the root and every missing ancestor together, then scrolls t
   });
 
   const revealing = explorer.reveal(cx);
-  await flush(20);
+  await settle();
 
   const ancestors = [ROOT, `${ROOT}/a`, `${ROOT}/a/b`, `${ROOT}/a/b/c`];
   assert.equal(started.length, ancestors.length,
@@ -65,13 +64,13 @@ test("reveal starts the root and every missing ancestor together, then scrolls t
 
   for (const answer of waiting.splice(0)) answer();
   await revealing;
-  await flush(20);
+  await settle();
 
   assert.deepEqual([...explorer.open].sort(), ["a", "a/b", "a/b/c"], "reveal opens every ancestor");
   assert.equal(explorer.cursor, "a/b/c/d.js", "reveal selects the revealed file");
   const at = explorer.rows().findIndex(r => r.path === "a/b/c/d.js");
   assert.ok(at >= 0, "the revealed file has a row");
-  assert.equal(explorer.scroll.calls.filter(c => c.name === "scroll_to_item").at(-1)?.args[0], at,
+  assert.equal(explorer.scroll.calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
     "reveal scrolls to the revealed row");
 });
 
@@ -104,9 +103,9 @@ test("reveal keeps the ancestors that listed when its own root listing fails", a
 
   // A refresh is listing the root when the reveal starts, so the reveal wants the root too.
   explorer.refresh(cx);
-  await flush(5);
+  await settle();
   const revealing = explorer.reveal(cx);
-  await flush(20);
+  await settle();
 
   const roots = waiting.filter(w => w.folder === ROOT);
   assert.equal(roots.length, 2, `root listings started: ${started.join(" ")}`);
@@ -116,7 +115,7 @@ test("reveal keeps the ancestors that listed when its own root listing fails", a
     w.resolve({ code: 0, stdout: listing(FOLDERS[w.folder] ?? []), stderr: "" });
   }
   await revealing;
-  await flush(20);
+  await settle();
 
   // The refresh has the root, so the reveal's own root failure must not lose what it listed.
   assert.deepEqual([...explorer.open].sort(), ["a", "a/b", "a/b/c"], "reveal opens every ancestor");
@@ -126,16 +125,15 @@ test("reveal keeps the ancestors that listed when its own root listing fails", a
   assert.equal(explorer.cursor, "a/b/c/d.js", "reveal selects the revealed file");
   const at = explorer.rows().findIndex(r => r.path === "a/b/c/d.js");
   assert.ok(at >= 0, "the revealed file has a row");
-  assert.equal(explorer.scroll.calls.filter(c => c.name === "scroll_to_item").at(-1)?.args[0], at,
+  assert.equal(explorer.scroll.calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
     "reveal scrolls to the revealed row");
 });
-
 
 test("reveal lists every ancestor past the first eight even when its own root listing fails", async () => {
   const { explorer, cx } = seeded();
   const parts = ["a", "b", "c", "d", "e", "f", "g", "h"];  // eight folders, plus the root: nine listings
   const deep = `${ROOT}/${parts.join("/")}/file.js`;
-  state.readTextFile = path => (String(path).endsWith("/reveal") ? `term1\t${deep}\n` : null);
+  host.readTextFile = path => (String(path).endsWith("/reveal") ? `term1\t${deep}\n` : null);
   const child = folder => {
     const depth = folder === ROOT ? 0 : folder.slice(ROOT.length + 1).split("/").length;
     return depth < parts.length ? [{ name: parts[depth], dir: true }] : [{ name: "file.js", dir: false }];
@@ -149,16 +147,16 @@ test("reveal lists every ancestor past the first eight even when its own root li
   onExec(/status/, () => ({ code: 0, stdout: "", stderr: "" }));
 
   const revealing = explorer.reveal(cx);
-  await flush(20);
+  await settle();
   assert.equal(started.length, 8, "eight listings run at once");
   // The root fails first, while seven ancestors are still listing and one is queued.
   waiting.splice(waiting.findIndex(w => w.folder === ROOT), 1)[0]
     .resolve({ code: 1, stdout: "", stderr: `Cannot list ${ROOT}` });
-  await flush(20);
+  await settle();
   while (waiting.length) {
     const w = waiting.shift();
     w.resolve({ code: 0, stdout: listing(child(w.folder)), stderr: "" });
-    await flush(20);
+    await settle();
   }
   await revealing;
 
