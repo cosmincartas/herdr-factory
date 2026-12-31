@@ -13,10 +13,24 @@ Factory reads the runbooks from the repository, installed or not.
 | `feature.md` | Something new (the default) | Commits, and a report per acceptance criterion |
 | `docs.md` | Pages to write or change | Commits, and a report |
 | `investigate.md` | A question, spike or epic | A report; no code changes |
+| `hunt.md` | Bugs nobody knows of yet | A report of the bugs that reproduce; no code changes |
 
 In a Factory run, [`common.md`](../../mods/runs/brief/common.md) comes before every runbook: the rules on agents,
 progress, commits and what a run must never do. A runbook with a [flow](#order-and-evidence) also gets
 [`flow.md`](../../mods/runs/brief/flow.md).
+
+## The explorer role
+
+`hunt.md` lets agents explore freely from random starting points. That is the role `explorer`, which `shepherd` doesn't
+ship. Install it from this folder, on each machine where a hunt runs:
+
+```sh
+mkdir -p ~/.config/herdr-core/templates && cp -i templates/explorer.md ~/.config/herdr-core/templates/
+```
+
+Without it a hunt uses `tester`, which is made for given scenarios and finds less that is unexpected. Explorers run on the
+model that `explorer.md` names, up to 3 a round and 3 rounds. Their results are in `agents/tester-…/`, because a run counts
+only `shepherd`'s own roles as evidence.
 
 ## Order and evidence
 
@@ -107,7 +121,7 @@ evidence: upgrade commit, verify check, deliver report.md + clean
 - `{{run}}`, `{{dir}}`, `{{ref}}`, `{{url}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` are filled in. For a goal, `{{ref}}`
   is "the goal" and `{{url}}` is "none". `common.md` also uses `{{task}}` (where to read the issue or the goal) and
   `{{code}}` (what the code in the person's own folder is; empty for an issue).
-- The four here use no placeholder and name no Factory command, so that they also work as a skill: they say "ask the
+- Those here use no placeholder and name no Factory command, so that they also work as a skill: they say "ask the
   person" or "skip this stage", and `common.md` says what that is in a run.
 
 A run keeps the brief and the flow it started with, so editing a runbook changes only later runs.

@@ -1,6 +1,6 @@
 ---
 name: runbooks
-description: "Work through an issue or a goal stage by stage by a runbook (bug, feature, docs or investigate), directing agents. Use when the person asks to follow a runbook, or to take an issue or a goal through one. Do not use in a Factory run, where the run's brief counts."
+description: "Work through an issue or a goal stage by stage by a runbook (bug, feature, docs, investigate or hunt), directing agents. Use when the person asks to follow a runbook, or to take an issue or a goal through one. Do not use in a Factory run, where the run's brief counts."
 ---
 
 # Runbooks
@@ -10,8 +10,9 @@ you keep a runbook's rules yourself. Nobody checks them: never call a stage done
 
 ## Choose one
 
-`bug.md` (something is broken), `feature.md` (something new, also when in doubt), `docs.md` (pages to write or change) or
-`investigate.md` (a question; changes no code), beside this file. Read it, then tell the person which one you follow.
+`bug.md` (something is broken), `feature.md` (something new, also when in doubt), `docs.md` (pages to write or change),
+`investigate.md` (a question; changes no code) or `hunt.md` (explore for unknown bugs; changes no code), beside this file.
+Read it, then tell the person which one you follow.
 
 ## Before the first stage
 

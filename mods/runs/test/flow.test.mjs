@@ -17,6 +17,10 @@ retry: fix 1
 evidence: reproduce tester, fix commit, review reviewer after commit, verify tester after fix + check, deliver report.md + clean + current review + current verify`,
   docs: `stages: prepare, research, write, review, deliver
 evidence: research scout, write commit, review reviewer after commit, deliver report.md + clean + current review`,
+  hunt: `stages: prepare, map, draw, explore, confirm, report
+optional: confirm
+retry: draw 2
+evidence: map scout + charter.md, draw sparks.md, explore tester after draw, confirm tester after explore, report report.md + clean + no-commit`,
   investigate: `stages: prepare, gather, analyze, report
 optional: analyze
 evidence: gather agent, analyze oracle, report report.md + clean + no-commit`,
@@ -37,13 +41,13 @@ const facts = (more = {}) => ({
 });
 const report = (mentions) => ({ "report.md": { size: 9, mentions } });
 
-test("the four runbooks declare these flows", async () => {
+test("the runbooks declare these flows", async () => {
   const all = await loadRunbooks();
   assert.deepEqual(all.map((r) => r.name).sort(), Object.keys(HEADS).sort());
   for (const r of all) assert.deepEqual([r.name, r.flow, r.stages], [r.name, book(HEADS[r.name]).flow, stagesOf(HEADS[r.name])]);
 });
 
-/** A run of one of the four runbooks, its view from today's `fold` and its state from `step`. */
+/** A run of one of the runbooks, its view from today's `fold` and its state from `step`. */
 function run(name, gates = []) {
   const stages = stagesOf(HEADS[name]), { flow } = book(HEADS[name]), on = gates.map((g) => GATES[g]);
   const st = begin(flow, stages, on), events = [];
