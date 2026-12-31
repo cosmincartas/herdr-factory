@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every test of this repository, in groups at the same time, as the pull request check does.
 # Needs Node.js 22.15 or later, git and ripgrep; no Herdr. herdr-explorer has stubs of its own to load
-# first, and acp-view's bridge needs its packages (installed here when they aren't).
+# first, and acp-view's bridge needs its packages (installed here when they aren't its lockfile's).
 # Don't run it as root: a test takes away the right to read a file, which root keeps.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
@@ -13,7 +13,7 @@ trap 'rm -rf "$logs"' EXIT
 main() { node --test mods/{agent-usage,factory,issues,runs,subagents}/test/*.test.mjs tests/port-forward/*.test.mjs; }
 explorer() { cd mods/herdr-explorer && node --import ./test/hooks.mjs --test test/*.test.mjs; }
 acp() {
-  [ -d mods/acp-view/bridge/node_modules ] || npm ci --ignore-scripts --no-audit --no-fund --prefix mods/acp-view/bridge || return
+  sh mods/acp-view/bridge/packages.sh || { cat mods/acp-view/bridge/.packages/npm.log 2>/dev/null; return 1; }
   node --test mods/acp-view/test/*.test.mjs
 }
 

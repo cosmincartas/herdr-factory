@@ -81,9 +81,10 @@ export class Link {
         let addr = (this.info ? await this.read(this.info) : null) ?? await this.find();
         if (!addr) {
           if (!this.shouldStart()) { this.stopped = true; this.set("ended", cx); break; }
-          if (fresh++ > 3) throw new Error("the bridge did not start; see ~/.local/state/herdr-acp-view/*.log");
-          this.set("starting", cx);
+          if (fresh > 3) throw new Error("the bridge did not start; see ~/.local/state/herdr-acp-view/*.log");
+          if (this.state !== "error") this.set("starting", cx); // the reason of the last try stays while the next one runs
           this.info = await this.spawn();
+          fresh++; // only a bridge that was started counts
           this.store.set("bridge-info", this.info);
           addr = await this.waitFor(this.info, cx);
         }
@@ -172,7 +173,7 @@ export class Link {
     const { app, home, path } = await this.where();
     const id = newId();
     const info = `${home}/${STATE}/${id}.json`, log = `${home}/${STATE}/${id}.log`, dir = `${app}/${BRIDGE}`;
-    const node = await prepare((...a) => this.exec(...a), `${home}/${STATE}`, dir, log, this.machine);
+    const node = await prepare((...a) => this.exec(...a), `${home}/${STATE}`, dir, this.machine);
 
     const cwd = this.cwd ?? home;
     const argv = [node, `${dir}/bridge.mjs`, "--cwd", cwd, "--app-home", app, "--info", info, "--log", log];
@@ -203,7 +204,7 @@ export class Link {
     if (live && live.bridge === this.info) return live;
     const state = `${home()}/${STATE}`, dir = `${appHome()}/${BRIDGE}`, id = newId();
     const info = `${state}/relay-${id}.json`, log = `${state}/relay-${this.machine.replace(/[^\w.-]/g, "_")}.log`;
-    const node = await prepare(exec, state, dir, log);
+    const node = await prepare(exec, state, dir);
     const r = await hc(["run", "--bg", "--json", "--no-parent", "--label", `acp-view.relay=${this.machine}`, "--",
       node, `${dir}/relay.mjs`, "--machine", this.machine, "--bridge", this.info, "--app-home", appHome(), "--info", info, "--log", log]);
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "the relay did not start");
@@ -275,17 +276,19 @@ async function sayClosing(ws) {
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-// Makes the state folder and installs the bridge's dependencies, once. `run`: exec, on the machine it is for.
+// Makes the state folder and the bridge's packages ready (bridge/packages.sh). `run`: exec, on the machine it is for.
 // → node's absolute path, for the detached start.
-async function prepare(run, state, dir, log, machine) {
+async function prepare(run, state, dir, machine) {
   const r = await run("sh", ["-c", [
     'mkdir -p "$1" || exit 1',
     'cd "$2" 2>/dev/null || exit 3',
-    '[ -d node_modules ] || npm install --silent --no-fund --no-audit >>"$3" 2>&1 || exit 1',
+    "[ -f packages.sh ] || exit 4",
+    "sh ./packages.sh || exit 1",
     "command -v node",
-  ].join("\n"), "sh", state, dir, log], { timeout: 180000 });
+  ].join("\n"), "sh", state, dir], { timeout: 600000 }); // packages.sh gives up waiting before this does
   const node = r.stdout.trim().split("\n").pop();
   if (r.code === 3 && machine) throw new Error(`herdr-factory isn't installed on ${machine}`);
+  if (r.code === 4) throw new Error(`herdr-factory${machine ? ` on ${machine}` : ""} is older than this one: update it${machine ? " there" : ""}`);
   if (r.code !== 0 || !node) throw new Error(r.stderr.trim() || "node or the bridge's dependencies are missing");
   return node;
 }

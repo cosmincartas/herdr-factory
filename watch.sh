@@ -12,7 +12,7 @@ command -v inotifywait >/dev/null || { echo "watch.sh needs inotifywait (inotify
 echo "Watching $repo/{layouts,mods} -> $home"
 
 inotifywait -mrq -e close_write,moved_to,create,delete \
-  --exclude '/(node_modules|\.git)/' --format '%w%f' "$repo/layouts" "$repo/mods" |
+  --exclude '/(node_modules|\.git|\.packages)(/|$)' --format '%w%f' "$repo/layouts" "$repo/mods" |
 while read -r path; do
   rel="${path#"$repo"/}"
   case "$rel" in

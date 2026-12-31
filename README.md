@@ -130,7 +130,7 @@ Some mods also need setup outside this repo:
 
 `acp-view` needs:
 
-- Node.js; the bridge runs `npm install` in `mods/acp-view/bridge` on its first start.
+- Node.js with npm; at a start the bridge's packages are installed in `mods/acp-view/bridge` (`npm ci`) when they aren't those of its `package-lock.json`.
 - In a space of another machine: this repository installed on both, and an SSH machine as for `port-forward`.
 - Its Claude Code `SessionStart` hook in `~/.claude/settings.json`, which marks
   sessions that are open in a terminal:
