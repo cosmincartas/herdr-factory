@@ -37,8 +37,15 @@ world.fakeCall = (name: string, a: any[]) => {
   if (name === "exec") a = [a[0], a[1] ?? [], a[2] ?? {}];
   const fields = FIELDS[name];
   calls[name]!.push(fields ? Object.fromEntries(fields.map((f, i) => [f, a[i]])) : a.length === 1 ? a[0] : a);
-  const route = name === "exec" ? routes.find(([m]) => matches(m, a[0], a[1], a[2])) : undefined;
-  const answer = route ? route[1](a[0], a[1], a[2]) : host[name]?.(...a) ?? null;
+  let answer: unknown;
+  try {
+    const route = name === "exec" ? routes.find(([m]) => matches(m, a[0], a[1], a[2])) : undefined;
+    answer = route ? route[1](a[0], a[1], a[2]) : host[name]?.(...a) ?? null;
+  } catch (e) {
+    // `host.rejects`: a fixture of an async call that throws rejects, as Herdr's does.
+    if (host.rejects && ASYNC.has(name)) return Promise.reject(e);
+    throw e;
+  }
   return ASYNC.has(name) && typeof (answer as any)?.then !== "function" ? Promise.resolve(answer) : answer;
 };
 
@@ -71,8 +78,16 @@ world.fakeElement = (tag: string, ...args: any[]) => {
       return el;
     };
   } });
+  world.fakeBuilt?.push(el);
   return el;
 };
+/** Every element that `draw` constructs, in order, whether it ends up in a tree or not. */
+export function constructed(draw: () => unknown) {
+  const built: any[] = [];
+  world.fakeBuilt = built;
+  try { draw(); } finally { delete world.fakeBuilt; }
+  return built;
+}
 const make = (names: string[]) => names.map((n) => `export const ${n} = (...a) => globalThis.fakeElement("${n}", ...a);`).join("\n");
 const KIT = make(["div", "svg", "image"]) + "\nexport class View {}";
 const BASE = make(["h_flex", "v_flex"]) + `
@@ -112,7 +127,9 @@ export class ScrollHandle {
   set_viewport(height, width = 400) { this.height = height; this.width = width; return this; }
 }
 export const v_virtual_list = (...a) => globalThis.fakeElement("vlist", ...a);
-export class VirtualListScrollHandle extends ScrollHandle {}`;
+export class VirtualListScrollHandle extends ScrollHandle {
+  static new() { const handle = new this(); handle.calls.push(["new"]); return handle; }
+}`;
 registerHooks({ resolve: (name, context, next) => (name === "herdr" ? js(HERDR) : name === "gpui-kit" ? js(KIT) : name === "gpui-base" ? js(BASE) : next(name, context)) });
 
 world.fakeInputCx = { notify() {}, stop_propagation() {}, spawn: (body: (cx: any) => unknown) => { Promise.resolve().then(() => body(world.fakeInputCx)); }, timer: { after: (_ms: number, f: unknown) => { world.fakeInputCx.later = f; } } };

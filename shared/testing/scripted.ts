@@ -72,6 +72,7 @@ export function scriptedHost(more?: Record<string, unknown>) {
       else waiting.push(resolve);
     }),
     quietSet: true, // Herdr's set_value tells no "change"
+    rejects: true, // exec and readTextFile fail with a rejected promise
     ...more,
   });
 }

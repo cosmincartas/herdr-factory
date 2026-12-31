@@ -6,7 +6,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { all, called, calls, host, lists } from "../../../shared/testing/fakes.ts";
+import { all, called, calls, constructed, host, lists } from "../../../shared/testing/fakes.ts";
 import { clockCx } from "../../../shared/testing/clock.ts";
 import { realExec, scriptedHost } from "../../../shared/testing/scripted.ts";
 
@@ -56,9 +56,11 @@ test("isMarkdown: .md, .markdown and .mdx, in any case", () => {
 
 test("only Markdown rows have the eye", async () => {
   const { explorer, cx } = await seeded();
-  const { tree, rows } = renderRows(explorer, cx);
-  const eyes = [tree, ...rows].flatMap(all).filter(el => el.fake.tag === "svg" && String(el.fake.args[0]).endsWith("/eye.svg"));
-  assert.equal(eyes.length, 1);
+  let drawn;
+  const built = constructed(() => { drawn = renderRows(explorer, cx); });
+  const eye = el => el.fake.tag === "svg" && String(el.fake.args[0]).endsWith("/eye.svg");
+  assert.equal(built.filter(eye).length, 1, "one eye is built");
+  assert.equal([drawn.tree, ...drawn.rows].flatMap(all).filter(eye).length, 1, "and it is drawn");
 });
 
 test("p on a Markdown row opens a preview pane to the right, with its tab and file", async () => {

@@ -2,11 +2,11 @@
 // in them shows up here, not as a confusing failure in a mod's test.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { host } from "../../shared/testing/fakes.ts";
+import { calls, host, onExec } from "../../shared/testing/fakes.ts";
 import { clockCx } from "../../shared/testing/clock.ts";
 import { realExec, resolveWatch, scriptedHost, watches } from "../../shared/testing/scripted.ts";
 
-const { readTextFile, watchFolder } = await import("herdr");
+const { exec, readTextFile, watchFolder } = await import("herdr");
 const { InputState, VirtualListScrollHandle } = await import("gpui-base");
 
 beforeEach(() => { scriptedHost(); });
@@ -97,6 +97,16 @@ test("readTextFile: always a promise, for the null default and for a synchronous
   assert.equal(await scripted, "pair-1\t/repo/src/a.js\n");
 });
 
+test("exec and readTextFile: a fixture that throws rejects, and the call is recorded at once", async () => {
+  onExec("git", () => { throw new Error("no git"); });
+  host.readTextFile = () => { throw new Error("I/O error"); };
+
+  const ran = exec("git", ["status"]), read = readTextFile("/repo/reveal");
+  assert.deepEqual([calls.exec.length, calls.readTextFile.length], [1, 1]);
+  await assert.rejects(ran, /no git/);
+  await assert.rejects(read, /I\/O error/);
+});
+
 // ---- realExec: a signal-killed child is a failure ----
 
 test("realExec: a child killed by a signal exits -1, and a plain status is kept", async () => {
@@ -119,6 +129,7 @@ test("VirtualListScrollHandle: records scrolling and reports the offset and view
   handle.scroll_to_bottom();
 
   assert.deepEqual(handle.calls, [
+    ["new"],
     ["scroll_to_item", 5, "top"],
     ["scroll_to_item", 2, "center"],
     ["scroll_to_bottom"],

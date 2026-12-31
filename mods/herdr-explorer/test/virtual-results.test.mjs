@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { called, host, lists, onExec, says, settle } from "../../../shared/testing/fakes.ts";
+import { called, constructed, host, lists, onExec, says, settle } from "../../../shared/testing/fakes.ts";
 import { clockCx } from "../../../shared/testing/clock.ts";
 import { scriptedHost } from "../../../shared/testing/scripted.ts";
 
@@ -53,8 +53,13 @@ function seededExplorer(res) {
   return { explorer, cx };
 }
 
-/** Renders once and returns the tree's virtual lists. */
-const render = (explorer, cx) => lists(explorer.render(cx));
+/** Renders once and returns the tree's virtual lists: every one that render constructs is in the tree. */
+function render(explorer, cx) {
+  let tree;
+  const built = constructed(() => { tree = explorer.render(cx); }).filter(el => el.fake.tag === "vlist");
+  assert.deepEqual(built, lists(tree), "render builds no list that it leaves out");
+  return built;
+}
 
 /** The id a row element was built with. */
 const idOf = el => called(el, "id")?.[0];

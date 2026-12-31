@@ -4,20 +4,31 @@ import { fakeCx } from "./fakes.ts";
 
 type Due = { at: number; every: number; run: () => void };
 
-export function clockCx() {
+type Handle = { cancel(): void };
+type Task = (cx: ClockCx) => unknown;
+export type ClockCx = Omit<ReturnType<typeof fakeCx>, "sleep" | "spawn" | "timer"> & {
+  now: number;
+  sleep(ms?: number): Promise<void>;
+  spawn(body: Task): void;
+  timer: { after(ms: number, f: Task): Handle; every(ms: number, f: Task): Handle };
+  advance(ms?: number): void;
+  errors(): unknown[];
+};
+
+export function clockCx(): ClockCx {
   const due: Due[] = [], failed: unknown[] = [];
-  const add = (ms: number, every: number, run: () => void) => {
+  const add = (ms: number, every: number, run: () => void): Handle => {
     const entry = { at: cx.now + ms, every, run };
     due.push(entry);
     return { cancel() { const i = due.indexOf(entry); if (i >= 0) due.splice(i, 1); } };
   };
-  const cx = Object.assign(fakeCx(), {
+  const cx: ClockCx = Object.assign(fakeCx(), {
     now: 0,
     sleep: (ms = 0) => new Promise<void>((done) => { add(Math.max(0, ms), 0, () => done()); }),
-    spawn: (body: (cx: any) => unknown) => { Promise.resolve().then(() => body(cx)).catch((e) => { failed.push(e); }); },
+    spawn: (body: Task) => { Promise.resolve().then(() => body(cx)).catch((e) => { failed.push(e); }); },
     timer: {
-      after: (ms: number, f: (cx: any) => unknown) => add(Math.max(0, ms), 0, () => f(cx)),
-      every: (ms: number, f: (cx: any) => unknown) => add(Math.max(1, ms), Math.max(1, ms), () => f(cx)),
+      after: (ms: number, f: Task) => add(Math.max(0, ms), 0, () => f(cx)),
+      every: (ms: number, f: Task) => add(Math.max(1, ms), Math.max(1, ms), () => f(cx)),
     },
     /** Moves time by `ms`: what falls due runs in the order of its time, each at its own time. */
     advance(ms = 0) {

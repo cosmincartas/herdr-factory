@@ -10,7 +10,7 @@ export type Range = [number, number];
 type ColumnAt = { text: string | null; byte: number; chars?: number };
 /** One matching line. `col` is null while it waits in `colAt` for the row's opening. */
 export type Match = { line: number; col: number | null; colAt?: ColumnAt; text: string; ranges: Range[] };
-export type FileResult = { path: string; matches: Match[] };
+type FileResult = { path: string; matches: Match[] };
 export type SearchResults = { files: FileResult[]; total: number; truncated: boolean };
 /** A byte range of a match in its line, as rg reports it. */
 type Submatch = { start: number; end: number };
