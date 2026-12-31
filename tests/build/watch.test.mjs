@@ -91,21 +91,21 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   assert.match(await readFile(built, "utf8"), /globalThis\.saved = 9/);
 
   // A save in shared/ builds every mod by name, and only the users of the file come out changed. issues is still broken
-  // from the burst above: it fails alone, and the others arrive. acp-view imports machine.js; runs imports state.js, which
-  // imports machine.js; md-preview imports neither.
-  const state = at("shared/runs/state.js"), machine = at("shared/runs/machine.js");
+  // from the burst above: it fails alone, and the others arrive. acp-view imports machine.ts; runs imports state.ts, which
+  // imports machine.ts; md-preview imports neither.
+  const state = at("shared/runs/state.ts"), machine = at("shared/runs/machine.ts");
   const [acp, runs, md] = [await touched("mods/acp-view"), await touched("mods/runs"), await touched("mods/md-preview")];
   await writeFile(state, (await readFile(state, "utf8")) + "\nglobalThis.sharedState = 1;\n");
-  await until(() => reloaded("mods/runs") === 1, "reload of runs after a save of shared/runs/state.js");
+  await until(() => reloaded("mods/runs") === 1, "reload of runs after a save of shared/runs/state.ts");
   assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedState = 1/);
   assert.ok(await touched("mods/runs") > runs, "the link of a mod that imports the file is touched");
   await sleep(300);
   assert.equal(reloaded("mods/acp-view"), 0, "a mod that doesn't import it is not reloaded");
   assert.equal(await touched("mods/acp-view"), acp);
   await writeFile(machine, (await readFile(machine, "utf8")) + "\nglobalThis.sharedMachine = 1;\n");
-  await until(() => reloaded("mods/acp-view") === 1 && reloaded("mods/runs") === 2, "reload of acp-view and of runs after a save of shared/runs/machine.js");
+  await until(() => reloaded("mods/acp-view") === 1 && reloaded("mods/runs") === 2, "reload of acp-view and of runs after a save of shared/runs/machine.ts");
   assert.match(await readFile(at("dist/mods/acp-view/main.js"), "utf8") + await readFile(at("dist/mods/acp-view/shared/runs/machine.js"), "utf8"), /globalThis\.sharedMachine = 1/);
-  assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedMachine = 1/, "through shared/runs/state.js");
+  assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedMachine = 1/, "through shared/runs/state.ts");
   await sleep(300);
   assert.equal(reloaded("mods/md-preview"), 4, "md-preview is not reloaded again");
   assert.equal(await touched("mods/md-preview"), md);

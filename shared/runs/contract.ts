@@ -1,21 +1,21 @@
 // What mods/runs/helper/runs.mjs prints and the views read. The helper of another machine can be older or newer than
 // these views, so its JSON is `unknown` until listedRuns has looked at it.
 
-// A newer version can write a value that isn't in these unions. It is kept and shown as it is: never switch over one
-// without a default (see `newer`).
+// A newer version can write a value that isn't in these unions. It is kept and shown as it is: never take a union
+// here as complete.
 export type StageState = "waiting" | "working" | "done" | "skipped" | "failed";
 export type RunStatus = "running" | "needs-you" | "done" | "failed" | "stopped";
 
 export type Stage = { id: string; state: StageState; started: number | null; ended: number | null; text: string | null };
-export type Issue = { key: string; ref: string; title: string; url?: string | null };
-export type Gate = { id: string; title: string; stage: string; file: string };
+type Issue = { key: string; ref: string; title: string; url?: string | null };
+type Gate = { id: string; title: string; stage: string; file: string };
 
 /** The answer to a question (`option`) or to a review (`review`, `answer`). `claimed`: begun, and not recorded yet. */
 export type Answer = {
   option: number | null; text?: string | null; delivered: boolean; at: number; via?: "button" | "terminal";
   review?: string; answer?: "approved" | "comment" | null; file?: string; claimed?: true;
 };
-export type Review = { id: string; gate: string; rev: number; title: string; file: string | null; doc: string; sha256: string; at: number; note: string | null };
+type Review = { id: string; gate: string; rev: number; title: string; file: string | null; doc: string; sha256: string; at: number; note: string | null };
 export type AnsweredReview = Review & { answer: Answer | null };
 
 // One type per kind. `launched` is not listed.
@@ -56,7 +56,8 @@ export type Run = {
 /** `list --unless <stamp>`. */
 export type FarList = { same: true } | { same?: undefined; stamp: string | null; runs: Run[] };
 
-const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+/** Whether JSON read from a helper is an object. */
+export const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 /** `reviews <run>`: every review, its texts whole. */
 export type RunReviews = { reviews: AnsweredReview[] };
 /** `diff <run>`; null: git can't tell. */
@@ -83,6 +84,3 @@ export function farList(printed: unknown): FarList {
   if (record(printed) && printed.same === true) return { same: true };
   return { stamp: record(printed) && typeof printed.stamp === "string" ? printed.stamp : null, runs: listedRuns(printed) };
 }
-
-/** For the default of a switch over a union of this file: the value of a newer version, as text. */
-export const newer = (value: never): string => String(value);

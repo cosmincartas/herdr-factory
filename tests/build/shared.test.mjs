@@ -1,5 +1,5 @@
 // node --test tests/build/shared.test.mjs   Two built mods that use the run store, loaded in one process with the fakes: each has
-// its own module copy of shared/runs/store.js, and they still share the runs, through globalThis.
+// its own module copy of shared/runs/store.ts, and they still share the runs, through globalThis.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

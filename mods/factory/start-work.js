@@ -6,9 +6,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { notify, run, spaces } from "herdr";
-import { gatesText, goTo, idOn } from "../../shared/runs/state.js";
-import { command, refresh, runsNow } from "../../shared/runs/store.js";
-import { errorLine, heading, machineChip, showFar, warnLine } from "../../shared/runs/ui.js";
+import { gatesText, goTo, idOn } from "../../shared/runs/state.ts";
+import { command, refresh, runsNow } from "../../shared/runs/store.ts";
+import { errorLine, heading, machineChip, showFar, warnLine } from "../../shared/runs/ui.ts";
 import { short, StartFrom } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
 

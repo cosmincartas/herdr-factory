@@ -8,10 +8,10 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, exec, run, openOverlay, theme, window, shared, setShared, layout, layoutOptions, settings, nextCommand } from "herdr";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "../../shared/ui/sidebar.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "../../shared/ui/sidebar.ts";
 import { offeredPanels, planNode, planPanel, wantsStrip } from "./panels.js";
-import { canHandOver, placeOf, runOf } from "../../shared/runs/state.js";
-import { join, runsKnown, runsNow } from "../../shared/runs/store.js";
+import { canHandOver, placeOf, runOf } from "../../shared/runs/state.ts";
+import { join, runsKnown, runsNow } from "../../shared/runs/store.ts";
 import { command, note, openFactory } from "./install.js";
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.

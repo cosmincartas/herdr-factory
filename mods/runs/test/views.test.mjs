@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: Runs } = await import("../main.js");
-const { openTerminal } = await import("../../../shared/runs/ui.js");
+const { openTerminal } = await import("../../../shared/runs/ui.ts");
 const { AgentList, listAgents } = await import("../../factory-side/agents.js");
 const RUN = {
   id: "a", dir: "/runs/a", created: Date.now() - 60e3, status: "running", text: null, space: "s1", worktree: "/w/a", terminal: "t1", runbookTitle: "Fix a bug", reportAt: null, events: [],

@@ -6,9 +6,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { closeOverlay, readTextFile, terminals } from "herdr";
-import { machineOf, orchestratorOf, titleOf } from "../../shared/runs/state.js";
-import { answeredOf, command, join, refresh, review, reviewOf, runsError, runsNow } from "../../shared/runs/store.js";
-import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "../../shared/runs/ui.js";
+import { machineOf, orchestratorOf, titleOf } from "../../shared/runs/state.ts";
+import { answeredOf, command, join, refresh, review, reviewOf, runsError, runsNow } from "../../shared/runs/store.ts";
+import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "../../shared/runs/ui.ts";
 
 const MAX_DOC = 64 << 10; // bytes; helper/runs.mjs refuses a longer document, so this only guards
 const MAX_COMMENT = 8000; // as in helper/runs.mjs

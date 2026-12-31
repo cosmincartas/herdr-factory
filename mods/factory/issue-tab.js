@@ -4,8 +4,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { PROVIDERS, age, commentsTitle, emptyText, isWeb, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "./issues.js";
-import { reached, refresh } from "../../shared/runs/store.js";
-import { errorLine, heading, warnLine } from "../../shared/runs/ui.js";
+import { reached, refresh } from "../../shared/runs/store.ts";
+import { errorLine, heading, warnLine } from "../../shared/runs/ui.ts";
 import { startWork } from "./start-work.js";
 import { button, choice, field, stop } from "./ui.js";
 

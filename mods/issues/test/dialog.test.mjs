@@ -5,7 +5,7 @@ import { all, byId, called, fakeCx, resetHost, says, settle } from "../../../sha
 
 const { default: NewSpace } = await import("../main.js");
 const { default: Worktree } = await import("../../factory-worktree/main.js");
-const { madeSpace } = await import("../../../shared/acp/space.js");
+const { madeSpace } = await import("../../../shared/acp/space.ts");
 
 const AGENTS = [{ key: "claude", name: "Claude", run: ["claude"], installed: true }, { key: "pi", name: "Pi", run: ["pi"], installed: false }];
 /** A window: `git` maps "machine:folder" to its main checkout, null outside git; a folder it lacks doesn't exist. */

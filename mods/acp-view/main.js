@@ -31,7 +31,7 @@ import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, ScrollHandle, Popover } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.js";
-import { bareOf, idOn, machineOf } from "../../shared/runs/machine.js";
+import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import { Store } from "./store.js";
 import { Transcript } from "./transcript.js";
 import { segments, hashKey, fence, diffRanges, editorLanguage } from "./segments.js";

@@ -24,7 +24,7 @@ from `HEAD`.
 (`issues`) open it, New worktree at 460×420 so the six-row list fits. Open and Remove
 work as in Herdr's mod.
 
-It opens a space with `shared/acp/space.js`, which `mods/issues` uses too. The branch list is
+It opens a space with `shared/acp/space.ts`, which `mods/issues` uses too. The branch list is
 tested in `mods/issues/test`.
 
 After a Herdr update, compare `main.js` with `~/.config/herdr-app/mods/worktree/main.js`

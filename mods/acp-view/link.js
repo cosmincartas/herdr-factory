@@ -14,7 +14,7 @@
 
 import { WebSocket } from "websocket";
 import { exec, hc, appHome, home, readTextFile, spaces, terminals } from "herdr";
-import { askPlace, bareOf, idOn, machineOf } from "../../shared/runs/machine.js";
+import { askPlace, bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 
 const STATE = ".local/state/herdr-acp-view", BRIDGE = "mods/acp-view/bridge";
 const reason = (e) => String(e?.message ?? e ?? "failed").replace(/^Error: /, "");

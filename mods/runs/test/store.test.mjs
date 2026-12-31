@@ -39,7 +39,7 @@ function world(t) {
     },
   });
   w.copy = async () => {
-    const store = await import(`../../../shared/runs/store.js?copy=${++copies}`); // its own module, as in another mod
+    const store = await import(`../../../shared/runs/store.ts?copy=${++copies}`); // its own module, as in another mod
     const c = { store, redraws: 0, dead: false, timers: [] };
     const alive = () => { if (c.dead) throw new Error("this copy is gone"); };
     const cx = {
