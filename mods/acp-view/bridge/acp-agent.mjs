@@ -158,6 +158,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
   }
 
   // What the bridge shows of a session, from the adapter's answer to its new or load request.
+  /** @returns {Omit<import("../contract.js").Session, "seq">} */
   const sessionEvent = (id, result, modes) => ({
     t: "session", sessionId: id, cwd, agent: agentInfo, modes, models: result?.models ?? null, configOptions: result?.configOptions ?? null,
   });

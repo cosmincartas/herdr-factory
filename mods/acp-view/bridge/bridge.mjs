@@ -337,6 +337,7 @@ async function prompt(msg) {
     clearing = clear();
     return clearing;
   }
+  /** @type {import("./agent.mjs").PromptBlock[]} */
   const blocks = [];
   const shown = [];
   for (const p of msg.images ?? []) {

@@ -12,8 +12,8 @@
 //     5. gives a view client, the fake adapter's control, and ends and removes it all (also what failed).
 //
 // Nothing here starts the real Claude, the real adapter, hc or Herdr, and nothing here is shipped: the checkout's
-// files are only read. The tests of later parts of the refactor use it with a fake agent in place of the fake
-// adapter (replace: { "acp-agent.mjs": ... }); the fake packages are in every copy, to fail closed.
+// files are only read. bridge.test.mjs puts a fake agent in place of acp-agent.mjs (replace: { "acp-agent.mjs": ... });
+// acp-agent.test.mjs puts a driver in place of bridge.mjs; the fake packages are in every copy, to fail closed.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
