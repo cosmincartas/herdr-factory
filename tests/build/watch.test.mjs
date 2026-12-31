@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { cp, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { checkout } from "../checkout.mjs";
@@ -100,4 +101,26 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   assert.equal(reloaded("mods/md-preview"), 3, "md-preview is not reloaded again");
   assert.equal(await touched("mods/md-preview"), md);
   assert.equal(reloaded("mods/issues"), 1, "the broken mod stays as it was");
+
+  // A shared save and a mod that goes away in one burst: the mod's built files go as well, and the save arrives.
+  const away = join(dirname(c.repo), "away"), gone = at("dist/mods/subagents");
+  await mkdir(away);
+  assert.ok(await lstat(gone), "subagents is built");
+  await Promise.all([writeFile(state, (await readFile(state, "utf8")) + "\nglobalThis.sharedState = 2;\n"), rename(at("mods/subagents"), join(away, "subagents"))]);
+  await until(() => !existsSync(gone) && /globalThis\.sharedState = 2/.test(readFileSync(at("dist/mods/runs/main.js"), "utf8")), "the built files of a mod that went in a burst with a shared save, and the save");
+  assert.ok(!JSON.parse(await readFile(at("dist/manifest.json"), "utf8")).subagents, "and its entry of the manifest");
+  assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedState = 2/, "the shared save arrived");
+
+  // A checkout takes shared/ away and brings it back: the watching goes on, and what came back is built.
+  const failed = lines(out, /not built/);
+  // Removed and made again, so that it is another folder: a watch on the old one would not see the new.
+  await cp(at("shared"), join(away, "shared"), { recursive: true });
+  await rm(at("shared"), { recursive: true });
+  await until(() => lines(out, /not built/) > failed, "the build without shared/ to fail");
+  await cp(join(away, "shared"), at("shared"), { recursive: true });
+  await sleep(1000);
+  const seenRuns = reloaded("mods/runs");
+  await writeFile(state, (await readFile(state, "utf8")) + "\nglobalThis.sharedState = 3;\n");
+  await until(() => reloaded("mods/runs") > seenRuns, "reload of runs after shared/ was recreated");
+  assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedState = 3/);
 });

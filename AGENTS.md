@@ -17,7 +17,7 @@ npm run build             # node build.mjs [name…]: mods/<name>/ to dist/mods/
 - **Test**: `./test.sh` runs every test in groups at the same time, without Herdr (CI runs it on Node 22). It installs
   the root packages when they are missing or older than the lockfile, and the build and the install and watch scripts are among the tests. One file:
   `node --test mods/runs/test/install.test.mjs`. The tests of what `shared/` does are in the mods that use it, apart from
-  `tests/shared/` (no duplicate code files; two built mods share the runs). In `mods/herdr-explorer`:
+  `tests/shared/` (no duplicate code files) and `tests/build/shared.test.mjs` (two built mods share the runs). In `mods/herdr-explorer`:
   `node --import ./test/hooks.mjs --test test/<file>`.
   `mods/acp-view` needs its bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
 - A test that needs the repository works on a temporary copy of the checkout (`tests/checkout.mjs`), with `node_modules`

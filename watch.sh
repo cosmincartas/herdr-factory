@@ -13,7 +13,7 @@ home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 command -v inotifywait >/dev/null || { echo "watch.sh needs inotifywait (inotify-tools)" >&2; exit 1; }
 command -v flock >/dev/null || { echo "watch.sh needs flock (util-linux)" >&2; exit 1; }
 command -v node >/dev/null || { echo "watch.sh needs Node.js 22.12 or later" >&2; exit 1; }
-echo "Watching $repo/{layouts,mods,shared} -> $home"
+echo "Watching $repo (layouts, mods, shared) -> $home"
 
 # Touches a link of Herdr's home so Herdr reloads what it leads to; a link it can't touch is said, and watching goes on.
 reload() {
@@ -44,8 +44,11 @@ build() {
 }
 build
 
+# The whole repository is watched, so that a folder that a checkout removes and brings back (shared/) is watched again.
+# Not dist/: this script writes there.
+dist="$(printf %s "$repo/dist" | sed 's/[][\.*^$(){}?+|/]/\\&/g')"
 inotifywait -mrq -e close_write,moved_to,moved_from,create,delete \
-  --exclude '/(node_modules|\.git|\.packages)(/|$)' --format '%w%f' "$repo/layouts" "$repo/mods" "$repo/shared" |
+  --exclude "/(node_modules|\.git|\.packages)(/|\$)|^$dist(/|\$)" --format '%w%f' "$repo" |
 while read -r path; do
   declare -A mods=()
   all=0
@@ -60,10 +63,8 @@ while read -r path; do
     esac
     read -r -t 0.2 path || break # a burst of saves (a git checkout) is one build
   done
-  # A shared file is built into the mods that import it. Naming every mod (not none) lets one broken mod fail alone.
-  if [ "$all" -eq 1 ]; then
-    names=()
-    for d in "$repo"/mods/*/; do names+=("$(basename "$d")"); done
-    build "${names[@]}"
-  elif [ "${#mods[@]}" -gt 0 ]; then build "${!mods[@]}"; fi
+  # A shared file is built into the mods that import it: every mod is named, with those of this burst that are gone (their
+  # built files go). Naming them, rather than none, lets one broken mod fail alone.
+  if [ "$all" -eq 1 ]; then for d in "$repo"/mods/*/; do mods["$(basename "$d")"]=1; done; fi
+  [ "${#mods[@]}" -eq 0 ] || build "${!mods[@]}"
 done

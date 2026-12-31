@@ -46,7 +46,7 @@ test("build: a mod's built files import only its own folder and Herdr's modules;
   }
   assert.ok(checked > 40, "found the imports (" + checked + ")");
   for (const [name, shared] of [["acp-view", "shared/runs/machine.js"], ["herdr-explorer", "router.js"], ["port-forward", "forward.js"]]) {
-    assert.equal(manifest[name].filter((f) => f === shared).length, 1, name + " has " + shared + " once");
+    assert.equal(manifest[name].filter((f) => f.split("/").pop() === shared.split("/").pop()).length, 1, name + " has " + shared + " once");
     for (const entry of ["main.js", "link.js"]) assert.ok(imports(await read(c, "dist/mods/" + name + "/" + entry)).includes("./" + shared), name + "/" + entry);
   }
 });
