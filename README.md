@@ -66,7 +66,7 @@ Herdr's `main` layout plus:
 | `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, the **Hand to the factory** window, and the helper that starts an orchestrator on an issue or a goal; see its README |
 | `skills/runbooks/` | What the agents do per scenario: bug, feature, docs, investigate, hunt; also the `runbooks` skill, for the same work without the Factory; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
-| `shared/` | The code that more than one mod uses (the runs, the ACP space, the sidebar, the fakes of the tests); the build bundles it into each mod that imports it, and it is never linked itself |
+| `shared/` | The code that more than one mod uses (the runs, the ACP space, the sidebar, the fakes of the tests), and the types of what a mod's helper writes for its view; the build bundles it into each mod that imports it, and it is never linked itself |
 | `build.mjs`, `dist/` | The build: each mod of `mods/` goes to `dist/mods/<name>/`, which Herdr runs; git ignores `dist/`. See [AGENTS.md](AGENTS.md), which also has the structure of the code |
 
 The `factory-*` mods are clones of Herdr's shipped mods (`cloned_from` in
