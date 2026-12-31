@@ -117,7 +117,7 @@ on every save rebuilds that mod and touches its link when what Herdr runs change
 touches nothing). A save in `shared/` rebuilds every mod and touches the links of the mods that use that file. A source error is printed, the last build stays, and the next good save builds:
 
 ```sh
-./watch.sh        # needs inotify-tools
+./watch.sh        # needs Bash 5 and inotify-tools
 ```
 
 Without it, new panes and tabs load the new code but open ones don't; after `npm run build`,

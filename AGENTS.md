@@ -5,7 +5,7 @@ pieces do, and how to install them, is in [README.md](README.md). Linux only (`f
 
 ## Build, test, check
 
-Needs Node.js 22.12 or later with npm (22.15 for the tests), git and ripgrep; `watch.sh` also needs `inotify-tools`.
+Needs Node.js 22.12 or later with npm (22.15 for the tests), git and ripgrep; `watch.sh` also needs Bash 5 and `inotify-tools`.
 
 ```sh
 npm ci --ignore-scripts --include=dev   # root packages: Rolldown, pinned exactly
