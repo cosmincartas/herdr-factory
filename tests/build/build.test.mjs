@@ -128,7 +128,7 @@ test("build: a mod gone from mods/ loses its built files; one of assets only bui
 test("build: a failure while writing removes the staged files and changes no file", async (t) => {
   const c = await built(t), dist = join(c.repo, "dist"), before = await tree(dist), locked = join(dist, "mods/runs/helper");
   await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n"); // staged before the one that fails
-  await edit(c, "mods/runs/helper/log.mjs", (s) => s + "\n// changed\n");
+  await edit(c, "mods/runs/helper/log.ts", (s) => s + "\n// changed\n");
   await chmod(locked, 0o555);
   try {
     const r = build(c);
@@ -236,13 +236,75 @@ test("build: a name with no files changes nothing, not even the manifest", async
 test("build: a folder in dist that it can't read doesn't stop a build", async (t) => {
   const c = await built(t), private_ = join(c.repo, "dist/mods/runs/private");
   await mkdir(private_);
-  await edit(c, "mods/runs/helper/log.mjs", (s) => s + "\n// changed\n");
+  await edit(c, "mods/runs/helper/log.ts", (s) => s + "\n// changed\n");
   await chmod(private_, 0);
   try {
     const r = build(c);
     assert.deepEqual([r.status, r.stdout], [0, "built runs\n"], r.stderr);
     assert.match(await readFile(join(c.repo, "dist/mods/runs/helper/log.mjs"), "utf8"), /changed/);
   } finally { await chmod(private_, 0o755); }
+});
+
+const HELPERS = ["check", "facts", "flow", "gates", "log", "repos", "runbooks", "runs"];
+
+test("build: a .ts helper is written as .mjs without its types, its comments and lines kept, and importing one starts nothing", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist/mods/runs/helper");
+  assert.deepEqual((await readdir(dist)).sort(), HELPERS.map((name) => name + ".mjs"));
+  for (const name of HELPERS) {
+    const source = await read(c, "mods/runs/helper/" + name + ".ts"), code = await readFile(join(dist, name + ".mjs"), "utf8");
+    assert.equal(code.split("\n").length, source.split("\n").length, name);
+    const comments = (text) => text.match(/^[ \t]*(\/\/|\/\*|\*).*/gm);
+    assert.deepEqual(comments(code), comments(source), name);
+    assert.deepEqual(imports(code).filter((spec) => spec.startsWith(".") && !/^\.\/[a-z]+\.mjs$/.test(spec)), [], name);
+    assert.doesNotMatch(code, /contract/, name);
+  }
+  // check.mjs runs its main when imported, as it did: it is an entry that nothing imports.
+  const all = HELPERS.filter((name) => name !== "check").map((name) => `await import(${JSON.stringify(pathToFileURL(join(dist, name + ".mjs")).href)});`).join("");
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", all], { env: c.env, encoding: "utf8" });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""]);
+});
+
+test("build: a run started from the build or from the source has scripts that work, with that helper", async (t) => {
+  const c = await built(t), root = join(c.repo, "..");
+  const git = (cwd, ...args) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd }).status, 0);
+  for (const [folder, ext] of [["dist/mods/runs/helper", ".mjs"], ["mods/runs/helper", ".ts"]]) {
+    const repo = join(root, "repo" + ext), state = join(root, "state" + ext);
+    await mkdir(repo);
+    git(repo, "init", "-q", "-b", "trunk");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "one");
+    const { paths, start } = await import(pathToFileURL(join(c.repo, folder, "runs" + ext)));
+    const run = await start({ goal: "Try", runbook: "feature", worktree: repo, space: "sp", existing: "keep", onDefault: true },
+      { at: paths(state), config: join(root, "no.json"), gates: join(root, "no-gates.json"), check: async () => [], alive: async () => true, open: async () => ({ terminal: "t1", space: "sp", detached: true }) });
+    const dir = join(state, "runs", run.id);
+    for (const [script, helper] of [["progress", "runs"], ["check", "check"]]) assert.ok((await readFile(join(dir, script), "utf8")).includes(join(c.repo, folder, helper + ext) + "'"), script + ext);
+    const sh = (script, ...args) => { const r = spawnSync(join(dir, script), args, { env: c.env, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+    assert.match(sh("progress", "stage", "prepare", "done", "ok"), /^prepare done/);
+    assert.match(sh("check", "git", "--version"), /check passed: git --version/);
+    assert.deepEqual((await readFile(join(dir, "events.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l).type), ["launched", "stage", "check"]);
+  }
+});
+
+test("build: a .ts helper that can't be built fails the build and changes nothing in dist", async (t) => {
+  const c = await built(t), before = await tree(join(c.repo, "dist"));
+  const file = "mods/runs/helper/log.ts", was = await read(c, file);
+  const breaks = [
+    ["a syntax error", was + "\nconst = ;\n", /mods\/runs\/helper\/log\.ts:\d+/],
+    ["a .ts file outside its folder", 'import { record } from "../../../shared/runs/contract.ts";\n' + was, /log\.ts imports \.\.\/\.\.\/\.\.\/shared\/runs\/contract\.ts: .*its own helper\/ folder/],
+    ["a type import that stays at runtime", 'import { type Run } from "../../../shared/runs/contract.ts";\n' + was, /its own helper\/ folder/],
+  ];
+  for (const [what, code, said] of breaks) {
+    await writeFile(join(c.repo, file), code);
+    const r = build(c);
+    assert.notEqual(r.status, 0, what);
+    assert.match(r.stderr, said, what);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, what + ": dist is as before");
+  }
+  await writeFile(join(c.repo, file), was);
+  await writeFile(join(c.repo, "mods/runs/helper/log.mjs"), "");
+  const r = build(c);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /runs: helper\/log\.mjs is both built and copied/);
+  assert.deepEqual(await tree(join(c.repo, "dist")), before);
 });
 
 test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {
@@ -252,9 +314,9 @@ test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from 
   }
   const { FOLDER } = await import(pathToFileURL(join(c.repo, "dist/mods/runs/helper/runbooks.mjs")));
   assert.equal(FOLDER, skills + "/");
-  assert.equal((await import(pathToFileURL(join(c.repo, "mods/runs/helper/runbooks.mjs")))).FOLDER, skills + "/");
+  assert.equal((await import(pathToFileURL(join(c.repo, "mods/runs/helper/runbooks.ts")))).FOLDER, skills + "/");
   const gates = (helper) => { // the helper, run as a program: it starts only its own main
-    const r = spawnSync(process.execPath, [join(c.repo, helper, "runs.mjs"), "gates"], { cwd: c.repo, encoding: "utf8", env: { ...c.env, HOME: home } });
+    const r = spawnSync(process.execPath, [join(c.repo, helper, helper.startsWith("dist/") ? "runs.mjs" : "runs.ts"), "gates"], { cwd: c.repo, encoding: "utf8", env: { ...c.env, HOME: home } });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };

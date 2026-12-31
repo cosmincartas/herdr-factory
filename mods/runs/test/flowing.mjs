@@ -4,8 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { append } from "../helper/log.mjs";
-import { listRuns, paths, start } from "../helper/runs.mjs";
+import { append } from "../helper/log.ts";
+import { listRuns, paths, start } from "../helper/runs.ts";
 
 export const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 export const ISSUE = { key: "gh:Acme/Shop#7", ref: "Acme/Shop#7", title: "Checkout fails", url: "https://github.com/Acme/Shop/issues/7", status: "Open", type: null, priority: null, labels: [], body: "x" };

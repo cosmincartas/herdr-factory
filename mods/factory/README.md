@@ -137,7 +137,7 @@ login is the problem, and opens a terminal for it.
 suggested one is selected), then **Start**. It shows the worktree's folder, the new branch and the
 branch it starts from before they are made. The run starts from the project's root workspace,
 whatever `factory.json` remembers and whatever remote the root has; `factory.json` isn't written.
-`../runs/helper/runs.mjs` does the work (see `../runs/README.md`). It opens the run's new space and
+`../runs/helper/runs.ts` does the work (see `../runs/README.md`). It opens the run's new space and
 focuses it, and the Factory's screen closes, so that space is in front.
 
 For a runbook with approval gates the dialog also says at which ones the run will stop, or that none is on;
@@ -197,7 +197,7 @@ The approval gates, by runbook, each with its own switch: Feature has **Specs** 
 **Fix path**. All are off until you switch one on. They count for all projects, and for runs that start later: a run
 keeps the gates it started with.
 
-The page asks `../runs/helper/runs.mjs gates` when it opens and every 10 seconds, and `gates set` for each press;
+The page asks `../runs/helper/runs.ts gates` when it opens and every 10 seconds, and `gates set` for each press;
 presses are saved one after the other, in their order. The settings are in `~/.config/herdr-factory/gates.json`,
 which only the helper writes. A file that can't be used is shown as an error, the switches are disabled and nothing
 is written to it.

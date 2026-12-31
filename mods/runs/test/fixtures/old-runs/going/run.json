@@ -1,0 +1,125 @@
+{
+  "id": "going",
+  "created": 1798753963322,
+  "runbook": "feature",
+  "runbookTitle": "Build a feature",
+  "stages": [
+    "prepare",
+    "scope",
+    "design",
+    "build",
+    "review",
+    "verify",
+    "deliver"
+  ],
+  "issue": null,
+  "goal": "Fix the checkout",
+  "repo": "/nowhere/Shop",
+  "worktree": "/nowhere/Shop",
+  "branch": "trunk",
+  "base": "af977eba792aca54555c8e98c07c1736397ee1d4",
+  "from": null,
+  "startedFrom": null,
+  "adopted": true,
+  "existing": "keep",
+  "gates": [
+    {
+      "id": "specs",
+      "title": "Specs",
+      "stage": "scope",
+      "file": "criteria.md"
+    }
+  ],
+  "machine": null,
+  "flow": {
+    "version": 1,
+    "needs": {
+      "prepare": [],
+      "scope": [
+        "prepare"
+      ],
+      "design": [
+        "scope"
+      ],
+      "build": [
+        "design"
+      ],
+      "review": [
+        "build"
+      ],
+      "verify": [
+        "build"
+      ],
+      "deliver": [
+        "review",
+        "verify"
+      ]
+    },
+    "optional": [
+      "design"
+    ],
+    "retry": {
+      "build": 1
+    },
+    "evidence": {
+      "scope": [
+        {
+          "kind": "file",
+          "file": "criteria.md"
+        }
+      ],
+      "build": [
+        {
+          "kind": "commit"
+        }
+      ],
+      "review": [
+        {
+          "kind": "result",
+          "role": "reviewer",
+          "after": {
+            "commit": true
+          }
+        }
+      ],
+      "verify": [
+        {
+          "kind": "result",
+          "role": "tester",
+          "after": {
+            "stage": "build"
+          }
+        },
+        {
+          "kind": "check"
+        }
+      ],
+      "deliver": [
+        {
+          "kind": "file",
+          "file": "report.md"
+        },
+        {
+          "kind": "clean"
+        },
+        {
+          "kind": "current",
+          "stage": "review"
+        },
+        {
+          "kind": "current",
+          "stage": "verify"
+        }
+      ]
+    }
+  },
+  "stageInfo": {
+    "prepare": "Read the issue and the repository's instructions (`AGENTS.md`, `CLAUDE.md`, `README.md`). Install dependencies the way\nthe repository says, and find out how to start and test the system. Nothing more: leave the code to the scout.",
+    "scope": "Before you open any code, start a `scout` to find where the change belongs, the existing patterns to reuse and what\ndepends on it. Work from its result. Then write\n`criteria.md`: numbered acceptance criteria that can each be observed, and what is out of scope. If the issue\nleaves open something that changes what users get, ask the person, with the options; don't choose for them. Small\ngaps with an obvious convention: decide, and record the choice there.\n\n**Approval gate: Specs.** Give `criteria.md` these sections: what gets built, numbered acceptance criteria, choices\nmade, out of scope. Then stop for approval as the approval gate rules say. Don't design, plan or build before it is approved.",
+    "design": "Skip this stage when the change follows an existing pattern. When there is a real trade-off (a new interface, stored\ndata, security, several components), ask an `oracle` for a recommendation. Add the decision to `criteria.md`. A change that\nis hard to undo, such as a data migration or a public interface, needs the person's yes: ask them.",
+    "build": "Split the work only where parts touch different files. Start a `worker` per part with the criteria it covers, its files\nand the patterns to follow, tests included. Workers share the worktree: run them at the same time only when their files\ndon't overlap. Compare `git status` and `git diff --stat` with the files the worker lists and its scope, and open the diff\nonly where they differ: reading all of it is the reviewer's work. Then commit.",
+    "review": "Start a `reviewer` for an **Initial review** of the range from the base commit to `HEAD` against `criteria.md`. Give it the\ntwo commit IDs and the path of `criteria.md`, and let it read the rest itself: no diff, code or summary of the change.\nAsk for a short list at the top of its report: whether the review is complete, what it didn't cover, and a line per\nfinding with a stable ID, its priority, `file:line`, the defect and when it happens. Judge each finding by the lines it\nnames. When those don't settle it, open the full report at that ID alone, never the whole report.\n\nSend the worker the accepted IDs and the paths of the full report and of the requirement as a correction, without\nrepeating the evidence. Compare and commit as in `build`, without reading the correction's diff either: the reviewer checks\nit. Then ask the same reviewer for a **Verification review** of the correction only. Give it the two commit IDs of the\ncorrection, the accepted IDs and the path of the worker's result, and ask for a short list again. At most 2 correction\nrounds; findings still open after that go to the person.",
+    "verify": "Start a `tester` in **Verification** mode with every acceptance criterion as a scenario, and how to start the system. Run\nthe repository's own checks (tests, lint, types) too. A failure goes back to `build`, once.",
+    "deliver": "Clean up the agents as `shepherd` says. Check that the worktree is clean and the commits hold only this feature. Write\nthe report with the result of each criterion, then finish."
+  }
+}

@@ -7,7 +7,7 @@ orchestrator follows the chosen one with the `shepherd` skill.
 This folder is also the `runbooks` skill: with [`SKILL.md`](SKILL.md) an agent follows a runbook without the Factory, and
 keeps its rules on trust. [`install.sh`](../../install.sh) links it into `~/.agents/skills` and `~/.claude/skills`. The
 Factory reads the runbooks from the repository, installed or not. This folder isn't built: the link points here, and
-`runbooks.mjs` finds it from `mods/runs/helper/` and from `dist/mods/runs/helper/`.
+`runbooks.ts` finds it from `mods/runs/helper/` and, built, from `dist/mods/runs/helper/`.
 
 | Runbook | For | Ends with |
 |---|---|---|
@@ -81,8 +81,8 @@ and **Implementation plan** (`plan.md`), `bug.md` has **Fix path** (`fix.md`). A
 switches count for all projects and for runs that start later, and are kept in `~/.config/herdr-factory/gates.json`:
 
 ```sh
-node mods/runs/helper/runs.mjs gates                        # the gates, and which are on
-node mods/runs/helper/runs.mjs gates set feature plan on    # or off
+node dist/mods/runs/helper/runs.mjs gates                        # the gates, and which are on
+node dist/mods/runs/helper/runs.mjs gates set feature plan on    # or off
 ```
 
 A gate is a block that ends the section of its stage:

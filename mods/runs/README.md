@@ -189,7 +189,7 @@ those of `jarvis` on your laptop. Install or update herdr-factory on both, at th
 
 Nothing is copied between the machines. The store asks `jarvis` for its list over Herdr's own connection, every 5
 seconds while a run goes there, every 15 seconds else and every minute while the window is hidden; only a list with
-news is sent. Everything about a run is done by `helper/runs.mjs` on the run's machine. A machine without herdr-factory
+news is sent. Everything about a run is done by `helper/runs.ts` on the run's machine. A machine without herdr-factory
 is left alone.
 
 ## Settings
@@ -214,16 +214,20 @@ The roles run with the command in their own template. One without a permission m
 
 ## How it works
 
-`helper/runs.mjs` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
+`helper/runs.ts` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
 state is read from it), `issue.md` or `goal.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
 with, the `check` script and its `checks/`, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
 whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`. A terminal that
 shows the orchestrator runs `hc attach` and labels itself `factory.view=<id>` for as long as it does (`show` opens one).
 Once `hc attach` returns, it ends its own terminal if `hc get` says that the orchestrator was killed.
 
+The helper is TypeScript. The build writes it to `dist/mods/runs/helper/` as `.mjs` files without types, and a run's
+`progress` and `check` scripts call the files that it was started from. Runs started before the build existed (#51)
+have to end before this update, because their scripts call the source file, which is gone.
+
 The runbooks are in [`skills/runbooks/`](../../skills/runbooks/README.md), and the rules that a brief puts around one in
-`brief/`. `run.json` keeps the flow the run started with. `helper/flow.mjs` has the rules and no file access, `facts.mjs` reads git
-and the run folder, and `check.mjs` runs checks. A step is judged and written while `events.lock` is held, so of two
+`brief/`. `run.json` keeps the flow the run started with. `helper/flow.ts` has the rules and no file access, `facts.ts` reads git
+and the run folder, and `check.ts` runs checks. A step is judged and written while `events.lock` is held, so of two
 reports at once that can't both be right, one is refused. A lock that is left over is never taken over.
 
 `shared/runs/store.ts` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open mod
@@ -240,22 +244,24 @@ would pass 6 MiB, because Herdr reads at most 8. Each run keeps its last 3 revie
 comments cut to 200 characters; `reviews` gives all of one run's, which its details and the review window read. `diff` gives the size of one run's changes, `stages` what its
 runbook says per stage, and `texts` each stage's text in full with their `textHash` (the one that `list` gives an older run's entry), which the Run tab reads for an older run that is still going.
 
+These commands use the built helper, which is there after `./install.sh`:
+
 ```sh
-node mods/runs/helper/runs.mjs list
-node mods/runs/helper/runs.mjs diff <run>
-node mods/runs/helper/runs.mjs stages <run>
-node mods/runs/helper/runs.mjs texts <run>
-node mods/runs/helper/runs.mjs reviews <run>
-node mods/runs/helper/runs.mjs show <run> --space <id>
-node mods/runs/helper/runs.mjs reap <run>
-node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
-node mods/runs/helper/runs.mjs options --issue <key> --root <folder>
-node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed> --folder <its folder>
-node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --base origin/release/2.4
-node mods/runs/helper/runs.mjs options --runbook hunt --root <folder>
-node mods/runs/helper/runs.mjs start --runbook hunt --root <folder> --base origin/release/2.4
-node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
-node mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
+node dist/mods/runs/helper/runs.mjs list
+node dist/mods/runs/helper/runs.mjs diff <run>
+node dist/mods/runs/helper/runs.mjs stages <run>
+node dist/mods/runs/helper/runs.mjs texts <run>
+node dist/mods/runs/helper/runs.mjs reviews <run>
+node dist/mods/runs/helper/runs.mjs show <run> --space <id>
+node dist/mods/runs/helper/runs.mjs reap <run>
+node dist/mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of the question>
+node dist/mods/runs/helper/runs.mjs options --issue <key> --root <folder>
+node dist/mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed> --folder <its folder>
+node dist/mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --base origin/release/2.4
+node dist/mods/runs/helper/runs.mjs options --runbook hunt --root <folder>
+node dist/mods/runs/helper/runs.mjs start --runbook hunt --root <folder> --base origin/release/2.4
+node dist/mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
+node dist/mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
 node --test mods/runs/test/*.test.mjs
 ```
 

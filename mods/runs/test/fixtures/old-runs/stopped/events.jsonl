@@ -1,0 +1,20 @@
+{"at":1798753963357,"type":"launched","terminal":"t1","space":"sp","detached":true}
+{"at":1798753963359,"type":"note","text":"Read the code."}
+{"at":1798753963360,"type":"stage","stage":"prepare","state":"working","text":"working prepare"}
+{"at":1798753963369,"type":"stage","stage":"prepare","state":"done","text":"done prepare","commit":"af977eba792aca54555c8e98c07c1736397ee1d4","evidence":[]}
+{"at":1798753963370,"type":"stage","stage":"scope","state":"working","text":"working scope"}
+{"at":1798753963371,"type":"gate","gate":"specs","doc":"reviews/specs-e41328e3.md","sha256":"0a775297a3a4d930af278927b7143861929fd65f68ee982bc4604616dcf8aa62","text":"Please look."}
+{"at":1798753963374,"type":"review","review":"specs-1","gate":"specs","rev":1,"answer":"comment","text":"Shorter.","file":"reviews/specs-1.answer.md","sha256":"0a775297a3a4d930af278927b7143861929fd65f68ee982bc4604616dcf8aa62","via":"button","delivered":true,"typed":"idle"}
+{"at":1798753963375,"type":"gate","gate":"specs","doc":"reviews/specs-86abe0ac.md","sha256":"0a775297a3a4d930af278927b7143861929fd65f68ee982bc4604616dcf8aa62"}
+{"at":1798753963377,"type":"review","review":"specs-2","gate":"specs","rev":2,"answer":"approved","file":"reviews/specs-2.terminal-31441f6b.answer.md","sha256":"0a775297a3a4d930af278927b7143861929fd65f68ee982bc4604616dcf8aa62","via":"terminal","delivered":true}
+{"at":1798753963386,"type":"stage","stage":"scope","state":"done","text":"done scope","commit":"af977eba792aca54555c8e98c07c1736397ee1d4","evidence":[{"kind":"file","file":"criteria.md","size":8}]}
+{"at":1798753963386,"type":"finish","state":"needs-you","text":"Which way?","options":["This one","That one"]}
+{"at":1798753963389,"type":"answer","asked":1798753963386,"option":0,"text":"This one","delivered":true,"via":"button"}
+{"at":1798753963389,"type":"finish","state":"needs-you","text":"Go on?"}
+{"at":1798753963390,"type":"answer","asked":1798753963389,"option":null,"text":"Yes, go on.","delivered":true,"via":"terminal"}
+{"at":1798753963391,"type":"stage","stage":"design","state":"skipped","text":"skipped design"}
+{"at":1798753963391,"type":"stage","stage":"build","state":"working","text":"working build"}
+{"at":1798753963463,"type":"check","command":["false"],"code":1,"commit":"464c644223bad0526c1dd90d701a10a25d0d5e06","output":"checks/check-0e22c5d0.log","bytes":0}
+{"at":1798753963538,"type":"check","command":["true"],"code":0,"commit":"464c644223bad0526c1dd90d701a10a25d0d5e06","output":"checks/check-a4823b60.log","bytes":0}
+{"at":1798753963554,"type":"stage","stage":"build","state":"done","text":"done build","commit":"464c644223bad0526c1dd90d701a10a25d0d5e06","evidence":[{"kind":"commit","since":1}]}
+{"at":1798753963558,"type":"stop"}

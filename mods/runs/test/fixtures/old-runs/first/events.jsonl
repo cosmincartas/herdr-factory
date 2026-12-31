@@ -1,0 +1,5 @@
+{"at":1798272001000,"type":"launched","terminal":"t9","space":"sp9"}
+{"at":1798272002000,"type":"note","text":"Started from the last fetched state."}
+{"at":1798272003000,"type":"stage","stage":"reproduce","state":"working"}
+{"at":1798272004000,"type":"stage","stage":"reproduce","state":"done","text":"It fails on an empty cart."}
+{"at":1798272005000,"type":"finish","state":"needs-you","text":"Fix the caller too?"}

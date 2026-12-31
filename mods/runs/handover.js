@@ -1,5 +1,5 @@
 // Hand to the factory: a goal in the person's own words, a runbook, and what the code in the space's
-// folder is. The run works in that folder. helper/runs.mjs looks at the folder, refuses and starts;
+// folder is. The run works in that folder. helper/runs.ts looks at the folder, refuses and starts;
 // nothing here changes it.
 
 import { div } from "gpui-kit";
@@ -10,7 +10,7 @@ import { command, refresh } from "../../shared/runs/store.ts";
 import { button, errorLine, heading, hold, warnLine } from "../../shared/runs/ui.ts";
 
 const START_TIMEOUT = 480000;
-const MAX_GOAL = 4000; // as in helper/runs.mjs
+const MAX_GOAL = 4000; // as in helper/runs.ts
 const FOCUS_EVERY = 1000, TYPED = 800; // ms: how soon a window that came back is noticed; how long a pause ends typing
 const EXISTING = [
   ["draft", "A draft", "It shows what you want. The agents may rewrite or drop it."],

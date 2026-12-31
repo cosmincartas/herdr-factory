@@ -8,7 +8,7 @@ pieces do, and how to install them, is in [README.md](README.md). Linux only (`f
 Needs Node.js 22.12 or later with npm (22.18 for the tests and the type check), git and ripgrep; `watch.sh` also needs Bash 5 and `inotify-tools`.
 
 ```sh
-npm ci --ignore-scripts --include=dev   # root packages: Rolldown, tsrs and Node's types, pinned exactly
+npm ci --ignore-scripts --include=dev   # root packages: Rolldown, amaro, tsrs and Node's types, pinned exactly
 npm run build             # node build.mjs [name…]: mods/<name>/ to dist/mods/<name>/, all mods without a name
 ./watch.sh                # builds, then rebuilds the mod you save in (all mods for a save in shared/) and touches the links of those that changed, so Herdr reloads them
 ./install.sh              # packages when node_modules differs from the lockfile, build, then links dist/mods/<name>
@@ -70,27 +70,34 @@ types/              Herdr's own types
   Herdr's originals.
 
 **Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. `shared/`
-is TypeScript: `shared/runs/` (`contract.ts`: what `runs.mjs` prints; `machine.ts`, `state.ts`, `store.ts`,
+is TypeScript: `shared/runs/` (`contract.ts`: what `runs.ts` prints; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/fakes.ts` (the
 fake `herdr` of the tests). A file two mods use goes to `shared/`, and a mod imports it from there
 (`../../shared/runs/store.ts`); never a copy in each mod: `tests/shared/duplicates.test.mjs` fails when two code files
-under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/`: they run
-unbundled, and their depth differs between `mods/` and `dist/mods/`. Later changes move the mods to the target; until then
-add to the flat layout and don't half-move a mod. `dist/mods/<name>/` and the build below are real already.
+under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/` at runtime: they
+run unbundled, and their depth differs between `mods/` and `dist/mods/` (`import type` of a contract is fine, as it is
+erased). `mods/runs/helper/` is TypeScript, the other helpers are JavaScript (`.mjs`). Later changes move the mods to the
+target; until then add to the flat layout and don't half-move a mod. `dist/mods/<name>/` and the build below are real
+already.
 
 ## The build
 
-`build.mjs` bundles `main.js` and `link.js` of each mod with Rolldown (JavaScript API) and copies the rest to the same
-path in `dist/mods/<name>/`. Herdr loads only JavaScript and refuses an import from outside a mod's folder, also through a
-symlink; the bundle removes both limits. It also strips the types of a `.ts` file, which keeps its `.js` name in `dist/`.
+`build.mjs` bundles `main.js` and `link.js` of each mod with Rolldown (JavaScript API), writes each `helper/*.ts` as
+`.mjs` without its types, and copies the rest to the same path in `dist/mods/<name>/`. Herdr loads only JavaScript and
+refuses an import from outside a mod's folder, also through a symlink; the bundle removes both limits. It also strips the
+types of a bundled `.ts` file, which keeps its `.js` name in `dist/`.
 `dist/` is ignored by git and never edited by hand.
 
 - **Herdr provides** `herdr`, `gpui-kit`, `gpui-base` and `websocket`: they stay imports. Any other bare import (or a
   Node one such as `fs`) fails the build, and a test checks every built entry imports only these and its own folder.
 - **Helpers are never bundled.** `auth.mjs`, `issues.mjs`, `connections.mjs`, `usage.mjs` and `runs.mjs` each run their
   `main` when `import.meta.url` is the started file; merged into one file, all of them would think they were started.
-- **Helper paths stay** the same below `mods/<name>/`: other machines, maybe on an older version, call
-  `mods/runs/helper/runs.mjs` by that path. `runbooks.mjs` finds `skills/runbooks/` from `mods/` and from `dist/mods/`.
+- **A TypeScript helper** (`helper/*.ts`) becomes one `.mjs` file of the same name. `amaro`, which Node itself strips
+  types with, turns each type into blanks, so comments and lines stay; `module.stripTypeScriptTypes` isn't in Node
+  22.12, and Rolldown's transform loses comments. Only the imports of the `.ts` files beside it are renamed to `.mjs`. A
+  runtime import of any other `.ts` file fails the build (`import type` is erased), as do a `.ts` and a `.mjs` of one name.
+- **Helper paths stay** the same below `mods/<name>/` of Herdr's folder: other machines, maybe on an older version, call
+  `mods/runs/helper/runs.mjs` there. `runbooks.ts` finds `skills/runbooks/` from `mods/` and, built, from `dist/mods/`.
 - **Shared files.** A file of `shared/` is bundled into each mod that imports it, so every built mod has its own module
   instance of it, inlined in `main.js`, or a chunk named by its path from the repository when `main.js` and `link.js` both
   import it (`dist/mods/acp-view/shared/runs/machine.js`, from `machine.ts`). State that mods must
@@ -99,7 +106,7 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
 - **One file.** A module that `main.js` and `link.js` both import (`shared/runs/machine.ts`,
   `herdr-explorer/router.js`, `port-forward/forward.js`) is one file in `dist` that both import, named after its source:
   `router.js` keeps state in it.
-- **Copied** as they are, with their mode: everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,
+- **Copied** as they are, with their mode (a `.ts` helper is written with its mode too): everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,
   `hooks/`, `bin/`, `bridge/`, fonts and their licences, scripts). **Not copied**: tests, `jsconfig.json`, README files,
   `node_modules`, hidden files and folders, and what Herdr writes (`gpui-kit.d.ts`, `*.error`).
 - **A rebuild is safe for what runs.** It never empties `dist/`, writes a file beside its place and renames it, leaves an

@@ -1,7 +1,7 @@
 // The review window: the document a run waits to have approved, as the orchestrator reported it, with
 // Approve and Add Comment. It keeps showing the revision the person is reading until they ask for a
 // newer one, keeps a typed comment, and says "approved" only when the answer was delivered.
-// helper/runs.mjs checks and delivers the answer.
+// helper/runs.ts checks and delivers the answer.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
@@ -10,8 +10,8 @@ import { machineOf, orchestratorOf, titleOf } from "../../shared/runs/state.ts";
 import { answeredOf, command, join, refresh, review, reviewOf, runsError, runsNow } from "../../shared/runs/store.ts";
 import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "../../shared/runs/ui.ts";
 
-const MAX_DOC = 64 << 10; // bytes; helper/runs.mjs refuses a longer document, so this only guards
-const MAX_COMMENT = 8000; // as in helper/runs.mjs
+const MAX_DOC = 64 << 10; // bytes; helper/runs.ts refuses a longer document, so this only guards
+const MAX_COMMENT = 8000; // as in helper/runs.ts
 const bytes = (s) => encodeURIComponent(s).replace(/%../g, "_").length;
 
 export class ReviewView {
