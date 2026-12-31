@@ -10,10 +10,15 @@ unset GH_TOKEN GITHUB_TOKEN # a test checks logins without them
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 
+# The bridge's packages are made ready before any group starts: a group that reads this checkout (the
+# install test of main) must not see them arrive.
+packages=0
+sh mods/acp-view/bridge/packages.sh >"$logs/packages" 2>&1 || packages=1
+
 main() { node --test mods/{agent-usage,factory,issues,runs,subagents}/test/*.test.mjs tests/port-forward/*.test.mjs; }
 explorer() { cd mods/herdr-explorer && node --import ./test/hooks.mjs --test test/*.test.mjs; }
 acp() {
-  sh mods/acp-view/bridge/packages.sh || { cat mods/acp-view/bridge/.packages/npm.log 2>/dev/null; return 1; }
+  [ "$packages" = 0 ] || { cat "$logs/packages"; cat mods/acp-view/bridge/.packages/npm.log 2>/dev/null; return 1; }
   node --test mods/acp-view/test/*.test.mjs
 }
 

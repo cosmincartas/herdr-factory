@@ -15,8 +15,9 @@ alive() { ps -p "$1" -o args= 2>/dev/null | grep -q 'packages\.sh'; }
 fail() { echo "$*" >&2; exit 1; }
 release() { [ "$(readlink "$lock" 2>/dev/null)" = "pid-$$" ] && rm -f "$lock"; }
 
-# Removes the folders nobody uses: not the one node_modules points to, not one that a start is
-# installing into, not one in the command line of a process (each bridge's Claude adapter).
+# Removes what nobody uses: the folders (not the one node_modules points to, not one that a start is
+# installing into, not one in the command line of a process: each bridge's Claude adapter), and the
+# links and logs of a start that ended. What a start that runs owns stays, whoever sweeps.
 sweep() {
   now=$(readlink node_modules 2>/dev/null) || return 0
   procs=$(ps -A -ww -o args= 2>/dev/null) && [ -n "$procs" ] || return 0
@@ -27,15 +28,29 @@ sweep() {
     case "$procs" in *"/$d/"*) continue ;; esac
     rm -rf "$d"
   done
-  rm -f "$store"/link-*
+  for f in "$store"/link-*; do
+    [ -L "$f" ] && ! alive "${f##*-}" && rm -f "$f"
+  done
+  for f in "$store"/npm.*.log; do
+    [ -f "$f" ] || continue
+    p=${f%.log}
+    alive "${p##*.}" || rm -f "$f"
+  done
 }
 
 if ready; then
   set -- "$store"/*/
   [ $# -gt 1 ] || exit 0 # the usual start ends here; with a folder too many it goes on, to sweep
+  # The packages are right, so a lock that isn't free at once, or a store that can't be written, only
+  # means that nobody sweeps now.
+  ln -s "pid-$$" "$lock" 2>/dev/null || exit 0
+  trap release EXIT
+  trap 'exit 1' HUP INT TERM
+  sweep
+  exit 0
 fi
 
-mkdir -p "$store" || fail "The bridge's packages: can't write in $(pwd -P)"
+mkdir -p "$store" 2>/dev/null && ln -s probe "$store/link-$$" 2>/dev/null && rm -f "$store/link-$$" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
 n=0 waited=
 # ln -s makes the lock and names its owner in one step, and fails when there is one.
 until ln -s "pid-$$" "$lock" 2>/dev/null; do
@@ -51,39 +66,59 @@ until ln -s "pid-$$" "$lock" 2>/dev/null; do
     [ "$(readlink "$lock" 2>/dev/null)" = "$owner" ] && rm -f "$lock"
     rm -f "$gate"
   else
-    g=$(readlink "$gate" 2>/dev/null) && ! alive "${g#pid-}" && rm -f "$gate" # a take-over that was cut off
+    # A take-over that was cut off leaves its gate. Two waiters can read that dead gate together; the
+    # second then removes the first's new gate, and both take the lock. Two installs at once: each is
+    # in a folder of its own and sweep leaves what a live start owns, so neither breaks the other.
+    g=$(readlink "$gate" 2>/dev/null) && ! alive "${g#pid-}" && rm -f "$gate"
     sleep 0.1
   fi
 done
 trap release EXIT
 trap 'exit 1' HUP INT TERM
-if ready; then sweep; exit 0; fi
 # The start this one waited for failed: the same reason, without a second try in a row.
-if [ -n "$waited" ] && [ -f "$store/failed" ]; then cat "$store/failed" >&2; exit 1; fi
+if ! ready && [ -n "$waited" ] && [ -f "$store/failed" ]; then cat "$store/failed" >&2; exit 1; fi
 rm -f "$store/failed"
 
-command -v npm >/dev/null 2>&1 || fail "The bridge's packages aren't installed, and npm isn't on PATH to install them."
-new=$store/$(date +%Y%m%d-%H%M%S)-$$
-mkdir "$new" && cp package.json package-lock.json "$new/" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
-(cd "$new" && npm ci --ignore-scripts --no-audit --no-fund --no-progress --no-update-notifier --loglevel=error) >"$store/npm.log" 2>&1
-status=$?
-if [ "$status" -ne 0 ]; then
-  why=$(grep -E '^npm (error|ERR!) +[^ ]' "$store/npm.log" | grep -v -E '^npm (error|ERR!) +(at |A complete log)' | head -n 4 | sed -E 's/^npm (error|ERR!) +//' | tr '\n' ' ')
-  [ -n "$why" ] || why=$(tail -n 3 "$store/npm.log" | tr '\n' ' ')
-  [ -n "$why" ] || why="it ended with status $status and said nothing"
+tries=0
+while ! ready; do
+  tries=$((tries + 1))
+  [ "$tries" -le 3 ] || fail "The bridge's packages: package-lock.json changed again and again while npm ran. Start again."
+  command -v npm >/dev/null 2>&1 || fail "The bridge's packages aren't installed, and npm isn't on PATH to install them."
+  command -v node >/dev/null 2>&1 || fail "The bridge's packages are installed by npm, but node isn't on PATH to check them."
+  new=$store/$(date +%Y%m%d-%H%M%S)-$$ log=$store/npm.$$.log # a log for each attempt: an npm that outlives its start writes to its own
   rm -rf "$new"
-  echo "The bridge's packages can't be installed (npm ci): $(printf %s "$why" | cut -c 1-400). All of it: $(pwd -P)/$store/npm.log" >"$store/failed"
-  cat "$store/failed" >&2
-  exit 1
-fi
-mkdir -p "$new/node_modules" && cp "$new/package-lock.json" "$new/node_modules/.lock-installed" || fail "The bridge's packages: can't write in $(pwd -P)/$new"
-sync # the files are on the disk before anything points to them
+  mkdir "$new" && cp package.json package-lock.json "$new/" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
+  (cd "$new" && npm ci --ignore-scripts --no-audit --no-fund --no-progress --no-update-notifier --loglevel=error) >"$log" 2>&1
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    # npm leaves out a platform's native part of a package when it can't get it, and succeeds; the bridge needs it at its start.
+    check=$(cd "$new" && node -e 'try { require("@resvg/resvg-js") } catch (e) { console.error(String(e.message).split("\n")[0]); process.exit(1) }' 2>&1) || {
+      status=1
+      echo "npm error The packages came without what the bridge needs: $(printf %s "$check" | head -n 1 | cut -c 1-200)" >>"$log"
+    }
+  fi
+  if [ "$status" -ne 0 ]; then
+    why=$(grep -E '^npm (error|ERR!) +[^ ]' "$log" | grep -v -E '^npm (error|ERR!) +(at |A complete log)' | head -n 4 | sed -E 's/^npm (error|ERR!) +//' | tr '\n' ' ')
+    [ -n "$why" ] || why=$(tail -n 3 "$log" | tr '\n' ' ')
+    [ -n "$why" ] || why="it ended with status $status and said nothing"
+    mv -f "$log" "$store/npm.log"
+    rm -rf "$new"
+    echo "The bridge's packages can't be installed (npm ci): $(printf %s "$why" | cut -c 1-400). All of it: $(pwd -P)/$store/npm.log" >"$store/failed"
+    cat "$store/failed" >&2
+    exit 1
+  fi
+  mv -f "$log" "$store/npm.log"
+  # The lockfile changed while npm ran: these packages are the old ones; the loop prepares again.
+  cmp -s package-lock.json "$new/package-lock.json" || { rm -rf "$new"; continue; }
+  mkdir -p "$new/node_modules" && cp "$new/package-lock.json" "$new/node_modules/.lock-installed" || fail "The bridge's packages: can't write in $(pwd -P)/$new"
+  sync # the files are on the disk before anything points to them
 
-ln -s "$new/node_modules" "$store/link-$$" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
-# A folder from before this script, or from npm by hand: out of the way, once.
-if [ ! -L node_modules ] && [ -e node_modules ]; then mv node_modules "$store/before-$$" || fail "The bridge's packages: can't move $(pwd -P)/node_modules"; fi
-# rename(2) puts the new link in the old one's place in one step; mv would follow the old link.
-node -e 'require("node:fs").renameSync(process.argv[1], "node_modules")' "$store/link-$$" || fail "The bridge's packages: can't link $(pwd -P)/node_modules"
-rm -rf "$store/before-$$"
+  ln -s "$new/node_modules" "$store/link-$$" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
+  # A folder from before this script, or from npm by hand: out of the way, once.
+  if [ ! -L node_modules ] && [ -e node_modules ]; then mv node_modules "$store/before-$$" || fail "The bridge's packages: can't move $(pwd -P)/node_modules"; fi
+  # rename(2) puts the new link in the old one's place in one step; mv would follow the old link.
+  node -e 'require("node:fs").renameSync(process.argv[1], "node_modules")' "$store/link-$$" || fail "The bridge's packages: can't link $(pwd -P)/node_modules"
+  rm -rf "$store/before-$$"
+done
 sweep
 exit 0

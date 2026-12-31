@@ -15,6 +15,8 @@ inotifywait -mrq -e close_write,moved_to,create,delete \
   --exclude '/(node_modules|\.git|\.packages)(/|$)' --format '%w%f' "$repo/layouts" "$repo/mods" |
 while read -r path; do
   rel="${path#"$repo"/}"
+  # What an install makes, the folders themselves included, isn't a change of the mod; package.json and package-lock.json are.
+  case "/$rel/" in */node_modules/*|*/.packages/*|*/.git/*) continue ;; esac
   case "$rel" in
     mods/*)    item="mods/$(echo "$rel" | cut -d/ -f2)" ;;
     layouts/*) item="$rel" ;;

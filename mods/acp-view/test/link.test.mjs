@@ -209,7 +209,8 @@ async function bridgeHere({ withScript = true } = {}) {
   await writeFile(join(fake, "npm"), String.raw`#!/bin/sh
 echo "$*" >>"$FAKE/calls"
 if [ "$(cat "$FAKE/mode" 2>/dev/null)" = fail ]; then printf 'npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/nope\n' >&2; exit 1; fi
-mkdir -p node_modules/dep
+mkdir -p node_modules/dep node_modules/@resvg/resvg-js
+printf 'module.exports = {};' >node_modules/@resvg/resvg-js/index.js
 sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package-lock.json | head -n 1 >node_modules/dep/version
 `, { mode: 0o755 });
   if (withScript) await copyFile(new URL("../bridge/packages.sh", import.meta.url), join(bridge, "packages.sh"));
@@ -230,15 +231,16 @@ const leave = async (t) => { host.sh = null; await rm(t.root, { recursive: true,
 test("an update of the lockfile is installed before the next bridge starts", async () => {
   const t = await bridgeHere();
   try {
-    const seen = [];
+    const seen = [], gaveUp = [];
     for (const v of [1, 2]) {
       await t.lock(v);
       const { l } = far({ machine: null, tab: null });
       const base = host.hc;
       host.hc = (on, args) => { seen.push(readFileSync(join(t.bridge, "node_modules/dep/version"), "utf8").trim()); return base(on, args); }; // what the bridge would load
-      await l.loop(cx);
+      let naps = 0;
+      await l.loop({ ...cx, sleep: async () => { if (++naps > 20) { gaveUp.push(l.error); l.stopped = true; } } }); // a pane that can't start fails here, it doesn't retry for ever
     }
-    assert.deepEqual([seen, await t.calls()], [["1", "2"], 2]);
+    assert.deepEqual([gaveUp, seen, await t.calls()], [[], ["1", "2"], 2]);
   } finally { await leave(t); }
 });
 
@@ -250,14 +252,16 @@ test("a bridge whose packages can't be installed says why, and starts when they 
     await t.mode("fail");
     const { l } = far({ machine: null, tab: null }), states = [], errors = new Set();
     l.onState = (state) => { states.push(state); errors.add(l.error); };
-    let naps = 0, installs = 0;
+    let naps = 0, installs = 0, gaveUp = null;
     await l.loop({ ...cx, sleep: async () => {
       errors.add(l.error);
+      if (naps > 40) { gaveUp = l.error ?? "no error"; l.stopped = true; return; } // the packages never came
       if (++naps < 6) return;
       installs = await t.calls();
       assert.deepEqual(host.started, [], "nothing started with the old packages");
       await t.mode("ok");
     } });
+    assert.equal(gaveUp, null);
     assert.deepEqual([...errors].filter(Boolean).map((e) => /E404 404 Not Found/.test(e) && e.includes("npm.log")), [true]);
     assert.deepEqual(states.filter((s, i) => s !== states[i - 1]), ["starting", "error", "live"], "the reason stays on screen");
     assert.equal(installs, 1 + 6, "one try for each pass, and the limit of four starts doesn't end them");

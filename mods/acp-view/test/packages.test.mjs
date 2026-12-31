@@ -6,23 +6,34 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const SCRIPT = new URL("../bridge/packages.sh", import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL("../bridge/packages.sh", import.meta.url));
 const until = async (ready) => { for (let i = 0; i < 400; i++) { const x = await ready(); if (x) return x; await new Promise((r) => setTimeout(r, 25)); } assert.fail("nothing came in 10 s"); };
 
-// Its mode is the file "mode": ok, fail (npm's lines for a missing package), or hang (until the file "go" is there).
+// Its mode is the file "mode": ok, fail (npm's lines for a missing package), noresvg (succeeds without the package
+// the bridge loads first), hang (until the file "go" is there), orphan (hangs, then says EOLD) or newer (says ENEW, then hangs).
 const NPM = String.raw`#!/bin/sh
 echo "$* in $(pwd)" >>"$FAKE/calls"
 case "$(cat "$FAKE/mode" 2>/dev/null)" in
   fail) printf 'npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/nope - Not found\nnpm error 404\nnpm error A complete log of this run can be found in: /x/_logs/1.log\n' >&2; exit 1 ;;
   hang) mkdir -p node_modules/half; : >"$FAKE/started"; while [ ! -e "$FAKE/go" ]; do sleep 0.05; done ;;
+  orphan) : >"$FAKE/started"; while [ ! -e "$FAKE/go" ]; do sleep 0.05; done; echo "npm error code EOLD this is the error of the attempt that was cut off, longer than the other" >&2; exit 1 ;;
+  newer) echo "npm error code ENEW" >&2; : >"$FAKE/started2"; while [ ! -e "$FAKE/go2" ]; do sleep 0.05; done; exit 1 ;;
 esac
 mkdir -p node_modules/dep
+if [ "$(cat "$FAKE/mode" 2>/dev/null)" != noresvg ]; then mkdir -p node_modules/@resvg/resvg-js; printf 'module.exports = {};' >node_modules/@resvg/resvg-js/index.js; fi
 v=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package-lock.json | head -n 1)
 printf '{"name":"dep","version":"%s","type":"module","main":"index.js"}' "$v" >node_modules/dep/package.json
 printf 'export const v = "%s"; export const late = () => import("./late-%s.js");' "$v" "$v" >node_modules/dep/index.js
 printf 'export const v = "%s";' "$v" >"node_modules/dep/late-$v.js"
 echo "added 1 package"
+`;
+
+// A node that stops once, when it is to put the link in place (the file "holdnode" is there), and is the real one otherwise.
+const NODE = String.raw`#!/bin/sh
+case "$2" in *renameSync*) if mv "$FAKE/holdnode" "$FAKE/holding" 2>/dev/null; then : >"$FAKE/atrename"; while [ ! -e "$FAKE/gonode" ]; do sleep 0.05; done; fi ;; esac
+exec "$REALNODE" "$@"
 `;
 
 const roots = [], kids = new Set();
@@ -38,10 +49,11 @@ async function setup() {
   await mkdir(fake);
   await mkdir(bridge);
   await writeFile(join(fake, "npm"), NPM, { mode: 0o755 });
+  await writeFile(join(fake, "node"), NODE, { mode: 0o755 });
   await copyFile(SCRIPT, join(bridge, "packages.sh"));
   await writeFile(join(bridge, "package.json"), '{"type":"module"}');
   const t = {
-    root, fake, bridge, env: { ...process.env, PATH: fake + delimiter + process.env.PATH, FAKE: fake },
+    root, fake, bridge, env: { ...process.env, PATH: fake + delimiter + process.env.PATH, FAKE: fake, REALNODE: process.execPath },
     lock: (v) => writeFile(join(bridge, "package-lock.json"), `{"packages":{"node_modules/dep":{"version": "${v}"}}}\n`),
     mode: (m) => writeFile(join(fake, "mode"), m),
     calls: async () => (await readFile(join(fake, "calls"), "utf8").catch(() => "")).split("\n").filter(Boolean).length,
@@ -62,6 +74,7 @@ async function setup() {
   await t.lock(1);
   return t;
 }
+const within = (promise, ms = 8000) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("no end in " + ms + " ms")), ms).unref())]);
 // The pid of a process that has ended.
 const deadPid = () => spawnSync("true").pid;
 
@@ -156,7 +169,7 @@ test("eight starts on the lock of a process that ended install once", async () =
 
 test("a lock whose pid another program has now is not a start that installs", async () => {
   const t = await setup();
-  const other = spawn("sleep", ["30"]);
+  const other = spawn("sleep", ["30"], { detached: true });
   kids.add(other);
   await mkdir(join(t.bridge, ".packages"));
   await symlink("pid-" + other.pid, join(t.bridge, ".packages/lock"));
@@ -175,7 +188,7 @@ while (!existsSync(process.argv[2] + "/ask")) await new Promise((r) => setTimeou
 writeFileSync(process.argv[2] + "/answer", v + " then " + (await late().then((m) => m.v, (e) => e.code)));
 `);
   const real = await realpath(join(t.bridge, "node_modules/dep/index.js")); // a bridge's adapter has its folder in its command line
-  const user = spawn(process.execPath, [join(t.bridge, "user.mjs"), t.fake, real]);
+  const user = spawn(process.execPath, [join(t.bridge, "user.mjs"), t.fake, real], { detached: true });
   kids.add(user);
   const ended = new Promise((r) => user.on("close", r));
   await until(() => readFile(join(t.fake, "up")).catch(() => null));
@@ -187,4 +200,85 @@ writeFileSync(process.argv[2] + "/answer", v + " then " + (await late().then((m)
   assert.equal(await readFile(join(t.fake, "answer"), "utf8"), "1 then 1");
   assert.equal((await t.run()).code, 0);
   assert.deepEqual([await t.folders().then((f) => f.length), await t.calls()], [1, 2]);
+});
+
+test("packages that npm left without the bridge's native part are not stamped or linked", async () => {
+  const t = await setup();
+  await t.mode("noresvg");
+  const r = await t.run();
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /@resvg\/resvg-js/);
+  assert.deepEqual([await t.link(), await t.folders().then((f) => f.length)], [null, 0]);
+  await t.mode("ok");
+  assert.deepEqual([(await t.run()).code, await t.version()], [0, "1"]);
+});
+
+test("a start that takes over from one that was cut off doesn't take the link of a start that runs", async () => {
+  const t = await setup();
+  await writeFile(join(t.fake, "holdnode"), "");
+  const first = t.start(); // stops where it puts its link in place
+  await until(() => readFile(join(t.fake, "atrename")).catch(() => null));
+  await rm(join(t.bridge, ".packages/lock"));
+  await symlink("pid-" + deadPid(), join(t.bridge, ".packages/lock"));
+  const second = await t.run();
+  assert.equal(second.code, 0, second.stderr);
+  await writeFile(join(t.fake, "gonode"), "");
+  const a = await first.done;
+  assert.deepEqual([a.code, a.stderr, await t.version()], [0, "", "1"]);
+});
+
+test("the error of an install is the one of its own npm, not of one that outlived a cut-off start", async () => {
+  const t = await setup();
+  await t.mode("orphan");
+  const first = t.start();
+  await until(() => readFile(join(t.fake, "started")).catch(() => null));
+  process.kill(first.child.pid, "SIGKILL"); // the script only; its npm goes on
+  await first.done;
+  await t.mode("newer");
+  const second = t.start();
+  await until(() => readFile(join(t.fake, "started2")).catch(() => null));
+  await writeFile(join(t.fake, "go"), ""); // the old npm says its error now
+  await new Promise((r) => setTimeout(r, 300));
+  await writeFile(join(t.fake, "go2"), "");
+  const r = await second.done;
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /ENEW/);
+  assert.doesNotMatch(r.stderr, /EOLD/);
+});
+
+test("with the right packages and a store that can't be written a start ends, without a wait", { skip: process.getuid?.() === 0 && "root writes everywhere" }, async () => {
+  const t = await setup();
+  await t.run();
+  await mkdir(join(t.bridge, ".packages/20200101-000000-" + deadPid())); // a folder too many: a start would sweep
+  const store = join(t.bridge, ".packages");
+  await chmod(store, 0o555);
+  try {
+    const r = await within(t.run());
+    assert.deepEqual([r.code, r.stderr, await t.calls()], [0, "", 1]);
+  } finally { await chmod(store, 0o755); }
+});
+
+test("without the right packages and a store that can't be written a start fails at once, and says so", { skip: process.getuid?.() === 0 && "root writes everywhere" }, async () => {
+  const t = await setup();
+  await t.run();
+  await t.lock(2);
+  const store = join(t.bridge, ".packages");
+  await chmod(store, 0o555);
+  try {
+    const r = await within(t.run());
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /can't write in .*\.packages/);
+  } finally { await chmod(store, 0o755); }
+});
+
+test("a lockfile that changed while npm ran gets its packages before the start ends", async () => {
+  const t = await setup();
+  await t.mode("hang");
+  const first = t.start();
+  await until(() => readFile(join(t.fake, "started")).catch(() => null));
+  await t.lock(2);
+  await writeFile(join(t.fake, "go"), "");
+  const r = await within(first.done);
+  assert.deepEqual([r.code, await t.version(), await t.calls()], [0, "2", 2]);
+  assert.deepEqual([(await t.run()).code, await t.calls()], [0, 2]);
 });
