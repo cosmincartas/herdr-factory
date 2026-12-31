@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { all, byId, called, click, fakeCx, host, resetHost, settle } from "./fakes.mjs";
+import { all, byId, called, click, fakeCx, host, resetHost, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: Tabs } = await import("../../factory-tabs/main.js");
 const run = (id, more = {}) => ({ id, created: 1, status: "running", space: "s1", worktree: "/w/" + id, issue: { ref: "A#1", title: "T" }, stages: [], ...more });

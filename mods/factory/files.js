@@ -1,7 +1,7 @@
 // Files of a machine; null is this computer. Herdr reads and runs programs on any machine, but writes only here.
 
 import { exec, home, writeTextFile } from "herdr";
-import { placeOn } from "./run-store.js";
+import { placeOn } from "../../shared/runs/store.ts";
 
 export const homeOf = async (machine) => (machine ? (await placeOn(machine)).home : home());
 

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readStatus, treeState } from "../helper/repos.mjs";
 import { endStarted, handOptions, launch, listRuns, paths, projectOptions, report, runStages, start, stop } from "../helper/runs.mjs";
-import { runOf } from "../run-state.js";
+import { runOf } from "../../../shared/runs/state.ts";
 
 const ME = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
 const git = (cwd, ...args) => execFileSync("git", [...ME, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

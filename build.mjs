@@ -59,7 +59,7 @@ async function plan(name) {
         entryFileNames: "[name].js", chunkFileNames: "[name].js", // a name that doesn't change with the content
         // What main.js and link.js both import is one file named as its source: a router keeps state, two copies split it.
         codeSplitting: { groups: [{ debugName: "shared", minShareCount: 2, name: (id) => entries.has(id) ? null
-          : relative(id.startsWith(dir + "/") ? dir : root, id).replace(/\.js$/, "") }] } });
+          : relative(id.startsWith(dir + "/") ? dir : root, id).replace(/\.[jt]s$/, "") }] } });
       // An unknown bare import is only a warning to Rolldown, and Herdr would refuse the mod at load.
       if (warnings.length) throw new Error(warnings.join("\n"));
       for (const o of output) {

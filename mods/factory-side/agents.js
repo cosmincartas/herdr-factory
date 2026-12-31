@@ -4,7 +4,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
-import { helpersFolded, idOn, machineOf, viewed } from "./run-state.js";
+import { helpersFolded, idOn, machineOf, viewed } from "../../shared/runs/state.ts";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;

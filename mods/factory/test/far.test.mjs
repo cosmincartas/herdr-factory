@@ -1,7 +1,7 @@
 // Another machine with herdr-factory: its projects, issues and runs on this computer's Factory screen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
+import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
@@ -103,9 +103,9 @@ test("Start work on jarvis: a run that goes there leads to its space", async () 
 test("jarvis can't be reached: its last state stays, and nothing can be started there", async () => {
   const s = await open({ jarvis: { ...FAR, runs: [run("a"), run("b", { status: "done", ended: 1 })] } });
   await s.tap("project-jarvis/app"); await s.tap("row-jira:APP-1");
-  assert.equal(s.off("issue-start"), false);
+  assert.deepEqual([s.off("issue-start"), s.off("hunt")], [false, false]);
   s.w.jarvis.layout = "unavailable";
-  assert.equal(s.off("issue-start"), true);
+  assert.deepEqual([s.off("issue-start"), s.off("hunt")], [true, true]);
   assert.match(s.text("issues-away"), /Can't reach jarvis\. The issues are from just now, and Start work is off until it is back\.\nTry again/);
   assert.match(s.text("factory-menu"), /\njarvis · not reached\n/);
   await s.tap("nav-dashboard");

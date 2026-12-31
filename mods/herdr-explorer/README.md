@@ -182,7 +182,7 @@ At the top of `router.js`:
 ## Development
 
 The tests are Node's test runner, with `herdr`, `gpui-kit` and `gpui-base` mapped to the stubs in
-`test/stubs/`, so the real `Explorer` runs in Node (render included). Node 22.15 or later is
+`test/stubs/`, so the real `Explorer` runs in Node (render included). Node 22.18 or later is
 needed, and `herdr-app` must be on `PATH` for the budget runs.
 
 ```sh

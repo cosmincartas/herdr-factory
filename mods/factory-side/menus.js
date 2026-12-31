@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
-import { handOverWindow } from "./run-state.js";
+import { handOverWindow } from "../../shared/runs/state.ts";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, newSpace, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {

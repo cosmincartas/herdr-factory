@@ -1,7 +1,7 @@
-// Measures what a drawn tree of the fakes (fakes.mjs) shows: the contrast of every text, mark and stage
+// Measures what a drawn tree of the fakes (shared/testing/fakes.ts) shows: the contrast of every text, mark and stage
 // bar against what is behind it, with the themes' real colours (themes.json).
 import { readFileSync } from "node:fs";
-import { called } from "./fakes.mjs";
+import { called } from "../../../shared/testing/fakes.ts";
 
 // The app keeps what was set last, as `bg` after `bg` in a chosen button.
 const last = (el, name) => el.fake.calls.findLast(([k]) => k === name)?.slice(1);

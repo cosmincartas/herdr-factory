@@ -20,7 +20,7 @@
 const KEYS = ["needs", "optional", "retry", "evidence"];
 const ROLES = ["scout", "oracle", "worker", "reviewer", "tester", "agent"];
 const PLAIN = ["commit", "no-commit", "clean", "check"];
-const HEADER = ["name", "title", "description", "match", "branch", "stages", "default", ...KEYS];
+const HEADER = ["name", "title", "description", "match", "branch", "issue", "stages", "default", ...KEYS];
 
 // ---------- the header ----------
 

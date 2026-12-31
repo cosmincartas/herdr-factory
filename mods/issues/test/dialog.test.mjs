@@ -1,11 +1,11 @@
 // The New space dialog and the worktree dialog it hands over to, drawn from the exported views.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, fakeCx, resetHost, says, settle } from "../../runs/test/fakes.mjs";
+import { all, byId, called, fakeCx, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: NewSpace } = await import("../main.js");
 const { default: Worktree } = await import("../../factory-worktree/main.js");
-const { madeSpace } = await import("../acp-space.js");
+const { madeSpace } = await import("../../../shared/acp/space.ts");
 
 const AGENTS = [{ key: "claude", name: "Claude", run: ["claude"], installed: true }, { key: "pi", name: "Pi", run: ["pi"], installed: false }];
 /** A window: `git` maps "machine:folder" to its main checkout, null outside git; a folder it lacks doesn't exist. */

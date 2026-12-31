@@ -5,7 +5,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_virtual_list, Scrollbar } from "gpui-base";
 import { age } from "./issues.js";
-import { heading } from "./run-ui.js";
+import { heading } from "../../shared/runs/ui.ts";
 import { field, stop } from "./ui.js";
 
 const ROW_H = 24, ROWS = 6;

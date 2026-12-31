@@ -2,7 +2,7 @@
 // the Run tab of a run that came from it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byId, called, click, fakeCx, host, resetHost, says, settle } from "./fakes.mjs";
+import { byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: Runs } = await import("../main.js");
 const { SidebarMenu } = await import("../../factory-side/menus.js");

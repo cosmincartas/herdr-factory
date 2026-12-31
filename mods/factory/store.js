@@ -5,7 +5,7 @@
 import { exec, readTextFile } from "herdr";
 import { homeOf, writeText } from "./files.js";
 import { parse, remotesFrom, repoFrom, serialize } from "./projects.js";
-import { bareOf, idOn } from "./run-state.js";
+import { bareOf, idOn } from "../../shared/runs/state.ts";
 
 const LOOK_MS = 10000;
 const FOLDER = "/.config/herdr-factory", FILE = FOLDER + "/projects.json";

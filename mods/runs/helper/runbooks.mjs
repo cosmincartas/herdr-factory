@@ -46,8 +46,8 @@ function gateBlocks(body) {
 const split = (body, stages) => { const texts = body.split(/^## .+$/m).slice(1); return Object.fromEntries(stages.map((s, i) => [s, texts[i].trim()])); };
 
 /**
- * Text → { name, title, description, match, branch, stages, sections, default, body, gates, render }. Throws what is
- * wrong with it. `sections` and `body` are without any gate; `render(on)` is the body with those of the ids in `on`.
+ * Text → { name, title, description, match, branch, bare, stages, sections, default, body, gates, render }. Throws what is
+ * wrong with it. `bare`: a project can start it without an issue. `sections` and `body` are without any gate; `render(on)` is the body with those of the ids in `on`.
  */
 export function parseRunbook(text) {
   const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text.replace(/\r\n/g, "\n"));
@@ -58,13 +58,14 @@ export function parseRunbook(text) {
   if (!stages.length || stages.some((s) => !/^[a-z0-9-]+$/.test(s))) throw new Error('"stages" must list names of a-z, 0-9 and -');
   const branch = head.branch || "feat"; // what a new branch starts with, before the /
   if (!/^[a-z0-9][a-z0-9-]*$/.test(branch)) throw new Error('"branch" must be a-z, 0-9 and -, without a /');
+  if (head.issue !== undefined && head.issue !== "optional") throw new Error('"issue" can only be optional');
   const titles = [...m[2].matchAll(/^## (.+)$/gm)].map((x) => x[1].trim());
   if (titles.join() !== stages.join()) throw new Error(`"stages" (${stages.join(", ")}) must match the ## sections in order (${titles.join(", ")})`);
   const flow = parseFlow(head, stages, m[1]);
   const gates = gateBlocks(m[2]);
   const render = (on = []) => m[2].replace(SPACED, (_all, id, _title, _file, text) => (on.includes(id) ? "\n\n" + text.trim() : "")).trim();
   const body = render();
-  return { name: head.name, title: head.title || head.name, description: head.description ?? "", match: list(head.match).map((w) => w.toLowerCase()), branch, stages, sections: split(body, stages), default: head.default === "true", body, gates, render, flow };
+  return { name: head.name, title: head.title || head.name, description: head.description ?? "", match: list(head.match).map((w) => w.toLowerCase()), branch, bare: head.issue === "optional", stages, sections: split(body, stages), default: head.default === "true", body, gates, render, flow };
 }
 
 /** Every runbook; one that can't be read has { name, error } instead. */

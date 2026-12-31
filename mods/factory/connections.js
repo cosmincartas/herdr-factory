@@ -5,7 +5,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, home, readTextFile, run, spaces } from "herdr";
-import { errorLine, heading } from "./run-ui.js";
+import { nodePath } from "../../shared/runs/store.ts";
+import { errorLine, heading } from "../../shared/runs/ui.ts";
 import { button, field, stop } from "./ui.js";
 
 export const CONNECTIONS = "@connections"; // a page; no project id has an @
@@ -14,18 +15,6 @@ const TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens"
 const NO_ANSWER = { ok: false, message: "The helper gave no answer." };
 const UNREACHED = { ok: false, message: "Couldn't reach the helper; if a proxy is set, add 127.0.0.1 to NO_PROXY." };
 const STATES = { works: "Connected.", rejected: "The login is rejected.", unchecked: "Couldn't check the login.", none: "No login." };
-
-let node = null;
-/** As nodePath() in run-store.js. */
-async function nodePath() {
-  if (node) return node;
-  for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {
-    const r = await exec(shell, [flags, "command -v node"], { timeout: 15000 }).catch(() => null);
-    const p = r?.stdout.trim().split("\n").pop();
-    if (r?.code === 0 && p?.startsWith("/")) return (node = p);
-  }
-  throw new Error("node not found on PATH or in your login shell");
-}
 
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
 

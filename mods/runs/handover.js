@@ -5,9 +5,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { home, panes, spaces, window } from "herdr";
-import { gatesText, placeOf } from "./run-state.js";
-import { command, refresh } from "./run-store.js";
-import { button, errorLine, heading, hold, warnLine } from "./run-ui.js";
+import { gatesText, placeOf } from "../../shared/runs/state.ts";
+import { command, refresh } from "../../shared/runs/store.ts";
+import { button, errorLine, heading, hold, warnLine } from "../../shared/runs/ui.ts";
 
 const START_TIMEOUT = 480000;
 const MAX_GOAL = 4000; // as in helper/runs.mjs

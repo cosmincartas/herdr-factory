@@ -6,8 +6,8 @@
 import { exec, run, spaces } from "herdr";
 import { homeOf } from "./files.js";
 import { PROVIDERS, isWeb, signature, stale, wantsComments } from "./issues.js";
-import { idOn } from "./run-state.js";
-import { argvOf, script } from "./run-store.js";
+import { idOn } from "../../shared/runs/state.ts";
+import { argvOf, script } from "../../shared/runs/store.ts";
 
 const RUN_MS = 180000;
 const COMMENTS_MS = 60000;

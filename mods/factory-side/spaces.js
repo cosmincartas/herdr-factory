@@ -7,8 +7,8 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, terminals, window, checking, layoutOptions } from "herdr";
-import { asking, bars, canHandOver, condition, runOf, titleOf, word } from "./run-state.js";
-import { runsNow } from "./run-store.js";
+import { asking, bars, canHandOver, condition, runOf, titleOf, word } from "../../shared/runs/state.ts";
+import { runsNow } from "../../shared/runs/store.ts";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -546,7 +546,7 @@ export class SpaceList {
   }
 
   // A run's second line: a bar per stage, then its state in words. `on`: in the selected row.
-  // The marks and bars of mods/runs/run-ui.js, which a mod can't import.
+  // Like the marks and bars of shared/runs/ui.ts.
   runLine({ kind, word, bars }, t, indent, on) {
     const marks = { working: "●", done: "✓", failed: "✕", stopped: "–" };
     const color = state => ({ done: t.done, working: t.working, needs: t.blocked, failed: t.blocked })[state] ?? t.muted;

@@ -1,4 +1,4 @@
-// The Start work dialog: a runbook for an issue, then a run made from the project's root workspace.
+// The Start work dialog: a runbook for an issue, or a hunt for bugs without one, then a run made from the project's root workspace.
 // runs.mjs (mods/runs) does the work. main.js draws it over the whole screen and gives it the keys.
 // `view` is the screen: view.dialog is the open one. A project of another machine: the run is made and works
 // there, and its space is opened from here.
@@ -6,13 +6,14 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { notify, run, spaces } from "herdr";
-import { gatesText, goTo, idOn } from "./run-state.js";
-import { command, refresh, runsNow } from "./run-store.js";
-import { errorLine, heading, machineChip, showFar, warnLine } from "./run-ui.js";
+import { gatesText, goTo, idOn } from "../../shared/runs/state.ts";
+import { command, refresh, runsNow } from "../../shared/runs/store.ts";
+import { errorLine, heading, machineChip, showFar, warnLine } from "../../shared/runs/ui.ts";
 import { short, StartFrom } from "./start-from.js";
 import { button, stop, tilde } from "./ui.js";
 
 const START_MS = 480000;
+const HUNT = "hunt"; // the runbook that needs no issue
 
 /** Goes there, and closes the screen: it covers the space. */
 export function goThere(view, to) {
@@ -20,6 +21,7 @@ export function goThere(view, to) {
   view.dismiss();
 }
 
+/** `issue` null: a hunt for bugs, on the branch that is picked. */
 export function startWork(view, project, issue, cx) {
   view.leave();
   const dialog = (view.dialog = new StartWork(view, project, issue));
@@ -28,11 +30,12 @@ export function startWork(view, project, issue, cx) {
 }
 
 class StartWork {
-  constructor(view, { root, machine = null }, issue) {
+  constructor(view, { name, root, machine = null }, issue) {
     this.view = view;
     this.root = root;
     this.machine = machine; // null: this computer
-    this.issue = issue; // { key, ref, title }
+    this.name = name; // the project's
+    this.issue = issue; // { key, ref, title }, or null
     this.info = null; // what `runs.mjs options` said
     this.runbook = null;
     this.looking = false;
@@ -49,7 +52,7 @@ class StartWork {
     this.looking = true;
     cx.notify();
     let info = null, error = "";
-    try { info = await command(["options", "--issue", this.issue.key, "--root", this.root], undefined, this.machine); } catch (e) { error = e.message; }
+    try { info = await command(["options", ...(this.issue ? ["--issue", this.issue.key] : ["--runbook", HUNT]), "--root", this.root], undefined, this.machine); } catch (e) { error = e.message; }
     if (!this.shown()) return;
     this.looking = false;
     if (info) { this.info = info; this.runbook ??= info.suggested; }
@@ -78,7 +81,7 @@ class StartWork {
     let started = null, error = "";
     try {
       // --again: the dialog already says when a run is going, and starting is then the person's choice.
-      started = await command(["start", "--issue", this.issue.key, "--runbook", this.runbook, "--root", info.root.folder, "--branch", branch, "--folder", folder, ...(base ? ["--base", base] : []), ...(info.going ? ["--again"] : []), ...(this.machine ? ["--no-view"] : [])], START_MS, this.machine);
+      started = await command(["start", ...(this.issue ? ["--issue", this.issue.key] : []), "--runbook", this.runbook, "--root", info.root.folder, "--branch", branch, "--folder", folder, ...(base ? ["--base", base] : []), ...(info.going ? ["--again"] : []), ...(this.machine ? ["--no-view"] : [])], START_MS, this.machine);
       if (this.machine) await this.open(started);
     } catch (e) { error = e.message; }
     refresh(); // the list of runs
@@ -145,8 +148,8 @@ class StartWork {
     };
     const panel = v_flex().id("start-work").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
       .child(v_flex().flex_none().gap(3)
-        .child(h_flex().gap(8).items_center().child(div().text_size(15).font_semibold().child("Start work")).when(!!machine, (el) => el.child(machineChip(t, machine))))
-        .child(div().truncate().text_size(12).text_color(t.muted).child(`${this.issue.ref} · ${this.issue.title}`)))
+        .child(h_flex().gap(8).items_center().child(div().text_size(15).font_semibold().child(this.issue ? "Start work" : "Hunt for bugs")).when(!!machine, (el) => el.child(machineChip(t, machine))))
+        .child(div().truncate().text_size(12).text_color(t.muted).child(this.issue ? `${this.issue.ref} · ${this.issue.title}` : `${this.name} · no issue needed`)))
       .when(!!i, (el) => el
         .child(heading(t, "Runbook").flex_none())
         .child(v_flex().id("runbooks").flex_initial().min_h(0).gap(6).overflow_y_scroll().children(i.runbooks.map(card)))
