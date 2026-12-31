@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { cp, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -18,6 +18,7 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   for (const name of ["md-preview", "issues", "acp-view", "runs"]) await symlink(at("dist/mods/" + name), join(home, "mods", name));
   await symlink(at("layouts/herdr-factory.json"), join(home, "layouts/herdr-factory.json"));
 
+  await mkdir(at("docs")); // a folder of the repository that no part of the build reads
   const out = [], err = [];
   // A throwaway HOME too: nothing the script does with it can reach the person's.
   const watcher = spawn("bash", [at("watch.sh")], { env: { ...c.env, HOME: join(dirname(c.repo), "home"), HERDR_APP_HOME: home }, detached: true });
@@ -81,6 +82,14 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   assert.ok(lines(err, /mods\/issues\/plain\.js/) > errors, "the broken one is reported");
   assert.equal(reloaded("mods/issues"), 1);
 
+  // Writes outside layouts/, mods/ and shared/ don't hold a save back: one every 50 ms, in the repository and in docs/.
+  const noise = setInterval(() => { for (const f of ["noise.txt", "docs/noise.txt"]) writeFileSync(at(f), String(Date.now())); }, 50);
+  try {
+    await writeFile(main, good + "\nglobalThis.saved = 9;\n");
+    await until(() => reloaded("mods/md-preview") === 4, "the build of a save while other files are written");
+  } finally { clearInterval(noise); }
+  assert.match(await readFile(built, "utf8"), /globalThis\.saved = 9/);
+
   // A save in shared/ builds every mod by name, and only the users of the file come out changed. issues is still broken
   // from the burst above: it fails alone, and the others arrive. acp-view imports machine.js; runs imports state.js, which
   // imports machine.js; md-preview imports neither.
@@ -98,7 +107,7 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   assert.match(await readFile(at("dist/mods/acp-view/main.js"), "utf8") + await readFile(at("dist/mods/acp-view/shared/runs/machine.js"), "utf8"), /globalThis\.sharedMachine = 1/);
   assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedMachine = 1/, "through shared/runs/state.js");
   await sleep(300);
-  assert.equal(reloaded("mods/md-preview"), 3, "md-preview is not reloaded again");
+  assert.equal(reloaded("mods/md-preview"), 4, "md-preview is not reloaded again");
   assert.equal(await touched("mods/md-preview"), md);
   assert.equal(reloaded("mods/issues"), 1, "the broken mod stays as it was");
 
@@ -111,16 +120,22 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   assert.ok(!JSON.parse(await readFile(at("dist/manifest.json"), "utf8")).subagents, "and its entry of the manifest");
   assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedState = 2/, "the shared save arrived");
 
-  // A checkout takes shared/ away and brings it back: the watching goes on, and what came back is built.
-  const failed = lines(out, /not built/);
-  // Removed and made again, so that it is another folder: a watch on the old one would not see the new.
-  await cp(at("shared"), join(away, "shared"), { recursive: true });
-  await rm(at("shared"), { recursive: true });
-  await until(() => lines(out, /not built/) > failed, "the build without shared/ to fail");
-  await cp(join(away, "shared"), at("shared"), { recursive: true });
-  await sleep(1000);
-  const seenRuns = reloaded("mods/runs");
-  await writeFile(state, (await readFile(state, "utf8")) + "\nglobalThis.sharedState = 3;\n");
-  await until(() => reloaded("mods/runs") > seenRuns, "reload of runs after shared/ was recreated");
-  assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedState = 3/);
+  // A checkout removes shared/ and makes it again, with its folders: each time it is watched anew, and a save in it is built.
+  // (A watch on the old folder, or one that missed a folder made just after its parent, would not see it.)
+  const copy = join(away, "shared");
+  await cp(at("shared"), copy, { recursive: true });
+  for (let i = 1; i <= 5; i++) {
+    const watching = lines(out, /^Watching /);
+    await rm(at("shared"), { recursive: true });
+    await cp(copy, at("shared"), { recursive: true });
+    await until(() => lines(out, /^Watching /) > watching, "the watching to start again (" + i + ")");
+    await writeFile(state, (await readFile(state, "utf8")) + "\nglobalThis.sharedState = " + (2 + i) + ";\n");
+    await until(() => readFileSync(at("dist/mods/runs/main.js"), "utf8").includes("globalThis.sharedState = " + (2 + i) + ";"), "the build of a save in the shared/ made again (" + i + ")");
+  }
+
+  // The end leaves no process: not the inotifywait either, which TERM sent to the script alone doesn't reach.
+  process.kill(watcher.pid, "SIGTERM");
+  for (const end = Date.now() + 10e3; watcher.exitCode === null; await sleep(20)) assert.ok(Date.now() < end, "watch.sh didn't end on TERM\n" + said());
+  await sleep(200);
+  assert.equal(spawnSync("pgrep", ["-f", "inotifywait.*" + c.repo]).status, 1, "no inotifywait is left");
 });
