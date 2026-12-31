@@ -84,7 +84,7 @@ every mod into `dist/mods/<name>/`, and links each layout file, theme file and b
 `mods/`. It also links `herdr-explorer`'s Helix helper (from `dist/` too) into `~/.local/bin`, and the `runbooks`
 skill into `~/.agents/skills`, and that link into `~/.claude/skills`. Anything it replaces that isn't a link is moved to
 `~/.config/herdr-app/.pre-herdr-factory/<time>/`. If the build or the packages fail, it says why on stderr, exits with an
-error, and changes no link and nothing in `dist/`. On a machine linked to `mods/` (before the build existed) it moves the
+error, and changes no link and nothing in `dist/`, except a build interrupted while it puts the files in place; the next one repairs that. On a machine linked to `mods/` (before the build existed) it moves the
 links to `dist/mods/`.
 
 ### On more than one machine

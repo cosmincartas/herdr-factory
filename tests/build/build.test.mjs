@@ -161,7 +161,7 @@ test("build: a manifest that isn't mods with lists of plain paths counts as none
   await mkdir(join(c.repo, "mods/constructor"));
   await writeFile(join(c.repo, "mods/constructor/mod.json"), "{}\n");
   for (const bad of ["null", "[]", '"runs"', '{"runs":"main.js"}', '{"runs":["../../victim.txt"]}', '{"runs":["/etc/passwd"]}',
-    '{"runs":["a//b"]}', '{"../x":["a"]}', '{"runs":["main.js"],"issues":["../../victim.txt"]}', '{"constructor":["../../victim.txt"]}']) {
+    '{"runs":["a//b"]}', JSON.stringify({ runs: ["a\x00b"] }), JSON.stringify({ runs: ["a\nb"] }), '{"../x":["a"]}', '{"runs":["main.js"],"issues":["../../victim.txt"]}', '{"constructor":["../../victim.txt"]}']) {
     await writeFile(manifest, bad);
     const r = build(c);
     assert.equal(r.status, 0, bad + "\n" + r.stderr);
@@ -203,6 +203,29 @@ test("build: nothing is copied from a hidden folder", async (t) => {
   }
   assert.equal(build(c).status, 0);
   assert.deepEqual((await readdir(join(c.repo, "dist/mods/issues"), { recursive: true })).filter((f) => /(^|\/)\./.test(f)), []);
+});
+
+test("build: a name with no files changes nothing, not even the manifest", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist");
+  await mkdir(join(c.repo, "mods/notes"));
+  await writeFile(join(c.repo, "mods/notes/README.md"), "only notes");
+  const before = await tree(dist);
+  for (const names of [[], ["nothing"], ["notes"]]) {
+    const r = build(c, ...names);
+    assert.deepEqual([r.status, r.stdout, await tree(dist)], [0, "", before], names.join());
+  }
+});
+
+test("build: a folder in dist that it can't read doesn't stop a build", async (t) => {
+  const c = await built(t), private_ = join(c.repo, "dist/mods/runs/private");
+  await mkdir(private_);
+  await edit(c, "mods/runs/helper/log.mjs", (s) => s + "\n// changed\n");
+  await chmod(private_, 0);
+  try {
+    const r = build(c);
+    assert.deepEqual([r.status, r.stdout], [0, "built runs\n"], r.stderr);
+    assert.match(await readFile(join(c.repo, "dist/mods/runs/helper/log.mjs"), "utf8"), /changed/);
+  } finally { await chmod(private_, 0o755); }
 });
 
 test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {

@@ -36,7 +36,11 @@ test("watch: a save builds that mod and touches its link and no other; a layout 
 
   // Saving the layout is the proof that the watching has begun.
   const text = await readFile(layout, "utf8");
-  await until(() => { writeFile(layout, text); return reloaded("layouts/herdr-factory.json"); }, "the watching to begin");
+  for (const end = Date.now() + 10e3; !reloaded("layouts/herdr-factory.json"); await sleep(100)) {
+    assert.equal(watcher.exitCode, null, "watch.sh ended before it watched\n" + said());
+    assert.ok(Date.now() < end, "timed out: the watching to begin\n" + said());
+    await writeFile(layout, text);
+  }
   await sleep(300);
   const before = await touched("layouts/herdr-factory.json"), seen = reloaded("layouts/herdr-factory.json");
   await writeFile(layout, text);

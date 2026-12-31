@@ -21,14 +21,15 @@ const STAGED = /^\..*\.tmp$/;
 // Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
 const missing = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
 const present = (path) => { try { statSync(path); return true; } catch (e) { if (missing(e)) return false; throw e; } };
-const readdirOr = (dir) => { try { return readdirSync(dir, { withFileTypes: true }); } catch (e) { if (missing(e)) return []; throw e; } };
+// Reading the sources is strict; looking for what a killed build left in dist (lenient) must not stop the next one.
+const readdirOr = (dir, lenient) => { try { return readdirSync(dir, { withFileTypes: true }); } catch (e) { if (lenient || missing(e)) return []; throw e; } };
 
 /** The files below dir, as paths from it; never inside node_modules, nor a hidden folder. */
-function* walk(dir, at = "") {
-  for (const e of readdirOr(join(dir, at))) {
+function* walk(dir, at = "", lenient = false) {
+  for (const e of readdirOr(join(dir, at), lenient)) {
     const rel = at ? at + "/" + e.name : e.name;
     if (!e.isDirectory()) yield rel;
-    else if (e.name !== "node_modules" && !e.name.startsWith(".")) yield* walk(dir, rel);
+    else if (e.name !== "node_modules" && !e.name.startsWith(".")) yield* walk(dir, rel, lenient);
   }
 }
 
@@ -88,7 +89,7 @@ const NAME = /^[\w-][\w.-]*$/;
 function lastBuild() {
   let found;
   try { found = JSON.parse(readFileSync(MANIFEST, "utf8")); } catch { return Object.create(null); }
-  const plain = (p) => typeof p === "string" && p !== "" && !p.startsWith("/") && !p.split("/").some((s) => s === "" || s === "." || s === "..");
+  const plain = (p) => typeof p === "string" && p !== "" && !p.startsWith("/") && !/[\x00-\x1f\x7f]/.test(p) && !p.split("/").some((s) => s === "" || s === "." || s === "..");
   const ok = found && typeof found === "object" && !Array.isArray(found)
     && Object.entries(found).every(([k, v]) => NAME.test(k) && Array.isArray(v) && v.every(plain));
   return Object.assign(Object.create(null), ok ? found : {}); // no inherited names: a mod may be called "constructor"
@@ -99,9 +100,11 @@ function publish(data) {
   const text = Buffer.from(JSON.stringify(data, null, 1) + "\n");
   if (same(MANIFEST, { data: text, mode: 0o644 })) return;
   mkdirSync(dirname(MANIFEST), { recursive: true });
-  writeFileSync(MANIFEST + ".tmp", text);
-  chmodSync(MANIFEST + ".tmp", 0o644);
-  renameSync(MANIFEST + ".tmp", MANIFEST);
+  try {
+    writeFileSync(MANIFEST + ".tmp", text);
+    chmodSync(MANIFEST + ".tmp", 0o644);
+    renameSync(MANIFEST + ".tmp", MANIFEST);
+  } catch (e) { rmSync(MANIFEST + ".tmp", { force: true }); throw e; }
 }
 
 const staged = [];
@@ -118,7 +121,7 @@ try {
 
   const gone = [], changed = new Set();
   for (const [name, files] of plans) {
-    for (const rel of walk(join(OUT, name))) { // what a killed build left
+    for (const rel of walk(join(OUT, name), "", true)) { // what a killed build left
       if (STAGED.test(basename(rel))) rmSync(join(OUT, name, rel), { force: true });
     }
     for (const [rel, f] of files) {
@@ -135,7 +138,10 @@ try {
   // Before the first rename, a manifest of the old and the new paths: a build killed from here on still knows every file
   // that may be in dist, even if its source is gone when the next build runs.
   const both = Object.assign(Object.create(null), manifest);
-  for (const [name, files] of plans) both[name] = [...new Set([...(manifest[name] ?? []), ...files.keys()])].sort();
+  for (const [name, files] of plans) {
+    const all = [...new Set([...(manifest[name] ?? []), ...files.keys()])].sort();
+    if (all.length) both[name] = all; // a name with no files adds nothing: a build that changes nothing writes nothing
+  }
   publish(both);
   applying = true;
   for (const w of staged) { renameSync(w.tmp, w.to); changed.add(w.name); }

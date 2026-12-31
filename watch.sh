@@ -14,6 +14,12 @@ command -v flock >/dev/null || { echo "watch.sh needs flock (util-linux)" >&2; e
 command -v node >/dev/null || { echo "watch.sh needs Node.js 22.12 or later" >&2; exit 1; }
 echo "Watching $repo/{layouts,mods} -> $home"
 
+# Touches a link of Herdr's home so Herdr reloads what it leads to; a link it can't touch is said, and watching goes on.
+reload() {
+  if touch -h "$home/$1" 2>/dev/null; then echo "$(date +%T) reload $1"
+  else echo "$(date +%T) couldn't touch $home/$1: Herdr won't reload it"; fi
+}
+
 # Builds the named mods (all without a name) and touches the link of each one whose files in dist/ changed; fails when
 # the build does. One build at a time with install.sh and the Factory button: build.mjs itself doesn't lock.
 try_build() {
@@ -21,7 +27,7 @@ try_build() {
   out="$(flock "$repo" node "$repo/build.mjs" "$@")" || return 1
   while read -r _ name; do
     [ -n "$name" ] || continue
-    if [ -L "$home/mods/$name" ]; then touch -h "$home/mods/$name"; echo "$(date +%T) reload mods/$name"
+    if [ -L "$home/mods/$name" ]; then reload "mods/$name"
     else echo "$(date +%T) built  mods/$name (not linked: ./install.sh)"; fi
   done <<<"$out"
 }
@@ -45,7 +51,7 @@ while read -r path; do
     rel="${path#"$repo"/}"
     case "$rel" in
       mods/*)    name="${rel#mods/}"; mods["${name%%/*}"]=1 ;;
-      layouts/*) if [ -L "$home/$rel" ]; then touch -h "$home/$rel"; echo "$(date +%T) reload $rel"; fi ;;
+      layouts/*) if [ -L "$home/$rel" ]; then reload "$rel"; fi ;;
     esac
     read -r -t 0.2 path || break # a burst of saves (a git checkout) is one build
   done

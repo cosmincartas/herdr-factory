@@ -142,7 +142,9 @@ test("install: the packages are installed with the dev ones, also in a shell wit
 
 test("install: a package folder that is gone is installed again, though npm's record says it is there", async (t) => {
   const w = await fresh(t, { packages: false });
-  await cp(join(source, "node_modules"), join(w.repo, "node_modules"), { recursive: true }); // a copy: the fake npm may delete it
+  // A copy of the real folder (the checkout's may be a link): it is the copy that is deleted from.
+  await cp(await realpath(join(source, "node_modules")), join(w.repo, "node_modules"), { recursive: true });
+  assert.ok((await lstat(join(w.repo, "node_modules"))).isDirectory(), "a folder, no link to the checkout's");
   assert.equal(w.run().status, 0);
   assert.deepEqual(w.npm(), [], "nothing is missing: no npm");
   await rm(join(w.repo, "node_modules/rolldown"), { recursive: true });
