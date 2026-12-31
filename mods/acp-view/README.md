@@ -188,7 +188,8 @@ example `jarvis` in a space of `jarvis` that you see on your laptop: its files, 
 and an hc address there (`jarvis/t5`), so sub-agents run there too. The header shows the machine before the folder.
 
 It needs herdr-factory on both machines, at the same version, and what `port-forward` needs: an SSH machine from
-`hc machine ls`, with key or agent authentication, a known host key, and TCP forwarding allowed by its SSH server.
+`hc machine ls`, with a known host key and TCP forwarding allowed by its SSH server. It logs in with a key or an agent, or through
+the login that `hc machine login` shares while hc is connected: that covers a password or a key's passphrase.
 
 - Herdr draws a mod in the window that shows it, so the pane itself always runs here. A relay (`bridge/relay.mjs`, in an
   hc terminal here without a pane, label `acp-view.relay`) passes its connection on through `ssh -W`. It ends

@@ -10,8 +10,8 @@
 // Two things in the messages are files, and each side has its own: pictures from the bridge are fetched
 // into this computer's app folder before the message that names them goes on, and images attached here are sent along.
 //
-// SSH must connect without a question: a key or an agent, and a known host key. The relay ends when no
-// view has been connected for a while.
+// SSH must connect without a question: through the login that hc shares (`hc machine login`), or with a key or an
+// agent, and a known host key. The relay ends when no view has been connected for a while.
 //
 // Usage: node relay.mjs --machine NAME --bridge INFO_FILE_THERE --app-home DIR --info FILE [--log FILE] [--idle-ms N]
 
@@ -51,9 +51,25 @@ async function sshTarget() {
   const { machines = [] } = JSON.parse(String(await output("hc", ["machine", "ls", "--json"])));
   const target = machines.find((m) => m.name === MACHINE && m.via === false)?.target;
   if (typeof target !== "string" || !target || target.startsWith("-")) throw new Error(`${MACHINE} isn't an SSH machine, so Claude (ACP) can't be shown from there`);
-  const port = /^([^:]+):(\d+)$/.exec(target);
-  return port ? ["-p", port[2], port[1]] : [target];
+  const [, host, port] = /^([^:]+):(\d+)$/.exec(target) ?? [null, target];
+  return [...await sharedLogin(host, port), ...(port ? ["-p", port] : []), host];
 }
+
+/** `-S SOCKET` as hc's own ssh to the machine has it, so a password typed for hc counts here too. ssh connects by
+ * itself when nobody listens there. hc doesn't tell the path, so it's read from its process. */
+async function sharedLogin(host, port) {
+  const processes = await output("ps", ["-ww", "-U", String(process.getuid()), "-o", "args="], 1 << 24).then(String, () => "");
+  for (const words of processes.split("\n").map((l) => l.trim().split(/\s+/))) {
+    const socket = words[words.indexOf("-S") + 1], at = words.indexOf(host);
+    if (basename(words[0]) !== "ssh" || !/\/herdr-core\/ssh-[^/]+$/.test(socket) || at < 0) continue;
+    if (port && !words.slice(0, at).some((w, i, all) => w === `-p${port}` || (w === "-p" && all[i + 1] === port))) continue;
+    return ["-S", socket, "-o", "ControlMaster=no"];
+  }
+  return [];
+}
+
+/** What to do about a login that ssh would have to ask for. */
+const loginHint = (text) => (/permission denied|host key verification failed/i.test(text) ? ` Run \`hc machine login ${MACHINE}\` in a terminal on this computer.` : "");
 
 const quoted = (path) => `'${path.replaceAll("'", `'\\''`)}'`;
 const fileThere = (path, max) => output("ssh", [...SSH, ...target, `cat ${quoted(path)}`], max);
@@ -155,6 +171,6 @@ try {
   armIdle();
 } catch (e) {
   log("could not start", e);
-  await say({ error: `Can't connect to Claude on ${MACHINE}: ${e.message}` });
+  await say({ error: `Can't connect to Claude on ${MACHINE}: ${e.message}${loginHint(e.message)}` });
   await end(1);
 }

@@ -1,4 +1,4 @@
-// bridge/relay.mjs as it runs: a process of its own, with `hc` and `ssh` replaced by scripts that stay on this computer.
+// bridge/relay.mjs as it runs: a process of its own, with `hc`, `ssh` and `ps` replaced by scripts that stay on this computer.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -28,7 +28,7 @@ const dirs = [], running = [];
 after(async () => { for (const p of running) p.kill("SIGKILL"); for (const d of dirs) await rm(d, { recursive: true, force: true }); });
 
 /** Two machines in one folder: `here` and `there it's` are their app folders. The bridge there is a server that notes what it gets. */
-async function world({ machines = [{ name: "jarvis", target: "them@jarvis:2222", via: false }], refuse = false, idle = 60000 } = {}) {
+async function world({ machines = [{ name: "jarvis", target: "them@jarvis:2222", via: false }], refuse = false, idle = 60000, processes = "" } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "acp-relay-")), here = join(dir, "here"), there = join(dir, "there it's");
   dirs.push(dir);
   await mkdir(join(there, "mods/acp-view-assets"), { recursive: true });
@@ -36,7 +36,9 @@ async function world({ machines = [{ name: "jarvis", target: "them@jarvis:2222",
   await writeFile(join(dir, "ssh"), SSH);
   await writeFile(join(dir, "hc"), `#!/bin/sh\ncat "$FAKE_DIR/machines.json"\n`);
   await writeFile(join(dir, "machines.json"), JSON.stringify({ machines }));
-  for (const f of ["ssh", "hc"]) await chmod(join(dir, f), 0o755);
+  await writeFile(join(dir, "ps"), `#!/bin/sh\ncat "$FAKE_DIR/processes"\n`);
+  await writeFile(join(dir, "processes"), processes);
+  for (const f of ["ssh", "hc", "ps"]) await chmod(join(dir, f), 0o755);
   if (refuse) await writeFile(join(dir, "refuse"), "");
 
   const w = { dir, here, got: [], views: [], sockets: [] };
@@ -113,10 +115,20 @@ test("only link.js, which can read the info file, gets in", async () => {
 
 test("why it can't connect is in the info file", async () => {
   const refused = await world({ refuse: true });
-  assert.equal(refused.info.error, "Can't connect to Claude on jarvis: them@jarvis: Permission denied (publickey).");
+  assert.equal(refused.info.error, "Can't connect to Claude on jarvis: them@jarvis: Permission denied (publickey). Run `hc machine login jarvis` in a terminal on this computer.");
   assert.equal(await refused.ended, 1);
   const other = await world({ machines: [{ name: "jarvis", target: "x", via: true }] });
   assert.match(other.info.error, /jarvis isn't an SSH machine/);
+});
+
+test("it uses the login that hc's ssh to that machine shares", async () => {
+  const ssh = (n, to) => `ssh -S /run/user/1000/herdr-core/ssh-${n} -o ControlMaster=no -o BatchMode=yes -T ${to} sh -c 'exec herdr-core connect'`;
+  const w = await world({ processes: ["node x.js", ssh("aaa", "them@other"), ssh("bbb", "them@jarvis"), ssh("ccc", "-p 2222 them@jarvis"), ""].join("\n") }), v = await w.view();
+  await until(() => v.said.length === 2);
+  const calls = await w.ssh();
+  assert.ok(calls.length >= 3 && calls.every((a) => a[a.indexOf("-S") + 1].endsWith("/ssh-ccc") && a[a.indexOf("-p") + 1] === "2222"));
+  const none = await world({ processes: ssh("aaa", "them@other") });
+  assert.ok((await none.ssh()).every((a) => !a.includes("-S")));
 });
 
 test("it ends by itself without a view, and takes its info file along", async () => {
