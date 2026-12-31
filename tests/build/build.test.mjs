@@ -195,6 +195,34 @@ test("build: with any umask, a build that changes nothing changes nothing", asyn
   assert.deepEqual([again.status, again.stdout, await tree(dist)], [0, "", before]);
 });
 
+test("build: main.ts is built to main.js, and no .ts file of a mod is copied, apart from what other programs run", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, path);
+  for (const dir of ["mods/typed/logic", "mods/typed/hooks"]) await mkdir(at(dir), { recursive: true });
+  await writeFile(at("mods/typed/main.ts"), 'import type { Name } from "./logic/types.ts";\nimport { greet } from "./logic/greet.ts";\nconst name: Name = "typed";\nglobalThis.greeting = greet(name);\n');
+  await writeFile(at("mods/typed/logic/greet.ts"), "export const greet = (name: string): string => `hello ${name}`;\n");
+  await writeFile(at("mods/typed/logic/types.ts"), "export type Name = string;\n");
+  await writeFile(at("mods/typed/hooks/register.ts"), "export const hook: number = 1;\n");
+  const r = build(c, "typed");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual((await readdir(at("dist/mods/typed"), { recursive: true })).sort(), ["hooks", "hooks/register.ts", "main.js"]);
+  delete globalThis.greeting;
+  await import(pathToFileURL(at("dist/mods/typed/main.js")));
+  assert.equal(globalThis.greeting, "hello typed");
+});
+
+test("build: a mod with a .js and a .ts of one entry fails and changes nothing", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist");
+  for (const [mod, entry] of [["runs", "main"], ["acp-view", "link"]]) {
+    const other = join(c.repo, "mods", mod, entry + (mod === "runs" ? ".js" : ".ts"));
+    await writeFile(other, "export {};\n");
+    const before = await tree(dist), r = build(c);
+    assert.notEqual(r.status, 0, entry);
+    assert.ok(r.stderr.includes(`${mod} has both ${entry}.js and ${entry}.ts: keep one`), r.stderr);
+    assert.deepEqual(await tree(dist), before, entry);
+    await rm(other);
+  }
+});
+
 test("build: nothing is copied from a hidden folder", async (t) => {
   const c = await checkout(t);
   for (const path of ["mods/issues/.cache/state.json", "mods/issues/helper/.git/config"]) {

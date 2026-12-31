@@ -66,6 +66,21 @@ export type RunDiff = { diff: string | null };
 export type RunViewer = { folder: string; argv: string[] };
 /** `texts <run>`: each stage's whole text, by stage id. */
 export type RunTexts = { texts: Record<string, string>; textHash: string };
+/** `stages <run>`: what the runbook told the agent, by stage id; null: it wasn't kept for this run. */
+export type RunStages = { stages: Record<string, string> | null };
+
+/** A runbook as `options` offers it. `error`: why it can't be used. */
+export type OfferedRunbook = {
+  name: string; title: string; description: string; stages: string[]; error?: string | null;
+  gates: { id: string; title: string; on: boolean }[]; gatesError?: string | null;
+};
+/** A folder as git has it. `files`: the first of the `changed` ones. */
+type Tree = {
+  top: string; repo: string; branch: string | null; head: string | null; isDefault: boolean; from: string | null; busy: string | null;
+  changed: number; files: string[]; conflicted: number;
+};
+/** `options --worktree …`: what a hand-over of a space's folder would find. */
+export type HandOptions = { runbooks: OfferedRunbook[]; suggested: string | null; missing: string[]; tree: Tree | null; problem?: string | null };
 
 /**
  * Whether a list entry is a run: an object with an id. The rest is taken as the helper wrote it, also a status or a

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { byId, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
-const { default: Runs } = await import("../main.js");
+const { default: Runs } = await import("../main.ts");
 const { RunDetail } = await import("../../../shared/runs/detail.ts");
 const { runsError, runsNow } = await import("../../../shared/runs/store.ts");
 const { openTerminal } = await import("../../../shared/runs/ui.ts");
