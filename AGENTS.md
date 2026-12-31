@@ -77,7 +77,9 @@ types/              Herdr's own types
 
 In `mods/acp-view` the bridge talks to the agent only through `bridge/agent.mjs` (JSDoc, no code). It has two
 implementations, picked at the bridge's start by `bridge/agent-choice.mjs` (the adapter unless `factory.json` says
-`"acpViewAgent": "sdk"`). `bridge/acp-agent.mjs` and `bridge/commands.mjs` are the adapter's side and the only source files of
+`"acpViewAgent": "sdk"`). Of the SDK's side only `sdk-agent.mjs` has state and calls the SDK; its other files are pure, and
+`test/replay.test.mjs` compares both agents on `test/recordings/session.jsonl`, which `test/record-session.mjs` records
+from a real, paid session (by hand only). `bridge/acp-agent.mjs` and `bridge/commands.mjs` are the adapter's side and the only source files of
 `bridge/` that name ACP methods, JSON-RPC or the adapter's package; `bridge/sdk-*.mjs` are the SDK's side, of which only
 `sdk-questions.mjs` writes `_meta`, and the two sides don't import each other (`test/interface.test.mjs` searches the source
 files of `bridge/`; it leaves out the manifests `package.json` and `package-lock.json`, installed packages and hidden files).
