@@ -23,7 +23,7 @@ A popup lists the available actions.
 
 ## Install
 
-1. herdr-factory's `install.sh` (at the repo root) links this folder to `~/.config/herdr-app/mods/herdr-tui-prefix/`.
+1. herdr-factory's `install.sh` (at the repo root) builds this folder into `dist/mods/herdr-tui-prefix/` and links that to `~/.config/herdr-app/mods/herdr-tui-prefix/`.
 2. Bind the key in `~/.config/herdr-app/keys.json`:
 
 ```json
@@ -34,7 +34,7 @@ A popup lists the available actions.
 }
 ```
 
-Edit the `ACTIONS` list at the top of `main.js` to change the bindings. Herdr hot-reloads mods, but not edits inside a symlinked folder: keep the repo's `watch.sh` running.
+Edit the `ACTIONS` list at the top of `main.js` to change the bindings. Herdr hot-reloads mods, but not edits inside a symlinked folder: keep the repo's `watch.sh` running (it rebuilds first).
 The `w` action expects a mod named `picker` (shipped with Herdr's defaults). The `e` action expects
 the `herdr-explorer` mod in a layout block with id `files` inside a `panel-body` stack under a `panel` node
 (as in the `herdr-factory` layout). An action can run several commands in order with `steps: [[command, args], …]`.

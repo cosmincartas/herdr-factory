@@ -36,8 +36,8 @@ moves focus there and pairs the sending editor with the explorer in that tab.
 
 ## Install
 
-herdr-factory's `install.sh` (at the repo root) links this folder to
-`~/.config/herdr-app/mods/herdr-explorer` and `bin/herdr-explorer` to `~/.local/bin`
+herdr-factory's `install.sh` (at the repo root) builds this folder into `dist/mods/herdr-explorer`, and links that to
+`~/.config/herdr-app/mods/herdr-explorer` and its `bin/herdr-explorer` to `~/.local/bin`
 (the editor must find it on `PATH`).
 
 `mod.json` has `"place": "none"`, so Herdr doesn't dock it anywhere by itself. The
@@ -45,8 +45,8 @@ herdr-factory's `install.sh` (at the repo root) links this folder to
 the `files` block under `panel-body` has `"content": { "mod": "herdr-explorer" }`. Keep the
 id `files`, so the tab bar's **Files** button still opens it.
 
-Herdr doesn't see edits inside a symlinked folder: keep the repo's `watch.sh` running, or run
-`touch -h ~/.config/herdr-app/mods/herdr-explorer` after a change.
+Herdr doesn't see edits inside a symlinked folder: keep the repo's `watch.sh` running (it rebuilds, then touches the link),
+or run `npm run build` and `touch -h ~/.config/herdr-app/mods/herdr-explorer` after a change.
 
 ### Neovim
 
