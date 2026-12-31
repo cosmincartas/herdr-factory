@@ -17,5 +17,7 @@
     // Herdr's gpui-kit.d.ts has an error of its own (TS2499).
     "skipLibCheck": true
   },
-  "include": ["mods/*/logic/**/*.ts", "shared/*/contract.ts"]
+  "include": ["mods/*/logic/**/*.ts", "shared/*/contract.ts"],
+  // A copy of Herdr's editor types in a mod's folder (git ignores it) declares modules that the build refuses.
+  "exclude": ["mods/**/gpui-kit.d.ts"]
 }

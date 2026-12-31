@@ -25,7 +25,11 @@ type Extra = {
 type GoTo = NonNullable<ReturnType<typeof goTo>>;
 type Said = AnsweredReview & { answer: Answer };
 
-const isReviews = (x: unknown): x is RunReviews => record(x) && Array.isArray(x.reviews) && x.reviews.every(record);
+// Only what `draw` relies on: every version of the helper writes it. Whatever else a newer one adds, or writes as an
+// answer's value, shows as it is.
+const isAnswer = (a: unknown) => record(a) && typeof a.delivered === "boolean" && typeof a.at === "number" && (a.text === undefined || a.text === null || typeof a.text === "string");
+const isReview = (x: unknown) => record(x) && typeof x.id === "string" && typeof x.title === "string" && typeof x.rev === "number" && (x.answer === null || isAnswer(x.answer));
+const isReviews = (x: unknown): x is RunReviews => record(x) && Array.isArray(x.reviews) && x.reviews.every(isReview);
 const isDiff = (x: unknown): x is RunDiff => record(x) && (typeof x.diff === "string" || x.diff === null);
 
 export class RunDetail {

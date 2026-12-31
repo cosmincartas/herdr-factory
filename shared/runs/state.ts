@@ -127,13 +127,13 @@ export function canHandOver(space: SpaceInfo | null | undefined, runs: Run[] | n
 }
 
 /** How the dialog for that opens. A window: the person can commit in the Changes tab beside it. */
-export const handOverWindow = (space: SpaceInfo): OverlaySpec => ({ mod: "runs", kind: "window", key: "handover", width: 620, height: 640, props: { part: "handover", space } });
+export const handOverWindow = (space: SpaceInfo["id"]): OverlaySpec => ({ mod: "runs", kind: "window", key: "handover", width: 620, height: 640, props: { part: "handover", space } });
 
 /** How the review window of a run opens: a dialog, so that it lies over the Factory's screen. `under`: the overlay it was opened from. */
 export const reviewWindow = (id: string, under?: string): OverlaySpec => ({ mod: "runs", kind: "dialog", modal: true, width: 0.7, height: 0.85, props: { part: "review", run: id, ...(under ? { under } : {}) } });
 
 /** What a dialog that starts a run says about the approval gates of a runbook from `options`; "" for one without any. */
-export function gatesText(runbook: { gatesError?: string; gates?: { on?: boolean; title: string }[] } | null | undefined): string {
+export function gatesText(runbook: { gatesError?: string | null; gates?: { on?: boolean | null; title: string }[] } | null | undefined): string {
   if (runbook?.gatesError) return runbook.gatesError;
   if (!runbook?.gates?.length) return "";
   const on = runbook.gates.filter((g) => g.on).map((g) => g.title);

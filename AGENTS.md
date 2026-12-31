@@ -31,7 +31,10 @@ node types/refresh.mjs    # after a Herdr update: writes types/ from the install
   the same without strict null checks) and `tsconfig.node.json` (`helper/`, `shared/testing/`: Node's types). Imports name
   the `.ts` file, and only syntax that Node can strip is allowed, because the tests run the files as they are.
 - **Herdr's types** are in `types/`, with the Herdr version they are of, as CI has no Herdr. Don't edit them: `node
-  types/refresh.mjs` writes them. It leaves out of `gpui-kit.d.ts` the modules that the build refuses.
+  types/refresh.mjs` writes them. From `gpui-kit.d.ts` it keeps the modules `gpui-kit`, `gpui-base`, `websocket` and
+  `gpui-shell`, and leaves out all others and the globals made of them (`process`); `herdr` is in `herdr.d.ts`. The build
+  refuses `gpui-shell` too: it stays because Herdr's types name it, so an import of it passes the type check and fails the
+  build.
 - **Check**: where Herdr is installed, `herdr-app check dist/mods/<name>` loads and renders a built mod and checks its
   link rules. It runs `init()` for real, so it is not part of `./test.sh`. Run it on the build, not the source.
 
@@ -108,8 +111,9 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
   One build runs at a time (`flock` on the repository folder).
 - **Herdr writes its editor types** (`gpui-kit.d.ts`, and `jsconfig.json`) into the folder it is linked to, which is
   `dist/mods/<name>/` now, not `mods/<name>/`. A source folder keeps its tracked `jsconfig.json` but has no `gpui-kit.d.ts` on a clean
-  clone: for types in an editor on a mod's JavaScript, copy `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it). `shared/`
-  has its types from the root `tsconfig.json`.
+  clone: for types in an editor on a mod's JavaScript, copy
+  `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it, and the type check leaves the copy out). `shared/` has its
+  types from the root `tsconfig.json`.
 - **The bridge's packages** of `acp-view` are installed at a start, in `dist/mods/acp-view/bridge/` (`packages.sh`: `node_modules` is a
   link into `.packages/`), when they aren't those of its lockfile; a build keeps them.
 - `mods/factory-tabs/install.js` (the Factory button) finds the repository from the real path of its own link, `dist/mods/`

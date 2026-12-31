@@ -71,6 +71,39 @@ test("an answer that isn't what was asked for isn't used", async () => {
   assert.deepEqual(w.notes.map((n) => n.body), ["runs.mjs didn't say what opens a viewer"]);
 });
 
+const LISTED = { id: "specs-1", gate: "specs", rev: 1, title: "Specs", answer: { delivered: true, at: 1, answer: "approved" } };
+
+test("a history as an older or a newer version answers it shows whole", async () => {
+  const older = { ...LISTED, answer: { delivered: true, at: 1, answer: "approved" } }; // no `text`, `via` or `file`
+  const newer = { ...LISTED, id: "plan-1", gate: "plan", title: "Plan", weight: 2, answer: { delivered: true, at: 2, answer: "deferred", text: null, via: "voice", by: "x" } };
+  const open = { ...LISTED, id: "plan-2", gate: "plan", rev: 2, title: "Plan", answer: null };
+  const unsure = { ...LISTED, id: "code-1", gate: "code", title: "Code", answer: { option: null, text: null, delivered: false, at: 3, claimed: false } };
+  const w = await strip([{ ...OLD, reviewsVersion: 1 }], { reviews: { reviews: [older, newer, open, unsure] }, diff: { diff: null } });
+  const el = await w.details();
+  has(el, "Specs, revision 1: approved", "Plan, revision 1: commented", "Code, revision 1: not sure that the answer arrived");
+  assert.ok(!says(el).includes("Couldn't read all of them"));
+});
+
+test("a history with a review that can't be shown is an error, and the listed reviews stay", async () => {
+  const bad = [
+    {},
+    { ...LISTED, answer: { answer: "approved", delivered: "false", at: 1 } },
+    { ...LISTED, answer: { answer: "approved", delivered: true } },
+    { ...LISTED, answer: { answer: "comment", delivered: true, at: 1, text: { all: "no" } } },
+    { ...LISTED, answer: "approved" },
+    { ...LISTED, id: undefined },
+    { ...LISTED, title: undefined },
+    { ...LISTED, rev: undefined },
+  ];
+  for (const review of bad) {
+    const listed = { ...LISTED, answer: { delivered: true, at: 1, answer: "comment", text: "Shorter" } };
+    const w = await strip([{ ...OLD, reviewsVersion: 1, reviews: [listed] }], { reviews: { reviews: [LISTED, review] }, diff: { diff: null } });
+    const el = await w.details();
+    has(el, "Couldn't read all of them: runs.mjs printed no reviews", "Specs, revision 1: commented", "Shorter");
+    assert.ok(!says(el).includes("approved"), JSON.stringify(review));
+  }
+});
+
 test("a list without runs is an error that says so", async () => {
   await strip(undefined);
   assert.deepEqual([runsError(), runsNow()], ["runs.mjs printed no list of runs", null]);

@@ -1,5 +1,6 @@
 // From herdr-app 0.1.21, changed by types/refresh.mjs of herdr-factory: without the modules gpui, gpui-component, gpui-fps, buffer, path, url, crypto, zlib, console, process, os, fs/promises, net, herdr and the global process.
-// A mod of this repository may not import them (build.mjs); herdr is in herdr.d.ts. The rest is as Herdr wrote it. Licence: LICENSE (Apache-2.0).
+// A mod of this repository may not import them (build.mjs), but herdr, which is in herdr.d.ts. gpui-shell stays, as other types name it,
+// though a mod may not import it either. The rest is as Herdr wrote it. Licence: LICENSE (Apache-2.0).
 // Auto-generated — add `gpui-kit.d.ts` to your .gitignore.
 //
 // The built-in modules, as TypeScript declarations, for gpui-shell 0.7.1.

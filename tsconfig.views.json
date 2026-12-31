@@ -4,5 +4,5 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "strictNullChecks": false },
   "include": ["mods/*/main.ts", "mods/*/views/**/*.ts"],
-  "exclude": []
+  "exclude": ["mods/**/gpui-kit.d.ts"]
 }

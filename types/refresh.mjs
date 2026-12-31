@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Refreshes types/ from the Herdr that is installed here: node types/refresh.mjs
 //   herdr.d.ts     as Herdr wrote it into its folder (~/.config/herdr-app, or HERDR_APP_HOME)
-//   gpui-kit.d.ts  as "herdr-app types" writes it now, without the modules a mod here may not import (see KEPT)
+//   gpui-kit.d.ts  as "herdr-app types" writes it now, with the modules in KEPT: all others, and the globals made
+//                  of them, are left out. build.mjs refuses gpui-shell too, but it stays.
 //   VERSION        what "herdr-app --version" says
 //   LICENSE        Herdr's licence (Apache-2.0), from beside its program
 // Herdr's folder is only read. "herdr-app types" runs with a throwaway home.
@@ -10,8 +11,8 @@ import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFil
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-// What build.mjs lets a mod import (EXTERNAL there), and gpui-shell: gpui-kit's types name it.
-// "herdr" is in herdr.d.ts, which the type check maps the name to.
+// What build.mjs lets a mod import (EXTERNAL there) without "herdr", which is in herdr.d.ts (the type check maps the
+// name to it), and gpui-shell: gpui-kit's types name it, so it stays, though a mod that imports it doesn't build.
 const KEPT = ["gpui-kit", "gpui-base", "websocket", "gpui-shell"];
 const here = import.meta.dirname, home = process.env.HERDR_APP_HOME || join(homedir(), ".config/herdr-app");
 const bin = execFileSync("sh", ["-c", "command -v herdr-app"], { encoding: "utf8" }).trim();
@@ -52,7 +53,7 @@ const same = (text) => text.split("\n").map((l) => l.trim()).join("\n").trim();
 if (same(herdr) !== same(blocks.get("herdr").join("\n"))) throw new Error(join(home, "herdr.d.ts") + " isn't the herdr module of " + version + ": start Herdr once, then run this again");
 
 const notice = "// From " + version + ", changed by types/refresh.mjs of herdr-factory: without the modules " + left.filter((n) => !n.startsWith("the ")).join(", ")
-  + " and " + left.filter((n) => n.startsWith("the ")).join(", ") + ".\n// A mod of this repository may not import them (build.mjs); herdr is in herdr.d.ts. The rest is as Herdr wrote it. Licence: LICENSE (Apache-2.0).\n";
+  + " and " + left.filter((n) => n.startsWith("the ")).join(", ") + ".\n// A mod of this repository may not import them (build.mjs), but herdr, which is in herdr.d.ts. gpui-shell stays, as other types name it,\n// though a mod may not import it either. The rest is as Herdr wrote it. Licence: LICENSE (Apache-2.0).\n";
 writeFileSync(join(here, "gpui-kit.d.ts"), notice + kept.join("\n"));
 writeFileSync(join(here, "herdr.d.ts"), herdr);
 writeFileSync(join(here, "VERSION"), version + "\n");

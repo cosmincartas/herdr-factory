@@ -57,9 +57,16 @@ export function openTerminal(address: string) {
 const isViewer = (x: unknown): x is RunViewer =>
   record(x) && typeof x.folder === "string" && Array.isArray(x.argv) && x.argv.every((a) => typeof a === "string");
 
+/** A listed run, whose viewer can be asked for; or a run just started there, with the viewer that `start` answered. */
+type FarViewing =
+  | [r: Run, space: SpaceInfo | null | undefined, viewer?: null] // on its own: a literal member lets `viewer == null` tell what `r` is
+  | [r: Run, space: SpaceInfo | null | undefined, viewer: RunViewer | null]
+  | [r: { machine: string; worktree: string }, space: SpaceInfo | null | undefined, viewer: RunViewer];
+
 /** Opens a viewer of a run on its machine, in its space or a new one there: `show` would open it in that machine's own window. */
-export async function showFar(r: Run, space: SpaceInfo | null | undefined, viewer: RunViewer | null = null): Promise<void> {
-  const got: unknown = viewer ?? await command(["viewer", r.id]);
+export async function showFar(...args: FarViewing): Promise<void> {
+  const [r, space, viewer] = args;
+  const got: unknown = viewer == null ? await command(["viewer", r.id]) : viewer;
   if (!isViewer(got)) throw new Error("runs.mjs didn't say what opens a viewer");
   const { folder, argv } = got;
   if (space) run("tab.new", { space: space.id, name: "Factory", folder, argv });
