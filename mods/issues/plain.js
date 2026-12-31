@@ -195,7 +195,7 @@ export class PlainForm {
   }
 
   carryOut(c, cx) {
-    const where = usable(whereChoices(c.git), this.where), what = usable(whatChoices(c.machine, this.agents(c.machine)), this.what);
+    const where = usable(whereChoices(c.git), this.where), what = usable(whatChoices(this.agents(c.machine)), this.what);
     const todo = plan({ ...c, where, what });
     if (todo.overlay) { // closing first, as Herdr's menus do: closing the opener later ends the new dialog's first task
       this.close();
@@ -210,7 +210,7 @@ export class PlainForm {
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
-      try { await openAcpSpace(todo.acp); }
+      try { await openAcpSpace(...todo.acp); }
       catch (e) { this.error = String(e?.message ?? e); this.busy = false; return cx.notify(); }
       this.close(); // last: it ends this task
     });
@@ -230,7 +230,7 @@ export class PlainForm {
       return this.pick(to.machine, to.folder, cx);
     }
     if (!c) return;
-    const [list, name] = this.section === 1 ? [whereChoices(c.git), "where"] : [whatChoices(c.machine, this.agents(c.machine)), "what"];
+    const [list, name] = this.section === 1 ? [whereChoices(c.git), "where"] : [whatChoices(this.agents(c.machine)), "what"];
     const can = list.filter((x) => !x.off);
     this[name] = next(can, can.indexOf(usable(list, this[name]))).id;
     cx.notify();
@@ -268,7 +268,7 @@ export class PlainForm {
   render(t, cx) {
     const groups = this.groups(), c = this.choice(groups);
     if (c) this.askAgents(c.machine, cx);
-    const wheres = whereChoices(c?.git), whats = whatChoices(c?.machine ?? null, c ? this.agents(c.machine) : []);
+    const wheres = whereChoices(c?.git), whats = whatChoices(c ? this.agents(c.machine) : []);
     const where = usable(wheres, this.where), what = usable(whats, this.what);
     const typed = c?.other && c.machine, target = groups.find((g) => g.machine === (this.picked?.machine ?? this.machine));
     const none = target?.away ? "Choose a repository on a machine that can be reached." : "Looking at your open spaces…";

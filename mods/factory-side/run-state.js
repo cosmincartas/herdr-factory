@@ -3,6 +3,10 @@
 // Edit it in mods/runs. mods/factory, mods/factory-side and mods/factory-tabs hold exact copies,
 // because a mod can't import another mod's files; test/copies.test.mjs compares them.
 
+import { bareOf, idOn, machineOf } from "./run-machine.js";
+
+export { bareOf, idOn, machineOf };
+
 const STARTING_MS = 45e3; // an agent reports no status until it has started
 const ANSWER_MS = 120e3; // how long an orchestrator may take to go on after an answer
 const END_MS = 10e3; // how long the orchestrator of a run that is over stays without a viewer
@@ -12,12 +16,6 @@ const LOST = "The orchestrator's terminal ended before the run did";
 // A run of another machine is `jarvis/<its id there>`, as Herdr names that machine's spaces and terminals.
 // What is stored on a machine, such as a terminal's labels, has the id without it.
 
-/** The machine an id or a terminal's address belongs to; null: this computer. */
-export const machineOf = (id) => (id?.includes("/") ? id.slice(0, id.indexOf("/")) : null);
-/** The id as its own machine has it. */
-export const bareOf = (id) => (id?.includes("/") ? id.slice(id.indexOf("/") + 1) : id);
-/** An id of `machine` as this computer names it. */
-export const idOn = (machine, id) => (machine && id ? `${machine}/${id}` : id);
 /** A run from another machine's list, as this computer names it. */
 export const runFrom = (machine, run) => ({ ...run, id: idOn(machine, run.id), machine, space: idOn(machine, run.space), terminal: idOn(machine, run.terminal) });
 

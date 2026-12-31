@@ -18,7 +18,7 @@ from `HEAD`.
 - A caller that creates at once can pass `{ branch, base }` in props.
 - With `existing: true` the dialog lists the branches that exist, local ones and remote ones without a local one, and
   checks out the chosen one. A remote one gets a local branch that follows it.
-- With `acp: true` the new space opens with Claude (ACP), on this computer only.
+- With `acp: true` the new space opens with Claude (ACP), on the space's machine.
 
 `factory-new-menu` (tab bar +), `factory-side`'s space menu (right-click a space) and the New space dialog
 (`issues`) open it, New worktree at 460×420 so the six-row list fits. Open and Remove

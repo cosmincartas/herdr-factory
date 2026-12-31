@@ -5,7 +5,7 @@ import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from 
 
 const { default: Runs } = await import("../main.js");
 const { openTerminal } = await import("../run-ui.js");
-const { AgentList } = await import("../../factory-side/agents.js");
+const { AgentList, listAgents } = await import("../../factory-side/agents.js");
 const RUN = {
   id: "a", dir: "/runs/a", created: Date.now() - 60e3, status: "running", text: null, space: "s1", worktree: "/w/a", terminal: "t1", runbookTitle: "Fix a bug", reportAt: null, events: [],
   issue: { ref: "Acme/Shop#7", title: "Checkout fails", url: "https://example.com/7" },
@@ -313,6 +313,16 @@ test("sidebar: a viewer's row has the helpers of the orchestrator it shows", () 
   });
   const rows = new AgentList(fakeCx(), false).rows(host.theme(), false);
   assert.ok(rows.some((el) => byId(el, "helper-t9-t2")));
+});
+
+test("sidebar: a Claude (ACP) session of another machine is listed under its tab there", () => {
+  const tabs = [{ id: "jarvis/tb", name: "Claude (ACP)" }];
+  resetHost({
+    spaces: () => [{ id: "jarvis/s1", name: "Shop", machine: "jarvis", tabs }], focused: () => null, agents: () => [],
+    panes: () => [{ pane: "jarvis/p1", tab: "jarvis/tb", mod: "acp-view" }],
+    terminals: () => [{ address: "jarvis/t5", state: "live", status: "working", labels: { "acp-view.tab": "tb" } }, { address: "t5", state: "live", labels: { "acp-view.tab": "tb" } }],
+  });
+  assert.deepEqual(listAgents().map((a) => [a.address, a.pane, a.space, a.status]), [["jarvis/t5", "jarvis/p1", "jarvis/s1", "working"]]);
 });
 
 test("a run on another machine: its strip and tab, its files and commands there, and its viewer opened from here", async () => {

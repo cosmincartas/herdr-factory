@@ -257,8 +257,8 @@ export default class Worktree extends View {
   // Opens a new checkout as a space. Returns what went wrong, or "".
   async show(path) {
     const p = props();
-    if (p.acp && !this.on) {
-      try { await openAcpSpace(path); }
+    if (p.acp) {
+      try { await openAcpSpace(path, this.on ?? null); }
       catch (e) { return `The worktree is ready in ${tilde(path, this.userHome)}, but: ${e?.message ?? e}`; }
       return "";
     }

@@ -456,14 +456,14 @@ async function prompt(msg) {
   const shown = [];
   for (const p of msg.images ?? []) {
     try {
-      const data = await readFile(p);
-      const a = await assets.save(data, p);
+      const data = typeof p === "string" ? await readFile(p) : Buffer.from(p.data, "base64"); // from relay.mjs: the file is on its machine
+      const a = await assets.save(data, p.name ?? p);
       const mimeType = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[a.path.split(".").pop()];
       if (!mimeType) throw new Error("only PNG, JPEG, GIF and WebP can be sent");
       blocks.push({ type: "image", mimeType, data: data.toString("base64") });
       shown.push(a);
     } catch (e) {
-      emit({ t: "notice", text: `Could not attach ${p}: ${e.message}` });
+      emit({ t: "notice", text: `Could not attach ${p.name ?? p}: ${e.message}` });
     }
   }
   if (msg.text) blocks.push({ type: "text", text: msg.text });
@@ -637,7 +637,7 @@ wss.on("connection", (ws, req) => {
 wss.on("listening", async () => {
   const { port } = wss.address();
   const tmp = `${INFO}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify({ port, token, pid: process.pid, cwd: CWD }));
+  await writeFile(tmp, JSON.stringify({ port, token, pid: process.pid, cwd: CWD, appHome: APP_HOME }));
   await rename(tmp, INFO);
   log("listening on", port, term ? `as hc terminal ${HC_ID}` : "without a terminal");
   if (term) {

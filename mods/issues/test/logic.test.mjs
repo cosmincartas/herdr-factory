@@ -65,9 +65,8 @@ test("choices: outside git only the folder itself; Claude (ACP) and installed ag
   assert.deepEqual([on(whereChoices(true)), on(whereChoices(false))], [["folder", "worktree", "branch"], ["folder"]]);
   assert.match(whereChoices(false)[1].off, /no repository/);
   const agents = [{ key: "claude", name: "Claude", run: ["claude"], installed: true }, { key: "x", name: "X", run: ["x"], installed: false }];
-  assert.deepEqual([on(whatChoices(null, agents)), on(whatChoices("vps", agents))], [["terminal", "acp", "agent:claude"], ["terminal", "agent:claude"]]);
-  assert.equal(whatChoices("vps", [])[1].off, "this computer only");
-  assert.equal(usable(whatChoices("vps", agents), "acp").id, "terminal");
+  assert.deepEqual(on(whatChoices(agents)), ["terminal", "acp", "agent:claude"]);
+  assert.equal(usable(whatChoices([]), "agent:claude").id, "terminal");
   assert.equal(usable(whereChoices(false), "branch").id, "folder");
 });
 
@@ -75,7 +74,8 @@ test("plan: what Create does", () => {
   const go = (machine, where, what) => plan({ machine, folder: ODD, where: { id: where }, what: { id: what, ...(what === "agent:pi" ? { argv: ["pi", "--x y"] } : {}) } });
   assert.deepEqual(go(null, "folder", "terminal"), { command: "space.new", args: { folder: ODD, machine: "" } });
   assert.deepEqual(go("vps", "folder", "agent:pi"), { command: "space.new", args: { folder: ODD, machine: "vps", argv: ["pi", "--x y"] } });
-  assert.deepEqual(go(null, "folder", "acp"), { acp: ODD });
+  assert.deepEqual(go(null, "folder", "acp"), { acp: [ODD, null] });
+  assert.deepEqual(go("vps", "folder", "acp"), { acp: [ODD, "vps"] });
   const props = (...a) => { const { overlay } = go(...a); assert.deepEqual([overlay.mod, overlay.kind], ["factory-worktree", "dialog"]); return overlay.props; };
   assert.deepEqual(props("vps", "worktree", "agent:pi"), { folder: ODD, machine: "vps", action: "new", argv: ["pi", "--x y"] });
   assert.deepEqual(props(null, "worktree", "acp"), { folder: ODD, machine: null, action: "new", acp: true });

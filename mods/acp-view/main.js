@@ -9,14 +9,17 @@
 // Two ways this mod runs:
 //   launcher  `mod.open:acp-view` (a key): splits the focused pane with a new
 //             ACP pane in its folder, then closes itself.
-//   pane      props {id, cwd, tab}. Its folder, session id and bridge live in
+//   pane      props {id, cwd, tab, machine}. Its folder, session id and bridge live in
 //             this copy's localStorage, so a reload or an app restart
 //             reconnects to the bridge, or resumes the session in a new one.
-//   new tab   props {id, cwd, adoptTab: true} from `tab.new {mod: "acp-view"}`
+//   new tab   props {id, cwd, machine, adoptTab: true} from `tab.new {mod: "acp-view"}`
 //             (factory-new-menu). A mod pane isn't told its tab, so it waits
 //             until it is the shown tab's only, focused pane, keeps that tab
 //             id in its store, and only then starts the bridge with its labels.
 //             Its bridge is detached: no pane; factory-side's agents list shows it.
+//
+// Claude and its bridge run on the machine of the pane's space, in `cwd` there
+// (null: its home folder); this code always runs in the window that shows the pane.
 //
 // The bridge runs in an hc terminal with a pane in this tab (link.js), so the
 // session is an hc agent: it is in the Agents sidebar, and agents Claude starts
@@ -28,6 +31,7 @@ import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, ScrollHandle, Popover } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.js";
+import { bareOf, idOn, machineOf } from "./run-machine.js";
 import { Store } from "./store.js";
 import { Transcript } from "./transcript.js";
 import { segments, hashKey, fence, diffRanges, editorLanguage } from "./segments.js";
@@ -89,9 +93,9 @@ export default class AcpView extends View {
     this.askFocus = cx.focus_handle();
 
     const st = this.store;
-    this.cwd = st.get("cwd") ?? p.cwd ?? home();
+    this.tab = st.get("tab") ?? shownTab(p.tab);
+    this.cwd = st.get("cwd") ?? p.cwd ?? (this.machine() ? null : home());
     st.set("cwd", this.cwd);
-    this.tab = st.get("tab") ?? p.tab ?? null;
 
     // No placeholder of its own: the composer draws it, or Claude's suggested next message.
     this.input = TextareaState.new({});
@@ -143,6 +147,10 @@ export default class AcpView extends View {
     cx.timer.after(300, () => this.input.focus());
   }
 
+  // Where the session runs: null is this computer. The tab says it, as each window
+  // has its own names for machines; the props only until the tab is known.
+  machine() { return this.tab ? machineOf(this.tab) : props()?.machine ?? null; }
+
   // A pane from `tab.new {mod}` isn't told its tab. Its tab is one whose only
   // pane is an acp-view pane (a started one also has its bridge's pane there)
   // and that no other ACP pane has claimed. Prefer the focused one; with several
@@ -174,7 +182,9 @@ export default class AcpView extends View {
     this.claimTab();
     const st = this.store;
     this.link = new Link({
+      machine: this.machine(),
       cwd: this.cwd,
+      pane: props()?.id ?? null,
       tab: this.tab,
       detached: Boolean(props()?.adoptTab || props()?.detached),
       store: st,
@@ -200,14 +210,11 @@ export default class AcpView extends View {
       if (shared("acp-view.windows")) setShared("acp-view.windows", null);
       const f = focused();
       const space = spaces().find((s) => s.id === f?.space);
-      if (space?.machine) {
-        notify({ title: "Rich view", body: "ACP panes run on this computer only for now.", level: "warning" });
-        return;
-      }
+      const machine = space?.machine ?? null;
       // A mod pane (another ACP pane) has no folder: use a terminal's in the same tab.
       const near = panes().find((x) => x.tab === f?.tab && x.terminal && x.cwd)?.cwd;
-      const cwd = f?.cwd || near || space?.folder || home();
-      run("pane.split", { direction: "right", ...(f?.pane ? { pane: f.pane } : {}), mod: "acp-view", props: { id: newId(), cwd, tab: f?.tab ?? null } });
+      const cwd = f?.cwd || near || space?.folder || (machine ? null : home());
+      run("pane.split", { direction: "right", ...(f?.pane ? { pane: f.pane } : {}), mod: "acp-view", props: { id: newId(), cwd, machine, tab: f?.tab ?? null } });
     } finally {
       closeOverlay(own);
     }
@@ -239,11 +246,12 @@ export default class AcpView extends View {
   }
 
   togglePicker(cx) {
+    if (!this.link) return; // the tab isn't known yet, nor the machine
     if (this.picker) { this.picker = null; cx.notify(); return; }
     this.picker = { state: "loading", list: [] };
     cx.notify();
     cx.spawn(async (cx) => {
-      const r = await exec("node", [`${appHome()}/mods/acp-view/bridge/sessions.mjs`, this.cwd, "40"]).catch((e) => ({ code: 1, stderr: String(e) }));
+      const r = await this.link.script("sessions.mjs", [this.cwd ?? "", "40"]).catch((e) => ({ code: 1, stderr: String(e) }));
       if (!this.picker) return;
       try {
         if (r.code !== 0) throw new Error((r.stderr || "could not list sessions").trim());
@@ -255,10 +263,12 @@ export default class AcpView extends View {
     });
   }
 
-  // A live Claude terminal on this computer that last ran this session, or null.
+  // A live Claude terminal of the session's machine that last ran it, or null.
+  // `recorded`: its address there.
   // Turns taken there and here at once would split the session.
   terminalOf(session, recorded) {
     if (!session || !recorded) return null;
+    recorded = idOn(this.machine(), recorded);
     const live = terminals().some((t) => t.address === recorded && t.state === "live");
     const claude = agents().find((a) => a.address === recorded)?.app === "claude-code";
     return live && claude ? recorded : null;
@@ -266,7 +276,7 @@ export default class AcpView extends View {
 
   lookUpTerminal(session, cx) {
     this.recorded = null;
-    if (session) cx.spawn(async (cx) => { this.recorded = await recordedTerminal(session); cx.notify(); });
+    if (session) cx.spawn(async (cx) => { this.recorded = await recordedTerminal(session, this.machine()); cx.notify(); });
   }
 
   // --- events from the bridge ---------------------------------------------------
@@ -281,7 +291,8 @@ export default class AcpView extends View {
           this.store.set("session", msg.history.some((ev) => ev.t === "user") ? this.transcript.session?.sessionId : null);
         }
         this.working = msg.working ?? 0;
-        this.terminal = msg.terminal ?? null;
+        this.terminal = idOn(this.machine(), msg.terminal ?? null);
+        if (!this.cwd) this.store.set("cwd", (this.cwd = msg.cwd));
         this.lookUpTerminal(this.transcript.session?.sessionId, cx);
         break;
       case "asset":
@@ -327,7 +338,7 @@ export default class AcpView extends View {
       notify({ title: `${title} needs you`, body, level: "warning", action: this.tab ? { name: "tab.select", args: { id: this.tab } } : undefined });
     } else if (msg.t === "turn_end") {
       playSound("done");
-      notify({ title: `${title} finished`, body: shortPath(this.cwd, home()), level: "success", action: this.tab ? { name: "tab.select", args: { id: this.tab } } : undefined });
+      notify({ title: `${title} finished`, body: this.folder(), level: "success", action: this.tab ? { name: "tab.select", args: { id: this.tab } } : undefined });
     }
   }
 
@@ -642,17 +653,22 @@ export default class AcpView extends View {
       .child(div().w_full().min_w(0).max_w(wide ? WIDE : prose().width).child(this.item(it, t)));
   }
 
+  // The session's folder; one on another machine in full, after its name.
+  folder() {
+    const machine = this.machine();
+    return machine ? `${machine}:${this.cwd ?? "~"}` : shortPath(this.cwd, null);
+  }
+
   header(t) {
     const tr = this.transcript;
     const state = this.busy ? "starting" : this.link?.state ?? "starting";
     const status = state === "error" ? `Reconnecting… ${this.link?.error ?? ""}`
       : tr.status ?? (state === "starting" ? "Starting…" : this.working ? "Working" : tr.exited ? "Exited" : "Ready");
     const used = tr.usage?.used, size = tr.usage?.size;
-    const folder = this.cwd.startsWith(home()) ? "~" + this.cwd.slice(home().length) : this.cwd;
     return h_flex().id("header").h(34).px(12).gap(10).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12)
       .child(div().text_color(t.accent).font_semibold().child("✻"))
       .child(div().font_semibold().truncate().max_w(320).child(tr.title ?? "Claude"))
-      .child(div().text_color(t.dim).truncate().flex_1().min_w(0).child(folder))
+      .child(div().text_color(t.dim).truncate().flex_1().min_w(0).child(this.folder()))
       .when(Boolean(used && size), (el) => el.child(contextMeter(used, size, t)))
       .when(Boolean(tr.cost), (el) => el.child(div().text_color(t.dim).child(`$${tr.cost.amount.toFixed(2)}`)))
       .when(Boolean(this.terminal), (el) => el.child(chip("hc", this.terminal, t, () => (panes().some((x) => x.terminal === this.terminal) ? run("pane.focus", { terminal: this.terminal }) : run("terminal.peek", { terminal: this.terminal })), "This session's hc address: its terminal")))
@@ -1374,11 +1390,19 @@ function mermaidColors(t) {
 }
 
 // The hc terminal whose `claude` last recorded this session (hooks/session-start.sh), or null.
-async function recordedTerminal(session) {
-  const dir = `${home()}/.local/state/herdr-acp-view/terminals`;
-  const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && grep -l -F -- "$2" $(ls -t -- *.json 2>/dev/null) 2>/dev/null | head -n 1', "sh", dir, session]).catch(() => null);
+async function recordedTerminal(session, machine) {
+  const find = 'cd "$HOME/.local/state/herdr-acp-view/terminals" 2>/dev/null && grep -l -F -- "$1" $(ls -t -- *.json 2>/dev/null) 2>/dev/null | head -n 1';
+  const r = await exec("sh", ["-c", find, "sh", session], { on: machine }).catch(() => null);
   const name = r?.stdout.trim();
   return name ? name.replace(/\.json$/, "") : null;
+}
+
+// The tab of the props as this window names it. Another window that shows the same tab
+// (Herdr on that machine itself, say) made the pane, and has other names for machines.
+function shownTab(tab) {
+  if (!tab) return null;
+  const tabs = panes().filter((x) => x.mod === "acp-view").map((x) => x.tab);
+  return tabs.includes(tab) ? tab : tabs.find((x) => bareOf(x) === bareOf(tab)) ?? tab;
 }
 
 function ago(ms) {
@@ -1395,7 +1419,7 @@ function fmtK(n) {
 }
 
 function shortPath(p, cwd) {
-  if (p?.startsWith(cwd + "/")) return p.slice(cwd.length + 1);
+  if (cwd && p?.startsWith(cwd + "/")) return p.slice(cwd.length + 1);
   if (p?.startsWith(home())) return "~" + p.slice(home().length);
   return p ?? "";
 }
