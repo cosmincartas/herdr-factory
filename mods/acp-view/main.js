@@ -624,6 +624,7 @@ export default class AcpView extends View {
       .on_drop((e, cx) => { this.attach(e.paths ?? []); cx.notify(); })
       .child(this.header(t))
       .when(Boolean(clash), (el) => el.child(clash))
+      .when(this.link?.state === "error" && Boolean(this.link.error), (el) => el.child(band("why", this.link.error, t)))
       .child(v_flex().id("scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
         .on_scroll_wheel((e, cx) => {
           if ((e.delta?.y ?? 0) > 0 && this.follow) { this.follow = false; cx.notify(); }
@@ -662,7 +663,7 @@ export default class AcpView extends View {
   header(t) {
     const tr = this.transcript;
     const state = this.busy ? "starting" : this.link?.state ?? "starting";
-    const status = state === "error" ? `Reconnecting… ${this.link?.error ?? ""}`
+    const status = state === "error" ? "Reconnecting…"
       : tr.status ?? (state === "starting" ? "Starting…" : this.working ? "Working" : tr.exited ? "Exited" : "Ready");
     const used = tr.usage?.used, size = tr.usage?.size;
     return h_flex().id("header").h(34).px(12).gap(10).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12)
@@ -741,8 +742,7 @@ export default class AcpView extends View {
   clash(t) {
     const rec = this.terminalOf(this.transcript.session?.sessionId, this.recorded);
     if (!rec) return null;
-    return div().id("clash").px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked)
-      .child(`This session is also open in ${rec}: don't take turns in both, the conversation would split.`);
+    return band("clash", `This session is also open in ${rec}: don't take turns in both, the conversation would split.`, t);
   }
 
   empty(t) {
@@ -1404,6 +1404,9 @@ function shownTab(tab) {
   const tabs = panes().filter((x) => x.mod === "acp-view").map((x) => x.tab);
   return tabs.includes(tab) ? tab : tabs.find((x) => bareOf(x) === bareOf(tab)) ?? tab;
 }
+
+// A warning below the header, in full.
+const band = (id, text, t) => div().id(id).flex_shrink_0().px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked).child(text);
 
 function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);

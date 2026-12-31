@@ -76,3 +76,11 @@ test("ctrl-shift-a in a space of jarvis splits there", async () => {
   const [name, { props, pane: from }] = w.ran[0];
   assert.deepEqual([name, from, props.cwd, props.machine, props.tab], ["pane.split", "a", "/code/app", "jarvis", "jarvis/t1"]);
 });
+
+test("why the pane can't connect is there in full", async () => {
+  const w = await open({ id: "p", cwd: "/code/app", machine: "jarvis", adoptTab: true }, [pane("jarvis/t1")]);
+  assert.equal(byId(w.draw(), "why"), null);
+  const why = "Can't connect to Claude on jarvis: them@jarvis: Permission denied (publickey).";
+  Object.assign(w.link, { state: "error", error: why });
+  assert.equal(says(byId(w.draw(), "why")), why);
+});

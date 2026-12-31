@@ -188,12 +188,14 @@ export class Link {
     const live = kept ? await this.read(kept, null) : null;
     if (live && live.bridge === this.info) return live;
     const state = `${home()}/${STATE}`, dir = `${appHome()}/${BRIDGE}`, id = newId();
-    const info = `${state}/relay-${id}.json`, log = `${state}/relay-${id}.log`;
+    const info = `${state}/relay-${id}.json`, log = `${state}/relay-${this.machine.replace(/[^\w.-]/g, "_")}.log`;
     const node = await prepare(exec, state, dir, log);
     const r = await hc(["run", "--bg", "--json", "--no-parent", "--label", `acp-view.relay=${this.machine}`, "--",
       node, `${dir}/relay.mjs`, "--machine", this.machine, "--bridge", this.info, "--app-home", appHome(), "--info", info, "--log", log]);
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "the relay did not start");
-    const addr = await this.waitFor(info, cx, null);
+    let addr;
+    try { addr = await this.waitFor(info, cx, null); }
+    catch (e) { await exec("rm", ["-f", info]).catch(() => {}); throw e; } // it says only why, and each try makes one
     this.store.set("relay-info", info);
     return addr;
   }
