@@ -1,4 +1,4 @@
-// What mods/runs/helper/runs.mjs prints and the views read. The helper of another machine can be older or newer than
+// What mods/runs/helper/runs.ts prints and the views read. The helper of another machine can be older or newer than
 // these views, so its JSON is `unknown` until listedRuns has looked at it.
 
 // A newer version can write a value that isn't in these unions. It is kept and shown as it is: never take a union
@@ -36,7 +36,7 @@ export type RunEvent =
     }>
   | Event<"stop">;
 
-/** A run as `list` has it. Optional: what an older version doesn't print (DEFAULTS in runs.mjs), or only some runs have. */
+/** A run as `list` has it. Optional: what an older version doesn't print (DEFAULTS in runs.ts), or only some runs have. */
 export type Run = {
   id: string; created: number; runbook: string; runbookTitle: string;
   status: RunStatus; text: string | null; ended: number | null;

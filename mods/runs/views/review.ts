@@ -1,7 +1,7 @@
 // The review window: the document a run waits to have approved, as the orchestrator reported it, with
 // Approve and Add Comment. It keeps showing the revision the person is reading until they ask for a
 // newer one, keeps a typed comment, and says "approved" only when the answer was delivered.
-// helper/runs.mjs checks and delivers the answer.
+// helper/runs.ts checks and delivers the answer.
 
 import { div } from "gpui-kit";
 import type { Context, FocusHandle, NativeElement } from "gpui-kit";

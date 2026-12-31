@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gateSettings, gatesFor, parseGates, setGate } from "../helper/gates.mjs";
-import { FOLDER, RULES, brief, loadRunbooks, parseRunbook, stageTexts } from "../helper/runbooks.mjs";
+import { gateSettings, gatesFor, parseGates, setGate } from "../helper/gates.ts";
+import { FOLDER, RULES, brief, loadRunbooks, parseRunbook, stageTexts } from "../helper/runbooks.ts";
 
 const all = await loadRunbooks();
 const byName = (name) => all.find((r) => r.name === name);
@@ -103,7 +103,7 @@ test("gates: a lock that stays is refused, however old, and names the file to de
 });
 
 test("gates: the CLI reads and switches them, in the person's config folder", async (t) => {
-  const { dir } = await folder(t), helper = join(import.meta.dirname, "../helper/runs.mjs");
+  const { dir } = await folder(t), helper = join(import.meta.dirname, "../helper/runs.ts");
   const cli = (...words) => JSON.parse(execFileSync(process.execPath, [helper, "gates", ...words], { encoding: "utf8", env: { ...process.env, HOME: dir }, stdio: ["ignore", "pipe", "pipe"] }));
   const file = join(dir, ".config/herdr-factory/gates.json");
   assert.deepEqual([cli().file, cli().error], [file, null]);

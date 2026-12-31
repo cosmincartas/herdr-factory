@@ -1,9 +1,9 @@
 // node --test mods/runs/test/flow.test.mjs   The flow of a runbook: its header, and which move is accepted next.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { begin, judge, nextMoves, open, questionId, step } from "../helper/flow.mjs";
-import { loadRunbooks, parseRunbook } from "../helper/runbooks.mjs";
-import { fold } from "../helper/runs.mjs";
+import { begin, judge, nextMoves, open, questionId, step } from "../helper/flow.ts";
+import { loadRunbooks, parseRunbook } from "../helper/runbooks.ts";
+import { fold } from "../helper/runs.ts";
 
 const HEADS = {
   feature: `stages: prepare, scope, design, build, review, verify, deliver

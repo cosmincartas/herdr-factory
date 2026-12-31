@@ -1,16 +1,16 @@
 // node --test mods/runs/test/*.test.mjs   Real git in temp folders; no Herdr, hc or agents.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as helper from "../helper/runs.mjs";
+import * as helper from "../helper/runs.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { append } from "../helper/log.mjs";
-import { addWorktree, exec } from "../helper/repos.mjs";
-import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runReviews, runDiff, runStages, runTexts, slug, start, startWords, stop } from "../helper/runs.mjs";
+import { append } from "../helper/log.ts";
+import { addWorktree, exec } from "../helper/repos.ts";
+import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.ts";
+import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runReviews, runDiff, runStages, runTexts, slug, start, startWords, stop } from "../helper/runs.ts";
 import { condition, duration, word } from "../../../shared/runs/state.ts";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -288,7 +288,7 @@ test("project: the command line", async (t) => {
   await mkdir(bin);
   await writeFile(join(bin, "hc"), `#!/bin/sh\necho '{"templates":[]}'\n`); await chmod(join(bin, "hc"), 0o755);
   const env = { ...process.env, PATH: bin + ":" + process.env.PATH, HOME: w.dir, HERDR_APP_HOME: w.dir, HERDR_FACTORY_STATE: w.at.state };
-  const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.ts"), ...args], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const found = JSON.parse(cli("options", "--issue", ISSUE.key, "--root", w.repo));
   assert.deepEqual([found.root, found.runbooks[0].branch, found.runbooks[0].folder, found.missing.length], [{ folder: w.repo, problem: null }, `fix/${NAME}`, join(w.dir, ".herdr/worktrees/Shop", `fix-${NAME}`), 2]);
   assert.throws(() => cli("options", "--issue", ISSUE.key, "--root", w.repo, "--worktree", w.repo), /--root doesn't go with/);
@@ -601,7 +601,7 @@ test("list: a thousand older runs that are going fit in what Herdr reads, and ca
     await writeFile(join(dir, "run.json"), JSON.stringify({ id: "r" + i, created: i, stages, issue: { key: "k" + i, ref: "A#" + i, title: "T" }, worktree: "/w" + i, branch: "b" }));
     await writeFile(join(dir, "events.jsonl"), [{ type: "launched", at: 0, terminal: "t1", space: "s" + i }, ...events].map((e) => JSON.stringify(e)).join("\n") + "\n");
   }));
-  const out = execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "list"], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, maxBuffer: 64 << 20 });
+  const out = execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.ts"), "list"], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, maxBuffer: 64 << 20 });
   const { runs } = JSON.parse(out), old = runs.at(-1);
   t.diagnostic(`list: ${out.length} bytes`);
   assert.ok(out.length < 6 << 20, `${out.length} bytes`);
@@ -944,7 +944,7 @@ test("start --no-view: nothing is opened, and the answer says what opens a viewe
 test("list --unless: the stamp of the same list answers without it", async (t) => {
   const w = await world(t);
   const { id } = await start(w.on, w.deps);
-  const list = (...args) => JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "list", ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state } }));
+  const list = (...args) => JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.ts"), "list", ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state } }));
   assert.deepEqual(Object.keys(list()), ["runs"]);
   const { stamp, runs } = list("--unless", "none");
   assert.equal(runs[0].id, id);
@@ -957,7 +957,7 @@ test("reap: ends the hidden orchestrator of a run that is over, decided from wha
   const w = await world(t), open = (more) => async () => ({ terminal: "t1", space: "sp1", ...more });
   const { id } = await start(w.on, { ...w.deps, open: open({ detached: true }) }), file = join(w.at.runs, id, "events.jsonl");
   // Going: nothing to ask. Also the command the store runs.
-  execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "reap", id], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state } });
+  execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.ts"), "reap", id], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state } });
   const launched = await readFile(file, "utf8"), line = (e) => JSON.stringify(e) + "\n";
   const done = (ago = 60e3) => line({ type: "finish", state: "done", at: Date.now() - ago });
   const lead = { state: "live", status: { state: "idle" }, labels: { "factory.run": id } };
@@ -1352,7 +1352,7 @@ test("review: idle that became done is sent only if the review still stands", as
 test("review: an answer file that can't be written in full isn't left, so it can be sent again", async (t) => {
   const w = await gated(t), { program } = await fakePrograms(t, w.dir), comment = "x".repeat(900);
   await program("hc", `if (a[0] === "ls") console.log(JSON.stringify({ terminals: [{ address: "t1", state: "live", status: "idle" }] })); else console.log('{"status":"idle"}')`);
-  const cli = (kib) => execFileSync("bash", ["-c", `ulimit -f ${kib}; exec "$@"`, "bash", process.execPath, join(import.meta.dirname, "../helper/runs.mjs"), "review", w.id, "specs-1", "comment", "--text", comment],
+  const cli = (kib) => execFileSync("bash", ["-c", `ulimit -f ${kib}; exec "$@"`, "bash", process.execPath, join(import.meta.dirname, "../helper/runs.ts"), "review", w.id, "specs-1", "comment", "--text", comment],
     { encoding: "utf8", env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, stdio: ["ignore", "pipe", "pipe"] });
   assert.throws(() => cli(1), /EFBIG/); // the claim fits in 1 KiB, the answer file doesn't
   assert.deepEqual([await w.files(), (await readdir(join(w.dir, "reviews"))).filter((f) => f.includes("answer"))], [[], []]);
@@ -1368,7 +1368,7 @@ test("list: only a run's last reviews, their texts cut short but the open note; 
   }
   const shape = (r) => [r.reviews.map((x) => x.id), r.review.id, r.review.note.length, r.answered.text.length, r.reviews.at(-1).note.length, r.reviews.at(-1).answer.text.length, "file" in r.answered, "file" in r.reviews.at(-1).answer];
   assert.deepEqual(shape(await w.run()), [["specs-3", "specs-4", "specs-5"], "specs-5", 500, 200, 200, 200, false, false]);
-  const { reviews } = JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "reviews", w.id], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8" }));
+  const { reviews } = JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.ts"), "reviews", w.id], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8" }));
   assert.deepEqual(reviews.map((x) => [x.id, x.note?.length ?? null, x.answer.text.length, x.answer.file.startsWith(`reviews/${x.id}.terminal-`)]),
     [["specs-1", 5, 500, true], ["specs-2", 500, 500, true], ["specs-3", 500, 500, true], ["specs-4", 500, 500, true], ["specs-5", 500, 500, true]]);
   // Waiting for an answer, with a claim: as in the list, and without a file. Older than the newest 200, only the last one.
@@ -1424,7 +1424,7 @@ test("gate-answer: a claim that is there and can't be read is given up on, and n
   const w = await gated(t), claim = join(w.dir, "review-specs-1.json");
   await symlink(join(w.dir, "nothing"), claim); // stays: a link to nothing
   // As a program, with a time limit: trying for ever fails the test instead of hanging it.
-  assert.throws(() => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), "gate-answer", w.id, "specs", "approved"],
+  assert.throws(() => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.ts"), "gate-answer", w.id, "specs", "approved"],
     { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000 }),
     /review-specs-1\.json is there but can't be read, so this answer isn't recorded/);
   assert.deepEqual([await answered(w), (await readdir(join(w.dir, "reviews"))).filter((f) => f.includes("answer")), (await w.files()).filter((f) => f.includes(".tmp-"))], [[], [], []]);
@@ -1469,7 +1469,7 @@ test("texts: each stage's text in full, which list cuts for an older run; none f
   await writeFile(join(dir, "run.json"), JSON.stringify({ id: "r1", created: 1, stages: ["prepare", "fix", "deliver"], issue: { key: "k", ref: "A#1", title: "T" }, worktree: "/w1", branch: "b" }));
   const events = [{ type: "launched", at: 0, terminal: "t1", space: "s1" }, { type: "stage", at: 1, stage: "prepare", state: "done", text: long }, { type: "stage", at: 2, stage: "fix", state: "working", text: "Fixing" }];
   await writeFile(join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
-  const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.ts"), ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const got = JSON.parse(cli("texts", "r1"));
   assert.deepEqual(got.texts, { prepare: long, fix: "Fixing" });
   assert.match(got.textHash, /^[0-9a-f]{12}$/);
@@ -1494,4 +1494,15 @@ test("list: an older run's entry has a hash of its stage texts that moves with a
   assert.equal((await runTexts("r0", w.at)).textHash, a, "what texts reads has the hash that the list's entry has");
   await make(0, working("B")); // the same time and the same first 100 characters
   assert.notEqual(await hash(), a);
+});
+
+test("an issue is found by its key, also where issues is one object; one without ref or title fails where it is used", async (t) => {
+  const w = await world(t), options = async (issues) => {
+    await writeFile(w.at.projectIssues, JSON.stringify({ version: 1, units: [{ issues }] }));
+    return projectOptions(w.on, w.deps);
+  };
+  assert.equal((await options(ISSUE)).issue.ref, ISSUE.ref);
+  await assert.rejects(options([{ ...ISSUE, ref: undefined }]), /reading 'split'/);
+  await assert.rejects(options([{ ...ISSUE, title: undefined }]), /reading 'normalize'/);
+  await assert.rejects(options([{ ...ISSUE, key: "other" }]), /isn't in the project's issues: refresh the issues/);
 });

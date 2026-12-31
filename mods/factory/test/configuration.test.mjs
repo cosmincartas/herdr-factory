@@ -1,4 +1,4 @@
-// The Configuration page: the approval gates and their switches. The helper is the real runs.mjs, run
+// The Configuration page: the approval gates and their switches. The helper is the real runs.ts, run
 // with a home folder of its own, unless a test holds its answer or makes one up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ import { FILE, file, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
 
-const RUNS = fileURLToPath(new URL("../../runs/helper/runs.mjs", import.meta.url));
+const RUNS = fileURLToPath(new URL("../../runs/helper/runs.ts", import.meta.url));
 const SWITCHES = ["gate-feature-specs", "gate-feature-plan", "gate-bug-fix"];
 
 /** A home folder of the helper's, and the screen. `s.answer` answers instead of the helper when it returns something. */

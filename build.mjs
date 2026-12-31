@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Builds mods/<name>/ into dist/mods/<name>/: main and link (.js or .ts) bundled by Rolldown into main.js and link.js,
-// everything else a mod needs copied.
+// each helper/*.ts written as .mjs without its types, everything else a mod needs copied.
 //   node build.mjs [name…]   every mod, or the named ones. Prints "built <name>" for each mod whose files changed.
 // Everything is planned in memory first, so an error in one mod changes nothing. Then each changed file is written
 // beside its place and renamed over it, so what runs never sees half a file. dist/manifest.json lists what the last
 // build wrote: only that is ever removed, whatever else lives in dist (the bridge's node_modules, Herdr's types).
 // Callers take the lock (install.sh, watch.sh, npm run build): two builds at once would race on the same files.
+import { transformSync } from "amaro";
 import { rolldown } from "rolldown";
+import { parseSync } from "rolldown/utils";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync }
   from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
@@ -20,6 +22,7 @@ const SKIP = /^test\/|(^|\/)(\.[^/]*|README\.md|jsconfig\.json|gpui-kit\.d\.ts|[
 const STAGED = /^\..*\.tmp$/;
 // A .ts file is only copied from these folders, which other programs run. Anywhere else it is source of the bundle.
 const RUNS_AS_IS = /^(bin|bridge|helper|hooks)\//;
+const TYPED_HELPER = /^helper\/[^/]+\.ts$/;
 
 // Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
 const missing = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
@@ -46,6 +49,36 @@ const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
   }
   return { id: source, external: true };
 } };
+
+/**
+ * A helper as any Node runs it: without its types, its imports of the helpers beside it by their .mjs names. One file
+ * stays one file, never bundled: each runs its main when it is the file that was started.
+ * amaro is what Node strips types with, which Node 22.12 can't yet: each type becomes blanks, so comments and lines
+ * stay as they are. (Rolldown's transform writes the code anew and loses comments.)
+ */
+function stripped(path) {
+  const shown = relative(root, path);
+  let code;
+  // It throws plain objects, without the file's name.
+  try { ({ code } = transformSync(readFileSync(path, "utf8"), { mode: "strip-only" })); }
+  catch (e) { throw new Error(shown + (e.startLine ? ":" + e.startLine : "") + ": " + e.message); }
+  const { module } = parseSync(path.slice(0, -3) + ".mjs", code);
+  const requests = [...module.staticImports, ...module.staticExports.flatMap((x) => x.entries), ...module.dynamicImports]
+    .flatMap((x) => x.moduleRequest ?? []);
+  // Each place once, from the last one, so that the places before it stay.
+  const places = [...new Map(requests.map((r) => [r.start, r])).values()].sort((a, b) => b.start - a.start);
+  let out = code;
+  for (const { start, end } of places) {
+    const [, , from] = /^(["'`])([./].*\.ts)\1$/.exec(code.slice(start, end)) ?? [];
+    if (!from) continue;
+    const beside = /^\.\/([^/]+)\.ts$/.exec(from)?.[1];
+    if (!beside || !present(join(dirname(path), beside + ".ts"))) {
+      throw new Error(shown + " imports " + from + ": at runtime a helper may import only the .ts files of its own helper/ folder (import type is fine)");
+    }
+    out = out.slice(0, start + 1) + "./" + beside + ".mjs" + out.slice(end - 1);
+  }
+  return Buffer.from(out);
+}
 
 /** What dist/mods/<name>/ must hold: a Map of path → { data, mode }. */
 async function plan(name) {
@@ -80,8 +113,9 @@ async function plan(name) {
     const path = join(dir, rel);
     if (SKIP.test(rel) || bundled.has(path)) continue;
     if (rel.endsWith(".ts") && !RUNS_AS_IS.test(rel)) continue; // also one that is only imported for its types
-    if (files.has(rel)) throw new Error(name + ": " + rel + " is both built and copied");
-    files.set(rel, { data: readFileSync(path), mode: statSync(path).mode & 0o777 });
+    const typed = TYPED_HELPER.test(rel), to = typed ? rel.slice(0, -3) + ".mjs" : rel;
+    if (files.has(to)) throw new Error(name + ": " + to + " is both built and copied");
+    files.set(to, { data: typed ? stripped(path) : readFileSync(path), mode: statSync(path).mode & 0o777 });
   }
   return files;
 }

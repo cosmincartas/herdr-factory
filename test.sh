@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every test of this repository and the type check, in groups at the same time, as the pull request check does.
 # Needs Node.js 22.18 or later with npm, git, ripgrep, flock (util-linux) and inotify-tools (the watch test); no Herdr.
-# The root's packages (Rolldown, tsrs, Node's types) are installed here when they aren't, as are acp-view's bridge's when they aren't its
+# The root's packages (Rolldown, amaro, tsrs, Node's types) are installed here when they aren't, as are acp-view's bridge's when they aren't its
 # lockfile's. The build tests run in copies of the checkout: this one's dist/ is never written.
 # Don't run it as root: a test takes away the right to read a file, which root keeps.
 set -uo pipefail

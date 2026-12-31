@@ -2,8 +2,8 @@
 
 import type { Answer, Run } from "../../../shared/runs/contract.ts";
 
-const MAX_DOC = 64 << 10; // bytes; helper/runs.mjs refuses a longer document, so this only guards
-export const MAX_COMMENT = 8000; // as in helper/runs.mjs
+const MAX_DOC = 64 << 10; // bytes; helper/runs.ts refuses a longer document, so this only guards
+export const MAX_COMMENT = 8000; // as in helper/runs.ts
 const bytes = (s: string) => encodeURIComponent(s).replace(/%../g, "_").length;
 
 /** The document as the window shows it: its text, or why not. */
