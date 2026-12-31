@@ -9,6 +9,7 @@ const COLUMNS = [["needs", "Needs you", "No run needs you."], ["working", "Worki
   ["ready", "Ready to push", "No run is ready to push."], ["ended", "Ended", "No run has ended."]];
 const ENDED_SHOWN = 10;
 export const OTHER = ""; // the project choice for runs that match none: no project's id is empty
+export const HERE = ""; // the machine choice for this computer: no machine's name is empty
 
 /** When a run ended, as far as anyone knows: what a card that is over shows and is ordered by. */
 const endOf = (run) => run.ended ?? run.events?.at(-1)?.at ?? run.created;
@@ -16,9 +17,12 @@ const endOf = (run) => run.ended ?? run.events?.at(-1)?.at ?? run.created;
 /**
  * The project whose root is in the same repository as the run's `repo`, or null. `keyOf(folder)`: the
  * folder's repository, null when git didn't say. Then the path counts: a bare repository, which runs
- * made from its worktrees name, is its own key and git says nothing inside it.
+ * made from its worktrees name, is its own key and git says nothing inside it. A run and its project are on
+ * the same machine; on another one the path decides, as git is only asked here.
  */
-export function projectOf(run, projects, keyOf) {
+export function projectOf(run, all, keyOf) {
+  const projects = all.filter((p) => (p.machine ?? null) === (run.machine ?? null));
+  if (run.machine) return projects.find((p) => p.root === run.repo) ?? null;
   const key = keyOf(run.repo) ?? run.repo;
   return projects.find((p) => p.root === run.repo) ?? (key && projects.find((p) => keyOf(p.root) === key)) ?? null;
 }
@@ -32,19 +36,20 @@ const ready = (run, c) => c.kind === "done" && !run.gone && run.stages.some((s) 
 /** Every run with what the screen needs of it: [{ run, c: its condition, group: its column, project, place: the project's name }]. */
 export const entries = (runs, { terminals, now, projects, keyOf }) => runs.map((run) => {
   const c = condition(run, terminals, now), project = projectOf(run, projects, keyOf);
-  const group = c.kind === "needs" || c.kind === "working" ? c.kind : ready(run, c) ? "ready" : "ended";
+  const group = c.kind === "needs" || c.kind === "working" ? c.kind : c.kind === "away" ? "working" : ready(run, c) ? "ready" : "ended";
   return { run, c, group, project, place: project?.name ?? folderName(run.repo) };
 });
 
 export const needing = (list) => list.filter((e) => e.group === "needs").length;
 
-/** Those of the chosen project and runbook (null: all) that have every word in their title, reference or project. */
-export function matching(list, { project = null, runbook = null, words = "" }) {
+/** Those of the chosen machine, project and runbook (null: all) that have every word in their title, reference or project. */
+export function matching(list, { machine = null, project = null, runbook = null, words = "" }) {
   const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
   return list.filter((e) => {
+    if (machine !== null && (e.run.machine ?? HERE) !== machine) return false;
     if (project !== null && (e.project?.id ?? OTHER) !== project) return false;
     if (runbook !== null && e.run.runbook !== runbook) return false;
-    const text = [titleOf(e.run), refOf(e.run), e.place].join(" ").toLowerCase();
+    const text = [titleOf(e.run), refOf(e.run), e.place, e.run.machine].join(" ").toLowerCase();
     return wanted.every((w) => text.includes(w));
   });
 }
@@ -69,6 +74,7 @@ export const columns = (list, showAll = false) => COLUMNS.map(([id, name, none])
  * but for one that needs the person the stage says more than "asks you": the card has the question.
  */
 export function stateOf({ run, c, group }) {
+  if (c.kind === "away") return c.text;
   const word = c.kind === "done" ? (group === "ready" ? "ready to push" : "done")
     : c.kind === "working" || c.kind === "needs" ? currentStage(run)?.id ?? c.kind : c.kind;
   return c.text.toLowerCase() === word ? word : `${word} · ${c.text}`;
@@ -77,11 +83,11 @@ export function stateOf({ run, c, group }) {
 /** A run that goes: how long it has been doing so. One that is over: how long ago it ended. */
 export const timeOf = (e, now) => (e.group === "needs" || e.group === "working" ? duration(now - e.run.created) : age(endOf(e.run), now));
 
-/** Why the board has no card. `total`: all runs, null before the first list; `project`, `runbook`: the chosen ones' names. */
-export function emptyText({ total, error, project = null, runbook = null, words = "" }) {
+/** Why the board has no card. `total`: all runs, null before the first list; `machine`, `project`, `runbook`: the chosen ones' names. */
+export function emptyText({ total, error, machine = null, project = null, runbook = null, words = "" }) {
   if (total === null) return error ? "" : "Loading…"; // the error has its own line
   if (!total) return "No runs yet. Start one with Start work… on a project's issue, or with Hand to the factory… in a space.";
-  const where = (project === null ? "" : ` in ${project}`) + (runbook === null ? "" : ` with the runbook “${runbook}”`)
+  const where = (project === null ? "" : ` in ${project}`) + (machine === null ? "" : ` on ${machine}`) + (runbook === null ? "" : ` with the runbook “${runbook}”`)
     + (words.trim() ? ` matching “${words.trim()}”` : "");
   return `No runs${where}.`;
 }

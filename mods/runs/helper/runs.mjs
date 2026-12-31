@@ -6,7 +6,9 @@
 //   node runs.mjs options --worktree <folder> [--space <id>] [--goal <text>]     the same for a goal in the person's own checkout
 //   node runs.mjs start --worktree <folder> --space <id> --existing draft|keep [--runbook <name>] [--on-default] --goal <text>
 //                                                                 only without uncommitted changes; --on-default: also on the default branch
-//   node runs.mjs list                                            the newest runs (JSON), without reports or diffs
+//   node runs.mjs start … --no-view                               opens no viewer: the answer's `viewer` has what opens one (another machine asks)
+//   node runs.mjs viewer <run>                                    the same for a run that goes: { folder, argv } (JSON)
+//   node runs.mjs list [--unless <stamp>]                         the newest runs (JSON), without reports or diffs; { same: true } when they still have that stamp
 //   node runs.mjs diff <run>                                      the size of its changes (JSON)
 //   node runs.mjs stages <run>                                    what its runbook says per stage (JSON)
 //   node runs.mjs instructions <run>                              the same as text, of the stages that are open now
@@ -39,7 +41,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { access, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG, addWorktree, defaultStart, diffStat, exec, freeName, listBranches, mainCheckout, readJson, treeProblem, treeState, worktreeRoot } from "./repos.mjs";
@@ -839,6 +841,9 @@ export function shelled(argv, shell) {
   return name === "fish" ? [shell, "-ic", "exec $argv", ...argv] : argv;
 }
 
+/** For a start from another machine: what runs it there may have no SHELL. */
+const loginShell = () => { try { return userInfo().shell; } catch { return null; } };
+
 // A viewer names itself while it shows the orchestrator. Once that is killed it ends its own terminal, also
 // when it opens only then. After ctrl+\, when the program ended by itself or when hc can't say, a plain shell
 // stays in its pane. $1: the run, $2: the orchestrator's terminal.
@@ -847,10 +852,20 @@ const VIEWER = [
   `if hc get "$2" --json | grep -q '"reason": *"killed"'; then hc kill "$HC_TERMINAL_ID"; fi`,
 ].join("; ");
 
+/** What a terminal in the run's worktree runs to show its orchestrator. */
+const viewerOf = (made, terminal) => ({ folder: made.worktree, argv: ["sh", "-c", VIEWER, "sh", made.id, terminal] });
+
+/** The run's viewer for whoever opens it, or an error when the orchestrator has ended. */
+export async function viewer(id, at = paths(), run = exec) {
+  const made = await known(folder(at, id), id), [terminal] = await live(run, "--label", "factory.run=" + id);
+  if (!terminal) throw new Error("The orchestrator has ended");
+  return viewerOf(made, terminal);
+}
+
 /** Opens a viewer in a tab of `space`, or without one opens the worktree as a space with it → the space. */
 async function view(made, terminal, { space: existing = null, focus = true }, run = exec) {
-  const argv = ["sh", "-c", VIEWER, "sh", made.id, terminal];
-  const [command, args] = existing ? ["tab.new", { space: existing, name: "Factory", folder: made.worktree, argv, focus }] : ["space.new", { folder: made.worktree, machine: "", argv, focus }];
+  const { folder, argv } = viewerOf(made, terminal);
+  const [command, args] = existing ? ["tab.new", { space: existing, name: "Factory", folder, argv, focus }] : ["space.new", { folder, machine: "", argv, focus }];
   const r = await run("herdr-app", ["do", command, JSON.stringify(args)], { timeout: 60000 });
   let opened = {};
   try { opened = JSON.parse(r.out) ?? {}; } catch {}
@@ -861,13 +876,14 @@ async function view(made, terminal, { space: existing = null, focus = true }, ru
 /**
  * Starts the orchestrator in a terminal without a pane, so closing one can't end it, and opens a viewer
  * of it → { terminal, space, detached }. When only the viewer fails, the error has the `terminal`.
- * `detached`: it has no pane of its own, so `reap` may end it.
+ * `detached`: it has no pane of its own, so `reap` may end it. `shown` false: no viewer, whoever asked opens it.
  */
-export async function launch(run, argv, { space = null, focus = true } = {}) {
-  const r = await exec("hc", ["run", "--json", "--bg", "--no-parent", "--cwd", run.worktree, "--label", "factory.run=" + run.id, "--", ...shelled(argv, process.env.SHELL)], { timeout: 60000 });
+export async function launch(run, argv, { space = null, focus = true, shown = true } = {}) {
+  const r = await exec("hc", ["run", "--json", "--bg", "--no-parent", "--cwd", run.worktree, "--label", "factory.run=" + run.id, "--", ...shelled(argv, process.env.SHELL || loginShell())], { timeout: 60000 });
   let terminal = null;
   try { terminal = JSON.parse(r.out).address ?? null; } catch {}
   if (!r.ok || !terminal) throw new Error(`hc couldn't start the orchestrator: ${r.err || r.out}`.slice(0, 300));
+  if (!shown) return { terminal, space, detached: true };
   try { return { terminal, space: await view(run, terminal, { space, focus }), detached: true }; }
   catch (e) { throw Object.assign(e, { terminal }); }
 }
@@ -982,9 +998,9 @@ export async function start(wanted, { at = paths(), config = CONFIG, check = pre
     if (base[0].split("/").pop() === "claude") argv.push("--name", id, "--add-dir", dir, "--allowedTools", `Bash(${progress}:*)`);
     await job.ready(run);
     opening = true;
-    const made = opened = await open({ ...run, dir }, argv, { space: job.space });
+    const made = opened = await open({ ...run, dir }, argv, { space: job.space, shown: !wanted.noView });
     await record(dir, { type: "launched", ...made });
-    return run;
+    return wanted.noView ? { ...run, viewer: viewerOf(run, made.terminal) } : run;
   } catch (e) {
     // No orchestrator without a run: Herdr can have opened it and failed after that. While it may live, the run stays and is going.
     if (opening) {
@@ -1024,7 +1040,7 @@ export async function stop(id, at = paths(), run = exec, wait = END_WAIT) {
 // ---------- CLI ----------
 
 const VALUES = { "--issue": "key", "--runbook": "runbook", "--goal": "goal", "--worktree": "worktree", "--space": "space", "--existing": "existing", "--root": "root", "--branch": "branch", "--folder": "folder", "--base": "base" };
-const SWITCHES = { "--again": "again", "--on-default": "onDefault" };
+const SWITCHES = { "--again": "again", "--on-default": "onDefault", "--no-view": "noView" };
 
 /** The words after `options` and `start`, from left to right: a value belongs to the option before it, also when it looks like one. */
 export function startWords(words) {
@@ -1058,7 +1074,11 @@ async function main() {
       return print(await (wanted.worktree ? handOptions({ ...wanted, goal: wanted.goal ?? "" }) : projectOptions(wanted)));
     }
     case "start": return print(await start(startWords(rest)));
-    case "list": return print({ runs: await listRuns() });
+    case "list": {
+      const runs = await listRuns(), stamp = createHash("sha256").update(JSON.stringify(runs)).digest("hex").slice(0, 16);
+      if (!rest.includes("--unless")) return print({ runs });
+      return print(flag("--unless") === stamp ? { same: true } : { stamp, runs });
+    }
     case "diff": return print({ diff: await runDiff(id) });
     case "stages": return print({ stages: await runStages(id) });
     case "instructions": return process.stdout.write((await instructions(id)) + "\n");
@@ -1082,6 +1102,7 @@ async function main() {
     }
     case "answer": return answer(id, { asked: Number(flag("--asked")), option: /^\d+$/.test(a ?? "") ? Number(a) : null });
     case "show": return show(id, { space: flag("--space") });
+    case "viewer": return print(await viewer(id));
     case "reap": return reap(id);
     case "stop": return stop(id);
     case "gates": {
@@ -1111,7 +1132,7 @@ async function main() {
       return;
     }
     case "review": return review(id, { review: a, answer: b, text: flag("--text") });
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|stage|note|finish|show|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|stage|note|finish|show|viewer|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
   }
 }
 

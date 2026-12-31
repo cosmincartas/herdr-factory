@@ -129,7 +129,7 @@ state's mark and the state in words: the current stage, `asks you`, `ready to pu
 `failed` or `stopped`. A folded machine group says how many of its runs ask you. When one of a run's agents needs you,
 a notification opens its terminal, also with the sidebar folded or hidden.
 
-A run belongs to the space it was started in. When that space is closed, it belongs to a space on this computer that is
+A run belongs to the space it was started in. When that space is closed, it belongs to a space of the same machine that is
 open in its worktree. With several runs, the newest shows.
 
 Above the terminals of a space with a run, a **strip** shows the issue, the runbook, the time, the stages and **Stop**
@@ -162,6 +162,23 @@ shows the same runs on a board, a column per state, with filters. For the select
 **Stop** (press twice) ends the run's agents, which closes what shows its orchestrator, and keeps the worktree, branch and files. Remove the worktree from the
 space's menu when you no longer need it. While one of its terminals can't be ended, the run goes on and says why: press
 Stop again. A start that fails after its terminal opened, and can't end it, also stays as a run that you can stop.
+
+## Runs on another machine
+
+With herdr-factory on two machines that Herdr connects (`hc machine ls`), each shows the other's runs, for example
+those of `jarvis` on your laptop. Install or update herdr-factory on both, at the same version.
+
+- A run of `jarvis` has its strip, its Run and Issue tabs and its line in the side bar in its space there, as on
+  `jarvis` itself. Answer, Review, Stop and Orchestrator work from either machine.
+- Start work on a project of `jarvis` in the Factory (`../factory/README.md`) makes the run there: its worktree, its
+  agents, its logins, its runbooks and its approval gates. Herdr doesn't have to be open on `jarvis`; its space opens
+  where you pressed Start. The run goes on when you close Herdr or lose the connection.
+- While `jarvis` can't be reached, its runs that were going say so, with the stage they were last seen in.
+
+Nothing is copied between the machines. The store asks `jarvis` for its list over Herdr's own connection, every 5
+seconds while a run goes there, every 15 seconds else and every minute while the window is hidden; only a list with
+news is sent. Everything about a run is done by `helper/runs.mjs` on the run's machine. A machine without herdr-factory
+is left alone.
 
 ## Settings
 
@@ -242,4 +259,6 @@ node --test mods/runs/test/*.test.mjs
 - While no pane shows the orchestrator, Herdr doesn't announce that it waits; the strip and the sidebar still say so.
 - The orchestrator's terminal isn't kept: a restart of herdr-core ends it.
 - A run that is over and has 200 newer ones leaves the list, so its hidden orchestrator isn't ended any more.
-- Runs are on this computer only, one repository each, and old run folders aren't cleaned up.
+- A run works in one repository, on one machine, and old run folders aren't cleaned up.
+- A space on another machine can't be handed over from here: do that on its own machine.
+- A run that needs you on another machine is announced here only while Herdr is connected to it.
