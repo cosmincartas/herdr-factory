@@ -197,7 +197,7 @@ The approval gates, by runbook, each with its own switch: Feature has **Specs** 
 **Fix path**. All are off until you switch one on. They count for all projects, and for runs that start later: a run
 keeps the gates it started with.
 
-The page asks `../runs/helper/runs.ts gates` when it opens and every 10 seconds, and `gates set` for each press;
+The page asks `../runs/helper/runs.mjs gates` (the built helper) when it opens and every 10 seconds, and `gates set` for each press;
 presses are saved one after the other, in their order. The settings are in `~/.config/herdr-factory/gates.json`,
 which only the helper writes. A file that can't be used is shown as an error, the switches are disabled and nothing
 is written to it.

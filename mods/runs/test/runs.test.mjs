@@ -1495,3 +1495,14 @@ test("list: an older run's entry has a hash of its stage texts that moves with a
   await make(0, working("B")); // the same time and the same first 100 characters
   assert.notEqual(await hash(), a);
 });
+
+test("an issue is found by its key, also where issues is one object; one without ref or title fails where it is used", async (t) => {
+  const w = await world(t), options = async (issues) => {
+    await writeFile(w.at.projectIssues, JSON.stringify({ version: 1, units: [{ issues }] }));
+    return projectOptions(w.on, w.deps);
+  };
+  assert.equal((await options(ISSUE)).issue.ref, ISSUE.ref);
+  await assert.rejects(options([{ ...ISSUE, ref: undefined }]), /reading 'split'/);
+  await assert.rejects(options([{ ...ISSUE, title: undefined }]), /reading 'normalize'/);
+  await assert.rejects(options([{ ...ISSUE, key: "other" }]), /isn't in the project's issues: refresh the issues/);
+});

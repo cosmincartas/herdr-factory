@@ -189,7 +189,7 @@ those of `jarvis` on your laptop. Install or update herdr-factory on both, at th
 
 Nothing is copied between the machines. The store asks `jarvis` for its list over Herdr's own connection, every 5
 seconds while a run goes there, every 15 seconds else and every minute while the window is hidden; only a list with
-news is sent. Everything about a run is done by `helper/runs.ts` on the run's machine. A machine without herdr-factory
+news is sent. Everything about a run is done by the built `helper/runs.mjs` on the run's machine. A machine without herdr-factory
 is left alone.
 
 ## Settings

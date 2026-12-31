@@ -4,10 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, cp, mkdir, mkdtemp, readFile, rm, utimes } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { instructions, listRuns, paths, report, runReviews, runStages, runTexts } from "../helper/runs.ts";
+import { instructions, listRuns, paths, report, runReviews, runStages, runTexts, stop } from "../helper/runs.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures/old-runs"), RUNS = ["going", "stopped", "first"];
 const KINDS = ["answer", "check", "finish", "gate", "launched", "note", "review", "stage", "stop"];
@@ -73,4 +73,15 @@ test("old runs: a judged move doesn't decide on a line that is no object", async
   const before = await w.events("going");
   await assert.rejects(report("going", { type: "stage", stage: "review", state: "working" }, w.at), new RegExp(`line that can't be read \\(line ${before.length}\\): finish needs-you`));
   assert.deepEqual(await w.events("going"), before);
+});
+
+test("old runs: a run.json without stages isn't listed, but can still be noted and stopped", async (t) => {
+  const w = await old(t), path = join(w.at.runs, "first", "run.json");
+  const { stages, ...partial } = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify(partial));
+  assert.equal(await w.listed("first"), undefined);
+  await report("first", { type: "note", text: "One more." }, w.at);
+  await stop("first", w.at, async () => ({ ok: true, out: '{"terminals":[]}' }));
+  assert.deepEqual((await w.events("first")).slice(-2).map((l) => JSON.parse(l).type), ["note", "stop"]);
+  await assert.rejects(report("first", { type: "stage", stage: stages[0], state: "working" }, w.at), TypeError);
 });

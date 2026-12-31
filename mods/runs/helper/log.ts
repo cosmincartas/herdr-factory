@@ -21,8 +21,8 @@ export type LogEvent =
 /** An event to write: `append` gives it the time. */
 export type NewEvent = LogEvent extends infer E ? (E extends LogEvent ? Omit<E, "at"> & { at?: number } : never) : never;
 
-// Only as far as every version wrote it: without stages no run was ever listed.
-const isMade = (x: unknown): x is Made => isObject(x) && Array.isArray(x.stages);
+// No field is checked: a partial run.json can still be stopped or noted. What needs one (stages) finds out itself.
+const isMade = (x: unknown): x is Made => isObject(x);
 // A kind or a field can be another version's, or be missing: no more than this is sure, and a line is never dropped for it.
 const isEvent = (x: unknown): x is LogEvent => isObject(x);
 

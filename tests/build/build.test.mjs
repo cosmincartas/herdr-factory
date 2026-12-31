@@ -307,6 +307,22 @@ test("build: a .ts helper that can't be built fails the build and changes nothin
   assert.deepEqual(await tree(join(c.repo, "dist")), before);
 });
 
+test("build: a helper's import() with a template literal is renamed like any other, or fails the build", async (t) => {
+  const c = await built(t), file = "mods/runs/helper/log.ts", was = await read(c, file);
+  await writeFile(join(c.repo, file), was + "export const later = () => import(`./gates.ts`);\n");
+  const r = build(c);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok((await read(c, "dist/mods/runs/helper/log.mjs")).endsWith("import(`./gates.mjs`);\n"));
+  const before = await tree(join(c.repo, "dist"));
+  for (const spec of ["`../../../shared/runs/contract.ts`", "`./${name}.ts`"]) {
+    await writeFile(join(c.repo, file), was + `export const later = (name: string) => import(${spec});\n`);
+    const failed = build(c);
+    assert.notEqual(failed.status, 0, spec);
+    assert.match(failed.stderr, /log\.ts imports .*its own helper\/ folder/, spec);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, spec);
+  }
+});
+
 test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {
   const c = await built(t), skills = join(c.repo, "skills/runbooks"), home = join(c.repo, "..", "home");
   for (const file of (await readdir(join(c.repo, "mods"), { recursive: true })).filter((f) => /(^|\/)helper\/.*\.mjs$|^acp-view\/bridge\/[^/]*\.mjs$/.test(f))) {

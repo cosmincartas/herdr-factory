@@ -67,7 +67,7 @@ function stripped(path) {
   const places = [...new Map(requests.map((r) => [r.start, r])).values()].sort((a, b) => b.start - a.start);
   let out = code;
   for (const { start, end } of places) {
-    const [, , from] = /^(["'])([./].*\.ts)\1$/.exec(code.slice(start, end)) ?? [];
+    const [, , from] = /^(["'`])([./].*\.ts)\1$/.exec(code.slice(start, end)) ?? [];
     if (!from) continue;
     const beside = /^\.\/([^/]+)\.ts$/.exec(from)?.[1];
     if (!beside || !present(join(dirname(path), beside + ".ts"))) {
