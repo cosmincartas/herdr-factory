@@ -8,7 +8,7 @@ pieces do, and how to install them, is in [README.md](README.md). Linux only (`f
 Needs Node.js 22.12 or later with npm (22.15 for the tests), git and ripgrep; `watch.sh` also needs `inotify-tools`.
 
 ```sh
-npm ci --ignore-scripts   # root packages: Rolldown, pinned exactly
+npm ci --ignore-scripts --include=dev   # root packages: Rolldown, pinned exactly
 npm run build             # node build.mjs [name…]: mods/<name>/ to dist/mods/<name>/, all mods without a name
 ./watch.sh                # builds, then rebuilds the mod you save in and touches its link, so Herdr reloads it
 ./install.sh              # packages when node_modules differs from the lockfile, build, then links dist/mods/<name>
@@ -78,15 +78,17 @@ symlink; the bundle removes both limits. `dist/` is ignored by git and never edi
   `router.js` keeps state in it.
 - **Copied** as they are, with their mode: everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,
   `hooks/`, `bin/`, `bridge/`, fonts and their licences, scripts). **Not copied**: tests, `jsconfig.json`, README files,
-  `node_modules`, hidden files, and what Herdr writes (`gpui-kit.d.ts`, `*.error`).
+  `node_modules`, hidden files and folders, and what Herdr writes (`gpui-kit.d.ts`, `*.error`).
 - **A rebuild is safe for what runs.** It never empties `dist/`, writes a file beside its place and renames it, leaves an
   unchanged file alone, and removes only what the last build wrote (`dist/manifest.json`), so a file whose source is gone
-  goes, and `acp-view/bridge/node_modules`, `gpui-kit.d.ts` and `*.error` stay. A failed build changes nothing in
-  `dist/`; one killed during the renames leaves whole files of two builds, which the next build repairs.
+  goes, and `acp-view/bridge/node_modules`, `gpui-kit.d.ts` and `*.error` stay. A build that fails before the renames
+  (a source error, an unknown import, a full disk while writing) changes no file in `dist/`. One that fails or is killed
+  during the renames leaves whole files of two builds, and the manifest then lists the old and the new paths; the next
+  build repairs it.
   One build runs at a time (`flock` on the repository folder).
 - **Herdr writes its editor types** (`gpui-kit.d.ts`, and `jsconfig.json`) into the folder it is linked to, which is
-  `dist/mods/<name>/` now, not `mods/<name>/`. A source folder has none on a clean clone: for types in an editor, copy
-  `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it), until `types/` exists.
+  `dist/mods/<name>/` now, not `mods/<name>/`. A source folder keeps its tracked `jsconfig.json` but has no `gpui-kit.d.ts` on a clean
+  clone: for types in an editor, copy `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it), until `types/` exists.
 - **The bridge's packages** of `acp-view` are installed on first use, in `dist/mods/acp-view/bridge/`; a build keeps them.
 - `mods/factory-tabs/install.js` (the Factory button) finds the repository from the real path of its own link, `dist/mods/`
   or an old `mods/` one, and starts `install.sh` with Node found as `nodePath` does.

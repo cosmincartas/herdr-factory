@@ -14,16 +14,26 @@ command -v flock >/dev/null || { echo "watch.sh needs flock (util-linux)" >&2; e
 command -v node >/dev/null || { echo "watch.sh needs Node.js 22.12 or later" >&2; exit 1; }
 echo "Watching $repo/{layouts,mods} -> $home"
 
-# Builds the named mods (all without a name) and touches the link of each one whose files in dist/ changed.
-# One build at a time with install.sh and the Factory button: build.mjs itself doesn't lock.
-build() {
+# Builds the named mods (all without a name) and touches the link of each one whose files in dist/ changed; fails when
+# the build does. One build at a time with install.sh and the Factory button: build.mjs itself doesn't lock.
+try_build() {
   local out name
-  out="$(flock "$repo" node "$repo/build.mjs" "$@")" || { echo "$(date +%T) not built: fix it and save again"; return 0; }
+  out="$(flock "$repo" node "$repo/build.mjs" "$@")" || return 1
   while read -r _ name; do
     [ -n "$name" ] || continue
     if [ -L "$home/mods/$name" ]; then touch -h "$home/mods/$name"; echo "$(date +%T) reload mods/$name"
     else echo "$(date +%T) built  mods/$name (not linked: ./install.sh)"; fi
   done <<<"$out"
+}
+# One broken mod fails the whole build, so the mods saved with it are built one by one: the good ones arrive.
+build() {
+  local name
+  try_build "$@" && return 0
+  if [ "$#" -gt 1 ]; then
+    for name in "$@"; do try_build "$name" || echo "$(date +%T) not built: mods/$name, fix it and save again"; done
+  else
+    echo "$(date +%T) not built: fix it and save again"
+  fi
 }
 build
 

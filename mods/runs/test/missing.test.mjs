@@ -23,13 +23,16 @@ async function world(t, { to = "dist/mods", exec = null, env = null } = {}) {
   await mkdir(join(app, "mods"), { recursive: true });
   await mkdir(join(repo, to, "factory-tabs"), { recursive: true }); // an empty folder is enough to find the repository by
   await symlink(join(repo, to, "factory-tabs"), join(app, "mods/factory-tabs"));
-  const w = { repo, home, app, ran: [], overlays: [], notes: [], cx: fakeCx() };
+  const w = { repo, home, app, bin: c.bin, env: c.env, npm: c.npm, ran: [], overlays: [], notes: [], cx: fakeCx() };
+  // What a login shell says: Node in a folder that has a fake npm and no other, never the real one (it would empty the checkout's node_modules).
+  const shells = new Set(["/bin/sh", "/bin/zsh", "/bin/bash"]);
   resetHost({
     appHome: () => app, shared: (k) => memory[k], setShared: (k, v) => { memory[k] = v; }, knownAgents: async () => [], keys: () => [],
     readTextFile: (path) => readFile(path, "utf8").catch(() => null),
     run: (name, args) => { w.ran.push(args ? [name, args] : [name]); }, openOverlay: (spec) => { w.overlays.push(spec); }, notify: (n) => { w.notes.push(n); },
-    exec: exec?.(w) ?? ((cmd, args) => new Promise((done) => execFile(cmd, args, { env: { ...(env ?? c.env), HOME: home } },
-      (e, stdout, stderr) => done({ code: e ? e.code ?? 1 : 0, stdout, stderr })))),
+    exec: exec?.(w) ?? ((cmd, args) => shells.has(cmd) ? Promise.resolve({ code: 0, stdout: join(c.bin, "node") + "\n", stderr: "" })
+      : new Promise((done) => execFile(cmd, args, { env: { ...(env ?? c.env), HOME: home } },
+        (e, stdout, stderr) => done({ code: e ? e.code ?? 1 : 0, stdout, stderr })))),
   });
   return w;
 }
@@ -50,9 +53,9 @@ test("missing: with a PATH that has no Node.js it finds it through the login she
   const w = await world(t, { exec: (w) => (cmd, args) => {
     if (cmd === "/bin/sh") return Promise.resolve({ code: 1, stdout: "", stderr: "" });
     if (cmd === "/bin/zsh") return Promise.reject(new Error("no zsh"));
-    if (cmd === "/bin/bash") return Promise.resolve({ code: 0, stdout: "motd\n" + process.execPath + "\n", stderr: "" });
+    if (cmd === "/bin/bash") return Promise.resolve({ code: 0, stdout: "motd\n" + join(w.bin, "node") + "\n", stderr: "" });
     started.push(args);
-    return new Promise((done) => execFile(cmd, args, { env: { PATH: tools, HOME: w.home } }, (e, stdout, stderr) => done({ code: e ? e.code ?? 1 : 0, stdout, stderr })));
+    return new Promise((done) => execFile(cmd, args, { env: { ...w.env, PATH: tools, HOME: w.home } }, (e, stdout, stderr) => done({ code: e ? e.code ?? 1 : 0, stdout, stderr })));
   } });
   // A PATH with what install.sh uses, and no node.
   const tools = join(w.home, "tools");
@@ -62,7 +65,8 @@ test("missing: with a PATH that has no Node.js it finds it through the login she
   }
   await command("install:factory");
   assert.equal(started.length, 1);
-  assert.deepEqual(started[0].slice(3), [w.app, "", dirname(process.execPath)]);
+  assert.deepEqual(started[0].slice(3), [w.app, "", w.bin]);
+  assert.deepEqual(w.npm(), [], "the packages were there: the fake npm was not needed, and no other npm can be reached");
   assert.equal(w.notes[0].level, "success", w.notes[0].body);
   assert.equal(await readlink(join(w.app, "mods/factory")), join(w.repo, "dist/mods/factory"));
   assert.ok(existsSync(join(w.repo, "dist/mods/factory/mod.json")), "it was built");

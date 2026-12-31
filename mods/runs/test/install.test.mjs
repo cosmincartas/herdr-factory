@@ -3,12 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { checkout } from "../../../tests/checkout.mjs";
+import { checkout, source } from "../../../tests/checkout.mjs";
 
 const bash = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
 
@@ -121,7 +121,8 @@ test("install: a build that can't be made ends it with the reason, and every lin
   w.install();
   const made = await links(w), dist = await tree(join(w.repo, "dist"));
   await writeFile(join(w.repo, "mods/issues/plain.js"), (await readFile(join(w.repo, "mods/issues/plain.js"), "utf8")) + "\nconst = ;\n");
-  await writeFile(join(w.repo, "mods/md-preview/main.js"), (await readFile(join(w.repo, "mods/md-preview/main.js"), "utf8")) + "\nglobalThis.x = 1;\n");
+  // A change that would build, in a mod that sorts before the broken one: none of it is published.
+  await writeFile(join(w.repo, "mods/acp-view/main.js"), (await readFile(join(w.repo, "mods/acp-view/main.js"), "utf8")) + "\nglobalThis.x = 1;\n");
   await rm(join(w.app, "mods/runs")); // a link install.sh would make again, were the build good
   const gap = await links(w);
   const broken = w.run();
@@ -130,6 +131,24 @@ test("install: a build that can't be made ends it with the reason, and every lin
   assert.deepEqual(await tree(join(w.repo, "dist")), dist);
   assert.deepEqual(await links(w), gap, "no link is made or moved after a failed build");
   assert.notDeepEqual(gap, made);
+});
+
+test("install: the packages are installed with the dev ones, also in a shell with NODE_ENV=production", async (t) => {
+  const w = await fresh(t, { packages: false }), r = w.run([], { NODE_ENV: "production" });
+  assert.equal(r.status, 0, r.stderr); // the fake npm, like the real one, would leave Rolldown out without --include=dev
+  assert.match(w.npm()[0], /^ci .*--include=dev/);
+  assert.match(await readFile(join(source, "test.sh"), "utf8"), /package-lock\.json \] \|\| npm ci [^\n]*--include=dev/);
+});
+
+test("install: a package folder that is gone is installed again, though npm's record says it is there", async (t) => {
+  const w = await fresh(t, { packages: false });
+  await cp(join(source, "node_modules"), join(w.repo, "node_modules"), { recursive: true }); // a copy: the fake npm may delete it
+  assert.equal(w.run().status, 0);
+  assert.deepEqual(w.npm(), [], "nothing is missing: no npm");
+  await rm(join(w.repo, "node_modules/rolldown"), { recursive: true });
+  const r = w.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(w.npm().length, 1);
 });
 
 test("install --dry-run changes nothing and needs neither node nor npm, and says what it would do", async (t) => {

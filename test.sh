@@ -9,7 +9,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 unset GH_TOKEN GITHUB_TOKEN # a test checks logins without them
 
 # npm ci empties node_modules first, so only when the lockfile is newer than what is installed.
-[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --ignore-scripts --no-audit --no-fund || exit 1
+[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --ignore-scripts --include=dev --no-audit --no-fund || exit 1
 
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

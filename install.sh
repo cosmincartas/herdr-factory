@@ -57,16 +57,19 @@ if [ -z "$dry" ]; then
   # One install or build at a time (the Factory button, watch.sh, a terminal): npm ci twice in one folder breaks node_modules.
   # The kernel drops the lock when this ends, however it ends. Only this layer locks: build.mjs doesn't.
   exec 9<"$repo"; flock 9
-  # npm's own record of what is installed against the lockfile, so a second run needs no network.
+  # npm's own record of what is installed against the lockfile, and the packages' folders being there, so a second run
+  # needs no network.
   packages_ok() {
     node -e '
       const fs = require("fs"), read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")).packages; } catch {} };
-      const want = read(process.argv[1] + "/package-lock.json"), got = read(process.argv[1] + "/node_modules/.package-lock.json") ?? {};
-      process.exit(want && Object.entries(want).every(([k, p]) => !k || p.optional || got[k]?.version === p.version)
-        && Object.entries(got).every(([k, p]) => want[k]?.version === p.version) ? 0 : 1)' "$repo"
+      const dir = process.argv[1], here = (k) => fs.existsSync(dir + "/" + k);
+      const want = read(dir + "/package-lock.json"), got = read(dir + "/node_modules/.package-lock.json") ?? {};
+      process.exit(want && Object.entries(want).every(([k, p]) => !k || p.optional || (got[k]?.version === p.version && here(k)))
+        && Object.entries(got).every(([k, p]) => want[k]?.version === p.version && here(k)) ? 0 : 1)' "$repo"
   }
   if ! packages_ok; then
-    ( cd "$repo" && npm ci --ignore-scripts --no-audit --no-fund >&2 ) ||
+    # --include=dev: Rolldown is a dev dependency, which a shell with NODE_ENV=production would leave out.
+    ( cd "$repo" && npm ci --ignore-scripts --include=dev --no-audit --no-fund >&2 ) ||
       { echo "install.sh: npm ci failed (no network?). The mods stay as they were built last." >&2; exit 1; }
   fi
   node "$repo/build.mjs"

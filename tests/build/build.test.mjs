@@ -53,13 +53,15 @@ test("build: a mod's built files import only its own folder and Herdr's modules;
 
 test("build: an unknown import, a syntax error or a missing file fails it, names the file, and changes nothing in dist", async (t) => {
   const c = await built(t), before = await tree(join(c.repo, "dist"));
-  // A change that would build, in another mod: a failed build writes none of it.
-  await edit(c, "mods/md-preview/main.js", (s) => s + "\nglobalThis.other = 1;\n");
+  // A change that would build, in a mod that sorts before the broken one: a failed build writes none of it.
+  await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n");
   const breaks = [
     ["an unknown bare import", "mods/issues/main.js", 'import pad from "left-pad";\nglobalThis.pad = pad;\n', /left-pad/],
     ["a Node module", "mods/issues/main.js", 'import fs from "node:fs";\nglobalThis.fs = fs;\n', /node:fs/],
     ["a syntax error", "mods/issues/plain.js", "\nconst = ;\n", /mods\/issues\/plain\.js:\d+/],
     ["a missing file", "mods/issues/main.js", 'import "./nope.js";\n', /nope\.js/],
+    // Rolldown would find it in node_modules and bundle it, with no warning.
+    ["a package that resolves", "mods/issues/main.js", 'import { exactRegex } from "@rolldown/pluginutils";\nglobalThis.re = exactRegex;\n', /@rolldown\/pluginutils/],
   ];
   for (const [what, file, add, said] of breaks) {
     const was = await read(c, file);
@@ -136,6 +138,71 @@ test("build: a failure while writing removes the staged files and changes no fil
   } finally { await chmod(locked, 0o755); }
   const files = (rows) => rows.filter((r) => r[1] === "file"); // a folder's time changes when a staged file comes and goes
   assert.deepEqual(files(await tree(dist)), files(before));
+});
+
+const files = (rows) => rows.filter((r) => r[1] === "file");
+
+test("build: a source folder it can't read fails the build, and nothing of dist/ goes with it", async (t) => {
+  const c = await built(t), before = files(await tree(join(c.repo, "dist")));
+  for (const path of ["mods/acp-view/fonts", "mods"]) {
+    await chmod(join(c.repo, path), 0);
+    try {
+      const r = build(c);
+      assert.notEqual(r.status, 0, path);
+      assert.match(r.stderr, /EACCES/, path);
+    } finally { await chmod(join(c.repo, path), 0o755); }
+    assert.deepEqual(files(await tree(join(c.repo, "dist"))), before, path + ": every file is still there");
+  }
+});
+
+test("build: a manifest that isn't mods with lists of plain paths counts as none, and nothing is removed for it", async (t) => {
+  const c = await built(t), victim = join(c.repo, "dist/victim.txt"), manifest = join(c.repo, "dist/manifest.json");
+  await writeFile(victim, "mine");
+  await mkdir(join(c.repo, "mods/constructor"));
+  await writeFile(join(c.repo, "mods/constructor/mod.json"), "{}\n");
+  for (const bad of ["null", "[]", '"runs"', '{"runs":"main.js"}', '{"runs":["../../victim.txt"]}', '{"runs":["/etc/passwd"]}',
+    '{"runs":["a//b"]}', '{"../x":["a"]}', '{"runs":["main.js"],"issues":["../../victim.txt"]}', '{"constructor":["../../victim.txt"]}']) {
+    await writeFile(manifest, bad);
+    const r = build(c);
+    assert.equal(r.status, 0, bad + "\n" + r.stderr);
+    assert.equal(await readFile(victim, "utf8"), "mine", bad);
+    const now = JSON.parse(await readFile(manifest, "utf8"));
+    assert.ok(Array.isArray(now.runs) && Array.isArray(now.constructor) && Object.hasOwn(now, "constructor"), bad + ": written again");
+  }
+});
+
+test("build: files killed in the middle of the renames are still removed by the next build once their source is gone", async (t) => {
+  const c = await built(t), dist = (path) => join(c.repo, "dist/mods", path);
+  await writeFile(join(c.repo, "mods/acp-view/new.svg"), "<svg/>"); // renamed first: acp-view comes before runs
+  await rm(dist("runs/mod.json"));
+  await mkdir(dist("runs/mod.json/in"), { recursive: true }); // a rename onto it fails
+  const r = build(c);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /two builds/);
+  assert.ok(await exists(dist("acp-view/new.svg")), "it was published");
+  await rm(join(c.repo, "mods/acp-view/new.svg")); // the branch is switched back
+  await rm(dist("runs/mod.json"), { recursive: true });
+  assert.equal(build(c).status, 0);
+  assert.ok(!await exists(dist("acp-view/new.svg")), "it is removed, though neither the sources nor the last complete build knew it");
+  assert.ok(await exists(dist("runs/mod.json")));
+});
+
+test("build: with any umask, a build that changes nothing changes nothing", async (t) => {
+  const c = await checkout(t), dist = join(c.repo, "dist"), run = () => spawnSync("sh", ["-c", 'umask 002; exec "$0" "$@"', process.execPath, join(c.repo, "build.mjs")],
+    { cwd: c.repo, env: c.env, encoding: "utf8" });
+  assert.equal(run().status, 0);
+  const before = await tree(dist), again = run();
+  assert.deepEqual([again.status, again.stdout, await tree(dist)], [0, "", before]);
+});
+
+test("build: nothing is copied from a hidden folder", async (t) => {
+  const c = await checkout(t);
+  for (const path of ["mods/issues/.cache/state.json", "mods/issues/helper/.git/config"]) {
+    await mkdir(dirname(join(c.repo, path)), { recursive: true });
+    await writeFile(join(c.repo, path), "x");
+  }
+  assert.equal(build(c).status, 0);
+  assert.deepEqual((await readdir(join(c.repo, "dist/mods/issues"), { recursive: true })).filter((f) => /(^|\/)\./.test(f)), []);
 });
 
 test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {

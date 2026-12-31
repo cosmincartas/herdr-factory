@@ -6,7 +6,7 @@
 // build wrote: only that is ever removed, whatever else lives in dist (the bridge's node_modules, Herdr's types).
 // Callers take the lock (install.sh, watch.sh, npm run build): two builds at once would race on the same files.
 import { rolldown } from "rolldown";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync }
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync }
   from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
@@ -18,26 +18,39 @@ const EXTERNAL = ["herdr", "gpui-kit", "gpui-base", "websocket"];
 const SKIP = /^test\/|(^|\/)(\.[^/]*|README\.md|jsconfig\.json|gpui-kit\.d\.ts|[^/]*\.error)$/;
 const STAGED = /^\..*\.tmp$/;
 
-/** The files below dir, as paths from it; never inside node_modules. */
+// Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
+const missing = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
+const present = (path) => { try { statSync(path); return true; } catch (e) { if (missing(e)) return false; throw e; } };
+const readdirOr = (dir) => { try { return readdirSync(dir, { withFileTypes: true }); } catch (e) { if (missing(e)) return []; throw e; } };
+
+/** The files below dir, as paths from it; never inside node_modules, nor a hidden folder. */
 function* walk(dir, at = "") {
-  let found;
-  try { found = readdirSync(join(dir, at), { withFileTypes: true }); } catch { return; }
-  for (const e of found) {
+  for (const e of readdirOr(join(dir, at))) {
     const rel = at ? at + "/" + e.name : e.name;
     if (!e.isDirectory()) yield rel;
-    else if (e.name !== "node_modules") yield* walk(dir, rel);
+    else if (e.name !== "node_modules" && !e.name.startsWith(".")) yield* walk(dir, rel);
   }
 }
+
+// Bare imports are refused before Rolldown looks for them in node_modules: only Herdr's four are allowed.
+const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
+  if (/^[./\0]/.test(source)) return null; // a path, an entry (absolute) or Rolldown's own
+  if (!EXTERNAL.includes(source)) {
+    throw new Error((importer ? relative(root, importer) : "an entry") + " imports " + source + ": a mod may import only "
+      + EXTERNAL.join(", ") + " and its own files");
+  }
+  return { id: source, external: true };
+} };
 
 /** What dist/mods/<name>/ must hold: a Map of path → { data, mode }. */
 async function plan(name) {
   const dir = join(SRC, name), files = new Map(), input = {};
-  for (const entry of ["main", "link"]) if (existsSync(join(dir, entry + ".js"))) input[entry] = join(dir, entry + ".js");
+  for (const entry of ["main", "link"]) if (present(join(dir, entry + ".js"))) input[entry] = join(dir, entry + ".js");
   let bundled = new Set();
   if (Object.keys(input).length) { // a mod of assets only has nothing to bundle
     const entries = new Set(Object.values(input)), warnings = [];
     // Neutral platform: "fs" and "node:fs" warn like any other unknown import, and nothing from npm comes in by accident.
-    const bundle = await rolldown({ input, cwd: root, external: EXTERNAL, platform: "neutral", tsconfig: false,
+    const bundle = await rolldown({ input, cwd: root, external: EXTERNAL, platform: "neutral", tsconfig: false, plugins: [herdrOnly],
       onLog: (level, log) => { if (level === "warn") warnings.push(log.message); } });
     try {
       const { output } = await bundle.generate({ format: "es", minify: false, minifyInternalExports: false,
@@ -69,21 +82,39 @@ const same = (to, f) => {
     return (s.mode & 0o777) === f.mode && s.size === f.data.length && readFileSync(to).equals(f.data);
   } catch { return false; }
 };
-const folders = (dir) => {
-  try { return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; }
-};
+const NAME = /^[\w-][\w.-]*$/;
 
-let manifest = {};
-try { manifest = JSON.parse(readFileSync(MANIFEST, "utf8")); } catch { /* none or broken: nothing is removed; this build writes it */ }
-// Without names: the mods there are, and those only the last build knew (their built files go).
-const names = process.argv.length > 2 ? process.argv.slice(2) : [...new Set([...folders(SRC), ...Object.keys(manifest)])].sort();
+/** What the last build wrote: { mod: [paths] }, or nothing when the file is missing or not exactly that (so nothing is removed). */
+function lastBuild() {
+  let found;
+  try { found = JSON.parse(readFileSync(MANIFEST, "utf8")); } catch { return Object.create(null); }
+  const plain = (p) => typeof p === "string" && p !== "" && !p.startsWith("/") && !p.split("/").some((s) => s === "" || s === "." || s === "..");
+  const ok = found && typeof found === "object" && !Array.isArray(found)
+    && Object.entries(found).every(([k, v]) => NAME.test(k) && Array.isArray(v) && v.every(plain));
+  return Object.assign(Object.create(null), ok ? found : {}); // no inherited names: a mod may be called "constructor"
+}
+
+/** Writes the manifest beside its place and renames it, unless it is as it should be. */
+function publish(data) {
+  const text = Buffer.from(JSON.stringify(data, null, 1) + "\n");
+  if (same(MANIFEST, { data: text, mode: 0o644 })) return;
+  mkdirSync(dirname(MANIFEST), { recursive: true });
+  writeFileSync(MANIFEST + ".tmp", text);
+  chmodSync(MANIFEST + ".tmp", 0o644);
+  renameSync(MANIFEST + ".tmp", MANIFEST);
+}
+
 const staged = [];
 let applying = false;
 try {
-  const bad = names.find((n) => !/^[\w-][\w.-]*$/.test(n));
+  const manifest = lastBuild();
+  // Without names: the mods there are, and those only the last build knew (their built files go).
+  const names = process.argv.length > 2 ? process.argv.slice(2)
+    : [...new Set([...readdirOr(SRC).filter((e) => e.isDirectory()).map((e) => e.name), ...Object.keys(manifest)])].sort();
+  const bad = names.find((n) => !NAME.test(n));
   if (bad) throw new Error(bad + " is not a mod name");
   const plans = new Map();
-  for (const name of names) plans.set(name, existsSync(join(SRC, name)) ? await plan(name) : new Map());
+  for (const name of names) plans.set(name, present(join(SRC, name)) ? await plan(name) : new Map());
 
   const gone = [], changed = new Set();
   for (const [name, files] of plans) {
@@ -101,6 +132,11 @@ try {
     writeFileSync(w.tmp, w.data);
     chmodSync(w.tmp, w.mode); // the mode of writeFileSync is cut by the umask
   }
+  // Before the first rename, a manifest of the old and the new paths: a build killed from here on still knows every file
+  // that may be in dist, even if its source is gone when the next build runs.
+  const both = Object.assign(Object.create(null), manifest);
+  for (const [name, files] of plans) both[name] = [...new Set([...(manifest[name] ?? []), ...files.keys()])].sort();
+  publish(both);
   applying = true;
   for (const w of staged) { renameSync(w.tmp, w.to); changed.add(w.name); }
   for (const { name, rel } of gone) {
@@ -111,12 +147,7 @@ try {
     }
   }
   for (const [name, files] of plans) { if (files.size) manifest[name] = [...files.keys()].sort(); else delete manifest[name]; }
-  const text = Buffer.from(JSON.stringify(manifest, null, 1) + "\n");
-  if (!same(MANIFEST, { data: text, mode: 0o644 })) {
-    mkdirSync(dirname(MANIFEST), { recursive: true });
-    writeFileSync(MANIFEST + ".tmp", text);
-    renameSync(MANIFEST + ".tmp", MANIFEST);
-  }
+  publish(manifest);
   for (const name of changed) console.log("built " + name);
 } catch (e) {
   for (const w of staged) rmSync(w.tmp, { force: true });
