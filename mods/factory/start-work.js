@@ -132,7 +132,7 @@ class StartWork {
     const i = this.info, chosen = this.chosen(), going = i?.going, to = going && !this.busy ? this.there() : null;
     const from = this.from.usable(i) ? this.from.current(i) : null;
     const { machine } = this, gates = gatesText(chosen); // read-only: Configuration switches them, on the run's own machine
-    const where = chosen && (machine ? chosen.folder : tilde(chosen.folder ?? "")), branch = `${chosen?.branch}${from ? `, from ${short(from.name)}` : ""}`;
+    const where = tilde(chosen?.folder ?? "", machine), branch = `${chosen?.branch}${from ? `, from ${short(from.name)}` : ""}`;
     const line = (id, el) => el.id(id).flex_none().text_size(12);
     const quiet = (text) => div().text_color(t.muted).child(text);
     const card = (r) => {
@@ -156,7 +156,7 @@ class StartWork {
         .when(!!gates, (el) => el.child(line("start-gates", chosen.gatesError ? errorLine(t, gates) : quiet(gates + (machine ? ` The gates are set on ${machine}.` : "")))))
         .when(!!i.root.problem, (el) => el
           .child(line("start-root", errorLine(t, i.root.problem)))
-          .when(!machine, (x) => x.child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx))))))
+          .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))
         .when(!!going, (el) => el.child(line("start-going", warnLine(t, `Run ${going} is already working on this issue. Starting makes a second one.`))))
         .children(i.missing.map((text, k) => line("start-missing-" + k, errorLine(t, text)))))
       .when(this.looking, (el) => el.child(line("start-looking", quiet("Looking up the runbooks and the branch…"))))

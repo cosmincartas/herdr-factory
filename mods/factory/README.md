@@ -60,7 +60,7 @@ at the top closes the screen and lists them in a dialog.
 
 ## Projects
 
-A project is one repository on this computer, its **root workspace**, and the places its issues come
+A project is one repository, its **root workspace**, and the places its issues come
 from: GitHub repositories (`owner/repo`) and Jira project keys. A project has the tabs **Issues**
 and **Setup**; Setup renames it, changes the root, adds and removes issue sources, and removes it.
 Removing only forgets the project: no folder, space or login is touched.
@@ -69,13 +69,14 @@ Removing only forgets the project: no folder, space or login is touched.
 **Choose folder…** asks for a folder; the dialog shows it and where its issues would come from: the root's GitHub
 repository (`origin` when that is on GitHub, else the first remote that is), or that it has none. **Add project** has git
 look again, saves the project and opens its Setup. A new project is named after the repository's folder, and its root
-is the repository's main checkout, also when you chose a subfolder or a linked worktree.
+is the repository's main checkout, also when you chose a subfolder or a linked worktree. With another machine that has
+herdr-factory, **Machine** says on which one the project is added: that of the page you are on, until you pick another.
 
 A folder outside git, or of a repository that a project already has, is refused in the dialog and nothing is saved.
 Enter is **Add project**. Escape and **Cancel** close the dialog without saving, also while git looks; once the file is
 being written they wait for it.
 
-**Change…** offers the repositories of the open spaces on this computer, and **Choose folder…**. Git looks at what you
+**Change…** offers the repositories of the open spaces on the project's machine, and **Choose folder…**. Git looks at what you
 pick again before it is saved, and only one pick is taken at a time.
 
 ### Projects of other machines
@@ -85,8 +86,12 @@ issues are fetched there, with that machine's logins, and **Start work** runs th
 another machine"). The Dashboard has the runs of all machines: a card says which other machine it is on, and
 **Machine** shows those of one.
 
-You change such a project, its approval gates and its Jira login in the Factory of its own machine. While the machine
-can't be reached, its issues stay as they were and Start work is off.
+**+** and **Setup** work for them as for this computer's: the project is written to that machine's file, and its git
+looks at the folders. The system's folder picker only shows this computer, so there you pick a repository of the spaces
+open on that machine, or type a path (`~/` is the home folder there).
+
+You change its approval gates and its Jira login in the Factory of its own machine. While the machine can't be reached,
+its issues stay as they were, Start work is off, and a change to a project is refused with the reason.
 
 ## Issues
 

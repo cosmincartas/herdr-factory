@@ -41,7 +41,11 @@ header lines are rules:
 
 - Start agents only through the `shepherd` skill, at most 3 at a time. Name each by its role (`reviewer`, `worker-api`)
   and give it its own `agents/<name>/`. Give it your own statement of the task.
-- Read a result and the diff before you rely on them. Leave reading the code to a `scout`.
+- Check a result before you rely on it, and keep your own context small. Ask each agent to start its result file with a
+  section `## Short`, at most a line per item with its ID, and to put the rest after a line `## Full`, each item under a
+  line `### <ID>`. Read the first (`sed '/^## Full$/q' <file>`), and of the rest only the item that is in doubt
+  (`awk '/^##/{p=($2=="<ID>")} p' <file>`), never all of it. Give the next agent paths and IDs, not the text again. Leave
+  reading the code to a `scout`, and whole diffs to the `reviewer`.
 - In a runbook that changes files, you make the commits, by the repository's conventions. Commit a worker's change before
   it is reviewed, and each round of corrections separately.
 - A technical question that you can't settle goes to an `oracle`, in any stage.

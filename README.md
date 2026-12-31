@@ -87,7 +87,7 @@ replaces that isn't a link is moved to
 ### On more than one machine
 
 Install it on each machine that should run or show factory runs, at the same version, and connect them with
-`hc machine add`. Each then shows the other's projects and runs and can start work there: see
+`hc machine add`. Each then shows the other's projects and runs, can add and change its projects and start work there: see
 [mods/runs/README.md](mods/runs/README.md#runs-on-another-machine).
 
 ### Update

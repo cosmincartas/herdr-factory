@@ -91,7 +91,7 @@ function lines(view, t, project, units, left) {
   const line = (id, el) => h_flex().id(id).flex_none().gap(8).items_center().px(10).py(4).mb(4).rounded(6).bg(t.raised).text_size(12)
     .child(el.flex_1().min_w(0));
   const { machine } = project, made = view.issues.data?.generated;
-  const again = (_e, cx) => { refresh(); cx.spawn(async (cx) => view.refreshFar(cx)); };
+  const again = (_e, cx) => { refresh(); cx.spawn(async (cx) => view.refresh(cx)); };
   return [
     ...(reached(machine) ? [] : [line("issues-away", errorLine(t, `Can't reach ${machine}. ${made ? `The issues are from ${age(made)}, and ` : ""}Start work is off until it is back.`))
       .child(button(t, "issues-again", "Try again", again))]),

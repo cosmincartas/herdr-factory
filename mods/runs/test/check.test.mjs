@@ -189,7 +189,9 @@ test("check: a long output keeps its start and its end; the terminal gets the en
   const text = await readFile(join(w.dir, got.event.output), "utf8"), left = (3 << 20) + 2 - (1 << 20) - (64 << 10);
   assert.deepEqual([got.event.bytes, got.event.cut, text[0], text.at(-1)], [(3 << 20) + 2, true, "A", "Z"]);
   assert.ok(text.includes(`\n… ${left} bytes left out …\n`));
-  assert.ok(got.out.length < 5000 && got.out.includes("xZ\ncheck passed:"));
+  assert.ok(got.out.length < 1000 && got.out.includes("xZ\ncheck passed:"), "of one that passed only the summary");
+  const failed = await w.check(process.execPath, "-e", 'process.stdout.write("x".repeat(1 << 20) + "Z"); process.exitCode = 1');
+  assert.ok(failed.out.length > 4000 && failed.out.length < 5000 && failed.out.includes("xZ\ncheck failed:"));
 });
 
 test("progress can't run a check, and the orchestrator is allowed nothing but progress", async (t) => {

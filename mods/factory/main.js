@@ -4,7 +4,7 @@
 // opens it with mod.open, and From an issue… of New space (mods/issues) with { project: "here" }: on
 // the current space's project. The X and Escape close it; Escape first leaves a text field, the choice
 // list or the remove question, closes a run's details, or clears the search.
-// The projects of other machines that have herdr-factory (far.js) come after this computer's.
+// The projects of other machines that have herdr-factory come after this computer's (machines.js).
 // The Issues tab is in issue-tab.js, and takes keys of its own. A dialog, Add a project (add-project.js)
 // or Start work (start-work.js), lies over the whole screen and takes the keys and Escape before
 // anything else; in Start work, Escape closes its branch list (start-from.js) first.
@@ -17,43 +17,34 @@ import { CONFIGURATION, configurationPage, Gates } from "./configuration.js";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./connections.js";
 import { needing } from "./dashboard.js";
 import { dashboardTab, keepRun, loadRun, refilter, runKey, runsOf } from "./dashboard-tab.js";
-import { CommentStore, IssueStore } from "./issue-store.js";
 import { issueKey, issueTab, readComments } from "./issue-tab.js";
-import { Far } from "./far.js";
 import { counts } from "./issues.js";
+import { Machines, openFolders } from "./machines.js";
 import { addSource, remove, removeSource, rename, setRoot } from "./projects.js";
-import { placeOf } from "./run-state.js";
+import { machineOf, placeOf } from "./run-state.js";
 import { RunDetail } from "./run-detail.js";
 import { join, reached, refresh, runsNow } from "./run-store.js";
 import { errorLine, filled, heading, machineChip, openTerminal } from "./run-ui.js";
 import { setup } from "./setup.js";
 import { goThere } from "./start-work.js";
-import { Store } from "./store.js";
 import { button, choiceList, square, stop, tilde } from "./ui.js";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
 const TABS = [["issues", "Issues"], ["setup", "Setup"]];
-const ABOUT = "A project is one repository on this computer, its root workspace, and the places its issues come from: GitHub repositories and Jira projects.";
+const ABOUT = "A project is one repository, its root workspace, and the places its issues come from: GitHub repositories and Jira projects.";
 
-/** The repositories this computer's runs were made from. */
-const runRepos = () => (runsNow() ?? []).filter((r) => !r.machine).map((r) => r.repo).filter(Boolean);
-
-/** Where the open spaces of this computer are now. */
-function openPlaces() {
-  const all = panes();
-  return [...new Set(spaces().filter((s) => !s.machine).map((s) => placeOf(s, all)).filter(Boolean))];
-}
+/** The repositories the runs of a machine were made from. */
+const runRepos = (machine) => (runsNow() ?? []).filter((r) => (r.machine ?? null) === machine).map((r) => r.repo).filter(Boolean);
 
 export default class Factory extends View {
   init(_props, cx) {
     this.focus = cx.focus_handle();
-    this.store = new Store();
+    this.machines = new Machines();
     this.page = null; // a project's id, CONNECTIONS or CONFIGURATION; null: the Dashboard
     this.tab = "issues";
     this.landing = props()?.project === "here"; // the current space's project is still to be shown
-    this.places = []; // the folders of the open spaces
     this.editing = null; // the name (in `fields`) of the text field that has the keyboard
-    this.choosing = null; // the open choice list of Change…: { id, error }
+    this.choosing = null; // the open choice list of Change…: { error }
     this.removing = false; // the remove question is open
     this.note = null; // { page, text }: why the last action failed
     this.picking = false; // a picked repository or folder is being looked at or saved
@@ -62,14 +53,14 @@ export default class Factory extends View {
       name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
       search: this.textField("search", "Search title, reference, label, person, status…"), runs: this.textField("runs", "Search runs"),
       from: this.textField("from", "Filter branches"), // the Start work dialog's list
+      root: this.textField("root", "/home/you/code/app"), // Change… and the Add a project dialog: a folder of
+      folder: this.textField("folder", "/home/you/code/app"), // another machine
       site: this.textField("site", "https://acme.atlassian.net"), email: this.textField("email", "you@example.com"), token: this.textField("token", "API token"),
     };
     this.fields.token.set_masked(true);
     this.logins = new Logins(this);
     this.gates = new Gates(this);
     this.closed = false;
-    this.far = new Far();
-    this.here = { issues: new IssueStore(), comments: new CommentStore() }; // this computer's; far has the others'
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
     this.dialog = null; // the open dialog: Add a project or Start work
@@ -105,8 +96,10 @@ export default class Factory extends View {
       cx.notify();
     });
     join(cx, (cx) => {
-      if (this.far.unread()) cx.spawn(async (cx) => this.refreshFar(cx)); // a machine whose runs just came
-      cx.spawn(async (cx) => this.look(runRepos(), cx));
+      for (const m of this.machines.ready()) {
+        if (m.name && !m.store.loaded) cx.spawn(async (cx) => this.refreshAt(m, cx)); // its runs just came
+        else cx.spawn(async (cx) => this.look(m, runRepos(m.name), cx));
+      }
       keepRun(this); // on every page: a chosen runbook that this list no longer has is let go
       loadRun(this, cx);
     });
@@ -122,42 +115,35 @@ export default class Factory extends View {
 
   // ---------- what there is ----------
 
-  /** Every project: this computer's, then the other machines'. */
-  projects() { return [...this.store.projects, ...this.far.projects()]; }
-
-  /** The machine of the shown project; null: this computer. */
+  /** The machine of the shown page's project; null: this computer. */
   machine() { return this.project()?.machine ?? null; }
 
-  /** The issues and the comments of a machine. */
-  trackers(machine) { return machine ? this.far.at(machine) : this.here; }
-  /** Those of the shown project's machine. */
-  get issues() { return this.trackers(this.machine()).issues; }
-  get comments() { return this.trackers(this.machine()).comments; }
+  /** That machine's projects, issues and comments. */
+  get store() { return this.machines.at(this.machine()).store; }
+  get issues() { return this.machines.at(this.machine()).issues; }
+  get comments() { return this.machines.at(this.machine()).comments; }
 
-  /** Reads the other machines' projects again, then their issues. Beside this computer's: a connection can be slow. */
-  async refreshFar(cx) {
-    if (await this.far.read()) { this.sync(); cx.notify(); }
-    await Promise.all(this.far.ready().map((name) => this.syncIssues(cx, name)));
-  }
-
-  /** Reads the projects again and has git look at the folders that are new. */
+  /** Reads the projects again and has git look at the folders that are new, on every machine by itself: a connection can be slow. */
   async refresh(cx, first = false) {
     if (this.page === CONFIGURATION) this.gates.check(cx); // another window may have switched one
-    const changed = await this.store.read(), places = openPlaces();
-    const moved = places.join("\n") !== this.places.join("\n");
-    this.places = places;
+    await Promise.all(this.machines.ready().map((m) => this.refreshAt(m, cx, first && !m.name)));
+  }
+
+  async refreshAt(m, cx, first = false) {
+    const changed = await m.store.read(), folders = openFolders(m.name);
+    const moved = folders.join("\n") !== m.folders.join("\n");
+    m.folders = folders;
     if (changed) this.sync();
     if (first && this.landing) cx.spawn(async (cx) => this.openHere(cx));
     if (changed || moved) cx.notify();
-    cx.spawn(async (cx) => this.syncIssues(cx)); // beside git, which can be slow
-    cx.spawn(async (cx) => this.refreshFar(cx));
-    await this.look([...this.store.projects.map((p) => p.root), ...places, ...runRepos()], cx);
+    cx.spawn(async (cx) => this.syncIssues(cx, m)); // beside git, which can be slow
+    await this.look(m, [...m.store.projects.map((p) => p.root), ...folders, ...runRepos(m.name)], cx);
   }
 
-  /** Has git look at the folders it hasn't seen. */
-  async look(folders, cx) {
-    await Promise.all([...new Set(folders)].filter((f) => !this.store.seen.has(f)).map(async (f) => {
-      await this.store.known(f);
+  /** Has a machine's git look at the folders it hasn't seen, or couldn't. */
+  async look({ store }, folders, cx) {
+    await Promise.all([...new Set(folders)].filter((f) => !store.seen.has(f) || store.seen.get(f).problem === "git").map(async (f) => {
+      await store.known(f);
       keepRun(this); // its project may be another one now
       cx.notify();
     }));
@@ -165,13 +151,9 @@ export default class Factory extends View {
 
   /** Shows the project whose root is in the current space's repository, else the first one. */
   async openHere(cx) {
-    const { store } = this, space = spaces().find((s) => s.active);
-    if (space?.machine) {
-      const found = await this.far.projectAt(space.machine, placeOf(space, panes()));
-      if (!this.landing) return;
-      if (found) { this.landing = false; return this.show(found.id, cx); }
-    }
-    const folder = space && !space.machine ? placeOf(space, panes()) : null;
+    const space = spaces().find((s) => s.active), { store } = this.machines.at(space?.machine ?? null);
+    const folder = space ? placeOf(space, panes()) : null;
+    if (!store.loaded) await store.read();
     let text, projects;
     // A poll can bring another file while git looks: then the choice is made from that one.
     do {
@@ -180,26 +162,17 @@ export default class Factory extends View {
     } while (this.landing && text !== store.text);
     if (!this.landing) return; // the person went elsewhere meanwhile
     this.landing = false;
-    if (!projects.length) return;
-    const key = folder && store.keyOf(folder);
-    this.show(((key && projects.find((p) => store.keyOf(p.root) === key)) || projects[0]).id, cx);
-  }
-
-  /** The projects a machine's issues are fetched for; null when its file can't be used. */
-  projectsOn(machine) {
-    const { loaded, error, projects } = machine ? this.far.at(machine) : this.store;
-    return loaded && !error ? projects : null;
+    const key = folder && store.keyOf(folder), found = (key && projects.find((p) => store.keyOf(p.root) === key)) || this.machines.projects()[0];
+    if (found) this.show(found.id, cx);
   }
 
   /** Shows what the issues file of a machine holds now, then fetches when that is too old. */
-  async syncIssues(cx, machine = null) {
-    const { issues } = this.trackers(machine);
-    if (!this.projectsOn(machine)) return;
+  async syncIssues(cx, { store, issues } = this.machines.at(this.machine())) {
+    if (!store.loaded || store.error) return;
     const changed = await issues.load();
     readComments(this, cx);
     if (changed || (this.page && this.tab === "issues")) cx.notify(); // the ages move on
-    const projects = this.projectsOn(machine); // now: they can have changed meanwhile
-    if (projects && !this.closed && issues.due(projects)) await issues.refresh(projects, () => this.redrawIssues(cx));
+    if (!store.error && !this.closed && issues.due(store.projects)) await issues.refresh(store.projects, () => this.redrawIssues(cx));
   }
 
   /** After the list was or is being fetched, or a tab was chosen: the open issue may have changed. */
@@ -209,9 +182,9 @@ export default class Factory extends View {
   }
 
   fetchIssues(cx) {
-    const machine = this.machine(), projects = this.projectsOn(machine);
-    if (!projects || !reached(machine)) return;
-    cx.spawn(async (cx) => this.trackers(machine).issues.refresh(projects, () => this.redrawIssues(cx)));
+    const { store, issues } = this;
+    if (store.error || !reached(store.machine)) return;
+    cx.spawn(async (cx) => issues.refresh(store.projects, () => this.redrawIssues(cx)));
   }
 
   reconnect(unit, cx) {
@@ -221,14 +194,14 @@ export default class Factory extends View {
     });
   }
 
-  project() { return this.projects().find((p) => p.id === this.page) ?? null; }
+  project() { return this.machines.projects().find((p) => p.id === this.page) ?? null; }
 
   /** After the projects changed: the shown one may be gone, or have another name. A typed name stays. */
   sync() {
     if (this.store.error) this.choosing = null;
     // A removed project's id can go to a new one, which mustn't start out chosen. A file that can't be read removed nothing.
     const chosen = this.runFilters.project;
-    if (chosen && !this.store.error && !this.projects().some((p) => p.id === chosen)) this.runFilters.project = null;
+    if (chosen && !this.machines.at(machineOf(chosen)).store.error && !this.machines.projects().some((p) => p.id === chosen)) this.runFilters.project = null;
     keepRun(this);
     const project = this.project();
     if (!project) {
@@ -243,7 +216,11 @@ export default class Factory extends View {
     this.named = project.name;
   }
 
-  repos(folders) { return folders.map((f) => this.store.seen.get(f)?.repo).filter(Boolean); }
+  /** The repositories of a machine's open spaces, by name. */
+  openRepos(machine) {
+    const { store, folders } = this.machines.at(machine), found = folders.map((f) => store.seen.get(f)?.repo).filter(Boolean);
+    return [...new Map(found.map((r) => [r.key, r])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   // ---------- moving around ----------
 
@@ -277,6 +254,7 @@ export default class Factory extends View {
     this.removing = false;
     this.fields.github.set_value("");
     this.fields.jira.set_value("");
+    this.fields.root.set_value("");
     this.fields.token.set_value("");
     this.logins.forget();
     this.gates.forget();
@@ -315,7 +293,7 @@ export default class Factory extends View {
     this.leave();
     this.removing = false;
     this.note = null;
-    this.choosing = { id: this.page, error: "" };
+    this.choosing = { error: "" };
     cx.notify();
   }
 
@@ -364,36 +342,37 @@ export default class Factory extends View {
 
   // ---------- changes ----------
 
-  /** Writes a change. `done` runs when it worked; why it didn't is shown on this page. */
+  /** Writes a change to the shown project: `op(id)`. `done` runs when it worked; why it didn't is shown on this page. */
   apply(op, cx, done) {
-    const page = this.page;
+    const { page } = this, m = this.machines.at(this.machine());
     this.note = null;
     cx.spawn(async (cx) => {
-      const r = await this.store.change(op);
+      const r = await m.store.change(op(m.store.idIn(page)));
       if (r.error) this.note = { page, text: r.error };
       this.sync();
       if (!r.error) done?.();
       cx.notify();
-      await this.syncIssues(cx); // other sources: another list
+      await this.syncIssues(cx, m); // other sources: another list
     });
   }
 
   submit(name, cx) {
     if (LOGIN_FIELDS.includes(name)) return this.logins.connect(cx);
-    if (name === "from") return this.dialog?.submit?.(cx);
+    if (name === "from" || name === "folder") return this.dialog?.submit?.(cx);
+    if (name === "root") return this.useTyped(cx);
     if (name === "search" || name === "runs") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
     // A field is changed after saving only when it still shows what was submitted, in the same project.
     const unchanged = () => this.page === id && field.value() === text;
-    if (name === "name") return this.apply(rename(id, text), cx, () => { if (unchanged()) field.set_value(this.project().name); });
-    this.apply(addSource(id, name, text), cx, () => { if (unchanged()) field.set_value(""); });
+    if (name === "name") return this.apply((own) => rename(own, text), cx, () => { if (unchanged()) field.set_value(this.project().name); });
+    this.apply((own) => addSource(own, name, text), cx, () => { if (unchanged()) field.set_value(""); });
   }
 
-  drop(kind, name, cx) { this.apply(removeSource(this.page, kind, name), cx); }
+  drop(kind, name, cx) { this.apply((own) => removeSource(own, kind, name), cx); }
 
   removeProject(cx) {
     this.removing = false;
-    this.apply(remove(this.page), cx);
+    this.apply(remove, cx);
   }
 
   refuse(ask, page, text) {
@@ -401,46 +380,54 @@ export default class Factory extends View {
     else this.note = { page, text };
   }
 
-  pick(repo, cx) { this.select(this.choosing, repo, cx); }
+  pick(repo, cx) { this.select(this.choosing, async () => repo.folder, cx, repo); }
 
-  browse(cx) { this.select(this.choosing, null, cx); }
+  browse(cx) {
+    this.select(this.choosing, async () => {
+      const folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
+      this.leave();
+      return folder;
+    }, cx);
+  }
+
+  /** The folder that was typed in the choice list. */
+  useTyped(cx) {
+    const typed = this.fields.root.value().trim();
+    if (this.choosing && typed) this.select(this.choosing, async () => typed, cx);
+  }
 
   /**
-   * One choice at a time: another one is refused until this one is saved.
-   * `ask`: the choice list it was made in. `picked`: its repository, or null for Choose folder….
+   * One choice at a time: another one is refused until this one is saved. `ask`: the choice list it was made
+   * in. `find` gives its folder, null for none. `picked`: its repository, for a listed one.
    */
-  select(ask, picked, cx) {
+  select(ask, find, cx, picked = null) {
     if (this.picking) return;
     this.picking = true;
     this.landing = false;
     ask.error = "";
     this.note = null;
-    const page = this.page;
+    const { page } = this, m = this.machines.at(this.machine());
     cx.spawn(async (cx) => {
-      try { await this.take(ask, page, picked); }
+      try { await this.take(ask, page, m.store, find, picked); }
       finally { this.picking = false; cx.notify(); }
-      await this.syncIssues(cx);
+      await this.syncIssues(cx, m);
     });
     cx.notify();
   }
 
   /** Has git look at the choice now, then makes it the root. */
-  async take(ask, page, picked) {
-    let folder = picked?.folder;
-    if (!picked) {
-      folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
-      this.leave();
-      if (!folder) return;
-    }
+  async take(ask, page, store, find, picked) {
+    const folder = await find();
+    if (!folder) return;
     const cancelled = () => this.choosing !== ask;
     if (cancelled()) return;
-    const { repo, why } = await this.store.chosen(folder);
+    const { repo, why } = await store.chosen(folder);
     if (cancelled()) return;
-    if (!repo) return this.refuse(ask, page, `${tilde(folder)}: ${why}`);
+    if (!repo) return this.refuse(ask, page, `${tilde(folder, store.machine)}: ${why}`);
     // Without its own .git, a listed folder may answer with a repository around it.
-    if (picked && repo.key !== picked.key) return this.refuse(ask, page, `${tilde(folder)}: It is no longer a repository of its own.`);
-    this.store.keep(repo);
-    const r = await this.store.change(setRoot(ask.id, repo), { roots: true });
+    if (picked && repo.key !== picked.key) return this.refuse(ask, page, `${tilde(folder, store.machine)}: It is no longer a repository of its own.`);
+    store.keep(repo);
+    const r = await store.change(setRoot(store.idIn(page), repo), { roots: true });
     if (r.error) this.refuse(ask, page, r.error);
     else if (this.choosing === ask) this.choosing = null;
     this.sync();
@@ -449,14 +436,16 @@ export default class Factory extends View {
   // ---------- drawing ----------
 
   choices(t) {
-    const unique = new Map(this.repos(this.places).map((r) => [r.key, r]));
+    const machine = this.machine();
     return choiceList(t, {
       title: "Change the root workspace",
-      repos: [...unique.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      machine, view: this, name: "root",
+      repos: this.openRepos(machine),
       error: this.choosing.error,
       busy: this.picking,
       onPick: (repo, cx) => this.pick(repo, cx),
       onFolder: (cx) => this.browse(cx),
+      onTyped: (cx) => this.useTyped(cx),
       onCancel: (_e, cx) => this.cancelChoice(cx),
     });
   }
@@ -469,7 +458,7 @@ export default class Factory extends View {
 
   /** The projects of a machine in the menu; null: this computer's. */
   projectRows(t, machine) {
-    const projects = machine ? this.far.at(machine).projects : this.store.projects, open = counts(this.trackers(machine).issues.data, projects);
+    const { store: { projects }, issues } = this.machines.at(machine), open = counts(issues.data, projects);
     return projects.map((p) => this.row(t, `project-${p.id}`, this.page === p.id, (_e, cx) => this.show(p.id, cx))
       .child(square(p)).child(div().flex_1().min_w(0).truncate().child(p.name))
       .when(open.has(p.id), (el) => el.child(div().id(`count-${p.id}`).flex_none().text_size(12).child(String(open.get(p.id))))));
@@ -477,10 +466,10 @@ export default class Factory extends View {
 
   /** The other machines' projects, each under its machine's name. */
   farRows(t) {
-    return this.far.machines().flatMap((name) => {
+    return this.machines.others().flatMap((name) => {
       const rows = this.projectRows(t, name), quiet = (id, text) => div().id(id).flex_none().px(8).py(4).text_size(12).text_color(t.muted).child(text);
       return [quiet("machine-" + name, name + (reached(name) ? "" : " · not reached")).pt(10),
-        ...(rows.length || !this.far.at(name).loaded ? rows : [quiet("machine-empty-" + name, `No projects yet. Add them on ${name}.`)])];
+        ...(rows.length || !this.machines.at(name).store.loaded ? rows : [quiet("machine-empty-" + name, "No projects yet.")])];
     });
   }
 
@@ -494,7 +483,7 @@ export default class Factory extends View {
         .when(waiting > 0, (el) => el.child(filled(div().id("needs-count").flex_none().px(5).rounded(7).text_size(12).font_bold(), t).child(String(waiting)))))
       .child(h_flex().flex_none().px(8).pt(10).pb(2).items_center().justify_between()
         .child(heading(t, "Projects"))
-        .when(this.store.loaded && !this.store.error, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => addProject(this, cx)))))
+        .when(this.machines.open().length > 0, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => addProject(this, cx)))))
       .when(far.length > 0, (el) => el.child(div().id("machine-here").flex_none().px(8).py(4).text_size(12).text_color(t.muted).child("This computer")))
       .children(this.projectRows(t, null))
       .children(far);
@@ -505,7 +494,7 @@ export default class Factory extends View {
         .child(this.row(t, "menu-configuration", this.page === CONFIGURATION, (_e, cx) => this.show(CONFIGURATION, cx)).child("Configuration")));
   }
 
-  noProjects() { return this.store.loaded && !this.store.error && !this.projects().length; }
+  noProjects() { const { store } = this.machines.at(null); return store.loaded && !store.error && !this.machines.projects().length; }
 
   /** The offer to add a project, which comes above the runs while there is none. */
   firstProject(t) {

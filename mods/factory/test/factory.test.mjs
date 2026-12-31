@@ -62,7 +62,7 @@ test("menu's foot: Connections and Configuration; the Configuration page stays w
 
 test("empty screen: it says what a project is and offers +, without suggestions", async () => {
   const s = await open({ folders: { "/code/app": APP }, open: ["/code/app"] });
-  assert.match(s.text("empty"), /one repository on this computer.*issues/);
+  assert.match(s.text("empty"), /one repository, its root workspace.*issues/);
   assert.doesNotMatch(s.text("factory"), /\/code\/app|Checking/);
   assert.ok(byId(s.draw(), "projects-add"));
   await s.tap("empty-add");

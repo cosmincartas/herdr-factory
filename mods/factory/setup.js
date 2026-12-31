@@ -17,7 +17,7 @@ function root(view, t, project) {
   return section(t, "Root workspace")
     .child(h_flex().flex_none().gap(8).items_center()
       .child(v_flex().flex_1().min_w(0)
-        .child(div().id("root-folder").truncate().child(tilde(project.root)))
+        .child(div().id("root-folder").truncate().child(tilde(project.root, project.machine)))
         .child((found?.problem ? errorLine(t, found.why, true)
           : div().truncate().text_color(t.muted).child(!found ? "Looking…" : remote ? `${remote.name}  ${remote.url}` : "No remote.")).id("root-remote").text_size(12)))
       .child(button(t, "root-change", "Change…", (_e, cx) => view.choose(cx))))
@@ -51,17 +51,7 @@ function removal(view, t, project) {
       .child(button(t, "remove-no", "Keep", (_e, cx) => view.keepProject(cx), true)));
 }
 
-/** A project of another machine: what it is made of. Only that machine's own Factory changes it. */
-function farSetup(t, project) {
-  const line = (text) => div().text_size(12).text_color(t.muted).child(text);
-  return v_flex().id("setup").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
-    .child(div().id("setup-far").flex_none().text_color(t.muted).child(`This project is on ${project.machine}. Change it in the Factory there.`))
-    .child(section(t, "Root workspace").child(div().id("root-folder").truncate().child(project.root)))
-    .children(KINDS.map(([kind, title]) => section(t, title).children(project[kind].length ? project[kind].map((name) => div().id(`${kind}-${name}`).truncate().child(name)) : [line("None.")])));
-}
-
 export function setup(view, t, project) {
-  if (project.machine) return farSetup(t, project);
   const warn = warning(view, t, project);
   return v_flex().id("setup").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
     .child(section(t, "Name").child(h_flex().flex_none().gap(8).items_center()

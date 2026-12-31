@@ -1,4 +1,5 @@
-// The Add a project dialog: a folder from the system's picker, what git says about it, then the project.
+// The Add a project dialog: the machine when there are several, a folder there, what git says about it, then
+// the project. The folder is from the system's picker, on another machine an open space's or a typed one.
 // main.js draws it over the whole screen and gives it the keys. `view` is the screen: view.dialog is
 // the open one.
 
@@ -8,7 +9,7 @@ import { pickFolder } from "herdr";
 import { errorLine, heading } from "./run-ui.js";
 import { add, inFactory, mainGithub, taken } from "./projects.js";
 import { short } from "./start-from.js";
-import { button, stop, tilde } from "./ui.js";
+import { button, choice, folderRows, stop, tilde } from "./ui.js";
 
 export function addProject(view, cx) {
   view.landing = false;
@@ -22,6 +23,9 @@ export function addProject(view, cx) {
 class AddProject {
   constructor(view) {
     this.view = view;
+    const open = view.machines.open().map((m) => m.name);
+    this.machine = open.includes(view.machine()) ? view.machine() : open[0]; // null: this computer
+    view.fields.folder.set_value("");
     this.anyPage = true; // it isn't the page's project's: it stays when that goes
     this.folder = null; // the chosen one
     this.repo = null; // its repository, once it can be added
@@ -35,6 +39,16 @@ class AddProject {
   /** Still on the screen: an answer for a dialog that was closed, or opened again, is dropped. */
   shown() { return this.view.dialog === this; }
 
+  get store() { return this.view.machines.at(this.machine).store; }
+
+  /** Another machine: the folder was on the one before. */
+  on(machine, cx) {
+    if (this.picking || this.adding || machine === this.machine) return;
+    Object.assign(this, { machine, folder: null, repo: null, error: "", looking: null });
+    this.view.fields.folder.set_value("");
+    cx.notify();
+  }
+
   async choose(cx) {
     if (this.picking || this.adding) return;
     this.picking = true;
@@ -44,7 +58,22 @@ class AddProject {
     if (!this.shown()) return;
     this.view.leave(); // back from the picker
     cx.notify();
-    if (!folder) return;
+    if (folder) await this.use(folder, cx);
+  }
+
+  /** The typed folder that git hasn't looked at yet, or refused. */
+  typed() {
+    const typed = this.view.fields.folder.value().trim();
+    return typed !== this.folder || this.error ? typed : "";
+  }
+
+  /** Enter in the field, or its button. */
+  submit(cx) {
+    const typed = this.typed();
+    if (typed && !this.adding) cx.spawn(async (cx) => this.use(typed, cx));
+  }
+
+  async use(folder, cx) {
     this.folder = folder;
     this.repo = null;
     this.error = "";
@@ -59,7 +88,7 @@ class AddProject {
 
   /** What git says about the folder now, and whether a project has its repository. → { repo } or { error } */
   async check(folder) {
-    const { store } = this.view;
+    const { store } = this;
     const { repo, why } = await store.chosen(folder);
     if (!repo) return { error: why };
     await Promise.all(store.projects.map((p) => store.known(p.root)));
@@ -72,7 +101,7 @@ class AddProject {
   /** Git looks again, and the change reads the file again. */
   async add(cx) {
     if (!this.ready()) return;
-    const { view } = this, { store } = view;
+    const { view, store } = this;
     this.adding = true;
     this.error = "";
     cx.notify();
@@ -100,11 +129,12 @@ class AddProject {
     }
     view.go(r.id, "setup"); // closes the dialog
     cx.notify();
-    await view.syncIssues(cx);
+    await view.syncIssues(cx, view.machines.at(this.machine));
   }
 
-  /** A key without a modifier. A held Enter is one press. */
+  /** A key without a modifier. A held Enter is one press; in the field it is for what was typed, see submit(). */
   key(e, cx) {
+    if (this.view.editing === "folder" && this.typed()) return;
     if (e.key === "enter" && !e.is_held) cx.spawn(async (cx) => this.add(cx));
   }
 
@@ -119,14 +149,21 @@ class AddProject {
     // The one part that gives way: a long message scrolls, and the buttons stay.
     const line = (id, el) => div().id(id).flex_initial().min_h(0).min_w(0).overflow_y_scroll().text_size(12).child(el);
     const quiet = (text) => div().text_color(t.muted).child(text);
+    const { view, machine } = this, open = view.machines.open().map((m) => m.name);
+    const chosen = div().id("add-folder").flex_1().min_w(0).text_color(this.folder ? t.foreground : t.muted)
+      .child(this.folder ? short(tilde(this.folder, machine)) : "No folder chosen");
     const panel = v_flex().id("add-project").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(15).font_semibold().child("Add a project"))
+      .when(open.length > 1 || !!machine, (el) => el.child(v_flex().flex_none().gap(6).child(heading(t, "Machine"))
+        .child(h_flex().flex_wrap().gap(6).children(open.map((name) => choice(t, "add-on-" + (name ?? "here"), name ?? "This computer", name === machine, (_e, cx) => this.on(name, cx)))))))
       .child(v_flex().flex_none().gap(6)
         .child(heading(t, "Folder"))
-        .child(h_flex().gap(8).items_center()
-          .child(div().id("add-folder").flex_1().min_w(0).text_color(this.folder ? t.foreground : t.muted)
-            .child(this.folder ? short(tilde(this.folder)) : "No folder chosen"))
-          .child(button(t, "add-choose", "Choose folder…", (_e, cx) => cx.spawn(async (cx) => this.choose(cx)), false, this.picking || this.adding))))
+        .when(!!machine, (el) => el.child(chosen).child(v_flex().id("add-folders").max_h(200).overflow_y_scroll()
+          .children(folderRows(t, { machine, view, name: "folder", repos: view.openRepos(machine).filter((r) => !taken(this.store.projects, (root) => this.store.keyOf(root), r)),
+            onPick: (r, cx) => cx.spawn(async (cx) => this.use(r.folder, cx)), onTyped: (cx) => this.submit(cx) }))))
+        .when(!machine, (el) => el.child(h_flex().gap(8).items_center()
+          .child(chosen)
+          .child(button(t, "add-choose", "Choose folder…", (_e, cx) => cx.spawn(async (cx) => this.choose(cx)), false, this.picking || this.adding)))))
       .when(checking, (el) => el.child(line("add-checking", quiet("Checking…"))))
       .when(!checking && !!this.error, (el) => el.child(line("add-error", errorLine(t, this.error))))
       .when(!checking && !this.error && !!this.repo, (el) => el.child(line("add-source", quiet(github
