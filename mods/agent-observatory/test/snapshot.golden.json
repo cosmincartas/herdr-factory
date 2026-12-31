@@ -1,0 +1,815 @@
+{
+ "generated": 0,
+ "days": 36500,
+ "sessions": [
+  {
+   "id": "pi-child",
+   "harness": "pi",
+   "file": "<home>/.pi/agent/sessions/plain/pi-child.jsonl",
+   "terminal": "term-pi",
+   "link": "inferred (cwd + start time, +2.0s)",
+   "cwd": "<home>/plain",
+   "toplevel": null,
+   "worktree": "plain",
+   "group": "demo-repo / feat-demo",
+   "branch": null,
+   "model": "invented-pi",
+   "start": 1772445800000,
+   "end": 1772445809000,
+   "prompts": 1,
+   "title": "sweep the pier",
+   "st": {
+    "wall": 9000,
+    "active": 8000,
+    "model": 4000,
+    "tool": 4000,
+    "wait": 0,
+    "idle": 1000,
+    "calls": 1,
+    "nested": 0,
+    "errors": 0,
+    "out": 20,
+    "inp": 50,
+    "cache": 5,
+    "cost": 0.02
+   },
+   "segs": [
+    [
+     1772445801000,
+     1772445805000,
+     "m"
+    ],
+    [
+     1772445805000,
+     1772445809000,
+     "t"
+    ]
+   ],
+   "turns": [
+    {
+     "prompt": "sweep the pier",
+     "start": 1772445801000,
+     "dur": 8000,
+     "tools": 1,
+     "m": 4000,
+     "t": 4000,
+     "w": 0,
+     "errors": 0
+    }
+   ],
+   "byTool": [
+    [
+     "bash",
+     1,
+     4000,
+     0,
+     4000
+    ]
+   ],
+   "cmds": [
+    [
+     "pnpm lint",
+     1
+    ]
+   ],
+   "slow": [
+    [
+     4000,
+     "bash",
+     "pnpm lint"
+    ]
+   ],
+   "alerts": [],
+   "skills": [],
+   "lifecycle": [],
+   "writes": [],
+   "hcOps": 0
+  },
+  {
+   "id": "codex-child",
+   "harness": "codex",
+   "file": "<home>/.codex/sessions/2026/03/02/rollout-codex-child.jsonl",
+   "terminal": "term-codex",
+   "link": "inferred (cwd + start time, +1m10s)",
+   "cwd": "<home>/.herdr/worktrees/demo-repo/feat-demo",
+   "toplevel": "<home>/.herdr/worktrees/demo-repo/feat-demo",
+   "worktree": "demo-repo / feat-demo",
+   "group": "demo-repo / feat-demo",
+   "branch": "feat/demo",
+   "model": "invented-codex",
+   "start": 1772445700000,
+   "end": 1772445720000,
+   "prompts": 1,
+   "title": "count the lanterns",
+   "st": {
+    "wall": 20000,
+    "active": 18000,
+    "model": 10000,
+    "tool": 8000,
+    "wait": 0,
+    "idle": 2000,
+    "calls": 2,
+    "nested": 1,
+    "errors": 1,
+    "out": 300,
+    "inp": 2000,
+    "cache": 1500,
+    "cost": null
+   },
+   "segs": [
+    [
+     1772445702000,
+     1772445703000,
+     "m"
+    ],
+    [
+     1772445703000,
+     1772445710000,
+     "t"
+    ],
+    [
+     1772445710000,
+     1772445711000,
+     "m"
+    ],
+    [
+     1772445711000,
+     1772445712000,
+     "t"
+    ],
+    [
+     1772445712000,
+     1772445720000,
+     "m"
+    ]
+   ],
+   "turns": [
+    {
+     "prompt": "count the lanterns",
+     "start": 1772445702000,
+     "dur": 18000,
+     "tools": 2,
+     "m": 10000,
+     "t": 8000,
+     "w": 0,
+     "errors": 1
+    }
+   ],
+   "byTool": [
+    [
+     "shell",
+     1,
+     7000,
+     1,
+     7000
+    ],
+    [
+     "exec",
+     1,
+     1000,
+     0,
+     1000
+    ],
+    [
+     "↳ exec_command",
+     1,
+     0,
+     0,
+     null
+    ]
+   ],
+   "cmds": [
+    [
+     "cargo test",
+     1
+    ],
+    [
+     "ls",
+     1
+    ]
+   ],
+   "slow": [
+    [
+     7000,
+     "shell",
+     "cargo test --quiet"
+    ],
+    [
+     1000,
+     "exec",
+     "await tools.exec_command({cmd: \"ls -a\"})"
+    ]
+   ],
+   "alerts": [
+    {
+     "level": "warning",
+     "title": "Slow start",
+     "what": "session began 70 s after its terminal",
+     "detail": "Something blocked startup (e.g. a trust or login prompt)"
+    }
+   ],
+   "skills": [],
+   "lifecycle": [],
+   "writes": [],
+   "hcOps": 0
+  },
+  {
+   "id": "claude-root",
+   "harness": "claude",
+   "file": "<home>/.claude/projects/demo/claude-root.jsonl",
+   "terminal": "term-root",
+   "link": "exact (claude SessionStart map)",
+   "cwd": "<home>/.herdr/worktrees/demo-repo/feat-demo",
+   "toplevel": "<home>/.herdr/worktrees/demo-repo/feat-demo",
+   "worktree": "demo-repo / feat-demo",
+   "group": "demo-repo / feat-demo",
+   "branch": "feat/demo",
+   "model": "invented-model",
+   "start": 1772445600000,
+   "end": 1772447805000,
+   "prompts": 2,
+   "title": "/sdd build the lantern index",
+   "st": {
+    "wall": 2205000,
+    "active": 1995000,
+    "model": 88000,
+    "tool": 1887000,
+    "wait": 20000,
+    "idle": 210000,
+    "calls": 27,
+    "nested": 1,
+    "errors": 5,
+    "out": 140,
+    "inp": 280,
+    "cache": 2800,
+    "cost": 1.25
+   },
+   "segs": [
+    [
+     1772445600000,
+     1772445602000,
+     "m"
+    ],
+    [
+     1772445602000,
+     1772445603000,
+     "t"
+    ],
+    [
+     1772445603000,
+     1772445604000,
+     "m"
+    ],
+    [
+     1772445604000,
+     1772445606000,
+     "t"
+    ],
+    [
+     1772445606000,
+     1772445608000,
+     "m"
+    ],
+    [
+     1772445608000,
+     1772445628000,
+     "w"
+    ],
+    [
+     1772445628000,
+     1772445630000,
+     "m"
+    ],
+    [
+     1772445630000,
+     1772445631000,
+     "t"
+    ],
+    [
+     1772445631000,
+     1772445632000,
+     "m"
+    ],
+    [
+     1772445632000,
+     1772445635000,
+     "t"
+    ],
+    [
+     1772445635000,
+     1772445640000,
+     "m"
+    ],
+    [
+     1772445640000,
+     1772445641000,
+     "t"
+    ],
+    [
+     1772445641000,
+     1772445642000,
+     "m"
+    ],
+    [
+     1772445642000,
+     1772445643000,
+     "t"
+    ],
+    [
+     1772445643000,
+     1772445644000,
+     "m"
+    ],
+    [
+     1772445644000,
+     1772445645000,
+     "t"
+    ],
+    [
+     1772445645000,
+     1772445646000,
+     "m"
+    ],
+    [
+     1772445646000,
+     1772445647000,
+     "t"
+    ],
+    [
+     1772445647000,
+     1772445648000,
+     "m"
+    ],
+    [
+     1772445648000,
+     1772445649000,
+     "t"
+    ],
+    [
+     1772445649000,
+     1772445650000,
+     "m"
+    ],
+    [
+     1772445650000,
+     1772445651000,
+     "t"
+    ],
+    [
+     1772445651000,
+     1772445652000,
+     "m"
+    ],
+    [
+     1772445652000,
+     1772445653000,
+     "t"
+    ],
+    [
+     1772445653000,
+     1772445654000,
+     "m"
+    ],
+    [
+     1772445654000,
+     1772445655000,
+     "t"
+    ],
+    [
+     1772445655000,
+     1772445656000,
+     "m"
+    ],
+    [
+     1772445656000,
+     1772445657000,
+     "t"
+    ],
+    [
+     1772445657000,
+     1772445658000,
+     "m"
+    ],
+    [
+     1772445658000,
+     1772445659000,
+     "t"
+    ],
+    [
+     1772445659000,
+     1772445660000,
+     "m"
+    ],
+    [
+     1772445660000,
+     1772445661000,
+     "t"
+    ],
+    [
+     1772445661000,
+     1772445662000,
+     "m"
+    ],
+    [
+     1772445662000,
+     1772445663000,
+     "t"
+    ],
+    [
+     1772445663000,
+     1772445664000,
+     "m"
+    ],
+    [
+     1772445664000,
+     1772445665000,
+     "t"
+    ],
+    [
+     1772445665000,
+     1772445666000,
+     "m"
+    ],
+    [
+     1772445666000,
+     1772445667000,
+     "t"
+    ],
+    [
+     1772445667000,
+     1772445668000,
+     "m"
+    ],
+    [
+     1772445668000,
+     1772445669000,
+     "t"
+    ],
+    [
+     1772445669000,
+     1772445670000,
+     "m"
+    ],
+    [
+     1772445670000,
+     1772445671000,
+     "t"
+    ],
+    [
+     1772445671000,
+     1772445672000,
+     "m"
+    ],
+    [
+     1772445672000,
+     1772445673000,
+     "t"
+    ],
+    [
+     1772445673000,
+     1772445674000,
+     "m"
+    ],
+    [
+     1772445674000,
+     1772445675000,
+     "t"
+    ],
+    [
+     1772445675000,
+     1772445676000,
+     "m"
+    ],
+    [
+     1772445676000,
+     1772445677000,
+     "t"
+    ],
+    [
+     1772445677000,
+     1772445678000,
+     "m"
+    ],
+    [
+     1772445678000,
+     1772445679000,
+     "t"
+    ],
+    [
+     1772445679000,
+     1772445690000,
+     "m"
+    ],
+    [
+     1772445900000,
+     1772445910000,
+     "m"
+    ],
+    [
+     1772445910000,
+     1772447770000,
+     "t"
+    ],
+    [
+     1772447770000,
+     1772447805000,
+     "m"
+    ]
+   ],
+   "turns": [
+    {
+     "prompt": "/sdd build the lantern index",
+     "start": 1772445600000,
+     "dur": 90000,
+     "tools": 25,
+     "m": 43000,
+     "t": 27000,
+     "w": 20000,
+     "errors": 5
+    },
+    {
+     "prompt": "now check it",
+     "start": 1772445900000,
+     "dur": 1905000,
+     "tools": 2,
+     "m": 45000,
+     "t": 1860000,
+     "w": 0,
+     "errors": 0
+    }
+   ],
+   "byTool": [
+    [
+     "Bash",
+     21,
+     1880000,
+     5,
+     1860000
+    ],
+    [
+     "AskUserQuestion",
+     1,
+     20000,
+     0,
+     20000
+    ],
+    [
+     "REPL",
+     1,
+     3000,
+     0,
+     3000
+    ],
+    [
+     "Write",
+     1,
+     2000,
+     0,
+     2000
+    ],
+    [
+     "Skill",
+     1,
+     1000,
+     0,
+     1000
+    ],
+    [
+     "apply_patch",
+     1,
+     1000,
+     0,
+     1000
+    ],
+    [
+     "↳ Bash",
+     1,
+     0,
+     0,
+     null
+    ],
+    [
+     "Read",
+     1,
+     0,
+     0,
+     null
+    ]
+   ],
+   "cmds": [
+    [
+     "git status",
+     20
+    ],
+    [
+     "hc run",
+     1
+    ],
+    [
+     "npm run",
+     1
+    ]
+   ],
+   "slow": [
+    [
+     1860000,
+     "Bash",
+     "npm run build"
+    ],
+    [
+     20000,
+     "AskUserQuestion",
+     "{\"questions\":[]}"
+    ],
+    [
+     3000,
+     "REPL",
+     "{\"code\":\"1\"}"
+    ],
+    [
+     2000,
+     "Write",
+     "{\"file_path\":\"docs/context-engineering/demo/spec.md\",\"content\":\"see docs/context-engineering/other/plan.md\"}"
+    ],
+    [
+     1000,
+     "Skill",
+     "{\"skill\":\"intent\"}"
+    ],
+    [
+     1000,
+     "apply_patch",
+     "*** Add File: docs/context-engineering/demo/tasks.md +one"
+    ]
+   ],
+   "alerts": [
+    {
+     "level": "serious",
+     "title": "Likely stalled",
+     "what": "Bash call ran 31 min",
+     "detail": "npm run build"
+    },
+    {
+     "level": "warning",
+     "title": "Busy loop",
+     "what": "20× the same command",
+     "detail": "git status --short"
+    },
+    {
+     "level": "warning",
+     "title": "Error-prone",
+     "what": "5 failed tool calls",
+     "detail": "git status --short · git status --short · git status --short"
+    },
+    {
+     "level": "info",
+     "title": "Waited on you mid-turn",
+     "what": "20 s blocked on a question",
+     "detail": "AskUserQuestion inside a turn"
+    },
+    {
+     "level": "warning",
+     "title": "Slow start",
+     "what": "session began 90 s after its terminal",
+     "detail": "Something blocked startup (e.g. a trust or login prompt)"
+    }
+   ],
+   "skills": [
+    "sdd",
+    "intent"
+   ],
+   "lifecycle": [
+    "docs/context-engineering/demo/spec.md",
+    "docs/context-engineering/other/plan.md",
+    "docs/context-engineering/demo/tasks.md"
+   ],
+   "writes": [
+    "docs/context-engineering/demo/spec.md",
+    "docs/context-engineering/demo/tasks.md"
+   ],
+   "hcOps": 2
+  }
+ ],
+ "trees": [
+  {
+   "root": "term-root",
+   "title": "/sdd build the lantern index",
+   "c": 1772445510000,
+   "rows": [
+    {
+     "t": "term-root",
+     "depth": 0,
+     "key": "claude-root",
+     "label": "claude",
+     "link": "root",
+     "c": 1772445510000,
+     "f": null,
+     "state": "running",
+     "where": "demo"
+    },
+    {
+     "t": "term-shell",
+     "depth": 1,
+     "key": null,
+     "label": "bash",
+     "link": "no agent",
+     "c": 1772445620000,
+     "f": null,
+     "state": "running",
+     "where": "demo"
+    },
+    {
+     "t": "term-codex",
+     "depth": 1,
+     "key": "codex-child",
+     "label": "codex",
+     "link": "inferred (cwd + start time, +1m10s)",
+     "c": 1772445630000,
+     "f": 1772445730000,
+     "state": "exited",
+     "where": "demo"
+    },
+    {
+     "t": "term-lost",
+     "depth": 2,
+     "key": null,
+     "label": "codex",
+     "link": "unresolved",
+     "c": 1772445725000,
+     "f": null,
+     "state": "exited",
+     "where": "demo"
+    },
+    {
+     "t": "term-pi",
+     "depth": 1,
+     "key": "pi-child",
+     "label": "pi",
+     "link": "inferred (cwd + start time, +2.0s)",
+     "c": 1772445798000,
+     "f": null,
+     "state": "running",
+     "where": "demo"
+    }
+   ]
+  }
+ ],
+ "lifecycle": [
+  {
+   "subject": "demo",
+   "worktree": "demo-repo / feat-demo",
+   "branch": "feat/demo",
+   "branchMatches": true,
+   "stages": [
+    {
+     "stage": "intent",
+     "exists": true,
+     "mtime": 1772445601000,
+     "sessions": [],
+     "active": 0,
+     "state": "done"
+    },
+    {
+     "stage": "overview",
+     "exists": false,
+     "mtime": null,
+     "sessions": [],
+     "active": 0,
+     "state": "todo"
+    },
+    {
+     "stage": "spec",
+     "exists": true,
+     "mtime": 1772445606000,
+     "sessions": [
+      "claude-root"
+     ],
+     "active": 1995000,
+     "state": "done"
+    },
+    {
+     "stage": "plan",
+     "exists": false,
+     "mtime": null,
+     "sessions": [],
+     "active": 0,
+     "state": "missing"
+    },
+    {
+     "stage": "tasks",
+     "exists": true,
+     "mtime": 1772445631000,
+     "sessions": [
+      "claude-root"
+     ],
+     "active": 1995000,
+     "state": "done"
+    }
+   ],
+   "latest": 1772445631000
+  }
+ ],
+ "errors": [
+  "broken.jsonl: Cannot read properties of null (reading 'sessionId')"
+ ]
+}

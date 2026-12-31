@@ -1,24 +1,35 @@
 // Agent Observatory: where Claude Code, Codex and Pi sessions spend their time.
 // A floating window (palette: "Agent Observatory"). The view only draws;
-// helper/snapshot.mjs reads the session files and hc, and writes summary.json.
+// helper/snapshot.ts reads the session files and hc, and writes summary.json.
 
 import { View, div } from "gpui-kit";
+import type { AsyncContext, ClickEvent, Color, Context, FocusHandle, NativeElement } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, home, nextCommand, props, run, settings, theme, watchFolder } from "herdr";
+import type { Alert, Kind, Segment, Session, Summary } from "../../shared/observatory/contract.ts";
+
+/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
+type Theme = Record<string, Color>;
+type ViewName = "wt" | "tree" | "sess" | "hot" | "life";
+/** Active time by where it went, for a bar. */
+type Split = { model: number; tool: number; wait: number };
+/** A length in percent: TypeScript types a concatenation as string, hence the casts to this. */
+type Percent = `${number}%`;
+type Stage = Summary["lifecycle"][number]["stages"][number];
 
 const STALE_MS = 5 * 60e3;
 // Periods the snapshot can cover: [days, label, most recent session files read].
-const PERIODS = [[1, "Last 24 hours", 60], [7, "Last 7 days", 150], [30, "Last 30 days", 400], [90, "Last 90 days", 1000]];
+const PERIODS: [days: number, label: string, max: number][] = [[1, "Last 24 hours", 60], [7, "Last 7 days", 150], [30, "Last 30 days", 400], [90, "Last 90 days", 1000]];
 const DEFAULT_DAYS = 7;
-const periodLabel = (days) => PERIODS.find(([d]) => d === days)?.[1] ?? "Last " + days + " days";
-const VIEWS = [["wt", "Worktrees"], ["tree", "Run trees"], ["sess", "Sessions"], ["hot", "Hotspots"], ["life", "Lifecycle"]];
+const periodLabel = (days: number) => PERIODS.find(([d]) => d === days)?.[1] ?? "Last " + days + " days";
+const VIEWS: [ViewName, string][] = [["wt", "Worktrees"], ["tree", "Run trees"], ["sess", "Sessions"], ["hot", "Hotspots"], ["life", "Lifecycle"]];
 // Validated categorical slots (dataviz reference palette), stepped per mode.
-const CAT = { light: { m: "#257de0", t: "#f47230", w: "#00b894" }, dark: { m: "#338ced", t: "#e76624", w: "#00a888" } };
-const KIND = { m: "Model", t: "Tools", w: "Waiting on you" };
-const STATUS = { critical: ["×", "#dc3c3d", "Critical"], serious: ["!", "#f18a59", "Serious"], warning: ["!", "#fbb315", "Warning"], info: ["i", null, "Info"] };
-const LEVEL = { critical: 0, serious: 1, warning: 2, info: 3 };
+const CAT: Record<"light" | "dark", Record<Kind, Color>> = { light: { m: "#257de0", t: "#f47230", w: "#00b894" }, dark: { m: "#338ced", t: "#e76624", w: "#00a888" } };
+const KIND: Record<Kind, string> = { m: "Model", t: "Tools", w: "Waiting on you" };
+const STATUS: Record<Alert["level"], [icon: string, color: Color | null, name: string]> = { critical: ["×", "#dc3c3d", "Critical"], serious: ["!", "#f18a59", "Serious"], warning: ["!", "#fbb315", "Warning"], info: ["i", null, "Info"] };
+const LEVEL: Record<Alert["level"], number> = { critical: 0, serious: 1, warning: 2, info: 3 };
 
-const fmt = (x) => {
+const fmt = (x: number) => {
   if (x == null || !isFinite(x)) return "–";
   const s = x / 1000;
   if (s < 1) return Math.round(x) + "ms";
@@ -26,15 +37,33 @@ const fmt = (x) => {
   if (s < 3600) return Math.floor(s / 60) + "m " + String(Math.round(s % 60)).padStart(2, "0") + "s";
   return Math.floor(s / 3600) + "h " + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + "m";
 };
-const kfmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n ?? 0));
-const money = (c) => (c == null ? "–" : "$" + c.toFixed(2));
-const pct = (a, b) => (b > 0 ? Math.round((100 * a) / b) + "%" : "–");
-const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
-const clock = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const stop = (_e, cx) => cx.stop_propagation();
+const kfmt = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n ?? 0));
+const money = (c: number) => (c == null ? "–" : "$" + c.toFixed(2));
+const pct = (a: number, b: number) => (b > 0 ? Math.round((100 * a) / b) + "%" : "–");
+const ago = (t: number) => { const s = (Date.now() - t) / 1000; return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+const clock = (t: number) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const stop = (_e: unknown, cx: Context) => cx.stop_propagation();
 
 export default class AgentObservatory extends View {
-  init(_props, cx) {
+  // declare: a field is a property only once it is assigned (init, mostly)
+  declare data: Summary | null;
+  declare byId: Record<string, Session>;
+  declare loading: boolean;
+  declare refreshing: boolean;
+  declare again?: boolean;
+  declare error: string;
+  declare view: ViewName;
+  declare days: number | null;
+  declare periodOpen: boolean;
+  declare cur: string | null;
+  declare treeIdx: number;
+  declare dir: string;
+  declare file: string;
+  declare helper: string;
+  declare focus: FocusHandle;
+  declare node?: string;
+
+  init(_props: unknown, cx: AsyncContext) {
     this.data = null;
     this.loading = true;
     this.refreshing = false;
@@ -55,7 +84,7 @@ export default class AgentObservatory extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "refresh") await this.refresh(cx);
-        else if (VIEWS.some(([k]) => k === c)) { this.view = c; cx.notify(); }
+        else if (VIEWS.some(([k]) => k === c)) { this.view = c as ViewName; cx.notify(); }
       }
     });
     cx.spawn(async (cx) => {
@@ -79,13 +108,13 @@ export default class AgentObservatory extends View {
     const r = await exec("cat", [this.file]).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }));
     if (r.code === 0 && r.stdout) {
       // The helper writes a temp file and renames it, so a failed parse means a bad file, not one mid-write.
-      try { const data = JSON.parse(r.stdout); this.data = data; this.byId = Object.fromEntries(data.sessions.map((s) => [s.id, s])); }
-      catch (e) { this.error = "Couldn't read the snapshot (" + Math.round(r.stdout.length / 1024) + " KB): " + e.message; }
+      try { const data: Summary = JSON.parse(r.stdout); this.data = data; this.byId = Object.fromEntries(data.sessions.map((s) => [s.id, s])); }
+      catch (e) { this.error = "Couldn't read the snapshot (" + Math.round(r.stdout.length / 1024) + " KB): " + (e as Error).message; }
     }
     this.loading = false;
   }
 
-  async refresh(cx) {
+  async refresh(cx: AsyncContext) {
     if (this.refreshing) { this.again = true; return; }
     this.refreshing = true;
     this.error = "";
@@ -105,14 +134,14 @@ export default class AgentObservatory extends View {
     cx.notify();
   }
 
-  setPeriod(days, cx) {
+  setPeriod(days: number, cx: Context) {
     this.periodOpen = false;
     if (days !== this.days) { this.days = days; cx.spawn(async (cx) => this.refresh(cx)); }
     cx.notify();
   }
 
   // Header dropdown: the period the snapshot covers.
-  periodMenu(t) {
+  periodMenu(t: Theme) {
     const days = this.days ?? this.data?.days ?? DEFAULT_DAYS;
     const open = this.periodOpen;
     return Popover.new("period").anchor("top_right").open(open)
@@ -132,12 +161,12 @@ export default class AgentObservatory extends View {
   }
 
   // Herdr's PATH may lack version managers (mise, nvm) that the shell rc adds: ask the shell once.
-  async nodePath() {
+  async nodePath(): Promise<string | null> {
     if (this.node) return this.node;
-    const direct = await exec("node", ["--version"]).catch(() => null);
+    const direct = await exec("node", ["--version"]).catch((): null => null);
     if (direct?.code === 0) return (this.node = "node");
     for (const shell of ["/bin/zsh", "/bin/bash"]) {
-      const r = await exec(shell, ["-lic", "command -v node"], { timeout: 15000 }).catch(() => null);
+      const r = await exec(shell, ["-lic", "command -v node"], { timeout: 15000 }).catch((): null => null);
       const p = r?.stdout.trim().split("\n").pop();
       if (r?.code === 0 && p?.startsWith("/")) return (this.node = p);
     }
@@ -146,66 +175,66 @@ export default class AgentObservatory extends View {
 
   close() { const id = props()?.overlay; if (id) closeOverlay(id); }
 
-  open(id, cx) { this.cur = id; this.view = "sess"; cx.notify(); }
+  open(id: string, cx: Context) { this.cur = id; this.view = "sess"; cx.notify(); }
 
   // ---------- pieces ----------
   colors() { return CAT[settings().dark ? "dark" : "light"]; }
 
-  button(id, label, onClick, t) {
+  button(id: string, label: string, onClick: (event: ClickEvent, cx: Context) => void, t: Theme) {
     return div().id(id).px(10).py(4).rounded(6).text_size(12).bg(t.raised).text_color(t.foreground).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(onClick).child(label);
   }
 
-  card(t, title, sub, ...children) {
+  card(t: Theme, title: string, sub: string | null, ...children: NativeElement[]) {
     return v_flex().gap(8).p(14).rounded(8).bg(t.background).border(1).border_color(t.border)
       .child(div().font_semibold().text_size(14).child(title))
       .when(!!sub, (el) => el.child(div().text_size(12).text_color(t.muted).child(sub)))
       .children(children);
   }
 
-  tile(t, label, value, note) {
+  tile(t: Theme, label: string, value: string, note: string) {
     return v_flex().flex_1().min_w(120).gap(2).p(12).rounded(8).bg(t.background).border(1).border_color(t.border)
       .child(div().text_size(12).text_color(t.muted).child(label))
       .child(div().text_size(20).font_semibold().child(value))
       .child(div().text_size(11.5).text_color(t.muted).child(note || ""));
   }
 
-  legend(t) {
+  legend(t: Theme) {
     const C = this.colors();
-    const item = (color, label) => h_flex().gap(5).items_center().child(div().w(10).h(10).rounded(3).bg(color)).child(div().child(label));
+    const item = (color: Color, label: string) => h_flex().gap(5).items_center().child(div().w(10).h(10).rounded(3).bg(color)).child(div().child(label));
     return h_flex().gap(14).text_size(12).text_color(t.muted)
       .child(item(C.m, "Model (thinking + generation)")).child(item(C.t, "Tools (incl. sub-agents)"))
       .child(item(C.w, "Waiting on you mid-turn")).child(item(t.border, "Idle between turns"));
   }
 
-  split(id, st, h = 8) {
+  split(id: string, st: Split, h = 8) {
     const C = this.colors();
     const tot = (st.model || 0) + (st.tool || 0) + (st.wait || 0);
-    const parts = [["m", st.model], ["t", st.tool], ["w", st.wait]].filter(([, v]) => v > 0);
+    const parts = ([["m", st.model], ["t", st.tool], ["w", st.wait]] as [Kind, number][]).filter(([, v]) => v > 0);
     const tip = parts.map(([k, v]) => KIND[k] + " " + fmt(v) + " (" + pct(v, tot) + ")").join("\n") || "no activity";
     return h_flex().id(id).w_full().h(h).gap(2).tooltip(tip)
       .children(parts.map(([k, v]) => div().flex_grow(v / tot).flex_basis(0).h_full().rounded(h / 2).bg(C[k])));
   }
 
-  tall(id, st) {
+  tall(id: string, st: Split) {
     const C = this.colors();
     const tot = (st.model || 0) + (st.tool || 0) + (st.wait || 0) || 1;
-    return h_flex().id(id).w_full().h(26).gap(2).children([["m", st.model], ["t", st.tool], ["w", st.wait]].filter(([, v]) => v > 0).map(([k, v]) =>
+    return h_flex().id(id).w_full().h(26).gap(2).children(([["m", st.model], ["t", st.tool], ["w", st.wait]] as [Kind, number][]).filter(([, v]) => v > 0).map(([k, v]) =>
       h_flex().id(id + k).flex_grow(v / tot).flex_basis(0).h_full().rounded(4).bg(C[k]).px(6).items_center().overflow_hidden()
         .tooltip(KIND[k] + " " + fmt(v) + " (" + pct(v, tot) + ")")
         .child(v / tot > 0.1 ? div().text_size(12).text_color("#ffffff").child(KIND[k] + " " + pct(v, tot)) : div())));
   }
 
-  bars(t, id, rows, value, label, tip, color) {
+  bars<Row extends [name: string, ...rest: unknown[]]>(t: Theme, id: string, rows: Row[], value: (r: Row) => number, label: (r: Row) => string, tip: (r: Row) => string, color: Color) {
     const max = Math.max(1, ...rows.map(value));
     return v_flex().gap(5).children(rows.map((r, i) =>
       h_flex().id(id + i).gap(8).items_center().text_size(12.5).tooltip(tip(r))
         .child(div().w(170).flex_none().truncate().child(r[0]))
-        .child(div().flex_1().h(12).child(div().h_full().w((100 * value(r)) / max + "%").min_w(2).rounded_r(4).bg(color)))
+        .child(div().flex_1().h(12).child(div().h_full().w((100 * value(r)) / max + "%" as Percent).min_w(2).rounded_r(4).bg(color)))
         .child(div().w(70).flex_none().text_right().text_color(t.muted).child(label(r)))));
   }
 
-  alertRow(t, a, who, i) {
+  alertRow(t: Theme, a: Alert, who: string | null, i: string) {
     const [icon, color, name] = STATUS[a.level] || STATUS.info;
     return h_flex().id("al" + i).gap(10).items_start().py(8).border_b(1).border_color(t.border)
       .child(div().flex_none().w(18).h(18).rounded(9).bg(color || t.raised).text_color(color ? "#0b0b0b" : t.foreground).text_size(11).font_semibold()
@@ -218,17 +247,17 @@ export default class AgentObservatory extends View {
 
   // A time axis that keeps active stretches and shrinks idle gaps (> 2 min) to short breaks.
   // Returns x(ms) -> percent, and the breaks for drawing.
-  axis(intervals, t0, t1) {
+  axis(intervals: [number, number][], t0: number, t1: number) {
     const PAD = 20e3, GAP_MS = 120e3, GAP = 1.5;
-    const xs = intervals.filter(([a, b]) => b >= a).map(([a, b]) => [Math.max(t0, a - PAD), Math.min(t1, b + PAD)]).sort((p, q) => p[0] - q[0]);
-    const spans = [];
+    const xs = intervals.filter(([a, b]) => b >= a).map(([a, b]): [number, number] => [Math.max(t0, a - PAD), Math.min(t1, b + PAD)]).sort((p, q) => p[0] - q[0]);
+    const spans: [number, number][] = [];
     for (const [a, b] of xs) { const l = spans.at(-1); if (l && a - l[1] <= GAP_MS) l[1] = Math.max(l[1], b); else spans.push([a, b]); }
     if (!spans.length) spans.push([t0, t1]);
     const total = spans.reduce((p, [a, b]) => p + (b - a), 0) || 1;
     const scale = (100 - (spans.length - 1) * GAP) / total;
-    const offs = []; let off = 0;
+    const offs: number[] = []; let off = 0;
     for (const [i, [a, b]] of spans.entries()) { offs.push(off); off += (b - a) * scale + (i < spans.length - 1 ? GAP : 0); }
-    const x = (v) => {
+    const x = (v: number) => {
       for (let i = 0; i < spans.length; i++) {
         const [a, b] = spans[i];
         if (v < a) return i ? offs[i] - GAP / 2 : 0;
@@ -241,31 +270,31 @@ export default class AgentObservatory extends View {
   }
 
   // A timeline track: segments placed by percentage through x(ms).
-  track(t, id, x, segs, extra = [], breaks = []) {
+  track(t: Theme, id: string, x: (v: number) => number, segs: [...Segment, tip?: string][], extra: [start: number, end: number, color: Color | null, tip: string | null, key: string | number][] = [], breaks: { at: number; ms: number }[] = []) {
     const C = this.colors();
     return div().relative().flex_1().h(22).children([
-      ...extra.map(([a, b, color, tip, k]) => div().id(id + "x" + k).absolute().top(color ? 4 : 10).h(color ? 14 : 1).left(x(a) + "%").w(Math.max(0.2, x(b) - x(a)) + "%")
+      ...extra.map(([a, b, color, tip, k]) => div().id(id + "x" + k).absolute().top(color ? 4 : 10).h(color ? 14 : 1).left(x(a) + "%" as Percent).w(Math.max(0.2, x(b) - x(a)) + "%" as Percent)
         .rounded(color ? 3 : 0).bg(color || t.border).when(!!tip, (el) => el.tooltip(tip))),
-      ...segs.map(([a, b, k, tip], i) => div().id(id + "s" + i).absolute().top(4).h(14).left(x(a) + "%").w(Math.max(0.15, x(b) - x(a)) + "%").min_w(2)
+      ...segs.map(([a, b, k, tip], i) => div().id(id + "s" + i).absolute().top(4).h(14).left(x(a) + "%" as Percent).w(Math.max(0.15, x(b) - x(a)) + "%" as Percent).min_w(2)
         .rounded(2).bg(C[k]).tooltip(tip || KIND[k] + " " + fmt(b - a))),
-      ...breaks.map((g, i) => div().id(id + "b" + i).absolute().top(2).h(18).left(g.at + 0.35 + "%").w("0.8%").rounded(2).bg(t.raised).tooltip("Idle " + fmt(g.ms) + " (shortened)")),
+      ...breaks.map((g, i) => div().id(id + "b" + i).absolute().top(2).h(18).left(g.at + 0.35 + "%" as Percent).w("0.8%").rounded(2).bg(t.raised).tooltip("Idle " + fmt(g.ms) + " (shortened)")),
     ]);
   }
 
   // ---------- views ----------
-  vWt(t) {
+  vWt(t: Theme) {
     const ss = this.data.sessions;
-    const agg = (xs) => ({
+    const agg = (xs: Session[]) => ({
       model: xs.reduce((p, s) => p + s.st.model, 0), tool: xs.reduce((p, s) => p + s.st.tool, 0), wait: xs.reduce((p, s) => p + s.st.wait, 0),
       idle: xs.reduce((p, s) => p + s.st.idle, 0), active: xs.reduce((p, s) => p + s.st.active, 0),
       cost: xs.some((s) => s.st.cost != null) ? xs.reduce((p, s) => p + (s.st.cost || 0), 0) : null,
       calls: xs.reduce((p, s) => p + s.st.calls + s.st.nested, 0), errors: xs.reduce((p, s) => p + s.st.errors, 0), alerts: xs.reduce((p, s) => p + s.alerts.length, 0),
     });
     const all = agg(ss);
-    const groups = {};
+    const groups: Record<string, Session[]> = {};
     for (const s of ss) (groups[s.group] ||= []).push(s);
-    const rows = Object.entries(groups).map(([g, xs]) => [g, xs, agg(xs)]).sort((a, b) => b[2].active - a[2].active);
-    const col = (w, el) => div().w(w).flex_none().child(el);
+    const rows = Object.entries(groups).map(([g, xs]): [string, Session[], ReturnType<typeof agg>] => [g, xs, agg(xs)]).sort((a, b) => b[2].active - a[2].active);
+    const col = (w: number, el: NativeElement | string) => div().w(w).flex_none().child(el);
     return v_flex().gap(14)
       .child(v_flex().child(div().text_size(40).font_semibold().child(fmt(all.active)))
         .child(div().text_color(t.muted).child("active agent time · " + ss.length + " sessions · " + rows.length + " worktrees · " + periodLabel(this.data.days).toLowerCase())))
@@ -291,7 +320,7 @@ export default class AgentObservatory extends View {
           .child(col(80, fmt(a.idle))).child(col(60, money(a.cost))).child(col(50, a.alerts ? String(a.alerts) : "")))));
   }
 
-  vTree(t) {
+  vTree(t: Theme) {
     const trees = this.data.trees;
     if (!trees.length) return this.card(t, "No run trees", "A tree appears when an agent starts other agents with hc run.");
     const tree = trees[Math.min(this.treeIdx, trees.length - 1)];
@@ -300,7 +329,7 @@ export default class AgentObservatory extends View {
     const t0 = Math.min(...starts);
     const ends = rows.map((r) => r.f || (r.key && this.byId[r.key]?.end) || Date.now());
     const t1 = Math.max(...ends);
-    const busy = [];
+    const busy: [number, number][] = [];
     for (const r of rows) { busy.push([r.c, r.c]); const s = r.key && this.byId[r.key]; if (s) { for (const [a, b] of s.segs) busy.push([a, b]); busy.push([r.c, s.start]); } }
     const ax = this.axis(busy, t0, t1);
     const picker = h_flex().gap(6).flex_wrap().children(trees.map((tr, i) =>
@@ -310,8 +339,8 @@ export default class AgentObservatory extends View {
         .child(tr.root + " · " + (tr.title || "").slice(0, 40) + " · " + clock(tr.c))));
     const lines = rows.map((r, i) => {
       const s = r.key && this.byId[r.key];
-      const segs = s ? s.segs.map(([a, b, k]) => [a, b, k, r.t + " · " + KIND[k] + " " + fmt(b - a)]) : [];
-      const extra = [[r.c, r.f || t1, null, r.t + " alive " + fmt((r.f || t1) - r.c), "life"]];
+      const segs = s ? s.segs.map(([a, b, k]): [...Segment, string] => [a, b, k, r.t + " · " + KIND[k] + " " + fmt(b - a)]) : [];
+      const extra: Parameters<AgentObservatory["track"]>[4] = [[r.c, r.f || t1, null, r.t + " alive " + fmt((r.f || t1) - r.c), "life"]];
       if (s && r.depth && s.start - r.c > 10e3) extra.push([r.c, s.start, t.border, "Starting: " + fmt(s.start - r.c) + " before the session existed", "start"]);
       return h_flex().gap(10).items_center().h(34).border_b(1).border_color(t.border)
         .child(h_flex().id("tl" + i).w(260).flex_none().pl(r.depth * 16).gap(6).items_center().cursor_pointer()
@@ -330,7 +359,7 @@ export default class AgentObservatory extends View {
         h_flex().justify_between().text_size(11).text_color(t.muted).pl(270).child(clock(t0)).child(clock(t1))));
   }
 
-  vSess(t) {
+  vSess(t: Theme) {
     const ss = this.data.sessions;
     const s = this.byId[this.cur] || ss[0];
     if (!s) return this.card(t, "No sessions", "Nothing in the " + periodLabel(this.data.days).toLowerCase() + ".");
@@ -350,17 +379,17 @@ export default class AgentObservatory extends View {
     const act = s.turns.reduce((p, tr) => p + tr.dur, 0) || 1;
     const scale = (100 - gaps * GAP) / act;
     let pos = 0;
-    const blocks = [];
+    const blocks: NativeElement[] = [];
     s.turns.forEach((tr, i) => {
-      if (i) { const prev = s.turns[i - 1]; const g = tr.start - (prev.start + prev.dur); if (g > 60e3) { blocks.push(div().id("gap" + i).absolute().top(4).h(18).left(pos + 0.2 + "%").w(GAP - 0.4 + "%").rounded(3).bg(t.border).tooltip("Idle " + fmt(g))); pos += GAP; } }
+      if (i) { const prev = s.turns[i - 1]; const g = tr.start - (prev.start + prev.dur); if (g > 60e3) { blocks.push(div().id("gap" + i).absolute().top(4).h(18).left(pos + 0.2 + "%" as Percent).w(GAP - 0.4 + "%" as Percent).rounded(3).bg(t.border).tooltip("Idle " + fmt(g))); pos += GAP; } }
       for (const [a, b, k] of s.segs) if (a >= tr.start - 1 && b <= tr.start + tr.dur + 1)
-        blocks.push(div().id("sg" + blocks.length).absolute().top(4).h(18).left(pos + (a - tr.start) * scale + "%").w(Math.max(0.12, (b - a) * scale) + "%").min_w(2).rounded(2).bg(C[k])
+        blocks.push(div().id("sg" + blocks.length).absolute().top(4).h(18).left(pos + (a - tr.start) * scale + "%" as Percent).w(Math.max(0.12, (b - a) * scale) + "%" as Percent).min_w(2).rounded(2).bg(C[k])
           .tooltip("Turn " + (i + 1) + " · " + KIND[k] + " " + fmt(b - a)));
       pos += tr.dur * scale;
     });
     const timed = s.byTool.filter((r) => r[2] > 0);
     const counted = s.byTool.filter((r) => r[2] === 0);
-    const head = (cols) => h_flex().gap(10).text_size(12).text_color(t.muted).pb(4).border_b(1).border_color(t.border).children(cols.map(([w, l]) => (w ? div().w(w).flex_none() : div().flex_1()).child(l)));
+    const head = (cols: [w: number, label: string][]) => h_flex().gap(10).text_size(12).text_color(t.muted).pb(4).border_b(1).border_color(t.border).children(cols.map(([w, l]) => (w ? div().w(w).flex_none() : div().flex_1()).child(l)));
     const detail = v_flex().flex_1().min_w(0).gap(12)
       .child(v_flex().gap(2).child(div().text_size(16).font_semibold().child(s.harness + " · " + s.id + (s.terminal ? " · " + s.terminal : "")))
         .child(div().text_size(12).text_color(t.muted).child([s.group, s.branch, s.model, s.prompts + " prompts", clock(s.start), s.link].filter(Boolean).join(" · "))))
@@ -391,16 +420,16 @@ export default class AgentObservatory extends View {
     return h_flex().gap(14).items_start().child(list).child(detail);
   }
 
-  vHot(t) {
+  vHot(t: Theme) {
     const C = this.colors();
     const ss = this.data.sessions;
-    const alerts = ss.flatMap((s) => s.alerts.map((a) => [a, s])).sort((x, y) => LEVEL[x[0].level] - LEVEL[y[0].level]);
-    const tools = {};
+    const alerts = ss.flatMap((s) => s.alerts.map((a): [Alert, Session] => [a, s])).sort((x, y) => LEVEL[x[0].level] - LEVEL[y[0].level]);
+    const tools: Record<string, [key: string, n: number, ms: number, err: number]> = {};
     for (const s of ss) for (const [n, c, ms, err] of s.byTool) { const k = s.harness + " · " + n.replace("↳ ", ""); const e = (tools[k] ||= [k, 0, 0, 0]); e[1] += c; e[2] += ms; e[3] += err; }
     const tt = Object.values(tools).filter((r) => r[2] > 0).sort((a, b) => b[2] - a[2]).slice(0, 10);
-    const cmds = {};
+    const cmds: Record<string, number> = {};
     for (const s of ss) for (const [c, n] of s.cmds) cmds[c] = (cmds[c] || 0) + n;
-    const slow = ss.flatMap((s) => s.slow.map((r) => [...r, s])).sort((a, b) => b[0] - a[0]).slice(0, 10);
+    const slow = ss.flatMap((s) => s.slow.map((r): [...Session["slow"][number], Session] => [...r, s])).sort((a, b) => b[0] - a[0]).slice(0, 10);
     return v_flex().gap(12)
       .child(this.card(t, "Alerts (" + alerts.length + ")", "A call over 30 min, the same command 20+ times, 5+ failed calls, 10 s+ waiting on you inside a turn, a session that started over 60 s after its terminal. Click to open.",
         ...alerts.map(([a, s], i) => div().id("ha" + i).cursor_pointer().on_click((_e, cx) => this.open(s.id, cx)).child(this.alertRow(t, a, s.harness + " · " + s.id.slice(0, 8) + " · " + s.group, "h" + i)))))
@@ -416,11 +445,11 @@ export default class AgentObservatory extends View {
         .child(div().w(170).flex_none().truncate().text_color(t.muted).child(r[3].harness + " · " + r[3].id.slice(0, 8))))));
   }
 
-  vLife(t) {
+  vLife(t: Theme) {
     const L = this.data.lifecycle;
     if (!L.length) return this.card(t, "No lifecycle subjects", "Subjects come from docs/context-engineering/<subject>/ in the repositories your sessions worked in.");
-    const mark = { done: "#0aac23", missing: "#fbb315" };
-    const label = { done: "✓ done", missing: "⚠ missing", todo: "– not yet" };
+    const mark: Partial<Record<Stage["state"], Color>> = { done: "#0aac23", missing: "#fbb315" };
+    const label: Record<Stage["state"], string> = { done: "✓ done", missing: "⚠ missing", todo: "– not yet" };
     return v_flex().gap(12).children(L.map((l, i) => this.card(t, l.subject, l.worktree + (l.branch ? " · " + l.branch + (l.branchMatches ? " (matches)" : "") : ""),
       h_flex().gap(2).children(l.stages.map((st, j) => v_flex().id("lc" + i + "-" + j).flex_1().min_w(0).rounded(4).bg(t.raised).overflow_hidden()
         .when(st.sessions.length > 0, (el) => el.cursor_pointer().on_click((_e, cx) => this.open(st.sessions[0], cx)))
@@ -433,8 +462,8 @@ export default class AgentObservatory extends View {
           .child(div().text_size(11.5).text_color(t.muted).child(st.sessions.length ? st.sessions.length + " session(s) · " + fmt(st.active) : ""))))))));
   }
 
-  render(cx) {
-    const t = theme();
+  render(cx: Context) {
+    const t = theme() as Theme; // Herdr's types call its colors strings
     const d = this.data;
     const header = h_flex().gap(12).items_center().px(16).py(10).border_b(1).border_color(t.border)
       .child(div().font_semibold().text_size(15).child("Agent Observatory"))
