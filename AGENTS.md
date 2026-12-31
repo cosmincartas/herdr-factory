@@ -19,6 +19,11 @@ npm run build             # node build.mjs [name…]: mods/<name>/ to dist/mods/
   `node --test mods/runs/test/install.test.mjs`. In `mods/herdr-explorer`:
   `node --import ./test/hooks.mjs --test test/<file>`.
   `mods/acp-view` needs its bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
+- `mods/acp-view`'s bridge tests (`test/world.mjs`) run the real bridge as a process in a temporary copy of `bridge/`, with the
+  copy's own `node_modules` (links to safe packages, fakes of the adapter and the SDK): what stands in for the agent is a
+  file replaced in the copy, never a flag in shipped code. `test/wire.golden.json` records what the bridge sends and takes;
+  rewrite it by hand only when the wire is meant to change (`REWRITE_WIRE_GOLDEN_FROM_THIS_BRIDGE=yes node --test
+  mods/acp-view/test/wire.test.mjs`, then read the diff), never for a refactor.
 - A test that needs the repository works on a temporary copy of the checkout (`tests/checkout.mjs`), with `node_modules`
   symlinked and a fake `npm`. A test never writes the checkout's own `dist/`: where Herdr is linked to it, that would
   change the mods Herdr loads. It never touches the real Herdr home either: use a throwaway `HERDR_APP_HOME` and `HOME`.
@@ -55,6 +60,11 @@ types/              Herdr's own types
   checks are on, except in `main.ts` and `views/`, where Herdr's `init()` would cause false errors.
 - The four clones (`factory-side`, `factory-tabs`, `factory-worktree`, `factory-new-menu`) stay JavaScript and close to
   Herdr's originals.
+
+In `mods/acp-view` the bridge talks to the agent only through `bridge/agent.mjs` (JSDoc, no code). `bridge/acp-agent.mjs` and
+`bridge/commands.mjs` are the adapter's side and the only files of `bridge/` that name ACP methods, JSON-RPC, `_meta` or the
+adapter's package (`test/interface.test.mjs` searches the rest). `mods/acp-view/contract.js` writes down the messages
+between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
 **Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. There is no
 `shared/`, `types/` or TypeScript yet. A file two mods use is a copy in each, kept identical by
