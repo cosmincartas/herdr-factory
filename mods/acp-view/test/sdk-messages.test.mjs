@@ -1,0 +1,248 @@
+// node --test mods/acp-view/test/sdk-messages.test.mjs
+// What is expected here is what the view gets with the adapter (acceptance criteria A3, A4 and A7).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createTranslator } from "../bridge/sdk-messages.mjs";
+
+const cwd = "/w";
+const event = (e) => ({ type: "stream_event", parent_tool_use_id: null, uuid: "u", event: e });
+const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+const start = (id = "m1", usage = zero) => event({ type: "message_start", message: { id, model: "claude-x", usage } });
+const open = (index, content_block) => event({ type: "content_block_start", index, content_block });
+const delta = (index, d) => event({ type: "content_block_delta", index, delta: d });
+const textDelta = (text, index = 0) => delta(index, { type: "text_delta", text });
+const full = (content, { id = "m1", usage = zero, model = "claude-x", ...rest } = {}) =>
+  ({ type: "assistant", parent_tool_use_id: null, uuid: "a", message: { id, model, content, usage, ...rest } });
+const use = (id, name, input) => ({ type: "tool_use", id, name, input });
+const results = (blocks, structured, parent = null) => ({
+  type: "user", parent_tool_use_id: parent, tool_use_result: structured,
+  message: { role: "user", content: blocks.map(([tool_use_id, content, is_error]) => ({ type: "tool_result", tool_use_id, content, is_error })) },
+});
+const result = (rest = {}) => ({ type: "result", subtype: "success", is_error: false, uuid: "r", result: "done", usage: { output_tokens: 5 }, total_cost_usd: 0.5, modelUsage: {}, ...rest });
+const system = (subtype, rest) => ({ type: "system", subtype, uuid: "s", ...rest });
+
+const run = (t, ...messages) => messages.flatMap((m) => t.message(m));
+const play = (...messages) => run(createTranslator({ cwd }), ...messages);
+// A message's start also reports the usage; the tests of other things leave that out.
+const shown = (updates) => updates.filter((u) => u.sessionUpdate !== "usage_update");
+const said = (updates) => updates.filter((u) => u.sessionUpdate.endsWith("_chunk")).map((u) => [u.sessionUpdate, u.content.text, u.messageId]);
+// A signature as the server writes it: protobuf fields 2, 1, 8 hold the kind.
+const field = (n, bytes) => Buffer.concat([Buffer.from([n * 8 + 2, bytes.length]), bytes]);
+const signature = (kind) => field(2, field(1, field(8, Buffer.from(kind)))).toString("base64");
+
+test("streamed text goes out once, though the complete message repeats it", () => {
+  assert.deepEqual(said(play(start(), textDelta("Hel"), textDelta("lo"), full([{ type: "text", text: "Hello" }]))),
+    [["agent_message_chunk", "Hel", "m1"], ["agent_message_chunk", "lo", "m1"]]);
+});
+
+test("a tail that did not stream, and a whole block that never did", () => {
+  assert.deepEqual(said(play(start(), textDelta("Hel"), full([{ type: "text", text: "Hello" }]))).map((c) => c[1]), ["Hel", "lo"]);
+  assert.deepEqual(said(play(full([{ type: "text", text: "Hello" }]))), [["agent_message_chunk", "Hello", "m1"]]);
+  // Rewritten after it streamed, in the same message: nothing again. In another message: whole.
+  assert.deepEqual(said(play(start(), textDelta("Hello"), full([{ type: "text", text: "Changed" }]))).map((c) => c[1]), ["Hello"]);
+  assert.deepEqual(said(play(start(), textDelta("Hello"), full([{ type: "text", text: "Changed" }], { id: "m2" }))).map((c) => c[1]), ["Hello", "Changed"]);
+});
+
+const thinking = (t, kind) => [
+  start(), open(0, { type: "thinking", thinking: "" }), delta(0, { type: "thinking_delta", thinking: t }),
+  delta(0, { type: "signature_delta", signature: signature(kind) }), full([{ type: "thinking", thinking: t, signature: signature(kind) }]),
+];
+
+test("thinking goes out once as a thought, narration once as the reply, empty thinking not at all", () => {
+  assert.deepEqual(said(play(...thinking("Hmm", "thinking"))), [["agent_thought_chunk", "Hmm", "m1"]]);
+  assert.deepEqual(said(play(...thinking("I ran it", "narration"))), [["agent_message_chunk", "I ran it", "m1"]]);
+  assert.deepEqual(said(play(start(), open(0, { type: "thinking", thinking: "" }), delta(0, { type: "thinking_delta", thinking: "" }), full([{ type: "thinking", thinking: "" }]))), []);
+  // Never streamed, or held when the complete message came.
+  assert.deepEqual(said(play(full([{ type: "thinking", thinking: "Late" }]))), [["agent_thought_chunk", "Late", "m1"]]);
+  assert.deepEqual(said(play(start(), open(0, { type: "thinking", thinking: "" }), delta(0, { type: "thinking_delta", thinking: "Held" }), full([{ type: "thinking", thinking: "Held" }]))),
+    [["agent_thought_chunk", "Held", "m1"]]);
+});
+
+test("slow thinking streams without waiting for its signature", (ctx) => {
+  let now = 0;
+  ctx.mock.method(performance, "now", () => now);
+  const t = createTranslator({ cwd });
+  run(t, start(), open(0, { type: "thinking", thinking: "" }));
+  assert.deepEqual(run(t, delta(0, { type: "thinking_delta", thinking: "a" })), []);
+  now = 300;
+  assert.deepEqual(said(run(t, delta(0, { type: "thinking_delta", thinking: "b" }))).map((c) => c[1]), ["ab"]);
+  assert.deepEqual(said(run(t, delta(0, { type: "thinking_delta", thinking: "c" }))).map((c) => c[1]), ["c"]);
+});
+
+test("one card: pending at the stream's start, filled by the message, ended by the result", () => {
+  const t = createTranslator({ cwd });
+  const [first] = shown(run(t, start(), open(0, use("t1", "Bash", {}))));
+  assert.deepEqual(first, { sessionUpdate: "tool_call", toolCallId: "t1", name: "Bash", status: "pending", rawInput: {}, title: "Terminal", kind: "execute", content: [] });
+  const [filled] = run(t, full([use("t1", "Bash", { command: "ls" })]));
+  assert.deepEqual(filled, { sessionUpdate: "tool_call_update", toolCallId: "t1", rawInput: { command: "ls" }, title: "ls", kind: "execute", content: [] });
+  const [ended] = run(t, results([["t1", "a"]], { stdout: "a", stderr: "" }));
+  assert.equal(ended.status, "completed");
+  assert.equal(ended.content[0].content.text, "```console\na\n```");
+  assert.deepEqual(t.closeOpen("x"), []);
+});
+
+test("without a stream the complete message makes the card; a failed one shows its error", () => {
+  const got = play(full([use("t1", "Read", { file_path: "/w/gone" })]), results([["t1", "no such file", true]]));
+  assert.deepEqual(got.map((u) => [u.sessionUpdate, u.status]), [["tool_call", "pending"], ["tool_call_update", "failed"]]);
+  assert.equal(got[1].content[0].content.text, "```\nno such file\n```");
+});
+
+test("a structured result counts only when the message has one result", () => {
+  const got = play(full([use("a", "Bash", {})]), full([use("b", "Bash", {})]), results([["a", "A"], ["b", "B"]], { stdout: "other", stderr: "" }));
+  assert.deepEqual(got.filter((u) => u.status === "completed").map((u) => u.content[0].content.text), ["```console\nA\n```", "```console\nB\n```"]);
+});
+
+test("the permission's card goes out first, keeps its preview, and is not sent twice", () => {
+  const t = createTranslator({ cwd });
+  const input = { file_path: "/w/n", content: "new" };
+  const preview = [{ type: "diff", path: "/w/n", oldText: "old", newText: "new" }];
+  const [made] = t.permissionCard("t1", "Write", input, preview);
+  assert.equal(made.sessionUpdate, "tool_call");
+  assert.deepEqual(made.content, preview);
+  const [again] = run(t, full([use("t1", "Write", input)]));
+  assert.equal(again.sessionUpdate, "tool_call_update");
+  assert.equal("content" in again, false);
+  assert.deepEqual(t.permissionCard("t1", "Write", input), []);
+});
+
+test("the PostToolUse hook gives an Edit its final diff, before or after the result", () => {
+  const hook = { hook_event_name: "PostToolUse", tool_name: "Edit", tool_use_id: "t1", tool_response: { filePath: "/w/a", structuredPatch: [{ newStart: 4, lines: ["-a", "+b"] }] } };
+  const want = [{ sessionUpdate: "tool_call_update", toolCallId: "t1", content: [{ type: "diff", path: "/w/a", oldText: "a", newText: "b" }], locations: [{ path: "/w/a", line: 4 }] }];
+  const edit = full([use("t1", "Edit", { file_path: "/w/a", old_string: "a", new_string: "b" })]);
+  const t = createTranslator({ cwd });
+  run(t, edit);
+  assert.deepEqual(t.hook(hook), want);
+  const late = createTranslator({ cwd });
+  run(late, edit, results([["t1", "ok"]]));
+  assert.deepEqual(late.hook(hook), want);
+  assert.deepEqual(createTranslator({ cwd }).hook(hook), []);
+});
+
+test("closeOpen leaves no card running, and says whether it ran", () => {
+  const t = createTranslator({ cwd });
+  run(t, full([use("ran", "Bash", { command: "sleep 9" })]), start("m2"), open(0, use("half", "Bash", {})));
+  t.permissionCard("confirm_1", "AskUserQuestion", { questions: [] });
+  t.permissionCard("net", "SandboxNetworkAccess", {});
+  const got = t.closeOpen("The turn was cancelled before this tool call returned a result.");
+  assert.deepEqual(got.map((u) => [u.toolCallId, u.status, u.content[0].content.text]), [
+    ["ran", "failed", "The turn was cancelled before this tool call returned a result."],
+    ["half", "failed", "Claude stopped this tool call before it ran."],
+  ]);
+  assert.deepEqual(t.closeOpen("x"), []);
+});
+
+test("a turn that ends well closes the cards without a result", () => {
+  const got = play(full([use("t1", "Bash", {})]), result());
+  assert.equal(got[1].status, "failed");
+  assert.equal(got[1].content[0].content.text, "Claude ended the turn without returning a result for this tool.");
+  assert.equal(play(full([use("t1", "Bash", {})]), result({ subtype: "error_during_execution", is_error: true })).some((u) => u.status === "failed"), false);
+});
+
+test("a subagent's own frames are not shown, but a result ends its permission card", () => {
+  const t = createTranslator({ cwd });
+  assert.deepEqual(run(t, { ...full([use("s1", "Bash", {}), { type: "text", text: "inner" }]), parent_tool_use_id: "agent" }), []);
+  assert.deepEqual(run(t, { ...textDelta("x"), parent_tool_use_id: "agent" }), []);
+  t.permissionCard("s2", "Bash", { command: "ls" });
+  assert.equal(run(t, results([["s2", "ok"]], undefined, "agent"))[0].status, "completed");
+});
+
+test("TodoWrite is the plan and no card, also when a permission made one", () => {
+  const todos = [{ content: "Test", activeForm: "Testing", status: "in_progress" }];
+  const plan = { sessionUpdate: "plan", entries: [{ content: "Testing", status: "in_progress", priority: "medium" }] };
+  assert.deepEqual(shown(play(start(), open(0, use("t1", "TodoWrite", {})), full([use("t1", "TodoWrite", { todos })]), results([["t1", "ok"]]))), [plan]);
+  const t = createTranslator({ cwd });
+  assert.equal(t.permissionCard("t2", "TodoWrite", { todos })[0].kind, "think");
+  run(t, full([use("t2", "TodoWrite", { todos })]));
+  assert.equal(run(t, results([["t2", "ok"]]))[0].status, "completed");
+});
+
+test("the task tools and hooks make the plan", () => {
+  const t = createTranslator({ cwd });
+  const entries = (updates) => updates.map((u) => [u.sessionUpdate, u.entries.map((e) => `${e.status} ${e.content}`)]);
+  const call = (id, name, input, content, structured) => run(t, full([use(id, name, input)]), results([[id, content]], structured));
+  assert.deepEqual(entries(call("c1", "TaskCreate", { subject: "Build", activeForm: "Building" }, "made", { task: { id: "1", subject: "Build" } })),
+    [["plan", ["pending Build"]]]);
+  assert.deepEqual(entries(call("c2", "TaskCreate", { subject: "Ship" }, "Task #2 created successfully: Ship")), [["plan", ["pending Build", "pending Ship"]]]);
+  assert.deepEqual(entries(call("u1", "TaskUpdate", { taskId: "1", status: "in_progress" }, "ok", { success: true, taskId: "1", updatedFields: ["status"] })),
+    [["plan", ["in_progress Building", "pending Ship"]]]);
+  assert.deepEqual(call("u2", "TaskUpdate", { taskId: "9", status: "completed" }, "no", { success: false, taskId: "9", updatedFields: [] }), []);
+  assert.deepEqual(entries(call("u3", "TaskUpdate", { taskId: "2", status: "deleted" }, "ok")), [["plan", ["in_progress Building"]]]);
+  assert.deepEqual(entries(t.hook({ hook_event_name: "TaskCreated", task_id: "3", task_subject: "Tell" })), [["plan", ["in_progress Building", "pending Tell"]]]);
+  assert.deepEqual(entries(t.hook({ hook_event_name: "TaskCompleted", task_id: "3" })), [["plan", ["in_progress Building", "completed Tell"]]]);
+  assert.deepEqual(t.hook({ hook_event_name: "TaskCompleted", task_id: "3" }), []);
+  assert.deepEqual(entries(call("l", "TaskList", {}, "list", { tasks: [{ id: "4", subject: "Only", status: "pending" }] })), [["plan", ["pending Only"]]]);
+  assert.deepEqual(call("g", "TaskGet", { taskId: "4" }, "x"), []);
+});
+
+test("usage: at the message's start and delta, then with cost and the model's window", () => {
+  const t = createTranslator({ cwd });
+  const usage = { input_tokens: 10, output_tokens: 1, cache_read_input_tokens: 100, cache_creation_input_tokens: 1000 };
+  assert.deepEqual(run(t, start("m1", usage)), [{ sessionUpdate: "usage_update", used: 1111, size: 1_000_000 }]);
+  assert.deepEqual(run(t, full([], { usage })), []);
+  assert.deepEqual(run(t, event({ type: "message_delta", usage: { output_tokens: 21 } })), [{ sessionUpdate: "usage_update", used: 1131, size: 1_000_000 }]);
+  assert.deepEqual(run(t, event({ type: "message_delta", usage: { output_tokens: 21 } })), []);
+  // A synthetic message is Claude Code's own, not the model's: it does not count.
+  run(t, full([], { model: "<synthetic>", usage: zero }));
+  assert.deepEqual(run(t, result({ modelUsage: { other: { contextWindow: 5 }, "claude-x[1m]": { contextWindow: 200_000 } } })),
+    [{ sessionUpdate: "usage_update", used: 1131, size: 200_000, cost: { amount: 0.5, currency: "USD" } }]);
+  assert.equal(run(t, start("m2", usage))[0].size, 200_000);
+  assert.deepEqual(play(result()), []);
+});
+
+test("a result alone is shown when the turn showed nothing and cost no output", () => {
+  const local = result({ result: "Context: 1k", usage: { output_tokens: 0 } });
+  assert.deepEqual(said(play(local)), [["agent_message_chunk", "Context: 1k", "r"]]);
+  assert.deepEqual(said(play(full([{ type: "text", text: "hi" }]), local)).map((c) => c[1]), ["hi"]);
+  assert.deepEqual(said(play(result())), []);
+  assert.deepEqual(said(play(system("local_command_output", { content: "out" }), local)).map((c) => c[1]), ["out"]);
+});
+
+test("a refusal says why", () => {
+  assert.deepEqual(said(play(full([], { stop_reason: "refusal", stop_details: { explanation: "Not that." } }), result({ stop_reason: "refusal" }))),
+    [["agent_message_chunk", "Not that.", "r"]]);
+  assert.deepEqual(said(play(system("model_refusal_no_fallback", { content: "banner" }), result({ stop_reason: "refusal", is_error: true }))).map((c) => c[1]), ["banner"]);
+});
+
+test("notices: warnings, the fallback model and a denied call; info is not one", () => {
+  const got = play(
+    system("informational", { level: "info", content: "quiet" }),
+    system("informational", { level: "warning", content: "**Stop** says: no\nbecause", tool_use_id: "h" }),
+    system("informational", { level: "warning", content: "again", tool_use_id: "h" }),
+    system("model_refusal_fallback", { original_model: "a", fallback_model: "b", direction: "retry" }),
+  );
+  assert.deepEqual(got, [
+    { sessionUpdate: "notice", severity: "warning", title: "Stop says: no", description: "because" },
+    { sessionUpdate: "notice", severity: "warning", title: "a declined this request; retried with b. The session will continue on b." },
+  ]);
+  const denied = play(full([use("t1", "Bash", {})]), system("permission_denied", { tool_use_id: "t1", message: "rule" }));
+  assert.equal(denied[1].status, "failed");
+  assert.equal(denied[1].content[0].content.text, "Permission denied: rule");
+});
+
+test("the suggestion after a result; withdrawn by the next prompt; late or blank ones dropped", () => {
+  const suggestion = (s) => ({ type: "prompt_suggestion", suggestion: s });
+  const offered = (s) => ({ sessionUpdate: "prompt_suggestions_update", suggestions: [{ prompt: [{ type: "text", text: s }] }] });
+  const none = { sessionUpdate: "prompt_suggestions_update", suggestions: [] };
+  const t = createTranslator({ cwd });
+  assert.deepEqual(run(t, suggestion("early")), []);
+  assert.deepEqual(run(t, result(), suggestion(" next ")), [offered("next")]);
+  assert.deepEqual(t.promptSent(), [none]);
+  assert.deepEqual(t.promptSent(), []);
+  assert.deepEqual(run(t, result(), suggestion("next")), [offered("next")]);
+  assert.deepEqual(run(t, { type: "user", isReplay: true, parent_tool_use_id: null, message: { role: "user", content: "p" } }), [none]);
+  assert.deepEqual(shown(run(t, result(), start(), suggestion("late"))), []);
+  assert.deepEqual(shown(run(t, result(), suggestion("  "))), []);
+});
+
+test("frames that are not shown give nothing", () => {
+  assert.deepEqual(play(system("init", {}), system("status", {}), system("task_started", {}), { type: "tool_progress", tool_use_id: "x" },
+    { type: "rate_limit_event" }, event({ type: "message_stop" }), { type: "user", parent_tool_use_id: null, message: { role: "user", content: "[Request interrupted by user]" } }), []);
+});
+
+test("reset forgets the cards and the plan", () => {
+  const t = createTranslator({ cwd });
+  run(t, full([use("t1", "Bash", {})]));
+  t.reset();
+  assert.deepEqual(t.closeOpen("x"), []);
+  assert.deepEqual(run(t, results([["t1", "late"]])), []);
+});

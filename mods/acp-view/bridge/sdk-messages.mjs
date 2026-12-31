@@ -1,0 +1,476 @@
+// Claude Code's messages, as the SDK gives them, to the updates of the session. Pure. It keeps what streamed, which
+// cards are out and the task list. Mode, model and command changes are not here. The rules are those of the Claude
+// ACP adapter (Apache-2.0, Zed Industries).
+
+import { finalChange, planEntries, textContent, toolCard, toolResult } from "./sdk-tools.mjs";
+
+/** @typedef {import("./agent.mjs").AgentSessionUpdate} Update */
+
+// The window Claude Code assumes for a model it does not know, until a result says the model's own.
+const DEFAULT_WINDOW = 1_000_000;
+// Thinking that takes longer than this is reasoning, not narration (see isNarration).
+const NARRATION_MS = 250;
+const NOT_RUN = "Claude stopped this tool call before it ran.";
+const NO_RESULT = "Claude ended the turn without returning a result for this tool.";
+
+const isToolUse = (block) => block.type === "tool_use" || block.type === "server_tool_use" || block.type === "mcp_tool_use";
+const isTaskTool = (name) => name === "TaskCreate" || name === "TaskUpdate" || name === "TaskList" || name === "TaskGet";
+// These are the plan, not cards.
+const isPlanTool = (name) => name === "TodoWrite" || isTaskTool(name);
+// Claude Code asks for these and runs nothing, so no result ends their card: the agent does.
+const isPermissionOnly = (id, name) => name === "SandboxNetworkAccess" || id.startsWith("confirm_");
+
+// Narration is the server's summary of the prose between tool calls, sent as a thinking block. Only the signature
+// tells: protobuf field 2, its field 1, that one's field 8 names the kind.
+function isNarration(signature) {
+  let bytes = Buffer.from(signature ?? "", "base64");
+  for (const field of [2, 1, 8]) bytes = bytesField(bytes, field);
+  return bytes.toString() === "narration";
+}
+
+function bytesField(message, field) {
+  let pos = 0;
+  const varint = () => {
+    let value = 0;
+    for (let shift = 0; pos < message.length; shift += 7) {
+      const byte = message[pos++];
+      value += (byte & 0x7f) * 2 ** shift;
+      if (byte < 0x80) break;
+    }
+    return value;
+  };
+  while (pos < message.length) {
+    const key = varint();
+    if (key % 8 === 0) varint();
+    else if (key % 8 === 2) {
+      const length = varint();
+      if (key >> 3 === field) return message.subarray(pos, pos + length);
+      pos += length;
+    } else break;
+  }
+  return message.subarray(0, 0);
+}
+
+function noticeText(text, fallback) {
+  const plain = text
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
+    .replace(/(?<![\w`])`([^`\n]+)`(?![\w`])/g, "$1")
+    .trim();
+  if (!plain) return { title: fallback };
+  const end = plain.search(/\r?\n/);
+  const first = end === -1 ? plain : plain.slice(0, end).trimEnd();
+  const rest = end === -1 ? "" : plain.slice(end).trim();
+  if (first.length > 256) return { title: fallback, description: plain };
+  return rest ? { title: first, description: rest } : { title: first };
+}
+
+const sameText = (text) => text.trim().replace(/\s+/g, " ");
+
+function fallbackNotice(msg) {
+  const local = msg.scope === "local";
+  const outcome = msg.direction !== "revert" && !local ? `The session will continue on ${msg.fallback_model}.`
+    : local ? `Only that response came from ${msg.fallback_model}; the session stays on ${msg.original_model}.`
+      : `The session stays on ${msg.original_model}.`;
+  const category = msg.api_refusal_category ? ` (${msg.api_refusal_category})` : "";
+  const summary = `${msg.original_model} declined this request${category}; retried with ${msg.fallback_model}. ${outcome}`;
+  const why = msg.api_refusal_explanation || undefined;
+  if (summary.length > 256) return { title: "Model fallback", description: why ? `${summary}\n\n${why}` : summary };
+  return { title: summary, ...(why ? { description: why } : {}) };
+}
+
+const counts = (usage) => ({
+  input_tokens: usage?.input_tokens ?? 0,
+  output_tokens: usage?.output_tokens ?? 0,
+  cache_read_input_tokens: usage?.cache_read_input_tokens ?? 0,
+  cache_creation_input_tokens: usage?.cache_creation_input_tokens ?? 0,
+});
+const total = (u) => u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens;
+
+// The key of `modelUsage` is the resolved id, such as "name[1m]" for the message's "name": the longest common start.
+function windowOf(modelUsage, model) {
+  let best, length = 0;
+  for (const [key, usage] of Object.entries(modelUsage ?? {})) {
+    let n = 0;
+    while (n < key.length && n < model.length && key[n] === model[n]) n++;
+    if (n > length) [best, length] = [usage, n];
+  }
+  return best?.contextWindow;
+}
+
+// A tool result is structured, or JSON in its text.
+function parsed(value, fits) {
+  const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
+  const texts = typeof value === "string" ? [value] : Array.isArray(value) ? value.map((b) => b?.text) : [];
+  return [value, ...texts.map(parse)].find((v) => v && typeof v === "object" && fits(v));
+}
+
+/** @param {{ cwd?: string }} options */
+export function createTranslator({ cwd } = {}) {
+  // Every tool call of the session by id: { name, input, shown, open, ran, pinned }.
+  let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation;
+
+  function reset() {
+    calls = new Map();
+    tasks = new Map();
+    streamed = [];
+    messageId = undefined;
+    usage = null;
+    used = null;
+    size = DEFAULT_WINDOW;
+    model = null;
+    suggestion = null;
+    expecting = false;
+    noticed = new Set();
+    turnOver();
+  }
+  function turnOver() {
+    delivered = false;
+    notices = [];
+    explanation = undefined;
+  }
+  reset();
+
+  /** @returns {Update} */
+  function chunk(sessionUpdate, content, id) {
+    if (sessionUpdate === "agent_message_chunk") delivered = true;
+    return { sessionUpdate, content, ...(id ? { messageId: id } : {}) };
+  }
+  const say = (text, id) => chunk("agent_message_chunk", { type: "text", text }, id);
+  const thought = (text, narration, id) => chunk(narration ? "agent_message_chunk" : "agent_thought_chunk", { type: "text", text }, id);
+  /** @returns {Update} */
+  const notice = (severity, rest) => ({ sessionUpdate: "notice", severity, ...rest });
+
+  function suggest(text) {
+    if (text === suggestion) return [];
+    suggestion = text;
+    return [{ sessionUpdate: "prompt_suggestions_update", suggestions: text === null ? [] : [{ prompt: [{ type: "text", text }] }] }];
+  }
+
+  /** A prompt goes out or a turn starts: the suggestion is spent. */
+  function promptSent() {
+    expecting = false;
+    return suggest(null);
+  }
+
+  function plan() {
+    return {
+      sessionUpdate: "plan",
+      entries: [...tasks.values()].map((t) => ({
+        content: t.status === "in_progress" && t.activeForm ? t.activeForm : t.subject, status: t.status, priority: "medium",
+      })),
+    };
+  }
+
+  function entry(id, name, input) {
+    let call = calls.get(id);
+    if (!call) calls.set(id, (call = { name, input, shown: false, open: false, ran: false, pinned: false }));
+    else call.input = input;
+    return call;
+  }
+
+  /** @returns {Update} */
+  function newCard(id, call, content) {
+    const card = toolCard(call.name, call.input, { cwd });
+    call.shown = true;
+    call.open = !isPermissionOnly(id, call.name);
+    return { sessionUpdate: "tool_call", toolCallId: id, name: call.name, status: "pending", rawInput: call.input, ...card, ...(content ? { content } : {}) };
+  }
+
+  /** The complete block of a tool use. */
+  function toolUse(block) {
+    const call = entry(block.id, block.name, block.input);
+    call.ran = true;
+    if (block.name === "TodoWrite") return Array.isArray(block.input?.todos) ? [{ sessionUpdate: "plan", entries: planEntries(block.input.todos) }] : [];
+    if (isTaskTool(block.name)) return [];
+    if (!call.shown) return [newCard(block.id, call)];
+    const { content, ...card } = toolCard(call.name, call.input, { cwd });
+    // The preview of a permission stays the content.
+    return [{ sessionUpdate: "tool_call_update", toolCallId: block.id, rawInput: block.input, ...card, ...(call.pinned ? {} : { content }) }];
+  }
+
+  // `values`: the structured result, and the content for when there is none.
+  function applyTask(call, values) {
+    const { name, input } = call;
+    const found = (fits) => values.map((v) => parsed(v, fits)).find(Boolean);
+    if (name === "TaskCreate") {
+      let made = found((v) => typeof v.task?.id === "string")?.task;
+      if (!made) {
+        const line = [values].flat(2).map((b) => (typeof b === "string" ? b : b?.text)).map((t) => /^Task #(\S+) created successfully: (.+)$/.exec(t?.trim())).find(Boolean);
+        if (line) made = { id: line[1], subject: line[2] };
+      }
+      if (!made || !input) return false;
+      tasks.set(made.id, { subject: made.subject ?? input.subject, status: "pending", activeForm: input.activeForm });
+      return true;
+    }
+    if (name === "TaskUpdate") {
+      const out = found((v) => typeof v.success === "boolean" && typeof v.taskId === "string");
+      if (out && !(out.success && out.taskId === input?.taskId)) return false;
+      if (!input?.taskId) return true;
+      if (input.status === "deleted") tasks.delete(input.taskId);
+      else {
+        const old = tasks.get(input.taskId);
+        const subject = input.subject ?? old?.subject;
+        if (subject) tasks.set(input.taskId, { subject, status: input.status ?? old?.status ?? "pending", activeForm: input.activeForm ?? old?.activeForm });
+      }
+      return true;
+    }
+    if (name === "TaskList") {
+      const list = found((v) => Array.isArray(v.tasks))?.tasks;
+      if (!list) return false;
+      const old = new Map(tasks);
+      tasks.clear();
+      for (const t of list) tasks.set(t.id, { subject: t.subject, status: t.status, activeForm: old.get(t.id)?.activeForm });
+      return true;
+    }
+    return false;
+  }
+
+  function results(msg) {
+    const blocks = Array.isArray(msg.message.content) ? msg.message.content.filter((b) => b.tool_use_id) : [];
+    // `tool_use_result` has no id: it describes the one result of its message.
+    const structured = blocks.length === 1 ? msg.tool_use_result : undefined;
+    const out = [];
+    for (const block of blocks) {
+      const id = block.tool_use_id;
+      const call = calls.get(id);
+      if (!call) continue;
+      call.open = false;
+      const status = block.is_error ? "failed" : "completed";
+      // A permission made a card for a tool that is the plan.
+      if (isPlanTool(call.name)) {
+        if (call.shown) out.push({ sessionUpdate: "tool_call_update", toolCallId: id, status, rawOutput: block.content });
+        if (isTaskTool(call.name) && !block.is_error && applyTask(call, [structured, block.content])) out.push(plan());
+      } else if (call.shown) out.push({ sessionUpdate: "tool_call_update", toolCallId: id, ...toolResult(call.name, call.input, block, structured) });
+      // A late hook needs the name only.
+      call.input = undefined;
+    }
+    return out;
+  }
+
+  /** Ends every card that has no result, so none stays running. */
+  function closeOpen(text) {
+    const out = [];
+    for (const [id, call] of calls) {
+      if (!call.open) continue;
+      call.open = false;
+      out.push({ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", content: [textContent(call.ran ? text : NOT_RUN)] });
+    }
+    streamed = [];
+    turnOver();
+    return out;
+  }
+
+  function context(next) {
+    usage = next;
+    const sum = total(usage);
+    if (sum === used) return [];
+    used = sum;
+    return [{ sessionUpdate: "usage_update", used, size }];
+  }
+
+  // Thinking is held while it can be narration: that goes out as the reply, which only the signature at its end tells.
+  function delta(event) {
+    const { index, delta: d } = event;
+    const last = streamed.at(-1);
+    if (d.type === "signature_delta") {
+      if (last?.type !== "thinking" || last.index !== index || !last.text) return [];
+      const narration = isNarration(d.signature);
+      // Narration that came too slowly went out as a thought: it goes out again, as the reply.
+      if (last.held === undefined && !narration) return [];
+      last.held = undefined;
+      return [thought(last.text, narration, messageId)];
+    }
+    const type = d.type === "text_delta" ? "text" : d.type === "thinking_delta" ? "thinking" : null;
+    const text = type === "text" ? d.text : d.thinking;
+    if (!type || !text) return [];
+    let block = last;
+    if (block?.index === index && block.type === type) block.text += text;
+    else streamed.push((block = { index, type, text }));
+    if (type === "text") return [say(text, messageId)];
+    if (block.held === undefined) return [thought(text, false, messageId)];
+    if (performance.now() - block.held < NARRATION_MS) return [];
+    block.held = undefined;
+    return [thought(block.text, false, messageId)];
+  }
+
+  function stream({ event }) {
+    switch (event.type) {
+      case "message_start": {
+        streamed = [];
+        messageId = event.message.id;
+        if (event.message.model && event.message.model !== "<synthetic>") model = event.message.model;
+        expecting = false;
+        return context(counts(event.message.usage));
+      }
+      case "message_delta": {
+        // Cumulative; only the output count is always there.
+        const before = usage ?? counts();
+        const now = event.usage;
+        return context({
+          input_tokens: now.input_tokens ?? before.input_tokens,
+          output_tokens: now.output_tokens,
+          cache_read_input_tokens: now.cache_read_input_tokens ?? before.cache_read_input_tokens,
+          cache_creation_input_tokens: now.cache_creation_input_tokens ?? before.cache_creation_input_tokens,
+        });
+      }
+      case "content_block_start": {
+        const block = event.content_block;
+        if (block.type === "thinking") streamed.push({ index: event.index, type: "thinking", text: "", held: performance.now() });
+        if (!isToolUse(block) || isPlanTool(block.name)) return [];
+        const call = entry(block.id, block.name, block.input);
+        return call.shown ? [] : [newCard(block.id, call)];
+      }
+      case "content_block_delta":
+        return delta(event);
+      default:
+        return [];
+    }
+  }
+
+  // The complete message repeats what streamed: only what did not goes out, and all of it when nothing streamed.
+  function assistant(msg) {
+    const { message } = msg;
+    if (message.model && message.model !== "<synthetic>") {
+      usage = counts(message.usage);
+      used = total(usage);
+      model = message.model;
+    }
+    if (message.stop_reason === "refusal") explanation = message.stop_details?.explanation ?? explanation;
+    const id = message.id || msg.uuid;
+    const shown = streamed.filter((b) => b.held === undefined);
+    const sameMessage = message.id && message.id === messageId;
+    const out = [];
+    let pos = 0;
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (block.type === "text" || block.type === "thinking") {
+        let text = block[block.type] ?? "";
+        if (!text) continue;
+        const sent = shown[pos];
+        // Claude Code can rewrite a block after it streamed; with the same message id it is the same block.
+        const starts = sent && text.startsWith(sent.text);
+        if (sent?.type === block.type && (starts || sameMessage)) {
+          pos++;
+          text = starts ? text.slice(sent.text.length) : "";
+          if (!text) continue;
+        }
+        out.push(block.type === "text" ? say(text, id) : thought(text, isNarration(block.signature), id));
+      } else if (block.type === "image") {
+        const { source } = block;
+        out.push(chunk("agent_message_chunk", { type: "image", data: source.data ?? "", mimeType: source.media_type ?? "" }, id));
+      } else if (isToolUse(block)) out.push(...toolUse(block));
+    }
+    streamed = [];
+    return [...out, ...results(msg)];
+  }
+
+  function result(msg) {
+    const out = [];
+    // Auto mode's refusals of what it could not check set the error flag of a turn that ran to its end.
+    const failed = msg.is_error && !(msg.terminal_reason === "completed" && msg.permission_denials?.some((d) => d.auto_mode_unchecked !== undefined));
+    const ok = msg.subtype === "success" && !failed && msg.stop_reason !== "max_tokens" && msg.stop_reason !== "refusal";
+    if (used !== null) {
+      const window = model && windowOf(msg.modelUsage, model);
+      if (window > 0) size = window;
+      out.push({ sessionUpdate: "usage_update", used, size, cost: { amount: msg.total_cost_usd, currency: "USD" } });
+    }
+    if (msg.stop_reason === "refusal") {
+      if (explanation) out.push(say(explanation, msg.uuid));
+    } else if (ok && !delivered && (msg.usage?.output_tokens ?? 0) === 0 && msg.result && !notices.includes(sameText(msg.result))) {
+      // A local command such as /context answers in the result alone.
+      out.push(say(msg.result, msg.uuid));
+    }
+    const closed = ok ? closeOpen(NO_RESULT) : [];
+    turnOver();
+    streamed = [];
+    expecting = true;
+    return [...closed, ...out];
+  }
+
+  function system(msg) {
+    switch (msg.subtype) {
+      case "informational": {
+        if (msg.level === "info" || noticed.has(msg.tool_use_id)) return [];
+        if (msg.tool_use_id) noticed.add(msg.tool_use_id);
+        notices.push(sameText(msg.content));
+        const severity = msg.level === "warning" ? "warning" : "info";
+        return [notice(severity, noticeText(msg.content, severity === "warning" ? "Claude reported a warning" : "Claude reported a notice"))];
+      }
+      case "model_refusal_fallback":
+        return [notice("warning", fallbackNotice(msg))];
+      case "model_refusal_no_fallback":
+        if (!explanation && msg.refused_user_message_uuid !== null) explanation = msg.api_refusal_explanation ?? msg.content;
+        return [];
+      case "permission_denied":
+        // A rule or the classifier turned the call down. Its result follows.
+        if (!calls.get(msg.tool_use_id)?.shown) return [];
+        return [{
+          sessionUpdate: "tool_call_update", toolCallId: msg.tool_use_id, status: "failed",
+          content: [textContent("Permission denied: " + (msg.decision_reason ?? msg.message))],
+        }];
+      case "local_command_output":
+        return [say(msg.content, msg.uuid)];
+      default:
+        return [];
+    }
+  }
+
+  /** The updates of one message of the SDK, in order. @returns {Update[]} */
+  function message(msg) {
+    // A subagent's own messages are not shown; a result still ends a card that a permission made.
+    if (msg.parent_tool_use_id) return msg.type === "user" ? results(msg) : [];
+    switch (msg.type) {
+      case "stream_event":
+        return stream(msg);
+      case "assistant":
+        return assistant(msg);
+      case "user":
+        return msg.isReplay ? promptSent() : results(msg);
+      case "result":
+        return result(msg);
+      case "system":
+        return system(msg);
+      case "prompt_suggestion": {
+        // Only the one that follows the last result, not one that new work outran.
+        if (!expecting) return [];
+        expecting = false;
+        return suggest(msg.suggestion?.trim() || null);
+      }
+      default:
+        return [];
+    }
+  }
+
+  /** The updates of a PostToolUse, TaskCreated or TaskCompleted hook input. @returns {Update[]} */
+  function hook(input) {
+    if (input.hook_event_name === "PostToolUse") {
+      const change = calls.get(input.tool_use_id)?.shown && finalChange(input.tool_name, input.tool_response);
+      return change ? [{ sessionUpdate: "tool_call_update", toolCallId: input.tool_use_id, ...change }] : [];
+    }
+    const task = tasks.get(input.task_id);
+    if (input.hook_event_name === "TaskCreated") {
+      if (!input.task_id || !input.task_subject || task) return [];
+      tasks.set(input.task_id, { subject: input.task_subject, status: "pending" });
+      return [plan()];
+    }
+    if (input.hook_event_name === "TaskCompleted" && task && task.status !== "completed") {
+      task.status = "completed";
+      return [plan()];
+    }
+    return [];
+  }
+
+  /**
+   * The card that a permission or a question is about, sent before the request when it is not out yet. `preview` is
+   * the content the request shows: it stays until the result or the hook.
+   * @returns {Update[]}
+   */
+  function permissionCard(id, name, input, preview) {
+    const call = entry(id, name, input);
+    call.ran = true;
+    if (preview) call.pinned = true;
+    return call.shown ? [] : [newCard(id, call, preview)];
+  }
+
+  return { message, hook, permissionCard, closeOpen, promptSent, reset };
+}
