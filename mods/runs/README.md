@@ -226,20 +226,13 @@ The runbooks are in [`skills/runbooks/`](../../skills/runbooks/README.md), and t
 and the run folder, and `check.mjs` runs checks. A step is judged and written while `events.lock` is held, so of two
 reports at once that can't both be right, one is refused. A lock that is left over is never taken over.
 
-`run-store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open copy
+`shared/runs/store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open mod
 leads: it lists the runs when their files change, sends the notifications and asks `reap` to end the orchestrators of runs that are over (it decides from the
 files and `hc` as they are then), and the others read its result. When it
-closes or reloads, another takes over within about 8 seconds. `run-state.js` works out what a run looks like, and
-`run-machine.js` where things are on another machine. A mod can't import another mod's files, so the other three have
-exact copies of these: edit them here, then copy them. `../acp-view` has `run-machine.js` too.
-`factory` also has copies of `run-ui.js` (buttons, state marks, stage rows and bars, errors, Stop) and `run-detail.js` (one run's details), so
-that Past runs and its Dashboard show the same.
-
-```sh
-for m in factory-side factory-tabs; do cp mods/runs/run-{machine,state,store}.js mods/$m/; done
-cp mods/runs/run-{machine,state,store,ui,detail}.js mods/factory/
-cp mods/runs/run-machine.js mods/acp-view/
-```
+closes or reloads, another takes over within about 8 seconds. `shared/runs/state.js` works out what a run looks like, and
+`shared/runs/machine.js` where things are on another machine (`../acp-view` uses it too). `shared/runs/ui.js` (buttons, state marks, stage rows and bars,
+errors, Stop) and `shared/runs/detail.js` (one run's details) are used by `factory` as well, so that Past runs and its Dashboard show the same.
+The build gives each mod its own build of these files; the runs themselves are one object on `globalThis`.
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going
 follow in short: without events, and with the start of each stage's text. The oldest of those are left out when the list

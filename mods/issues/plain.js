@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { checking, exec, focused, hc, knownAgents, openOverlay, panes, pickFolder, run, setShared, shared, spaces } from "herdr";
-import { openAcpSpace } from "./acp-space.js";
+import { openAcpSpace } from "../../shared/acp/space.js";
 import { at, firstPick, groupProjects, placeOf, plan, repoFrom, typedPath, usable, whatChoices, whereChoices } from "./logic.js";
 import { button, heading, stop, tilde } from "./ui.js";
 

@@ -3,9 +3,9 @@ import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace, listAgents } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
-import { join } from "./run-store.js";
+import { join } from "../../shared/runs/store.js";
 import { SpaceList, newSpace } from "./spaces.js";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "../../shared/ui/sidebar.js";
 
 export default class SheetSide extends View {
   init(_props, cx) {

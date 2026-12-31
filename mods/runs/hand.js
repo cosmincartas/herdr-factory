@@ -4,8 +4,8 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { openOverlay, spaces } from "herdr";
-import { handOverWindow } from "./run-state.js";
-import { button } from "./run-ui.js";
+import { handOverWindow } from "../../shared/runs/state.js";
+import { button } from "../../shared/runs/ui.js";
 
 export class HandView {
   render(t) {

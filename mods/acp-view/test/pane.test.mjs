@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { byId, fakeCx, host, resetHost, says, settle } from "../../runs/test/fakes.mjs";
+import { byId, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.mjs";
 
 const js = (source) => ({ url: "data:text/javascript," + encodeURIComponent(source), shortCircuit: true });
 // What acp-view uses beyond the other views.

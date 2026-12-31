@@ -1,9 +1,8 @@
 // What a run looks like right now: what its orchestrator reported, checked against
 // the terminals Herdr sees, and which space it belongs to. Pure, so node can test it.
-// Edit it in mods/runs. mods/factory, mods/factory-side and mods/factory-tabs hold exact copies,
-// because a mod can't import another mod's files; test/copies.test.mjs compares them.
+// Several mods import it from shared/runs/.
 
-import { bareOf, idOn, machineOf } from "./run-machine.js";
+import { bareOf, idOn, machineOf } from "./machine.js";
 
 export { bareOf, idOn, machineOf };
 

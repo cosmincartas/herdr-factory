@@ -20,7 +20,7 @@ trap 'rm -rf "$logs"' EXIT
 packages=0
 sh mods/acp-view/bridge/packages.sh >"$logs/packages" 2>&1 || packages=1
 
-main() { node --test mods/{agent-usage,factory,issues,runs,subagents}/test/*.test.mjs tests/port-forward/*.test.mjs; }
+main() { node --test mods/{agent-usage,factory,issues,runs,subagents}/test/*.test.mjs tests/port-forward/*.test.mjs tests/shared/*.test.mjs; }
 build() { node --test tests/build/*.test.mjs; }
 explorer() { cd mods/herdr-explorer && node --import ./test/hooks.mjs --test test/*.test.mjs; }
 acp() {

@@ -8,7 +8,7 @@
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
 //   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the Factory
 //                        (mods/factory) open it
-// helper/runs.mjs keeps the runs and run-store.js shares them with the sidebar and the tab row;
+// helper/runs.mjs keeps the runs and shared/runs/store.js shares them with the sidebar and the tab row;
 // agents' live status comes from Herdr itself.
 
 import { View, div } from "gpui-kit";
@@ -18,12 +18,12 @@ import { HandView } from "./hand.js";
 import { HandOver } from "./handover.js";
 import { IssueView } from "./issue.js";
 import { ReviewView } from "./review.js";
-import { RunDetail, goes } from "./run-detail.js";
-import { condition, refOf, titleOf } from "./run-state.js";
-import { join, refresh, runsError, runsNow } from "./run-store.js";
+import { RunDetail, goes } from "../../shared/runs/detail.js";
+import { condition, refOf, titleOf } from "../../shared/runs/state.js";
+import { join, refresh, runsError, runsNow } from "../../shared/runs/store.js";
 import { RunView } from "./run.js";
 import { StripView } from "./strip.js";
-import { button, errorLine, hold, mark, openTerminal, stateText } from "./run-ui.js";
+import { button, errorLine, hold, mark, openTerminal, stateText } from "../../shared/runs/ui.js";
 
 export default class Runs extends View {
   init(_props, cx) {

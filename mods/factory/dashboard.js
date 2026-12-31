@@ -2,7 +2,7 @@
 // keep and in which order, and what the screen says. Pure, tested by node.
 
 import { age } from "./issues.js";
-import { condition, currentStage, duration, refOf, titleOf } from "./run-state.js";
+import { condition, currentStage, duration, refOf, titleOf } from "../../shared/runs/state.js";
 
 /** The board's columns, left to right: [id, name, what an empty one says]. */
 const COLUMNS = [["needs", "Needs you", "No run needs you."], ["working", "Working", "No run is working."],
@@ -69,7 +69,7 @@ export const columns = (list, showAll = false) => COLUMNS.map(([id, name, none])
 });
 
 /**
- * A run's state: a word and the text behind that. The word is the sidebar's (run-state.js's `word()`),
+ * A run's state: a word and the text behind that. The word is the sidebar's (shared/runs/state.js's `word()`),
  * but for one that needs the person the stage says more than "asks you": the card has the question.
  */
 export function stateOf({ run, c, group }) {

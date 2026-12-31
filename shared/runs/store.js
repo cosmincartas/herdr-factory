@@ -1,11 +1,10 @@
-// The factory runs, shared by every mod that shows them. One copy, the leader, lists them, announces
-// blocked agents and ends the orchestrators of runs that are over; all copies read the result from one object on globalThis, because
-// mods run in one VM. The runs of other machines that have herdr-factory are listed there, over Herdr's
-// connection, and everything about such a run is done there: its id is `jarvis/<id>` (see run-state.js). Edit it in mods/runs: other mods hold exact copies (see run-state.js).
-
+// The factory runs, shared by every mod that shows them. One mod, the leader, lists them, announces
+// blocked agents and ends the orchestrators of runs that are over; every mod reads the result from one object on globalThis, because
+// mods run in one VM and each has its own build of this file. The runs of other machines that have herdr-factory are listed there, over Herdr's
+// connection, and everything about such a run is done there: its id is `jarvis/<id>` (see state.js).
 import { appHome, exec, home, machines, notify, terminals, watchFolder, window } from "herdr";
-import { askPlace } from "./run-machine.js";
-import { bareOf, currentStage, machineOf, runFrom, settled, toEnd, toTell } from "./run-state.js";
+import { askPlace } from "./machine.js";
+import { bareOf, currentStage, machineOf, runFrom, settled, toEnd, toTell } from "./state.js";
 
 const FOLDER = () => home() + "/.local/state/herdr-factory/runs";
 const TICK = 2000, LEADER_GONE = 6000; // ms: the leader's heartbeat, and how long the others wait for one
@@ -18,7 +17,7 @@ const END_AGAIN = 30e3; // before the helper is asked again to end an orchestrat
 const FAR_GOING = 5e3, FAR_IDLE = 15e3, FAR_HIDDEN = 60e3, FAR_FAILED = 15e3, FAR_NONE = 300e3;
 const FAR_TIMEOUT = 60e3, FAR_STUCK = 120e3; // how long such a list may take, and when a lost one is given up
 
-// Data only: copies built from different versions share it. Another shape needs another name than v1.
+// Data only: builds of different versions share it. Another shape needs another name than v1.
 const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   rev: 0, // goes up with every change
   runs: null, // null until the first list, then newest first
@@ -28,7 +27,7 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   told: {}, // terminal address -> run id: the blocked agents already announced
   ending: {}, // run id -> when the helper was asked to end its orchestrator
   far: {}, // another machine's name -> see farOf
-  waiters: [], // wakes the copies that wait for a change
+  waiters: [], // wakes the mods that wait for a change
   stage: {}, // run id -> the stage the person selected
   answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
   stops: {}, // run id -> why its Stop failed, see stopError
@@ -220,7 +219,7 @@ export function join(cx, onChange = null) {
   cx.timer.every(TICK, (cx) => tick(cx, me));
 }
 
-// No await between the check and the claim, so of two copies that tick together one leads.
+// No await between the check and the claim, so of two mods that tick together one leads.
 function tick(cx, me) {
   const s = store(), now = Date.now();
   if (!me.term || s.leader !== me.term) {
@@ -234,7 +233,7 @@ function tick(cx, me) {
   s.beat = now;
   announce(s);
   reap(s, now);
-  // Closed copies leave their waiter behind until the next list: don't let them pile up without one.
+  // Closed mods leave their waiter behind until the next list: don't let them pile up without one.
   if (s.waiters.length > MAX_WAITERS) wake();
   if (now - s.loadedAt >= LIST_EVERY && window()?.visible) want();
   list(cx, me);

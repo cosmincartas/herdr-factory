@@ -1,7 +1,7 @@
 // Another machine with herdr-factory: its projects, issues and runs on this computer's Factory screen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, says, settle } from "../../runs/test/fakes.mjs";
+import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.mjs";
 import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");
