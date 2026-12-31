@@ -28,7 +28,9 @@ sweep() {
     case "$procs" in *"/$d/"*) continue ;; esac
     # Where node_modules points is read last, after the checks that take time: an install that ended while this
     # sweep ran has moved the link to its folder, and the folder it ended is not unused.
-    [ "$(readlink node_modules 2>/dev/null)" = "$d/node_modules" ] && continue
+    # When it can't be read, nothing is known about what is in use: nothing is removed.
+    cur=$(readlink node_modules 2>/dev/null) && [ -n "$cur" ] || return 0
+    [ "$cur" = "$d/node_modules" ] && continue
     rm -rf "$d"
   done
   for f in "$store"/link-*; do
@@ -59,18 +61,16 @@ takeover() {
 have=
 if ready; then
   set -- "$store"/*/
-  [ $# -gt 1 ] || exit 0 # the usual start ends here; with a folder too many it goes on, to sweep
-  # The packages are right, so a lock that a live start has, or a store that can't be written, only means
-  # that nobody sweeps now. A lock whose owner is gone is taken over, as the start that waits does.
+  # The usual start ends here: one folder and no lock. With a folder too many, or a lock (of a start that
+  # was cut off, or one that runs), it goes on: to take the lock over and sweep.
+  [ $# -gt 1 ] || [ -L "$lock" ] || exit 0
+  # The packages are right, so a lock that a live start has, a gate that one holds, or a store that can't be
+  # written, only means that nobody sweeps now: no waiting. A lock whose owner is gone is taken over once.
   if ln -s probe "$store/link-$$" 2>/dev/null && rm -f "$store/link-$$"; then
-    n=0
-    until ln -s "pid-$$" "$lock" 2>/dev/null && have=1; do
-      n=$((n + 1))
-      [ "$n" -le 50 ] || break
-      owner=$(readlink "$lock" 2>/dev/null) || { sleep 0.1; continue; }
-      alive "${owner#pid-}" && break
-      takeover "$owner"
-    done
+    if ln -s "pid-$$" "$lock" 2>/dev/null; then have=1
+    else
+      owner=$(readlink "$lock" 2>/dev/null) && ! alive "${owner#pid-}" && takeover "$owner" && ln -s "pid-$$" "$lock" 2>/dev/null && have=1
+    fi
   fi
   if [ -n "$have" ]; then
     trap release EXIT
@@ -119,13 +119,25 @@ while ! ready; do
     # npm leaves out a platform's native part of a package when it can't get it, and succeeds; the bridge needs it at its start.
     # Node looks in the folders above this one too, and finds the packages of the install before: every file that
     # the require loaded must be in this folder (its real path), or the part is missing.
+    # Only what @resvg/resvg-js itself loaded counts (its entry in require.cache, and the modules under it), not what
+    # a --require of the user loaded before. The text names the package first and the path after, so that a cut keeps the name.
     check=$(cd "$new" && node -e '
       const root = require("node:fs").realpathSync(process.cwd()) + require("node:path").sep;
-      try { require("@resvg/resvg-js") } catch (e) { console.error(String(e.message).split("\n")[0]); process.exit(1) }
-      for (const f of Object.keys(require.cache)) if (!f.startsWith(root)) { console.error("not in the new packages, loaded from " + f); process.exit(1) }
+      let entry;
+      try { entry = require.resolve("@resvg/resvg-js"); require(entry) } catch (e) { console.error(String(e.message).split("\n")[0]); process.exit(1) }
+      const seen = new Set(), todo = [require.cache[entry]];
+      for (const m of todo) {
+        if (!m || seen.has(m)) continue;
+        seen.add(m);
+        todo.push(...m.children);
+        if (m.filename.startsWith(root)) continue;
+        const k = m.filename.match(/.*node_modules\/((?:@[^\/]+\/)?[^\/]+)\//);
+        console.error((k ? k[1] : m.filename) + " is not in the new packages; it was loaded from " + m.filename);
+        process.exit(1);
+      }
     ' 2>&1) || {
       status=1
-      echo "npm error The packages came without what the bridge needs: $(printf %s "$check" | head -n 1 | cut -c 1-200)" >>"$log"
+      printf 'npm error The packages came without what the bridge needs: %s\n' "$check" >>"$log"
     }
   fi
   if [ "$status" -ne 0 ]; then

@@ -56,6 +56,15 @@ const DATE = String.raw`#!/bin/sh
 [ -n "$FIXED_DATE" ] && { echo 20200101-000000; exit 0; }
 exec "$REALDATE" "$@"
 `;
+// Each notes its calls and goes on to the real one; readlink also fails for `readlink node_modules` when NOLINKREAD is set.
+const SLEEP = String.raw`#!/bin/sh
+echo "$*" >>"$FAKE/sleeps"
+exec "$REALSLEEP" "$@"
+`;
+const READLINK = String.raw`#!/bin/sh
+[ -n "$NOLINKREAD" ] && [ "$*" = node_modules ] && exit 1
+exec "$REALREADLINK" "$@"
+`;
 const real = (x) => execFileSync("sh", ["-c", "command -v " + x], { encoding: "utf8" }).trim();
 
 const roots = [], kids = new Set();
@@ -65,20 +74,22 @@ after(async () => {
 });
 
 // A bridge folder at lockfile version 1. `start` runs the script, in a process group of its own so that a test can kill all of it.
-async function setup() {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "packages-"))), fake = join(root, "fake"), bridge = join(root, "bridge");
+// With `deep`, the bridge folder is in a path of more than 200 characters.
+async function setup({ deep = false } = {}) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "packages-"))), fake = join(root, "fake"), bridge = deep ? join(root, ...Array(4).fill("d".repeat(60)), "bridge") : join(root, "bridge");
   roots.push(root);
   await mkdir(fake);
-  await mkdir(bridge);
+  await mkdir(bridge, { recursive: true });
   await writeFile(join(fake, "npm"), NPM, { mode: 0o755 });
   await writeFile(join(fake, "node"), NODE, { mode: 0o755 });
-  for (const [name, text] of [["ps", PS], ["ln", LN], ["date", DATE]]) await writeFile(join(fake, name), text, { mode: 0o755 });
+  for (const [name, text] of [["ps", PS], ["ln", LN], ["date", DATE], ["sleep", SLEEP], ["readlink", READLINK]]) await writeFile(join(fake, name), text, { mode: 0o755 });
   await copyFile(SCRIPT, join(bridge, "packages.sh"));
   await writeFile(join(bridge, "package.json"), '{"type":"module"}');
   const t = {
-    root, fake, bridge, env: { ...process.env, PATH: fake + delimiter + process.env.PATH, FAKE: fake, REALNODE: process.execPath, REALPS: real("ps"), REALLN: real("ln"), REALDATE: real("date") },
+    root, fake, bridge, env: { ...process.env, PATH: fake + delimiter + process.env.PATH, FAKE: fake, REALNODE: process.execPath, REALPS: real("ps"), REALLN: real("ln"), REALDATE: real("date"), REALSLEEP: real("sleep"), REALREADLINK: real("readlink") },
     lock: (v) => writeFile(join(bridge, "package-lock.json"), `{"packages":{"node_modules/dep":{"version": "${v}"}}}\n`),
     mode: (m) => writeFile(join(fake, "mode"), m),
+    sleeps: async () => (await readFile(join(fake, "sleeps"), "utf8").catch(() => "")).split("\n").filter(Boolean),
     calls: async () => (await readFile(join(fake, "calls"), "utf8").catch(() => "")).split("\n").filter(Boolean).length,
     version: async () => JSON.parse(await readFile(join(bridge, "node_modules/dep/package.json"), "utf8").catch(() => "{}")).version ?? null,
     folders: async () => (await readdir(join(bridge, ".packages")).catch(() => [])).filter((n) => /^\d{8}-\d{6}(-\d+)?-\d+$/.test(n)),
@@ -307,17 +318,37 @@ test("a lockfile that changed while npm ran gets its packages before the start e
   assert.deepEqual([(await t.run()).code, await t.calls()], [0, 2]);
 });
 
-test("an update whose packages lack the native part is not published, though the packages of the install before have it", async () => {
-  const t = await setup();
+async function updateWithoutNativePart(deep) {
+  const t = await setup({ deep });
+  if (deep) assert.ok(t.bridge.length > 200, t.bridge);
   await t.mode("native");
   assert.equal((await t.run()).code, 0); // the install before: node_modules/native-part, above the next folder
-  const before = await t.link();
+  const before = await t.link(), old = await realpath(join(t.bridge, "node_modules/native-part/index.js"));
   await t.lock(2);
   await t.mode("nonative");
   const r = await t.run();
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /native-part/);
+  assert.match(r.stderr, /native-part/, "the name of what is missing is on the screen, whatever the length of the path");
+  assert.ok((await readFile(join(t.bridge, ".packages/npm.log"), "utf8")).includes(old), "npm.log has the whole path");
   assert.deepEqual([await t.link(), await t.version(), await t.folders().then((f) => f.length)], [before, "1", 1]);
+}
+test("an update whose packages lack the native part is not published, though the packages of the install before have it", () => updateWithoutNativePart(false));
+test("the same in a checkout whose path is longer than 200 characters: the error still names what is missing", () => updateWithoutNativePart(true));
+
+test("a CommonJS preload of the user is not taken for a package that the install lacks", async () => {
+  const t = await setup();
+  const preload = join(t.root, "preload.cjs");
+  await writeFile(preload, "globalThis.preloaded = true;");
+  const r = await t.run({ ...t.env, NODE_OPTIONS: "--require " + JSON.stringify(preload) });
+  assert.deepEqual([r.code, r.stderr, await t.version()], [0, "", "1"]);
+});
+
+test("a sweep that can't read where node_modules points removes nothing", async () => {
+  const t = await setup();
+  await t.run();
+  await mkdir(join(t.bridge, ".packages/20200101-000000-" + deadPid())); // a folder too many: the start below sweeps
+  const r = await t.run({ ...t.env, NOLINKREAD: "1" });
+  assert.deepEqual([r.code, await t.version(), await t.calls(), await t.folders().then((f) => f.length)], [0, "1", 1, 2]);
 });
 
 test("a sweep that was slow doesn't remove the folder that an install linked meanwhile", async () => {
@@ -372,7 +403,8 @@ test("a start that finds the lock busy and the lockfile changed since its check 
   const b = t.start(); // takes the lock and installs
   await until(() => readFile(join(t.fake, "started")).catch(() => null));
   await writeFile(join(t.fake, "goln"), "");
-  await new Promise((r) => setTimeout(r, 700));
+  // a waits (it sleeps 0.5 s between looks at the lock) or has ended: not a time that passed
+  await until(async () => a.child.exitCode !== null || (await t.sleeps()).includes("0.5"));
   assert.equal(a.child.exitCode, null, "it waits for the install");
   await writeFile(join(t.fake, "go"), "");
   const [x, y] = await within(Promise.all([a.done, b.done]));
@@ -390,4 +422,31 @@ test("a start that swept and finds the lockfile changed installs before it ends"
   await writeFile(join(t.fake, "gops"), "");
   const r = await within(a.done);
   assert.deepEqual([r.code, r.stderr, await t.version(), await t.calls()], [0, "", "2", 2]);
+});
+
+// A start of the script that goes on for a while: its pid is a live run of packages.sh, as alive() sees it.
+const livePid = () => { const p = spawn("sh", ["-c", "sleep 30; true", "packages.sh"], { detached: true }); kids.add(p); return p.pid; };
+
+test("with the right packages and one folder, the lock of a start that ended is taken over at once; the lock of a live start is left", async () => {
+  const t = await setup();
+  await t.run();
+  const lock = join(t.bridge, ".packages/lock");
+  await symlink("pid-" + deadPid(), lock); // a cut after the sweep, before the lock went
+  const r = await within(t.run());
+  assert.deepEqual([r.code, r.stderr, await t.calls(), await readlink(lock).catch(() => null)], [0, "", 1, null]);
+  const owner = "pid-" + livePid();
+  await symlink(owner, lock);
+  const s = await within(t.run());
+  assert.deepEqual([s.code, s.stderr, await t.calls(), await readlink(lock).catch(() => null)], [0, "", 1, owner]);
+});
+
+test("with the right packages, a take-over that a live start holds up is not waited for, and nothing is swept", async () => {
+  const t = await setup();
+  await t.run();
+  await mkdir(join(t.bridge, ".packages/20200101-000000-" + deadPid())); // a folder too many: a start would sweep
+  await symlink("pid-" + deadPid(), join(t.bridge, ".packages/lock"));
+  await symlink("pid-" + livePid(), join(t.bridge, ".packages/lock.takeover")); // stalled
+  const r = await within(t.run());
+  assert.deepEqual([r.code, r.stderr, await t.calls(), await t.folders().then((f) => f.length)], [0, "", 1, 2]);
+  assert.ok((await t.sleeps()).length <= 1, "no polling: " + (await t.sleeps()).length + " sleeps");
 });
