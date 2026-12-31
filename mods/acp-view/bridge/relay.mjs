@@ -10,8 +10,8 @@
 // Two things in the messages are files, and each side has its own: pictures from the bridge are fetched
 // into this computer's app folder before the message that names them goes on, and images attached here are sent along.
 //
-// SSH must connect without a question: a key or an agent, and a known host key. The relay ends when no
-// view has been connected for a while.
+// SSH must connect without a question: through the login that hc shares (`hc machine login`), or with a key or an
+// agent, and a known host key. The relay ends when no view has been connected for a while.
 //
 // Usage: node relay.mjs --machine NAME --bridge INFO_FILE_THERE --app-home DIR --info FILE [--log FILE] [--idle-ms N]
 
@@ -51,9 +51,25 @@ async function sshTarget() {
   const { machines = [] } = JSON.parse(String(await output("hc", ["machine", "ls", "--json"])));
   const target = machines.find((m) => m.name === MACHINE && m.via === false)?.target;
   if (typeof target !== "string" || !target || target.startsWith("-")) throw new Error(`${MACHINE} isn't an SSH machine, so Claude (ACP) can't be shown from there`);
-  const port = /^([^:]+):(\d+)$/.exec(target);
-  return port ? ["-p", port[2], port[1]] : [target];
+  const [, host, port] = /^([^:]+):(\d+)$/.exec(target) ?? [null, target];
+  return [...await sharedLogin(host, port), ...(port ? ["-p", port] : []), host];
 }
+
+/** `-S SOCKET` as hc's own ssh to the machine has it, so a password typed for hc counts here too. ssh connects by
+ * itself when nobody listens there. hc doesn't tell the path, so it's read from its process. */
+async function sharedLogin(host, port) {
+  const processes = await output("ps", ["-ww", "-U", String(process.getuid()), "-o", "args="], 1 << 24).then(String, () => "");
+  for (const words of processes.split("\n").map((l) => l.trim().split(/\s+/))) {
+    const socket = words[words.indexOf("-S") + 1], at = words.indexOf(host);
+    if (basename(words[0]) !== "ssh" || !/\/herdr-core\/ssh-[^/]+$/.test(socket) || at < 0) continue;
+    if (port && !words.slice(0, at).some((w, i, all) => w === `-p${port}` || (w === "-p" && all[i + 1] === port))) continue;
+    return ["-S", socket, "-o", "ControlMaster=no"];
+  }
+  return [];
+}
+
+/** Whether only a person can help: a login that ssh would have to ask for. */
+const isRefusal = (text) => /permission denied|host key verification failed|too many authentication failures/i.test(text);
 
 const quoted = (path) => `'${path.replaceAll("'", `'\\''`)}'`;
 const fileThere = (path, max) => output("ssh", [...SSH, ...target, `cat ${quoted(path)}`], max);
@@ -122,7 +138,8 @@ wss.on("connection", (view, req) => {
   clearTimeout(idle);
   const id = new URL(req.url, "http://x").searchParams.get("view") ?? "";
   const there = new WebSocket(`ws://127.0.0.1:${bridge.port}/?token=${bridge.token}&view=${encodeURIComponent(id)}`, { createConnection: () => tunnel(bridge.port), maxPayload: 0 });
-  const opened = new Promise((done) => { there.once("open", done); there.once("close", done); });
+  let reached = false;
+  const opened = new Promise((done) => { there.once("open", () => { reached = true; done(); }); there.once("close", done); });
   const up = inOrder(), down = inOrder();
   const send = (ws, text) => { if (ws.readyState === WebSocket.OPEN) ws.send(text); };
   const tell = (text) => send(view, JSON.stringify({ t: "notice", text }));
@@ -131,7 +148,8 @@ wss.on("connection", (view, req) => {
   // Each side's last messages first: a view says that it is closing just before it goes.
   view.on("close", () => { up(async () => { await opened; there.close(); }); armIdle(); });
   there.on("close", () => down(() => view.close()));
-  there.on("error", (e) => log("bridge", e));
+  // Without a way to the bridge this relay is of no use. The view starts another, which finds out why.
+  there.on("error", (e) => { log("bridge", e); if (!reached) end(0); });
   view.on("error", (e) => log("view", e));
 });
 
@@ -155,6 +173,7 @@ try {
   armIdle();
 } catch (e) {
   log("could not start", e);
-  await say({ error: `Can't connect to Claude on ${MACHINE}: ${e.message}` });
+  const refused = isRefusal(e.message);
+  await say({ error: `Can't connect to Claude on ${MACHINE}: ${e.message}${refused ? ` Run \`hc machine login ${MACHINE}\` in a terminal on this computer.` : ""}`, refused });
   await end(1);
 }
