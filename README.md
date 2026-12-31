@@ -66,6 +66,7 @@ Herdr's `main` layout plus:
 | `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, the **Hand to the factory** window, and the helper that starts an orchestrator on an issue or a goal; see its README |
 | `skills/runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; also the `runbooks` skill, for the same work without the Factory; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
+| `build.mjs`, `dist/` | The build: each mod of `mods/` goes to `dist/mods/<name>/`, which Herdr runs; git ignores `dist/`. See [AGENTS.md](AGENTS.md), which also has the structure of the code |
 
 The `factory-*` mods are clones of Herdr's shipped mods (`cloned_from` in
 each `mod.json` gives the version). Herdr never updates clones: after a Herdr
@@ -77,12 +78,14 @@ update, compare them with `~/.config/herdr-app/mods/<name>/`.
 ./install.sh
 ```
 
-It links each layout file, theme file and mod folder into `~/.config/herdr-app`
-(`HERDR_APP_HOME` picks another), so Herdr runs the files in this repo, and
-`herdr-explorer`'s Helix helper into `~/.local/bin`. It also links the `runbooks`
-skill into `~/.agents/skills`, and that link into `~/.claude/skills`. Anything it
-replaces that isn't a link is moved to
-`~/.config/herdr-app/.pre-herdr-factory/<time>/`.
+It needs Node.js 22.12 or later with npm. It installs the packages of the build (Rolldown) when they aren't what the lockfile says, builds
+every mod into `dist/mods/<name>/`, and links each layout file, theme file and built mod folder into
+`~/.config/herdr-app` (`HERDR_APP_HOME` picks another), so Herdr runs the built mods in `dist/`, not the files in
+`mods/`. It also links `herdr-explorer`'s Helix helper (from `dist/` too) into `~/.local/bin`, and the `runbooks`
+skill into `~/.agents/skills`, and that link into `~/.claude/skills`. Anything it replaces that isn't a link is moved to
+`~/.config/herdr-app/.pre-herdr-factory/<time>/`. If the build or the packages fail, it says why on stderr, exits with an
+error, and changes no link and nothing in `dist/`, except a build interrupted while it puts the files in place; the next one repairs that. On a machine linked to `mods/` (before the build existed) it moves the
+links to `dist/mods/`.
 
 ### On more than one machine
 
@@ -97,21 +100,26 @@ Claude (ACP) in a space of the other one with Claude running there: see [mods/ac
 git pull && ./install.sh
 ```
 
-A pull updates what is linked, but a new mod is only there after `install.sh`. When the Factory's or New space's mod
-isn't linked, their buttons say so and offer to run it, after naming what it would replace.
-`./install.sh --dry-run` prints that without changing anything.
+A pull alone no longer updates the mods: Herdr runs `dist/`, which `install.sh` (or `./watch.sh`) builds, and a new mod
+is only linked by `install.sh`. (A machine whose links still lead to `mods/` keeps running those files, so a pull updates
+them until `./install.sh` moves the links.) As after any change to a mod, new panes and tabs load the new build; open ones
+need a restart, or `touch -h` on the mod's link (see Edit). When the Factory's or New space's mod isn't linked, their
+buttons say so and offer to run `install.sh`, after naming what it would replace; they find Node.js through your login
+shell if Herdr's own `PATH` has none. `./install.sh --dry-run` prints that without changing anything: no packages, no
+build, no link.
 
 ### Edit
 
-Herdr reloads a mod or layout when it sees a change in its own folder, and a
-change inside a symlinked folder doesn't reach it. While editing, keep this
-running; it touches the link whenever a file under it changes:
+Edit the sources in `mods/<name>/`, never `dist/`. Herdr reloads a mod or layout when it sees a change in its own
+folder, and a change inside a symlinked folder doesn't reach it. While editing, keep this running; it builds first, then
+on every save rebuilds that mod and touches its link when what Herdr runs changed (saving a README, a test or a comment
+touches nothing). A source error is printed, the last build stays, and the next good save builds:
 
 ```sh
 ./watch.sh        # needs inotify-tools
 ```
 
-Without it, new panes and tabs load the new code but open ones don't;
+Without it, new panes and tabs load the new code but open ones don't; after `npm run build`,
 `touch -h ~/.config/herdr-app/mods/<name>` reloads one by hand.
 
 Some mods also need setup outside this repo:
@@ -130,7 +138,9 @@ Some mods also need setup outside this repo:
 
 `acp-view` needs:
 
-- Node.js with npm; at a start the bridge's packages are installed in `mods/acp-view/bridge` (`npm ci`) when they aren't those of its `package-lock.json`.
+- Node.js with npm; at a start the bridge's packages are installed in `dist/mods/acp-view/bridge` (`npm ci`) when they aren't
+  those of its `package-lock.json`. A build keeps those packages, but the first ACP session after the move to `dist/` installs
+  them again there (it needs the network, and takes a while).
 - In a space of another machine: this repository installed on both, and an SSH machine as for `port-forward`.
 - Its Claude Code `SessionStart` hook in `~/.claude/settings.json`, which marks
   sessions that are open in a terminal:
@@ -145,7 +155,8 @@ Some mods also need setup outside this repo:
 ./test.sh
 ```
 
-It runs every test, without Herdr, and needs Node.js 22.15 or later, git and ripgrep. GitHub runs it on every pull
+It runs every test, without Herdr, and needs Node.js 22.15 or later with npm, git, ripgrep, `flock` (util-linux) and `inotify-tools` (the watch test is skipped without them). It includes
+the build, which runs on a temporary copy of the checkout, so it never writes your `dist/`. GitHub runs it on every pull
 request and on `main`.
 
 ## Known gaps
