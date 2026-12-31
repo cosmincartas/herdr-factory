@@ -7,13 +7,16 @@
 //   …what the orchestrator is told…
 //   <!-- /gate -->
 
+import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFlow } from "./flow.mjs";
 
-// Both in the checkout the helper is in, never an installed copy of the skill.
-export const FOLDER = fileURLToPath(new URL("../../../skills/runbooks/", import.meta.url));
+// Both in the checkout the helper is in, never an installed copy of the skill. The checkout is three folders above
+// mods/runs/helper/, and four above dist/mods/runs/helper/, where the build copies this file.
+const built = import.meta.url.endsWith("/dist/mods/runs/helper/runbooks.mjs") && !existsSync(new URL("../../../skills/runbooks/", import.meta.url));
+export const FOLDER = fileURLToPath(new URL((built ? "../../../../" : "../../../") + "skills/runbooks/", import.meta.url));
 export const RULES = fileURLToPath(new URL("../brief/", import.meta.url));
 const list = (s) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 

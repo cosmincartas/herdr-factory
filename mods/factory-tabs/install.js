@@ -2,6 +2,7 @@
 // that only install.sh links: this notices, says which one, and runs install.sh once the person agreed.
 
 import { appHome, exec, notify, openOverlay, readTextFile, run, setShared, shared } from "herdr";
+import { nodePath } from "./run-store.js";
 
 const MODS = { factory: "The Factory screen", issues: "The New space dialog" };
 export const MISSING = "herdr-factory.missing"; // the names; factory-side and factory-new-menu read it
@@ -37,8 +38,12 @@ export async function command(words) {
   else if (what === "install") await install(name);
 }
 
-// This mod's own link leads to the repository.
-const SCRIPT = 'cd "$1/mods/factory-tabs" && cd "$(pwd -P)/../.." && [ -f install.sh ] && HERDR_APP_HOME="$1" exec bash ./install.sh ${2:+"$2"}';
+// This mod's own link leads to the repository: <repo>/dist/mods/factory-tabs, or <repo>/mods/factory-tabs on a machine
+// that has only pulled. The shape of its real path says which, and the two files say it is this repository. $3 is the
+// folder of Node.js, for a PATH that lacks it.
+const SCRIPT = 'cd "$1/mods/factory-tabs" && d="$(pwd -P)" && case "$d" in */dist/mods/factory-tabs) r="${d%/dist/mods/factory-tabs}" ;;'
+  + ' *) r="${d%/mods/factory-tabs}" ;; esac && cd "$r" && [ -f install.sh ] && [ -f mods/factory-tabs/mod.json ]'
+  + ' && HERDR_APP_HOME="$1" PATH="${3:+$3:}$PATH" exec bash ./install.sh ${2:+"$2"}';
 const installer = (...args) => exec("sh", ["-c", SCRIPT, "sh", appHome(), ...args], { timeout: 60000 })
   .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
 
@@ -60,7 +65,11 @@ async function ask(name) {
 }
 
 async function install(name) {
-  const r = await installer();
+  let r;
+  try {
+    const node = await nodePath(); // the dry run needs none; the build does, and Herdr's PATH may lack it
+    r = await installer("", node.slice(0, node.lastIndexOf("/")));
+  } catch (e) { r = { code: 1, stdout: "", stderr: e.message }; }
   if (r.code !== 0 || (await note()).includes(name)) { failed(name, r); return; }
   notify({ level: "success", title: "install.sh is done", body: `${MODS[name]} is linked: open it again.` });
 }
