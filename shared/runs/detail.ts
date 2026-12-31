@@ -25,9 +25,10 @@ type Extra = {
 type GoTo = NonNullable<ReturnType<typeof goTo>>;
 type Said = AnsweredReview & { answer: Answer };
 
-// Only what `draw` relies on: every version of the helper writes it. Whatever else a newer one adds, or writes as an
+// Only what `draw` relies on; `text`, `file` and `claimed` are not in every answer. Whatever else a newer one adds, or writes as an
 // answer's value, shows as it is.
-const isAnswer = (a: unknown) => record(a) && typeof a.delivered === "boolean" && typeof a.at === "number" && (a.text === undefined || a.text === null || typeof a.text === "string");
+const textual = (x: unknown) => x === undefined || x === null || typeof x === "string";
+const isAnswer = (a: unknown) => record(a) && typeof a.delivered === "boolean" && typeof a.at === "number" && textual(a.text) && textual(a.file) && (a.claimed === undefined || typeof a.claimed === "boolean");
 const isReview = (x: unknown) => record(x) && typeof x.id === "string" && typeof x.title === "string" && typeof x.rev === "number" && (x.answer === null || isAnswer(x.answer));
 const isReviews = (x: unknown): x is RunReviews => record(x) && Array.isArray(x.reviews) && x.reviews.every(isReview);
 const isDiff = (x: unknown): x is RunDiff => record(x) && (typeof x.diff === "string" || x.diff === null);

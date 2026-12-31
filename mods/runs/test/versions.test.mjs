@@ -75,7 +75,7 @@ const LISTED = { id: "specs-1", gate: "specs", rev: 1, title: "Specs", answer: {
 
 test("a history as an older or a newer version answers it shows whole", async () => {
   const older = { ...LISTED, answer: { delivered: true, at: 1, answer: "approved" } }; // no `text`, `via` or `file`
-  const newer = { ...LISTED, id: "plan-1", gate: "plan", title: "Plan", weight: 2, answer: { delivered: true, at: 2, answer: "deferred", text: null, via: "voice", by: "x" } };
+  const newer = { ...LISTED, id: "plan-1", gate: "plan", title: "Plan", weight: 2, answer: { delivered: true, at: 2, answer: "deferred", text: null, file: "reviews/plan-1.answer.md", via: "voice", by: "x" } };
   const open = { ...LISTED, id: "plan-2", gate: "plan", rev: 2, title: "Plan", answer: null };
   const unsure = { ...LISTED, id: "code-1", gate: "code", title: "Code", answer: { option: null, text: null, delivered: false, at: 3, claimed: false } };
   const w = await strip([{ ...OLD, reviewsVersion: 1 }], { reviews: { reviews: [older, newer, open, unsure] }, diff: { diff: null } });
@@ -91,6 +91,8 @@ test("a history with a review that can't be shown is an error, and the listed re
     { ...LISTED, answer: { answer: "approved", delivered: true } },
     { ...LISTED, answer: { answer: "comment", delivered: true, at: 1, text: { all: "no" } } },
     { ...LISTED, answer: "approved" },
+    { ...LISTED, answer: { answer: "comment", delivered: true, at: 1, claimed: "false" } },
+    { ...LISTED, answer: { answer: "comment", delivered: true, at: 1, file: { name: "no" } } },
     { ...LISTED, id: undefined },
     { ...LISTED, title: undefined },
     { ...LISTED, rev: undefined },
