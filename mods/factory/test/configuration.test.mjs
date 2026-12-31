@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.mjs";
+import { byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, file, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");

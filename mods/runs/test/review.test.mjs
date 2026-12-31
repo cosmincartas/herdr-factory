@@ -2,7 +2,7 @@
 // states, and the approvals in a run's details.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.mjs";
+import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: Runs } = await import("../main.js");
 const STORE = Symbol.for("herdr-factory.runs.v1");

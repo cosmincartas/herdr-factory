@@ -6,7 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { run, props, closeOverlay, theme, spaces, panes, terminals, exec, home, appHome, readTextFile } from "herdr";
-import { openAcpSpace } from "../../shared/acp/space.js";
+import { openAcpSpace } from "../../shared/acp/space.ts";
 import { checkoutArgs, existingBranches, readRefs } from "./branches.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.

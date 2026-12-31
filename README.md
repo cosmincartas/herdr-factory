@@ -52,7 +52,7 @@ Herdr's `main` layout plus:
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
 | `themes/saffron-nightfall.json` | Rex's Saffron Nightfall theme, from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes); pick it in Herdr's theme picker |
 | `mods/factory/` | The Factory screen, over the whole window: a Dashboard of every factory run, and projects with a root workspace, issue sources and their open issues; see its README |
-| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; the **Factory** button opens `factory`; offers Run and Issue and shows the run strip in a space with a factory run, and the hand-over band above Changes in one without; also keeps the factory runs up to date for the other mods (`shared/runs/store.js`) |
+| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; the **Factory** button opens `factory`; offers Run and Issue and shows the run strip in a space with a factory run, and the hand-over band above Changes in one without; also keeps the factory runs up to date for the other mods (`shared/runs/store.ts`) |
 | `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (from `shared/runs/`, as `factory-tabs`); New space and a machine's + open the New space dialog; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
 | `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New space opens the New space dialog, New and Open worktree open `factory-worktree` |
 | `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from, or checks out an existing one; see its README |
@@ -66,7 +66,7 @@ Herdr's `main` layout plus:
 | `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, the **Hand to the factory** window, and the helper that starts an orchestrator on an issue or a goal; see its README |
 | `skills/runbooks/` | What the agents do per scenario: bug, feature, docs, investigate, hunt; also the `runbooks` skill, for the same work without the Factory; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
-| `shared/` | The JavaScript that more than one mod uses (the runs, the ACP space, the sidebar, the fakes of the tests); the build bundles it into each mod that imports it, and it is never linked itself |
+| `shared/` | The code that more than one mod uses (the runs, the ACP space, the sidebar, the fakes of the tests); the build bundles it into each mod that imports it, and it is never linked itself |
 | `build.mjs`, `dist/` | The build: each mod of `mods/` goes to `dist/mods/<name>/`, which Herdr runs; git ignores `dist/`. See [AGENTS.md](AGENTS.md), which also has the structure of the code |
 
 The `factory-*` mods are clones of Herdr's shipped mods (`cloned_from` in
@@ -156,7 +156,7 @@ Some mods also need setup outside this repo:
 ./test.sh
 ```
 
-It runs every test, without Herdr, and needs Node.js 22.15 or later with npm, git, ripgrep, `flock` (util-linux) and `inotify-tools` (the watch test is skipped without them). It includes
+It runs every test and the type check, without Herdr, and needs Node.js 22.18 or later with npm, git, ripgrep, `flock` (util-linux) and `inotify-tools` (the watch test is skipped without them). It includes
 the build, which runs on a temporary copy of the checkout, so it never writes your `dist/`. GitHub runs it on every pull
 request and on `main`.
 

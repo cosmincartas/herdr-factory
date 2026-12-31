@@ -1,10 +1,10 @@
 // The Dashboard's rules that the screen's tests don't pin down.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import "../../../shared/testing/fakes.mjs";
+import "../../../shared/testing/fakes.ts";
 
 const { OTHER, columns, emptyText, entries, matching, projectOf, runbooksOf, stateOf } = await import("../dashboard.js");
-const { condition, word } = await import("../../../shared/runs/state.js");
+const { condition, word } = await import("../../../shared/runs/state.ts");
 
 const run = (id, more) => ({ id, created: 1, status: "running", stages: [{ id: "fix", state: "working" }, { id: "deliver", state: "waiting" }], repo: "/r", goal: "Do " + id, ...more });
 const lead = { address: "t", state: "live", status: "working", labels: { "factory.run": "w" } };

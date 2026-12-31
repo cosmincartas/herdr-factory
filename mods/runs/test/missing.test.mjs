@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkout } from "../../../tests/checkout.mjs";
-import { click, fakeCx, host, resetHost, settle } from "../../../shared/testing/fakes.mjs";
+import { click, fakeCx, host, resetHost, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: Tabs } = await import("../../factory-tabs/main.js");
 const { command, note } = await import("../../factory-tabs/install.js");

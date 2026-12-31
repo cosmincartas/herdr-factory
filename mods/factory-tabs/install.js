@@ -2,7 +2,7 @@
 // that only install.sh links: this notices, says which one, and runs install.sh once the person agreed.
 
 import { appHome, exec, notify, openOverlay, readTextFile, run, setShared, shared } from "herdr";
-import { nodePath } from "../../shared/runs/store.js";
+import { nodePath } from "../../shared/runs/store.ts";
 
 const MODS = { factory: "The Factory screen", issues: "The New space dialog" };
 export const MISSING = "herdr-factory.missing"; // the names; factory-side and factory-new-menu read it

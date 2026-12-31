@@ -4,10 +4,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, layout, layoutOptions, openOverlay, terminals } from "herdr";
-import { agentsOf, condition, currentStage, duration, label, orchestratorOf, refOf, titleOf } from "../../shared/runs/state.js";
-import { command, runsError, runsKnown, runsNow, selectedStage } from "../../shared/runs/store.js";
+import { agentsOf, condition, currentStage, duration, label, orchestratorOf, refOf, titleOf } from "../../shared/runs/state.ts";
+import { command, runsError, runsKnown, runsNow, selectedStage } from "../../shared/runs/store.ts";
 import { showing, stageButton } from "./strip.js";
-import { FullTexts, Stopper, activeMachine, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "../../shared/runs/ui.js";
+import { FullTexts, Stopper, activeMachine, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "../../shared/runs/ui.ts";
 
 // A plain button's hover is see-through: over the filled panel it needs the page behind it.
 const backed = (b, t) => div().flex_none().rounded(6).bg(t.background).child(b);

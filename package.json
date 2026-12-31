@@ -8,9 +8,12 @@
   "scripts": {
     "build": "flock . node build.mjs",
     "watch": "./watch.sh",
-    "test": "./test.sh"
+    "test": "./test.sh",
+    "typecheck": "node typecheck.mjs"
   },
   "devDependencies": {
-    "rolldown": "1.6.0"
+    "@types/node": "22.20.8",
+    "rolldown": "1.6.0",
+    "tsrs": "7.1.1"
   }
 }

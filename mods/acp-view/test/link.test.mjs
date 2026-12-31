@@ -35,7 +35,7 @@ const source = (await readFile(new URL("../link.js", import.meta.url), "utf8"))
   .replace('"websocket"', () => module("export const WebSocket = { connect: (url) => linkHost.connect(url) };"))
   .replace('"herdr"', () => module(`export const exec = (...a) => linkHost.exec(...a), hc = (args) => exec("hc", args), appHome = () => linkHost.sh?.app ?? "/app", home = () => linkHost.sh?.home ?? "/home/me",
     readTextFile = (...a) => linkHost.read(...a), spaces = () => linkHost.spaces, terminals = () => linkHost.terminals;`))
-  .replace('"../../shared/runs/machine.js"', JSON.stringify(new URL("../../../shared/runs/machine.js", import.meta.url).href));
+  .replace('"../../shared/runs/machine.ts"', JSON.stringify(new URL("../../../shared/runs/machine.ts", import.meta.url).href));
 const { Link } = await import("data:text/javascript," + encodeURIComponent(source));
 
 const link = () => {

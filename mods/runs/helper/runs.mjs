@@ -67,7 +67,7 @@ const MAX_DOC = 60000, MAX_COMMENT = 8000; // bytes a review shows; characters o
 const LIST_REVIEWS = 3, LIST_TEXT = 200; // the history and its texts in the list; `reviews` has all of it
 const PROGRESS = ["stage", "note", "finish", "gate", "gate-answer", "question-answer", "instructions"]; // all that a run's own script may do
 const GOING = ["running", "needs-you"], EXISTING = ["draft", "keep"];
-// hc waits up to 60 s while someone types in the terminal. All three stay under shared/runs/store.js's ANSWER_TIMEOUT.
+// hc waits up to 60 s while someone types in the terminal. All three stay under shared/runs/store.ts's ANSWER_TIMEOUT.
 const LS_TIMEOUT = 10000, SEND_TIMEOUT = 90000;
 // How long a button answer can be on its way: two looks and two sends.
 const CLAIM_FOR = 2 * (LS_TIMEOUT + SEND_TIMEOUT);
@@ -75,7 +75,7 @@ const CLAIM_WAIT = 2000, CLAIM_EVERY = 20; // how long a claim may be in the way
 const ON_ITS_WAY = 3000, ON_ITS_WAY_EVERY = 100; // how long a move waits for a typed button answer to be written
 const END_WAIT = 8000, END_EVERY = 400; // how long a killed terminal may take to end
 const LOOKED_WAIT = 6000, LOOKED_EVERY = 400; // how long "done" may take to become "idle" once its terminal is shown
-const ENDED_FOR = 10e3; // as END_MS in shared/runs/state.js: how long a run is over before reap ends its orchestrator
+const ENDED_FOR = 10e3; // as END_MS in shared/runs/state.ts: how long a run is over before reap ends its orchestrator
 // What a run.json made before these fields existed means.
 const NO_QUESTION = { options: [], asked: null, answered: null, review: null };
 const DEFAULTS = { machine: null, adopted: false, goal: null, existing: null, from: null, startedFrom: null, stageInfo: null, gates: [], reviews: [], reviewsVersion: 0, ...NO_QUESTION };

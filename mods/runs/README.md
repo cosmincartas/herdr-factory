@@ -226,12 +226,12 @@ The runbooks are in [`skills/runbooks/`](../../skills/runbooks/README.md), and t
 and the run folder, and `check.mjs` runs checks. A step is judged and written while `events.lock` is held, so of two
 reports at once that can't both be right, one is refused. A lock that is left over is never taken over.
 
-`shared/runs/store.js` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open mod
+`shared/runs/store.ts` shares the runs between the mods that show them (`runs`, `factory-side`, `factory-tabs`, `factory`). One open mod
 leads: it lists the runs when their files change, sends the notifications and asks `reap` to end the orchestrators of runs that are over (it decides from the
 files and `hc` as they are then), and the others read its result. When it
-closes or reloads, another takes over within about 8 seconds. `shared/runs/state.js` works out what a run looks like, and
-`shared/runs/machine.js` where things are on another machine (`../acp-view` uses it too). `shared/runs/ui.js` (buttons, state marks, stage rows and bars,
-errors, Stop) and `shared/runs/detail.js` (one run's details) are used by `factory` as well, so that Past runs and its Dashboard show the same.
+closes or reloads, another takes over within about 8 seconds. `shared/runs/state.ts` works out what a run looks like, and
+`shared/runs/machine.ts` where things are on another machine (`../acp-view` uses it too). `shared/runs/ui.ts` (buttons, state marks, stage rows and bars,
+errors, Stop) and `shared/runs/detail.ts` (one run's details) are used by `factory` as well, so that Past runs and its Dashboard show the same.
 The build gives each mod its own build of these files; the runs themselves are one object on `globalThis`.
 
 `list` gives the newest 200 runs with their last 20 events, without reports or diffs. Older runs that are still going

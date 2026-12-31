@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.mjs";
+import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 import { THEMES, faint } from "./contrast.mjs";
 
 const { default: Runs } = await import("../main.js");
-const { mark } = await import("../../../shared/runs/ui.js");
+const { mark } = await import("../../../shared/runs/ui.ts");
 const { SpaceList } = await import("../../factory-side/spaces.js");
 
 const STAGES = (at) => [["prepare", "done"], ["review", at], ["fix", "skipped"], ["deliver", "waiting"]]
