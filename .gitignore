@@ -1,5 +1,7 @@
-# Installed by the bridge on first start (npm install in mods/acp-view/bridge)
+# Installed packages: the root's (npm ci, by install.sh) and the bridge's (npm install in mods/acp-view/bridge, on first start)
 node_modules/
+# What build.mjs makes of mods/ (the mods Herdr loads are linked to it)
+dist/
 # Herdr writes the API types into each mod folder; they follow the app version
 gpui-kit.d.ts
 # Herdr's load errors for a layout or mod

@@ -5,7 +5,8 @@ Factory and **Hand to the factory…** offer them, and the orchestrator follows 
 
 This folder is also the `runbooks` skill: with [`SKILL.md`](SKILL.md) an agent follows a runbook without the Factory, and
 keeps its rules on trust. [`install.sh`](../../install.sh) links it into `~/.agents/skills` and `~/.claude/skills`. The
-Factory reads the runbooks from the repository, installed or not.
+Factory reads the runbooks from the repository, installed or not. This folder isn't built: the link points here, and
+`runbooks.mjs` finds it from `mods/runs/helper/` and from `dist/mods/runs/helper/`.
 
 | Runbook | For | Ends with |
 |---|---|---|

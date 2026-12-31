@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+// Builds mods/<name>/ into dist/mods/<name>/: main.js and link.js bundled by Rolldown, everything else a mod needs copied.
+//   node build.mjs [name…]   every mod, or the named ones. Prints "built <name>" for each mod whose files changed.
+// Everything is planned in memory first, so an error in one mod changes nothing. Then each changed file is written
+// beside its place and renamed over it, so what runs never sees half a file. dist/manifest.json lists what the last
+// build wrote: only that is ever removed, whatever else lives in dist (the bridge's node_modules, Herdr's types).
+// Callers take the lock (install.sh, watch.sh, npm run build): two builds at once would race on the same files.
+import { rolldown } from "rolldown";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync }
+  from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
+
+const root = import.meta.dirname, SRC = join(root, "mods"), OUT = join(root, "dist/mods");
+const MANIFEST = join(root, "dist/manifest.json");
+// What Herdr provides; any other bare import fails the build.
+const EXTERNAL = ["herdr", "gpui-kit", "gpui-base", "websocket"];
+// Not copied: tests, notes, and what Herdr writes into a mod's folder. node_modules is never entered (see walk).
+const SKIP = /^test\/|(^|\/)(\.[^/]*|README\.md|jsconfig\.json|gpui-kit\.d\.ts|[^/]*\.error)$/;
+const STAGED = /^\..*\.tmp$/;
+
+// Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
+const missing = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
+const present = (path) => { try { statSync(path); return true; } catch (e) { if (missing(e)) return false; throw e; } };
+// Reading the sources is strict; looking for what a killed build left in dist (lenient) must not stop the next one.
+const readdirOr = (dir, lenient) => { try { return readdirSync(dir, { withFileTypes: true }); } catch (e) { if (lenient || missing(e)) return []; throw e; } };
+
+/** The files below dir, as paths from it; never inside node_modules, nor a hidden folder. */
+function* walk(dir, at = "", lenient = false) {
+  for (const e of readdirOr(join(dir, at), lenient)) {
+    const rel = at ? at + "/" + e.name : e.name;
+    if (!e.isDirectory()) yield rel;
+    else if (e.name !== "node_modules" && !e.name.startsWith(".")) yield* walk(dir, rel, lenient);
+  }
+}
+
+// Bare imports are refused before Rolldown looks for them in node_modules: only Herdr's four are allowed.
+const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
+  if (/^[./\0]/.test(source)) return null; // a path, an entry (absolute) or Rolldown's own
+  if (!EXTERNAL.includes(source)) {
+    throw new Error((importer ? relative(root, importer) : "an entry") + " imports " + source + ": a mod may import only "
+      + EXTERNAL.join(", ") + " and its own files");
+  }
+  return { id: source, external: true };
+} };
+
+/** What dist/mods/<name>/ must hold: a Map of path → { data, mode }. */
+async function plan(name) {
+  const dir = join(SRC, name), files = new Map(), input = {};
+  for (const entry of ["main", "link"]) if (present(join(dir, entry + ".js"))) input[entry] = join(dir, entry + ".js");
+  let bundled = new Set();
+  if (Object.keys(input).length) { // a mod of assets only has nothing to bundle
+    const entries = new Set(Object.values(input)), warnings = [];
+    // Neutral platform: "fs" and "node:fs" warn like any other unknown import, and nothing from npm comes in by accident.
+    const bundle = await rolldown({ input, cwd: root, external: EXTERNAL, platform: "neutral", tsconfig: false, plugins: [herdrOnly],
+      onLog: (level, log) => { if (level === "warn") warnings.push(log.message); } });
+    try {
+      const { output } = await bundle.generate({ format: "es", minify: false, minifyInternalExports: false,
+        entryFileNames: "[name].js", chunkFileNames: "[name].js", // a name that doesn't change with the content
+        // What main.js and link.js both import is one file named as its source: a router keeps state, two copies split it.
+        codeSplitting: { groups: [{ debugName: "shared", minShareCount: 2, name: (id) => entries.has(id) ? null
+          : relative(id.startsWith(dir + "/") ? dir : root, id).replace(/\.js$/, "") }] } });
+      // An unknown bare import is only a warning to Rolldown, and Herdr would refuse the mod at load.
+      if (warnings.length) throw new Error(warnings.join("\n"));
+      for (const o of output) {
+        if (/^(\.\.|\/)/.test(o.fileName)) throw new Error(name + ": " + o.fileName + " is outside its folder");
+        files.set(o.fileName, { data: Buffer.from(o.code), mode: 0o644 });
+      }
+      bundled = new Set(await bundle.watchFiles);
+    } finally { await bundle.close(); }
+  }
+  for (const rel of walk(dir)) {
+    const path = join(dir, rel);
+    if (SKIP.test(rel) || bundled.has(path)) continue;
+    if (files.has(rel)) throw new Error(name + ": " + rel + " is both built and copied");
+    files.set(rel, { data: readFileSync(path), mode: statSync(path).mode & 0o777 });
+  }
+  return files;
+}
+
+const same = (to, f) => {
+  try {
+    const s = statSync(to);
+    return (s.mode & 0o777) === f.mode && s.size === f.data.length && readFileSync(to).equals(f.data);
+  } catch { return false; }
+};
+const NAME = /^[\w-][\w.-]*$/;
+
+/** What the last build wrote: { mod: [paths] }, or nothing when the file is missing or not exactly that (so nothing is removed). */
+function lastBuild() {
+  let found;
+  try { found = JSON.parse(readFileSync(MANIFEST, "utf8")); } catch { return Object.create(null); }
+  const plain = (p) => typeof p === "string" && p !== "" && !p.startsWith("/") && !/[\x00-\x1f\x7f]/.test(p) && !p.split("/").some((s) => s === "" || s === "." || s === "..");
+  const ok = found && typeof found === "object" && !Array.isArray(found)
+    && Object.entries(found).every(([k, v]) => NAME.test(k) && Array.isArray(v) && v.every(plain));
+  return Object.assign(Object.create(null), ok ? found : {}); // no inherited names: a mod may be called "constructor"
+}
+
+/** Writes the manifest beside its place and renames it, unless it is as it should be. */
+function publish(data) {
+  const text = Buffer.from(JSON.stringify(data, null, 1) + "\n");
+  if (same(MANIFEST, { data: text, mode: 0o644 })) return;
+  mkdirSync(dirname(MANIFEST), { recursive: true });
+  try {
+    writeFileSync(MANIFEST + ".tmp", text);
+    chmodSync(MANIFEST + ".tmp", 0o644);
+    renameSync(MANIFEST + ".tmp", MANIFEST);
+  } catch (e) { rmSync(MANIFEST + ".tmp", { force: true }); throw e; }
+}
+
+const staged = [];
+let applying = false;
+try {
+  const manifest = lastBuild();
+  // Without names: the mods there are, and those only the last build knew (their built files go).
+  const names = process.argv.length > 2 ? process.argv.slice(2)
+    : [...new Set([...readdirOr(SRC).filter((e) => e.isDirectory()).map((e) => e.name), ...Object.keys(manifest)])].sort();
+  const bad = names.find((n) => !NAME.test(n));
+  if (bad) throw new Error(bad + " is not a mod name");
+  const plans = new Map();
+  for (const name of names) plans.set(name, present(join(SRC, name)) ? await plan(name) : new Map());
+
+  const gone = [], changed = new Set();
+  for (const [name, files] of plans) {
+    for (const rel of walk(join(OUT, name), "", true)) { // what a killed build left
+      if (STAGED.test(basename(rel))) rmSync(join(OUT, name, rel), { force: true });
+    }
+    for (const [rel, f] of files) {
+      const to = join(OUT, name, rel);
+      if (!same(to, f)) staged.push({ name, to, tmp: join(dirname(to), "." + basename(to) + ".tmp"), ...f });
+    }
+    for (const rel of manifest[name] ?? []) if (!files.has(rel)) gone.push({ name, rel });
+  }
+  for (const w of staged) { // a failure here (disk full, no right) leaves dist as it was
+    mkdirSync(dirname(w.to), { recursive: true });
+    writeFileSync(w.tmp, w.data);
+    chmodSync(w.tmp, w.mode); // the mode of writeFileSync is cut by the umask
+  }
+  // Before the first rename, a manifest of the old and the new paths: a build killed from here on still knows every file
+  // that may be in dist, even if its source is gone when the next build runs.
+  const both = Object.assign(Object.create(null), manifest);
+  for (const [name, files] of plans) {
+    const all = [...new Set([...(manifest[name] ?? []), ...files.keys()])].sort();
+    if (all.length) both[name] = all; // a name with no files adds nothing: a build that changes nothing writes nothing
+  }
+  publish(both);
+  applying = true;
+  for (const w of staged) { renameSync(w.tmp, w.to); changed.add(w.name); }
+  for (const { name, rel } of gone) {
+    rmSync(join(OUT, name, rel), { force: true });
+    changed.add(name);
+    for (let d = dirname(join(name, rel)); d !== "."; d = dirname(d)) { // folders left empty, up to the mod's own
+      try { rmdirSync(join(OUT, d)); } catch { break; }
+    }
+  }
+  for (const [name, files] of plans) { if (files.size) manifest[name] = [...files.keys()].sort(); else delete manifest[name]; }
+  publish(manifest);
+  for (const name of changed) console.log("built " + name);
+} catch (e) {
+  for (const w of staged) rmSync(w.tmp, { force: true });
+  console.error("build failed: " + (e?.message ?? e));
+  console.error(applying ? "dist/ holds files of two builds: run the build again." : "dist/ is as it was.");
+  process.exit(1);
+}

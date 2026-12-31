@@ -1,0 +1,249 @@
+// node --test tests/build/build.test.mjs   build.mjs: mods/<name>/ into dist/mods/<name>/, in a copy of the checkout.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { checkout } from "../checkout.mjs";
+
+const HERDR = ["herdr", "gpui-kit", "gpui-base", "websocket"];
+
+const build = (c, ...names) => spawnSync(process.execPath, [join(c.repo, "build.mjs"), ...names], { cwd: c.repo, env: c.env, encoding: "utf8" });
+const built = async (t) => { const c = await checkout(t); assert.equal(build(c).status, 0); return c; };
+const read = (c, path) => readFile(join(c.repo, path), "utf8");
+const edit = async (c, path, f) => writeFile(join(c.repo, path), f(await read(c, path)));
+const mods = async (c) => (await readdir(join(c.repo, "mods"), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+
+/** What a build must leave alone, per path: kind, inode, mtime, mode, size. */
+async function tree(dir) {
+  const rows = await Promise.all((await readdir(dir, { recursive: true })).sort().map(async (name) => {
+    const s = await lstat(join(dir, name));
+    return [name, s.isDirectory() ? "dir" : "file", s.ino, s.mtimeMs, s.mode, s.size];
+  }));
+  return rows;
+}
+const exists = (path) => stat(path).then(() => true, () => false);
+
+/** The modules a built file imports: "from" and bare import statements, and import("…"). */
+const imports = (code) => [...code.matchAll(/^(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']|^import\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']/gm)]
+  .map((m) => m[1] ?? m[2] ?? m[3]);
+
+test("build: a mod's built files import only its own folder and Herdr's modules; what main.js and link.js share is one file", async (t) => {
+  const c = await built(t), manifest = JSON.parse(await read(c, "dist/manifest.json"));
+  assert.deepEqual(Object.keys(manifest), (await mods(c)).sort(), "every folder of mods/ is built (assets included)");
+  let checked = 0;
+  for (const name of Object.keys(manifest)) {
+    const folder = join(c.repo, "dist/mods", name);
+    for (const rel of manifest[name].filter((f) => f.endsWith(".js"))) {
+      for (const spec of imports(await readFile(join(folder, rel), "utf8"))) {
+        checked++;
+        if (!spec.startsWith(".")) { assert.ok(HERDR.includes(spec), name + "/" + rel + " imports " + spec); continue; }
+        const to = resolve(dirname(join(folder, rel)), spec);
+        assert.ok(to.startsWith(folder + sep) && await exists(to), name + "/" + rel + " imports " + spec);
+      }
+    }
+  }
+  assert.ok(checked > 40, "found the imports (" + checked + ")");
+  for (const [name, shared] of [["acp-view", "run-machine.js"], ["herdr-explorer", "router.js"], ["port-forward", "forward.js"]]) {
+    assert.equal(manifest[name].filter((f) => f.split("/").pop() === shared).length, 1, name + " has " + shared + " once");
+    for (const entry of ["main.js", "link.js"]) assert.ok(imports(await read(c, "dist/mods/" + name + "/" + entry)).includes("./" + shared), name + "/" + entry);
+  }
+});
+
+test("build: an unknown import, a syntax error or a missing file fails it, names the file, and changes nothing in dist", async (t) => {
+  const c = await built(t), before = await tree(join(c.repo, "dist"));
+  // A change that would build, in a mod that sorts before the broken one: a failed build writes none of it.
+  await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n");
+  const breaks = [
+    ["an unknown bare import", "mods/issues/main.js", 'import pad from "left-pad";\nglobalThis.pad = pad;\n', /left-pad/],
+    ["a Node module", "mods/issues/main.js", 'import fs from "node:fs";\nglobalThis.fs = fs;\n', /node:fs/],
+    ["a syntax error", "mods/issues/plain.js", "\nconst = ;\n", /mods\/issues\/plain\.js:\d+/],
+    ["a missing file", "mods/issues/main.js", 'import "./nope.js";\n', /nope\.js/],
+    // Rolldown would find it in node_modules and bundle it, with no warning.
+    ["a package that resolves", "mods/issues/main.js", 'import { exactRegex } from "@rolldown/pluginutils";\nglobalThis.re = exactRegex;\n', /@rolldown\/pluginutils/],
+  ];
+  for (const [what, file, add, said] of breaks) {
+    const was = await read(c, file);
+    await writeFile(join(c.repo, file), file.endsWith("plain.js") ? was + add : add + was);
+    const r = build(c);
+    assert.notEqual(r.status, 0, what);
+    assert.match(r.stderr, said, what);
+    assert.match(r.stderr, /mods\/issues\/(main|plain)\.js/, what + " names the file");
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, what + ": dist is as before");
+    await writeFile(join(c.repo, file), was);
+  }
+});
+
+test("build: a second build changes nothing; a rebuild replaces only what changed and keeps what others put in dist", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist"), at = (path) => join(dist, "mods", path);
+  const before = await tree(dist), again = build(c);
+  assert.deepEqual([again.status, again.stdout, await tree(dist)], [0, "", before]);
+
+  for (const path of ["acp-view/bridge/node_modules/x/i.js", "runs/gpui-kit.d.ts", "runs/main.js.error", "runs/helper/.runs.mjs.tmp"]) {
+    await mkdir(dirname(at(path)), { recursive: true });
+    await writeFile(at(path), "planted");
+  }
+  const old = Object.fromEntries(await Promise.all(["md-preview/main.js", "md-preview/mod.json", "runs/main.js", "factory/main.js"].map(async (p) => [p, (await stat(at(p))).ino])));
+  await rm(join(c.repo, "mods/factory/jira.svg"));
+  await edit(c, "mods/md-preview/main.js", (s) => s + "\nglobalThis.other = 1;\n");
+  await chmod(join(c.repo, "mods/herdr-explorer/bin/herdr-explorer"), 0o644); // a mode alone is a change
+  const r = build(c);
+  assert.deepEqual([r.status, r.stdout.split("\n").sort()], [0, ["", "built factory", "built herdr-explorer", "built md-preview"]]);
+  assert.ok(!await exists(at("factory/jira.svg")) && !await exists(at("runs/helper/.runs.mjs.tmp")), "a file whose source is gone, and a leftover, are removed");
+  for (const path of ["acp-view/bridge/node_modules/x/i.js", "runs/gpui-kit.d.ts", "runs/main.js.error"]) assert.equal(await readFile(at(path), "utf8"), "planted");
+  assert.notEqual((await stat(at("md-preview/main.js"))).ino, old["md-preview/main.js"], "a changed file is a new one, written beside and renamed");
+  for (const p of ["md-preview/mod.json", "runs/main.js", "factory/main.js"]) assert.equal((await stat(at(p))).ino, old[p], p + " is left alone");
+  assert.equal((await stat(at("herdr-explorer/bin/herdr-explorer"))).mode & 0o777, 0o644);
+  await chmod(join(c.repo, "mods/herdr-explorer/bin/herdr-explorer"), 0o755);
+  assert.equal(build(c).status, 0);
+  for (const exec of ["herdr-explorer/bin/herdr-explorer", "acp-view/hooks/session-start.sh", "acp-view/clipboard-image.sh", "agent-observatory/hooks/obs_register.py"]) {
+    assert.equal((await stat(at(exec))).mode & 0o111, 0o111, exec + " is executable");
+  }
+  const files = (await readdir(dist, { recursive: true })).filter((f) => !f.includes("node_modules"));
+  assert.deepEqual(files.filter((f) => /(^|\/)(test|README\.md|jsconfig\.json)(\/|$)/.test(f)), [], "no tests, notes or editor settings");
+  assert.ok(await exists(at("acp-view/fonts/LICENSE-Geist.txt")) && await exists(at("factory/github.svg")), "everything else is copied");
+});
+
+test("build: a mod gone from mods/ loses its built files; one of assets only builds", async (t) => {
+  const c = await built(t), dist = (path) => join(c.repo, "dist/mods", path);
+  await writeFile(dist("subagents/gpui-kit.d.ts"), "types");
+  await rm(join(c.repo, "mods/subagents"), { recursive: true });
+  await mkdir(join(c.repo, "mods/pictures"));
+  await writeFile(join(c.repo, "mods/pictures/mod.json"), "{}\n");
+  await writeFile(join(c.repo, "mods/pictures/a.svg"), "<svg/>");
+  await writeFile(join(c.repo, "mods/pictures/README.md"), "notes");
+  const r = build(c);
+  assert.deepEqual([r.status, r.stdout.split("\n").sort()], [0, ["", "built pictures", "built subagents"]]);
+  assert.deepEqual((await readdir(dist("subagents"))), ["gpui-kit.d.ts"], "what Herdr wrote stays, the rest goes");
+  assert.deepEqual((await readdir(dist("pictures"))).sort(), ["a.svg", "mod.json"]);
+  const manifest = JSON.parse(await read(c, "dist/manifest.json"));
+  assert.ok(!("subagents" in manifest) && manifest.pictures.length === 2);
+  await rm(join(c.repo, "dist/manifest.json")); // lost: nothing is removed, and it is written again
+  await rm(join(c.repo, "mods/pictures"), { recursive: true });
+  assert.equal(build(c).status, 0);
+  assert.ok(await exists(dist("pictures/a.svg")) && !("pictures" in JSON.parse(await read(c, "dist/manifest.json"))));
+});
+
+test("build: a failure while writing removes the staged files and changes no file", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist"), before = await tree(dist), locked = join(dist, "mods/runs/helper");
+  await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n"); // staged before the one that fails
+  await edit(c, "mods/runs/helper/log.mjs", (s) => s + "\n// changed\n");
+  await chmod(locked, 0o555);
+  try {
+    const r = build(c);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /EACCES/);
+    assert.ok(!(await readdir(dist, { recursive: true })).some((f) => /\.tmp$/.test(f)), "no staged file is left");
+  } finally { await chmod(locked, 0o755); }
+  const files = (rows) => rows.filter((r) => r[1] === "file"); // a folder's time changes when a staged file comes and goes
+  assert.deepEqual(files(await tree(dist)), files(before));
+});
+
+const files = (rows) => rows.filter((r) => r[1] === "file");
+
+test("build: a source folder it can't read fails the build, and nothing of dist/ goes with it", async (t) => {
+  const c = await built(t), before = files(await tree(join(c.repo, "dist")));
+  for (const path of ["mods/acp-view/fonts", "mods"]) {
+    await chmod(join(c.repo, path), 0);
+    try {
+      const r = build(c);
+      assert.notEqual(r.status, 0, path);
+      assert.match(r.stderr, /EACCES/, path);
+    } finally { await chmod(join(c.repo, path), 0o755); }
+    assert.deepEqual(files(await tree(join(c.repo, "dist"))), before, path + ": every file is still there");
+  }
+});
+
+test("build: a manifest that isn't mods with lists of plain paths counts as none, and nothing is removed for it", async (t) => {
+  const c = await built(t), victim = join(c.repo, "dist/victim.txt"), manifest = join(c.repo, "dist/manifest.json");
+  await writeFile(victim, "mine");
+  await mkdir(join(c.repo, "mods/constructor"));
+  await writeFile(join(c.repo, "mods/constructor/mod.json"), "{}\n");
+  for (const bad of ["null", "[]", '"runs"', '{"runs":"main.js"}', '{"runs":["../../victim.txt"]}', '{"runs":["/etc/passwd"]}',
+    '{"runs":["a//b"]}', JSON.stringify({ runs: ["a\x00b"] }), JSON.stringify({ runs: ["a\nb"] }), '{"../x":["a"]}', '{"runs":["main.js"],"issues":["../../victim.txt"]}', '{"constructor":["../../victim.txt"]}']) {
+    await writeFile(manifest, bad);
+    const r = build(c);
+    assert.equal(r.status, 0, bad + "\n" + r.stderr);
+    assert.equal(await readFile(victim, "utf8"), "mine", bad);
+    const now = JSON.parse(await readFile(manifest, "utf8"));
+    assert.ok(Array.isArray(now.runs) && Array.isArray(now.constructor) && Object.hasOwn(now, "constructor"), bad + ": written again");
+  }
+});
+
+test("build: files killed in the middle of the renames are still removed by the next build once their source is gone", async (t) => {
+  const c = await built(t), dist = (path) => join(c.repo, "dist/mods", path);
+  await writeFile(join(c.repo, "mods/acp-view/new.svg"), "<svg/>"); // renamed first: acp-view comes before runs
+  await rm(dist("runs/mod.json"));
+  await mkdir(dist("runs/mod.json/in"), { recursive: true }); // a rename onto it fails
+  const r = build(c);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /two builds/);
+  assert.ok(await exists(dist("acp-view/new.svg")), "it was published");
+  await rm(join(c.repo, "mods/acp-view/new.svg")); // the branch is switched back
+  await rm(dist("runs/mod.json"), { recursive: true });
+  assert.equal(build(c).status, 0);
+  assert.ok(!await exists(dist("acp-view/new.svg")), "it is removed, though neither the sources nor the last complete build knew it");
+  assert.ok(await exists(dist("runs/mod.json")));
+});
+
+test("build: with any umask, a build that changes nothing changes nothing", async (t) => {
+  const c = await checkout(t), dist = join(c.repo, "dist"), run = () => spawnSync("sh", ["-c", 'umask 002; exec "$0" "$@"', process.execPath, join(c.repo, "build.mjs")],
+    { cwd: c.repo, env: c.env, encoding: "utf8" });
+  assert.equal(run().status, 0);
+  const before = await tree(dist), again = run();
+  assert.deepEqual([again.status, again.stdout, await tree(dist)], [0, "", before]);
+});
+
+test("build: nothing is copied from a hidden folder", async (t) => {
+  const c = await checkout(t);
+  for (const path of ["mods/issues/.cache/state.json", "mods/issues/helper/.git/config"]) {
+    await mkdir(dirname(join(c.repo, path)), { recursive: true });
+    await writeFile(join(c.repo, path), "x");
+  }
+  assert.equal(build(c).status, 0);
+  assert.deepEqual((await readdir(join(c.repo, "dist/mods/issues"), { recursive: true })).filter((f) => /(^|\/)\./.test(f)), []);
+});
+
+test("build: a name with no files changes nothing, not even the manifest", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist");
+  await mkdir(join(c.repo, "mods/notes"));
+  await writeFile(join(c.repo, "mods/notes/README.md"), "only notes");
+  const before = await tree(dist);
+  for (const names of [[], ["nothing"], ["notes"]]) {
+    const r = build(c, ...names);
+    assert.deepEqual([r.status, r.stdout, await tree(dist)], [0, "", before], names.join());
+  }
+});
+
+test("build: a folder in dist that it can't read doesn't stop a build", async (t) => {
+  const c = await built(t), private_ = join(c.repo, "dist/mods/runs/private");
+  await mkdir(private_);
+  await edit(c, "mods/runs/helper/log.mjs", (s) => s + "\n// changed\n");
+  await chmod(private_, 0);
+  try {
+    const r = build(c);
+    assert.deepEqual([r.status, r.stdout], [0, "built runs\n"], r.stderr);
+    assert.match(await readFile(join(c.repo, "dist/mods/runs/helper/log.mjs"), "utf8"), /changed/);
+  } finally { await chmod(private_, 0o755); }
+});
+
+test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {
+  const c = await built(t), skills = join(c.repo, "skills/runbooks"), home = join(c.repo, "..", "home");
+  for (const file of (await readdir(join(c.repo, "mods"), { recursive: true })).filter((f) => /(^|\/)helper\/.*\.mjs$|^acp-view\/bridge\/[^/]*\.mjs$/.test(f))) {
+    assert.deepEqual(await readFile(join(c.repo, "dist/mods", file)), await readFile(join(c.repo, "mods", file)), file);
+  }
+  const { FOLDER } = await import(pathToFileURL(join(c.repo, "dist/mods/runs/helper/runbooks.mjs")));
+  assert.equal(FOLDER, skills + "/");
+  assert.equal((await import(pathToFileURL(join(c.repo, "mods/runs/helper/runbooks.mjs")))).FOLDER, skills + "/");
+  const gates = (helper) => { // the helper, run as a program: it starts only its own main
+    const r = spawnSync(process.execPath, [join(c.repo, helper, "runs.mjs"), "gates"], { cwd: c.repo, encoding: "utf8", env: { ...c.env, HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const { loadRunbooks } = await import(pathToFileURL(join(c.repo, "dist/mods/runs/helper/runbooks.mjs")));
+  assert.deepEqual((await loadRunbooks()).map((r) => r.name).sort(), ["bug", "docs", "feature", "investigate"]);
+  const listed = gates("dist/mods/runs/helper").runbooks.map((r) => r.name);
+  assert.ok(listed.includes("bug") && listed.includes("feature"));
+  assert.deepEqual(gates("dist/mods/runs/helper").runbooks, gates("mods/runs/helper").runbooks);
+});

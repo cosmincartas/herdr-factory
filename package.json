@@ -1,0 +1,16 @@
+{
+  "name": "herdr-factory",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "flock . node build.mjs",
+    "watch": "./watch.sh",
+    "test": "./test.sh"
+  },
+  "devDependencies": {
+    "rolldown": "1.6.0"
+  }
+}
