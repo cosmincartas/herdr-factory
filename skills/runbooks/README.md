@@ -1,7 +1,8 @@
 # Runbooks
 
 How an issue, or a goal you wrote, is worked through, one file per scenario. **Start work…** on a project's issue in the
-Factory and **Hand to the factory…** offer them, and the orchestrator follows the chosen one with the `shepherd` skill.
+Factory and **Hand to the factory…** offer them, and **Hunt for bugs…** on a project starts `hunt.md` without an issue. The
+orchestrator follows the chosen one with the `shepherd` skill.
 
 This folder is also the `runbooks` skill: with [`SKILL.md`](SKILL.md) an agent follows a runbook without the Factory, and
 keeps its rules on trust. [`install.sh`](../../install.sh) links it into `~/.agents/skills` and `~/.claude/skills`. The
@@ -118,6 +119,8 @@ evidence: upgrade commit, verify check, deliver report.md + clean
 
 - `match`: words that suggest this runbook. In the issue's type or labels they count 3, in its title or the goal 1.
 - `branch`: what the branch of a run on an issue starts with, as in `chore/<issue>-<title>`. Optional: without it, `feat`.
+- `issue`: `optional` lets a run start in a project without an issue, on a branch like `chore/<name>`; its goal is the
+  runbook's title and the branch it starts from. Without this line a start in a project needs an issue.
 - `stages`: what Herdr shows for a run. They must equal the `##` sections, or the runbook can't be used.
 - `{{run}}`, `{{dir}}`, `{{ref}}`, `{{url}}`, `{{worktree}}`, `{{branch}}` and `{{base}}` are filled in. For a goal, `{{ref}}`
   is "the goal" and `{{url}}` is "none". `common.md` also uses `{{task}}` (where to read the issue or the goal) and

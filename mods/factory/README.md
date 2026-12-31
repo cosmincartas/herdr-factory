@@ -91,7 +91,7 @@ looks at the folders. The system's folder picker only shows this computer, so th
 open on that machine, or type a path (`~/` is the home folder there).
 
 You change its approval gates and its Jira login in the Factory of its own machine. While the machine can't be reached,
-its issues stay as they were, Start work is off, and a change to a project is refused with the reason.
+its issues stay as they were, Start work and Hunt for bugs are off, and a change to a project is refused with the reason.
 
 ## Issues
 
@@ -155,6 +155,12 @@ it isn't remembered, and it stays when you pick another runbook or a start fails
 - A failed start leaves the dialog open with the reason. A branch name taken meanwhile makes
   nothing, and the new name is shown.
 - While a start is going, the branch can't be changed.
+
+### Hunt for bugs
+
+**Hunt for bugs…**, at the top right of a project, opens the same dialog without an issue: pick the branch to look at in
+**Start from**, then **Start**. The run follows the runbook `hunt` in a worktree of its own (`chore/hunt`, `chore/hunt-2`, …),
+changes no code and ends with a report of the bugs that reproduce. A project without an issue source has it too.
 
 | Key | What it does in the dialog |
 |---|---|

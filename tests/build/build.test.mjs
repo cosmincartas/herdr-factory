@@ -259,7 +259,7 @@ test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from 
     return JSON.parse(r.stdout);
   };
   const { loadRunbooks } = await import(pathToFileURL(join(c.repo, "dist/mods/runs/helper/runbooks.mjs")));
-  assert.deepEqual((await loadRunbooks()).map((r) => r.name).sort(), ["bug", "docs", "feature", "investigate"]);
+  assert.deepEqual((await loadRunbooks()).map((r) => r.name).sort(), ["bug", "docs", "feature", "hunt", "investigate"]);
   const listed = gates("dist/mods/runs/helper").runbooks.map((r) => r.name);
   assert.ok(listed.includes("bug") && listed.includes("feature"));
   assert.deepEqual(gates("dist/mods/runs/helper").runbooks, gates("mods/runs/helper").runbooks);

@@ -42,7 +42,7 @@ Herdr's `main` layout plus:
   details. Its **Configuration** page switches the approval gates. A project's **Issues** tab lists its open GitHub and Jira issues (connected with OAuth, or
   Jira with an API token) in one list, with filters, details and keys; **Start work…** on one starts a factory
   run from the project's root workspace, from its default branch or one you pick, with agents working by a
-  runbook. The X or Escape closes it (`factory`; see [its README](mods/factory/README.md)).
+  runbook. **Hunt for bugs…** does so without an issue: you only pick the branch. The X or Escape closes it (`factory`; see [its README](mods/factory/README.md)).
 
 ## Contents
 

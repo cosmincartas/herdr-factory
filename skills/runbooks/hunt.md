@@ -4,6 +4,7 @@ title: Hunt for bugs
 description: Agents explore the system freely from random starting points and report the bugs that reproduce. Changes no code.
 match: hunt, bugs, exploratory, explore, qa, chaos
 branch: chore
+issue: optional
 stages: prepare, map, draw, explore, confirm, report
 optional: confirm
 retry: draw 2

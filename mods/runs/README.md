@@ -2,13 +2,14 @@
 
 Works through an issue, or a goal you write, on its own, and shows what is happening. In the
 [Factory](../factory/README.md), select a project's issue and press **Start work…** (or `s`): pick a runbook, then
-**Start**. There is no repository to choose: the project's root workspace is the one. For a goal, see
+**Start**. There is no repository to choose: the project's root workspace is the one. **Hunt for bugs…** on a project
+starts the runbook `hunt` the same way without an issue: you only pick the branch. For a goal, see
 [Hand over a space](#hand-over-a-space).
 
 ## What a start does
 
 1. Makes a branch and a worktree from the remote's default branch, fetched first, in Herdr's worktrees folder. The
-   branch is `feat/<issue>-<title>`, or `fix/`, `docs/` or `chore/`: the runbook's `branch` says which.
+   branch is `feat/<issue>-<title>`, or `fix/`, `docs/` or `chore/`: the runbook's `branch` says which. Without an issue it is `chore/hunt`.
    When the default branch isn't known, it starts from `main` or `master`: the remote's (`origin`) before the local one.
    Without either, it starts from what is checked out in the repository, and the run has a note that says so.
    When the branch or its folder exists already, the name gets `-2`, `-3`, …
@@ -258,6 +259,8 @@ node mods/runs/helper/runs.mjs answer <run> <option's index> --asked <time of th
 node mods/runs/helper/runs.mjs options --issue <key> --root <folder>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --branch <branch that options showed> --folder <its folder>
 node mods/runs/helper/runs.mjs start --issue <key> --runbook bug --root <folder> --base origin/release/2.4
+node mods/runs/helper/runs.mjs options --runbook hunt --root <folder>
+node mods/runs/helper/runs.mjs start --runbook hunt --root <folder> --base origin/release/2.4
 node mods/runs/helper/runs.mjs options --worktree <folder> --space <id> --goal <text>
 node mods/runs/helper/runs.mjs start --worktree <folder> --space <id> --existing draft --runbook feature --goal <text>
 node --test mods/runs/test/*.test.mjs
