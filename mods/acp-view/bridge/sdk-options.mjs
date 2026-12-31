@@ -26,15 +26,19 @@ export function startingMode(settings, { root = false, sandbox = false } = {}) {
 }
 
 /**
- * The same decision under the managed policy that only the running Claude Code knows. What was off at the start stays
- * off: the flag that allows bypass is set by then.
+ * The same decision again with the managed policy that only the running Claude Code knows. `withPolicy` is the settings
+ * resolved anew with that policy, so what it replaces is gone too; undefined when Claude reports none. What was off at
+ * the start stays off: the flag that allows bypass is set by then.
  */
-export function underPolicy(started, settings, policy, host) {
-  if (!policy || !Object.keys(policy).length) return started;
-  const next = startingMode({ ...settings, ...policy, permissions: { ...settings?.permissions, ...policy.permissions } }, host);
+export function underPolicy(started, atStart, withPolicy, host) {
+  if (!withPolicy) return started;
+  const next = startingMode(withPolicy, host);
   const allowBypass = started.allowBypass && next.allowBypass;
   const allowAuto = started.allowAuto && next.allowAuto;
-  return { ...next, allowBypass, allowAuto, mode: next.mode === "bypassPermissions" && !allowBypass ? "default" : next.mode };
+  if (allowBypass === started.allowBypass && allowAuto === started.allowAuto && withPolicy.permissions?.defaultMode === atStart.permissions?.defaultMode) return started;
+  let mode = next.builtInDefault ? (allowAuto ? "auto" : "default") : next.mode;
+  if (mode === "bypassPermissions" && !allowBypass) mode = "default";
+  return { ...next, mode, allowBypass, allowAuto };
 }
 
 /** `thinking` from MAX_THINKING_TOKENS and CLAUDE_CODE_THINKING_DISPLAY, or undefined for Claude's own default. */

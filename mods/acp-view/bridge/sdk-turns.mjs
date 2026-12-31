@@ -25,6 +25,11 @@ const usageOf = (u) => (u ? {
   totalTokens: u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens,
 } : null);
 
+// A turn that ends without a result of its own has used nothing.
+const NONE = Object.freeze({ inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 0 });
+
+const namedBy = (r) => r.user_message_uuids ?? (r.user_message_uuid ? [r.user_message_uuid] : []);
+
 // { stopReason } or { error } of a result.
 function ending(r) {
   if (r.stop_reason === "refusal") return { stopReason: "refusal" };
@@ -47,7 +52,7 @@ export function createTurns() {
   /** @type {Map<string, { state: "queued" | "active", stopped: boolean }>} */
   const turns = new Map();
   const doomed = new Set(); // cancelled before they started: Claude Code may still run them
-  let running = null; // the doomed one that runs
+  let running = null; // stopped work that may still run: a doomed message, or a turn whose result was given up on
   let ended = null;
   let owed = 0; // idles that belong to results already seen
   let state = null;
@@ -77,21 +82,50 @@ export function createTurns() {
     if (running === uuid) running = null;
   }
 
-  function result(msg) {
-    const named = msg.user_message_uuids ?? (msg.user_message_uuid ? [msg.user_message_uuid] : []);
-    const ours = named.filter((u) => turns.has(u));
+  // The turns that ran before `uuid` have ended, though no result of theirs came.
+  function handOff(uuid) {
+    const out = [];
+    for (const [earlier, turn] of [...turns]) {
+      if (earlier === uuid) break;
+      if (turn.state !== "active") continue;
+      if (turn.stopped) {
+        owed++; // the idle of its interrupt is still to come
+        out.push(...cancelled(earlier, NONE));
+      } else out.push(...settle(earlier, { do: "resolve", uuid: earlier, outcome: { stopReason: "end_turn", usage: NONE } }));
+    }
+    return out;
+  }
+
+  // The echo of a message: Claude Code is at it now, so what ran before is over, stopped work too.
+  function echoed(uuid) {
+    const turn = turns.get(uuid);
+    if (!turn) return starts(uuid);
+    running = null;
+    const out = handOff(uuid);
+    turn.state = "active";
+    return out;
+  }
+
+  function result(msg, unreturned) {
+    const named = namedBy(msg);
+    const ours = [...turns.keys()].filter((u) => named.includes(u));
     if (!ours.length && AUTONOMOUS.has(msg.origin?.kind)) return [];
     owed++;
+    if (ours.length || named.includes(running)) running = null;
     for (const u of named) if (doomed.has(u)) gone(u);
     // Without a name it is the oldest running turn's.
     const uuids = named.length ? ours : active().slice(0, 1).map(([u]) => u);
+    const out = uuids.length ? handOff(uuids[0]) : [];
     const usage = usageOf(msg.usage);
-    const end = ending(msg);
-    return uuids.flatMap((uuid) => {
+    let end = ending(msg);
+    if (end.stopReason === "end_turn" && unreturned.length) {
+      end = { error: `Claude ended the turn without returning results for tool calls: ${unreturned.join(", ")}` };
+    }
+    return out.concat(uuids.flatMap((uuid) => {
       if (turns.get(uuid).stopped) return cancelled(uuid, usage);
       if (end.error !== undefined) return settle(uuid, { do: "reject", uuid, error: new Error(end.error) });
       return settle(uuid, { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage } });
-    });
+    }));
   }
 
   return {
@@ -100,14 +134,20 @@ export function createTurns() {
       turns.set(uuid, { state: "queued", stopped: false });
     },
 
-    /** One message of the SDK. @returns {Effect[]} */
-    frame(msg) {
+    /** True for a result that ends none of the turns, while one of them runs: it says nothing about that one's calls. */
+    foreign(msg) {
+      if (msg.type !== "result" || !active().length) return false;
+      const named = namedBy(msg);
+      return !named.some((u) => turns.has(u)) && (named.length > 0 || AUTONOMOUS.has(msg.origin?.kind));
+    },
+
+    /**
+     * One message of the SDK. `unreturned`: with a result, the tool calls of its turn that ran and gave none.
+     * @returns {Effect[]}
+     */
+    frame(msg, unreturned = []) {
       if (msg.parent_tool_use_id) return [];
-      if (msg.type === "user" && msg.isReplay) {
-        const turn = turns.get(msg.uuid);
-        if (turn) turn.state = "active";
-        return starts(msg.uuid);
-      }
+      if (msg.type === "user" && msg.isReplay) return echoed(msg.uuid);
       if (msg.type === "command_lifecycle") {
         if (msg.state === "started") {
           const turn = turns.get(msg.command_uuid);
@@ -120,7 +160,7 @@ export function createTurns() {
         // Claude Code dropped a message that still waited.
         return turn && turn.state === "queued" && msg.state !== "completed" ? cancelled(msg.command_uuid) : [];
       }
-      if (msg.type === "result") return result(msg);
+      if (msg.type === "result") return result(msg, unreturned);
       if (msg.type === "system" && msg.subtype === "session_state_changed") {
         const before = state;
         state = msg.state;
@@ -131,6 +171,7 @@ export function createTurns() {
           owed--;
           return [];
         }
+        running = null; // nothing runs
         return active().flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid)
           : settle(uuid, { do: "reject", uuid, error: new Error("Claude ended the turn without a result.") })));
       }
@@ -162,8 +203,7 @@ export function createTurns() {
     /** A stopped turn's result did not come in time. @returns {Effect[]} */
     overdue(uuid) {
       if (!turns.get(uuid)?.stopped) return [];
-      doom(uuid);
-      running = uuid;
+      running = uuid; // until Claude Code says that it is over, or takes up other work
       return cancelled(uuid);
     },
 

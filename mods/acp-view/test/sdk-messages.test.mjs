@@ -124,9 +124,12 @@ test("closeOpen leaves no card running, and says whether it ran", () => {
   t.permissionCard("confirm_1", "AskUserQuestion", { questions: [] });
   t.permissionCard("net", "SandboxNetworkAccess", {});
   const got = t.closeOpen("The turn was cancelled before this tool call returned a result.");
+  // The cards that no result ends too, as long as their request has not ended them.
   assert.deepEqual(got.map((u) => [u.toolCallId, u.status, u.content[0].content.text]), [
     ["ran", "failed", "The turn was cancelled before this tool call returned a result."],
     ["half", "failed", "Claude stopped this tool call before it ran."],
+    ["confirm_1", "failed", "The turn was cancelled before this tool call returned a result."],
+    ["net", "failed", "The turn was cancelled before this tool call returned a result."],
   ]);
   assert.deepEqual(t.closeOpen("x"), []);
 });
@@ -245,4 +248,43 @@ test("reset forgets the cards and the plan", () => {
   t.reset();
   assert.deepEqual(t.closeOpen("x"), []);
   assert.deepEqual(run(t, results([["t1", "late"]])), []);
+});
+
+test("a permission-only card ends once, by its request or by a stop, never by a turn that ends well", () => {
+  const t = createTranslator({ cwd });
+  t.permissionCard("net", "SandboxNetworkAccess", {});
+  assert.deepEqual(run(t, result()).filter((u) => u.toolCallId), []);
+  assert.deepEqual(t.unreturned(), []);
+  assert.deepEqual(t.endCard("net", true), [{ sessionUpdate: "tool_call_update", toolCallId: "net", status: "completed" }]);
+  assert.deepEqual([...t.endCard("net", false), ...t.closeOpen("x")], []);
+});
+
+test("unreturned: the calls of the turn's complete messages that have no result", () => {
+  const t = createTranslator({ cwd });
+  run(t, full([use("a", "Bash", {}), use("b", "Bash", {})]), results([["a", "ok"]]), open(0, use("half", "Bash", {})));
+  assert.deepEqual(t.unreturned(), ["b"]);
+  // A result that is not the running turn's ends nothing of it.
+  assert.deepEqual(t.message(result(), { foreign: true }).filter((u) => u.toolCallId), []);
+  assert.deepEqual(t.unreturned(), ["b"]);
+  run(t, result({ subtype: "error_during_execution", is_error: true }));
+  assert.deepEqual(t.unreturned(), []);
+});
+
+test("a task list's text: owners and blockers are not part of the subject; other text changes nothing", () => {
+  const t = createTranslator({ cwd });
+  const step = (id, name, input, content) => run(t, full([use(id, name, input)]), results([[id, content]])).filter((u) => u.sessionUpdate === "plan");
+  const listed = step("l", "TaskList", {}, [{ type: "text", text: "#1 [pending] Fix (a) bug (bo) [blocked by #2, #3]\n#2 [completed] (all)" }]);
+  assert.deepEqual(listed[0].entries.map((e) => e.content), ["Fix (a) bug", "(all)"]);
+  assert.deepEqual(step("m", "TaskList", {}, "Something else"), []);
+});
+
+test("a model switch takes the window that model's result reported, else the default", () => {
+  const t = createTranslator({ cwd });
+  const at = (model, n) => run(t, event({ type: "message_start", message: { id: "m" + n, model, usage: { ...zero, input_tokens: n } } }))[0].size;
+  at("claude-x", 1);
+  run(t, result({ modelUsage: { "claude-x[1m]": { contextWindow: 200000 } } }));
+  t.modelSwitched({ value: "y", resolvedModel: "claude-y" });
+  assert.equal(at("claude-y", 2), 1000000);
+  t.modelSwitched({ value: "x", resolvedModel: "claude-x" });
+  assert.equal(at("claude-x", 3), 200000);
 });

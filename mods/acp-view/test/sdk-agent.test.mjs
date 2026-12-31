@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { userInfo } from "node:os";
 import { AGENT_METHODS, BRIDGE, makeWorld, until } from "./world.mjs";
 
 const usage = { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -13,6 +14,7 @@ const aborted = (push) => result(push, { subtype: "error_during_execution", is_e
 const system = (subtype, more) => ({ type: "system", subtype, ...more });
 const toolUse = (id, name, input) => ({ type: "assistant", message: { id: "msg_" + id, model: "claude-opus-5-6", content: [{ type: "tool_use", id, name, input }], usage }, uuid: "u-" + id });
 const said = (text, id = "msg_t") => ({ type: "assistant", message: { id, model: "claude-opus-5-6", content: [{ type: "text", text }], usage }, uuid: "u-" + id });
+const toolResult = (id, content) => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] } });
 const messages = (view) => view.frames.map((f) => JSON.parse(f)).flatMap((m) => (m.t === "hello" ? m.history : [m]));
 const updates = (view, kind) => messages(view).filter((m) => m.t === "update" && m.update.sessionUpdate === kind).map((m) => m.update);
 const card = (view, id) => Object.assign({}, ...messages(view).filter((m) => m.update?.toolCallId === id).map((m) => m.update));
@@ -152,15 +154,32 @@ test("an allow follows only a chosen allow option of that request", async (t) =>
   assert.equal(messages(view).filter((m) => m.t === "permission").length, 6);
 });
 
-test("the card goes out before the request, and a Write's request shows what it overwrites", async (t) => {
+test("a Write's request shows what it overwrites", async (t) => {
   const { w, view } = await start(t);
   await writeFile(join(w.cwd, "a.txt"), "old\n");
   await turn(w, view);
   await w.sdk.canUseTool("Write", { file_path: join(w.cwd, "a.txt"), content: "new\n" }, { toolUseID: "toolu_w" });
   const request = await view.next("permission");
   assert.match(request.toolCall.content[0].unified, /-old\n\+new/);
-  const all = messages(view);
-  assert.ok(all.findIndex((m) => m.update?.toolCallId === "toolu_w") < all.findIndex((m) => m.t === "permission"));
+});
+
+// The agent's own order, so without bridge.mjs, which can send a request ahead of an update that came before it.
+test("the agent sends the card before the request", async (t) => {
+  const driver = `import { createAgent } from "./sdk-agent.mjs";
+const cwd = process.argv[process.argv.indexOf("--cwd") + 1];
+const agent = createAgent({ cwd, emit: (ev) => process.stdout.write(JSON.stringify(ev) + "\\n"), log() {}, stderr() {} });
+setInterval(() => {}, 1000);
+await agent.start({});
+await agent.prompt([{ type: "text", text: "go" }]);
+`;
+  const w = await makeWorld({ replace: { "bridge.mjs": { text: driver } }, noInfo: true });
+  t.after(() => w.stop());
+  await w.sdk.pushed();
+  await w.sdk.canUseTool("Write", { file_path: join(w.cwd, "a.txt"), content: "new\n" }, { toolUseID: "toolu_w" });
+  const events = () => w.stdout.split("\n").slice(0, -1).map((l) => JSON.parse(l));
+  await until(() => events().some((e) => e.t === "permission") && events().some((e) => e.update?.toolCallId === "toolu_w"), "the card and the request");
+  const order = events().filter((e) => e.t === "permission" || e.update?.toolCallId === "toolu_w").map((e) => e.update?.sessionUpdate ?? e.t);
+  assert.deepEqual(order, ["tool_call", "permission"]);
 });
 
 test("stop ends a turn that streams, runs a tool or waits, no card stays running, and the next message works", async (t) => {
@@ -202,9 +221,21 @@ test("a stopped turn whose result never comes still ends", async (t) => {
   const source = await readFile(join(BRIDGE, "sdk-turns.mjs"), "utf8");
   assert.ok(source.includes("STOP_MS = 30_000"));
   const { w, view } = await start(t, { replace: { "sdk-turns.mjs": { text: source.replace("STOP_MS = 30_000", "STOP_MS = 100") } } });
-  await turn(w, view);
+  const stuck = await turn(w, view);
   view.send({ t: "cancel" });
   assert.equal((await end(view)).stopReason, "cancelled");
+
+  // The next message is heard and may ask to run a tool, also with the stopped turn's result still to come.
+  const next = await turn(w, view, "again", 2);
+  const call = await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_next" });
+  view.send({ t: "permit", id: (await view.next("permission")).id, optionId: "allow-once" });
+  assert.equal((await call.returned).behavior, "allow");
+  await w.sdk.frame(aborted(stuck), said("heard"));
+  await view.seen((m) => m.update?.content?.text === "heard");
+  assert.notEqual(card(view, "toolu_next").status, "failed", "the late result closes nothing of the next turn");
+  await w.sdk.frame(toolResult("toolu_next", "ok"), result(next));
+  assert.equal((await end(view)).stopReason, "end_turn");
+  assert.equal(card(view, "toolu_next").status, "completed");
 });
 
 test("a second message while a turn runs: each is answered once", async (t) => {
@@ -333,7 +364,7 @@ test("a failure while the request is built allows nothing", async (t) => {
 test("the SDK agent's bridge has a process that names its packages' folder", async (t) => {
   // The world's node_modules is no link of packages.sh, which packages-hold.mjs otherwise leaves alone.
   const source = await readFile(join(BRIDGE, "packages-hold.mjs"), "utf8");
-  const any = source.replace(/^  if \(!.*test\(modules\)\).*$/m, "");
+  const any = source.replace(/^  if \(!.*\.test\(modules.*$/m, "");
   assert.notEqual(any, source);
   const held = async (w) => {
     const pids = (await readFile(`/proc/${w.proc.pid}/task/${w.proc.pid}/children`, "utf8")).split(" ").filter(Boolean);
@@ -346,4 +377,44 @@ test("the SDK agent's bridge has a process that names its packages' folder", asy
   t.after(() => off.stop());
   await (await off.view()).next("hello");
   assert.equal(await held(off), false);
+});
+
+test("a claude that dies while its settings are read gives no session", async (t) => {
+  const w = await makeWorld({ factory: { acpViewAgent: "sdk" }, sdkAnswers: { getSettings: { hold: true } } });
+  t.after(() => w.stop());
+  const view = await w.view();
+  await w.sdk.called("getSettings");
+  await w.sdk.crash("Claude Code process exited with code 1");
+  const error = await view.seen((m) => m.t === "error" || (m.t === "hello" && m.history.some((e) => e.t === "error")), "the error");
+  assert.match((error.history?.find((e) => e.t === "error") ?? error).text, /^Could not start Claude: .*code 1/);
+  assert.equal(messages(view).some((m) => m.t === "session"), false);
+});
+
+test("a permission-only request that is withdrawn without a stop ends its card once", async (t) => {
+  const { w, view } = await start(t);
+  const push = await turn(w, view);
+  for (const [name, input, id, kind] of [["SandboxNetworkAccess", { host: "example.com" }, "toolu_net", "permission"],
+    ["AskUserQuestion", { questions: [{ question: "Go on?", options: [{ label: "Yes" }] }] }, "confirm_1", "question"]]) {
+    const call = await w.sdk.canUseTool(name, input, { toolUseID: id });
+    await view.next(kind);
+    await w.sdk.abort(call.n);
+    await assert.rejects(call.returned, /aborted/);
+    await view.seen((m) => m.update?.toolCallId === id && m.update.status === "failed", "the end of the card");
+  }
+  await w.sdk.frame(result(push));
+  assert.equal((await end(view)).stopReason, "end_turn");
+  for (const id of ["toolu_net", "confirm_1"]) assert.equal(messages(view).filter((m) => m.update?.toolCallId === id && m.update.status === "failed").length, 1, id);
+});
+
+test("Claude's own settings are not opened for the whole session, also without HOME", async (t) => {
+  // HOME goes after the bridge has read its setting; what Claude's settings are is then the account's home. The paths
+  // are only compared: Edit's request reads no file.
+  const source = await readFile(join(BRIDGE, "claude-cli.mjs"), "utf8");
+  const without = source.replace(/export function installedClaude\([^)]*\) \{/, (head) => head + "\n  delete process.env.HOME;");
+  assert.notEqual(without, source);
+  const { w, view } = await start(t, { replace: { "claude-cli.mjs": { text: without } } });
+  await turn(w, view);
+  const input = { file_path: join(userInfo().homedir, ".claude", "settings.json"), old_string: "a", new_string: "b" };
+  await w.sdk.canUseTool("Edit", input, { toolUseID: "toolu_s", suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] });
+  assert.deepEqual((await view.next("permission")).options.map((o) => o.optionId), ["allow-once", "reject"]);
 });

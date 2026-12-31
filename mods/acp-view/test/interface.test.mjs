@@ -87,7 +87,7 @@ test("neither agent's side imports the other, and the pure files import only eac
 
 test("bridge.mjs names the two agents in the one line that loads the chosen one", async () => {
   const lines = code(await readFile(join(BRIDGE, "bridge.mjs"), "utf8")).split("\n").filter((l) => /(acp|sdk)-agent\.mjs/.test(l));
-  assert.deepEqual(lines.map((l) => l.trim()), ['const { createAgent } = await import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");']);
+  assert.deepEqual(lines.map((l) => l.trim()), ['const load = () => import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");']);
 });
 
 test("the adapter's agent has the methods of agent.mjs", async (t) => {

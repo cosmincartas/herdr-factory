@@ -197,7 +197,8 @@ another machine that machine's setting counts. The bridge log says which agent i
 
 - A bridge that resumes a session (one picked in **Sessions**, or after a bridge ended) uses the adapter also with the setting
   on. Both write the same transcript files.
-- `/clear` is refused in a session of the SDK agent, and the session goes on: use **+ New**.
+- `/clear` is refused in a session of the SDK agent (also as `/reset` or `/new`, with a name after it or a picture
+  before it, unless it is a command of your own), and the session goes on: use **+ New**.
 
 The view and the wire are the same, and so is what it shows: the same cards, permission options, questions, modes, config
 options and commands. `test/replay.test.mjs` plays one recorded session through both agents and fails on any difference
@@ -212,13 +213,11 @@ new adapter version does not reach it. Left out of that adapter's handling:
   the person cancels is withdrawn, not denied.
 - **Compaction:** its status and card.
 - **Cards:** refinements while a tool's input still streams (the title is the general one until the input is whole),
-  terminal output, git-patch diffs, memory recall and advisor cards, the clean-up of an Agent result's trailer, the text
-  form of a task list without a structured result, `_meta`. Cards of a message Claude Code takes back close at the turn's
-  end, not at once.
-- **Models and settings:** fuzzy model pins and the `setModel` that follows them, the `availableModels`, `modelOverrides`
-  and `deniedModels` rows, a model id that has no row, `CLAUDE_MODEL_CONFIG`, gateways and provider routes, a settings file
-  edited during the session. The context window is taken to be 1M until the first result, and after a model switch until
-  the next one.
+  terminal output, git-patch diffs, memory recall and advisor cards, the clean-up of an Agent result's trailer, `_meta`.
+- **Models and settings:** fuzzy model pins (an `availableModels` entry gets Claude's row only when an id or a name is
+  the same; of the `setModel` at start, only the one for a pinned id of the allowlist is made), the `deniedModels` rows, a model id that has no row,
+  `CLAUDE_MODEL_CONFIG`, gateways and provider routes, a settings file edited during the session. The context window is
+  taken to be 1M until a result has said the model's own; Claude Code is not asked for it.
 - **Account and failures:** sign-in methods and status, quota and rate-limit reports, failure categories, the special
   cases of sign-in and usage-limit messages (such a turn ends with its error's text), the adapter's wording for a Claude
   Code that is too old.

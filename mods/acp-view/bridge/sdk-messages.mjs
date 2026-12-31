@@ -12,6 +12,7 @@ const DEFAULT_WINDOW = 1_000_000;
 const NARRATION_MS = 250;
 const NOT_RUN = "Claude stopped this tool call before it ran.";
 const NO_RESULT = "Claude ended the turn without returning a result for this tool.";
+const RETRACTED = "Claude Code replaced the response that made this tool call, and stopped the call. If it had started, some of its effects may have happened.";
 
 const isToolUse = (block) => block.type === "tool_use" || block.type === "server_tool_use" || block.type === "mcp_tool_use";
 const isTaskTool = (name) => name === "TaskCreate" || name === "TaskUpdate" || name === "TaskList" || name === "TaskGet";
@@ -49,6 +50,23 @@ function bytesField(message, field) {
     } else break;
   }
   return message.subarray(0, 0);
+}
+
+// What a tool's result says in words, for when it comes without a structured one.
+const texts = (values) => values.flat(2).map((b) => (typeof b === "string" ? b : b?.text)).filter((t) => typeof t === "string").map((t) => t.trim());
+
+/** The tasks of a TaskList's text, or undefined when it is something else. */
+function listedTasks(text) {
+  if (text === "No tasks found") return [];
+  const tasks = [];
+  for (const line of text.split("\n")) {
+    const match = /^#(\S+) \[(pending|in_progress|completed)\] (.+)$/.exec(line);
+    if (!match) return undefined;
+    let subject = match[3].replace(/(?<=.) \[blocked by #[^\],]+(?:, #[^\],]+)*\]$/, "");
+    subject = subject.replace(/(?<=.) \([^()]*\)$/, ""); // the owner
+    tasks.push({ id: match[1], subject, status: match[2] });
+  }
+  return tasks;
 }
 
 function noticeText(text, fallback) {
@@ -109,6 +127,10 @@ function parsed(value, fits) {
 export function createTranslator({ cwd } = {}) {
   // Every tool call of the session by id: { name, input, shown, open, ran, pinned }.
   let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation;
+  // The calls that the turn's complete messages made: what Claude Code has to give a result for.
+  let dispatched;
+  const made = new Map(); // uuid of an assistant message -> the ids of its calls, for when Claude Code takes it back
+  const windows = new Map(); // model -> the window its results reported
 
   function reset() {
     calls = new Map();
@@ -122,10 +144,12 @@ export function createTranslator({ cwd } = {}) {
     suggestion = null;
     expecting = false;
     noticed = new Set();
+    made.clear();
     turnOver();
   }
   function turnOver() {
     delivered = false;
+    dispatched = new Set();
     notices = [];
     explanation = undefined;
   }
@@ -173,7 +197,7 @@ export function createTranslator({ cwd } = {}) {
   function newCard(id, call, content) {
     const card = toolCard(call.name, call.input, { cwd });
     call.shown = true;
-    call.open = !isPermissionOnly(id, call.name);
+    call.open = true;
     return { sessionUpdate: "tool_call", toolCallId: id, name: call.name, status: "pending", rawInput: call.input, ...card, ...(content ? { content } : {}) };
   }
 
@@ -194,18 +218,19 @@ export function createTranslator({ cwd } = {}) {
     const { name, input } = call;
     const found = (fits) => values.map((v) => parsed(v, fits)).find(Boolean);
     if (name === "TaskCreate") {
-      let made = found((v) => typeof v.task?.id === "string")?.task;
-      if (!made) {
-        const line = [values].flat(2).map((b) => (typeof b === "string" ? b : b?.text)).map((t) => /^Task #(\S+) created successfully: (.+)$/.exec(t?.trim())).find(Boolean);
-        if (line) made = { id: line[1], subject: line[2] };
+      let task = found((v) => typeof v.task?.id === "string")?.task;
+      if (!task) {
+        const line = texts(values).map((t) => /^Task #(\S+) created successfully: (.+)$/.exec(t)).find(Boolean);
+        if (line) task = { id: line[1], subject: line[2] };
       }
-      if (!made || !input) return false;
-      tasks.set(made.id, { subject: made.subject ?? input.subject, status: "pending", activeForm: input.activeForm });
+      if (!task || !input) return false;
+      tasks.set(task.id, { subject: task.subject ?? input.subject, status: "pending", activeForm: input.activeForm });
       return true;
     }
     if (name === "TaskUpdate") {
       const out = found((v) => typeof v.success === "boolean" && typeof v.taskId === "string");
       if (out && !(out.success && out.taskId === input?.taskId)) return false;
+      if (!out && texts(values).some((t) => /^Task #\S+ not found$/.test(t) || (t === "Failed to delete task" && input?.taskId))) return false;
       if (!input?.taskId) return true;
       if (input.status === "deleted") tasks.delete(input.taskId);
       else {
@@ -216,7 +241,7 @@ export function createTranslator({ cwd } = {}) {
       return true;
     }
     if (name === "TaskList") {
-      const list = found((v) => Array.isArray(v.tasks))?.tasks;
+      const list = found((v) => Array.isArray(v.tasks))?.tasks ?? texts(values).map(listedTasks).find(Boolean);
       if (!list) return false;
       const old = new Map(tasks);
       tasks.clear();
@@ -248,16 +273,42 @@ export function createTranslator({ cwd } = {}) {
     return out;
   }
 
+  function close(id, call, text) {
+    call.open = false;
+    dispatched.delete(id);
+    return { sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", content: [textContent(text)] };
+  }
+
   /** Ends every card that has no result, so none stays running. */
-  function closeOpen(text) {
+  function closeOpen(text, keep = () => false) {
     const out = [];
-    for (const [id, call] of calls) {
-      if (!call.open) continue;
-      call.open = false;
-      out.push({ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", content: [textContent(call.ran ? text : NOT_RUN)] });
-    }
+    for (const [id, call] of calls) if (call.open && !keep(id, call)) out.push(close(id, call, call.ran ? text : NOT_RUN));
     streamed = [];
     turnOver();
+    return out;
+  }
+
+  /** The end of a permission-only card (see isPermissionOnly). */
+  function endCard(id, allowed) {
+    const call = calls.get(id);
+    if (!call?.open) return [];
+    call.open = false;
+    return [{ sessionUpdate: "tool_call_update", toolCallId: id, status: allowed ? "completed" : "failed" }];
+  }
+
+  /** The ids of the calls of this turn that Claude Code ran and has given no result for. */
+  const unreturned = () => [...dispatched].filter((id) => calls.get(id)?.open && !isPermissionOnly(id, calls.get(id).name));
+
+  // The calls of the messages that Claude Code takes back get no result. `own`: those the message makes again.
+  function retract(uuids, own = []) {
+    const out = [];
+    for (const uuid of uuids ?? []) {
+      for (const id of made.get(uuid) ?? []) {
+        const call = calls.get(id);
+        if (call?.open && !own.includes(id)) out.push(close(id, call, RETRACTED));
+      }
+      made.delete(uuid);
+    }
     return out;
   }
 
@@ -340,7 +391,11 @@ export function createTranslator({ cwd } = {}) {
     const id = message.id || msg.uuid;
     const shown = streamed.filter((b) => b.held === undefined);
     const sameMessage = message.id && message.id === messageId;
-    const out = [];
+    const uses = (Array.isArray(message.content) ? message.content : []).filter(isToolUse);
+    const ids = uses.map((b) => b.id);
+    const out = retract(msg.supersedes, ids);
+    if (msg.uuid && ids.length) made.set(msg.uuid, ids);
+    for (const block of uses) if (block.type !== "server_tool_use") dispatched.add(block.id);
     let pos = 0;
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (block.type === "text" || block.type === "thinking") {
@@ -364,27 +419,38 @@ export function createTranslator({ cwd } = {}) {
     return [...out, ...results(msg)];
   }
 
-  function result(msg) {
+  // `foreign`: not the result of the turn that runs, so it ends nothing of it.
+  function result(msg, foreign) {
     const out = [];
     // Auto mode's refusals of what it could not check set the error flag of a turn that ran to its end.
     const failed = msg.is_error && !(msg.terminal_reason === "completed" && msg.permission_denials?.some((d) => d.auto_mode_unchecked !== undefined));
     const ok = msg.subtype === "success" && !failed && msg.stop_reason !== "max_tokens" && msg.stop_reason !== "refusal";
     if (used !== null) {
       const window = model && windowOf(msg.modelUsage, model);
-      if (window > 0) size = window;
+      if (window > 0) {
+        size = window;
+        windows.set(model, window);
+        for (const [key, u] of Object.entries(msg.modelUsage)) if (u.contextWindow > 0) windows.set(key, u.contextWindow);
+      }
       out.push({ sessionUpdate: "usage_update", used, size, cost: { amount: msg.total_cost_usd, currency: "USD" } });
     }
     if (msg.stop_reason === "refusal") {
       if (explanation) out.push(say(explanation, msg.uuid));
-    } else if (ok && !delivered && (msg.usage?.output_tokens ?? 0) === 0 && msg.result && !notices.includes(sameText(msg.result))) {
+    } else if (ok && !foreign && !delivered && (msg.usage?.output_tokens ?? 0) === 0 && msg.result && !notices.includes(sameText(msg.result))) {
       // A local command such as /context answers in the result alone.
       out.push(say(msg.result, msg.uuid));
     }
-    const closed = ok ? closeOpen(NO_RESULT) : [];
+    expecting = true;
+    if (foreign) return out;
+    const closed = ok ? closeOpen(NO_RESULT, (id, call) => isPermissionOnly(id, call.name)) : [];
     turnOver();
     streamed = [];
-    expecting = true;
     return [...closed, ...out];
+  }
+
+  /** The person or Claude Code moved to another model: its window, as far as a result has said it. */
+  function modelSwitched(row) {
+    size = windows.get(row?.resolvedModel) ?? windows.get(row?.value) ?? DEFAULT_WINDOW;
   }
 
   function system(msg) {
@@ -397,7 +463,7 @@ export function createTranslator({ cwd } = {}) {
         return [notice(severity, noticeText(msg.content, severity === "warning" ? "Claude reported a warning" : "Claude reported a notice"))];
       }
       case "model_refusal_fallback":
-        return [notice("warning", fallbackNotice(msg))];
+        return [...retract(msg.retracted_message_uuids), notice("warning", fallbackNotice(msg))];
       case "model_refusal_no_fallback":
         if (!explanation && msg.refused_user_message_uuid !== null) explanation = msg.api_refusal_explanation ?? msg.content;
         return [];
@@ -416,7 +482,7 @@ export function createTranslator({ cwd } = {}) {
   }
 
   /** The updates of one message of the SDK, in order. @returns {Update[]} */
-  function message(msg) {
+  function message(msg, { foreign = false } = {}) {
     // A subagent's own messages are not shown; a result still ends a card that a permission made.
     if (msg.parent_tool_use_id) return msg.type === "user" ? results(msg) : [];
     switch (msg.type) {
@@ -427,7 +493,7 @@ export function createTranslator({ cwd } = {}) {
       case "user":
         return msg.isReplay ? promptSent() : results(msg);
       case "result":
-        return result(msg);
+        return result(msg, foreign);
       case "system":
         return system(msg);
       case "prompt_suggestion": {
@@ -472,5 +538,5 @@ export function createTranslator({ cwd } = {}) {
     return call.shown ? [] : [newCard(id, call, preview)];
   }
 
-  return { message, hook, permissionCard, closeOpen, promptSent, reset };
+  return { message, hook, permissionCard, endCard, unreturned, modelSwitched, closeOpen, promptSent, reset };
 }

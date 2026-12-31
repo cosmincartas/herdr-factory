@@ -4,6 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { filterEscalatingDefaultMode, query, resolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { installedClaude } from "./claude-cli.mjs";
 import { queryOptions, startingMode, underPolicy } from "./sdk-options.mjs";
@@ -13,7 +14,7 @@ import { toolCard } from "./sdk-tools.mjs";
 import { permissionRequest, writePreview } from "./sdk-permissions.mjs";
 import { mcpForm, mcpResult, NO_QUESTIONS, questionForm, questionResult, refusalForm, refusalResult } from "./sdk-questions.mjs";
 import {
-  AUTO_UNAVAILABLE_NOTICE, availableModes, commands, configOptions, currentEffort, currentModel, customAgents,
+  allowedModels, AUTO_UNAVAILABLE_NOTICE, availableModes, commands, configOptions, currentEffort, currentModel, customAgents,
   effortAfterSwitch, fastMode, fastModeChange, flagSettings, modeForModel, rewritePrompt, ultracodeState,
 } from "./sdk-session.mjs";
 
@@ -78,6 +79,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
   let reportUnanswered = false;
   let autoWarned = false;
   let autoWarningDue = false;
+  let changes = Promise.resolve(); // the last change of mode, model or another option that was asked for
 
   const update = (u) => emit({ t: "update", update: u }, sessionId);
   const updates = (list) => list.forEach(update);
@@ -98,6 +100,13 @@ export function createAgent({ cwd, emit, log, stderr }) {
     if (mode !== "plan") prePlanMode = undefined;
     else if (before !== "plan") prePlanMode = before;
     state.modes = { ...state.modes, currentModeId: mode };
+  }
+
+  // Changes run one after the other, as they were asked for: each is judged by what the one before it left.
+  function inOrder(change) {
+    const result = changes.then(change);
+    changes = result.catch(() => {});
+    return result;
   }
 
   // A mode Claude Code came to be in by itself.
@@ -123,6 +132,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
   async function modelChanged(value) {
     state.model = value;
     const model = modelRow();
+    translator.modelSwitched(model ?? { value });
     if (state.fast.disabledReason === "model_not_allowed") state.fast = { ...state.fast, disabledReason: undefined };
     // What Claude said at the start was about the first model.
     state.ultracode = { ...state.ultracode, available: undefined };
@@ -149,12 +159,12 @@ export function createAgent({ cwd, emit, log, stderr }) {
   }
 
   // A switch the person did not make here (a /model command, a refusal fallback).
-  async function externalModel(name) {
+  const externalModel = (name) => inOrder(async () => {
     const value = (state.models.find((m) => m.value === name) ?? state.models.find((m) => m.resolvedModel === name))?.value ?? name;
     if (value === state.model) return;
     await modelChanged(value);
     publishOptions();
-  }
+  });
 
   function reportFast(msg) {
     const change = fastModeChange(state.fast, msg.fast_mode_state, msg.fast_mode_disabled_reason);
@@ -234,8 +244,10 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   const over = (signal) => closed || !!gone || !!signal?.aborted;
 
-  // Claude Code asks and runs nothing for these, so no result ends their card.
-  const endCard = (toolCallId, allowed) => update({ sessionUpdate: "tool_call_update", toolCallId, status: allowed ? "completed" : "failed" });
+  // Claude Code asks and runs nothing for these, so no result ends their card. A request that goes away without an
+  // answer ends it too, except at a stop: the stopped run's result closes it, with the other cards.
+  const endCard = (toolCallId, allowed) => updates(translator.endCard(toolCallId, allowed));
+  const dropCard = (toolCallId) => turns.dropping() || endCard(toolCallId, false);
 
   async function askQuestions(toolInput, { toolUseID, signal }) {
     updates(translator.permissionCard(toolUseID, "AskUserQuestion", toolInput));
@@ -245,15 +257,15 @@ export function createAgent({ cwd, emit, log, stderr }) {
       if (confirm) endCard(toolUseID, false);
       return { ...NO_QUESTIONS };
     }
-    const reply = await ask("q", signal, { t: "question", toolCallId: toolUseID, ...form });
-    if (!reply || over(signal)) throw new Error(ABORTED);
-    let allowed = false;
+    let allowed = null;
     try {
+      const reply = await ask("q", signal, { t: "question", toolCallId: toolUseID, ...form });
+      if (!reply || over(signal)) throw new Error(ABORTED);
       const result = questionResult(toolInput, reply.action, reply.content, { reportUnanswered });
       allowed = result.behavior === "allow";
       return result;
     } finally {
-      if (confirm) endCard(toolUseID, allowed);
+      if (confirm) allowed === null ? dropCard(toolUseID) : endCard(toolUseID, allowed);
     }
   }
 
@@ -270,19 +282,23 @@ export function createAgent({ cwd, emit, log, stderr }) {
     // The preview was read from the disk: a stop may have come meanwhile.
     if (over(signal)) throw new Error(ABORTED);
     if (turns.dropping()) return stopped;
-    const model = modelRow();
     const request = permissionRequest(name, toolInput, asked, {
       cwd,
+      home: homedir(), // not only HOME, which need not be set: Claude's own settings are there
       card: { ...card, ...(preview ? { content: preview } : {}) },
       availableModes: state.modes.availableModes,
       prePlanMode,
-      autoSupported: !model || model.supportsAutoMode === true,
     });
     updates(translator.permissionCard(toolUseID, name, toolInput, preview));
-    const reply = await ask("p", signal, { t: "permission", toolCall: request.toolCall, options: request.options });
-    if (!reply?.optionId || over(signal)) throw new Error(ABORTED);
-    const result = request.decide(reply.optionId);
-    if (name === "SandboxNetworkAccess") endCard(toolUseID, result.behavior === "allow");
+    let reply, result;
+    try {
+      reply = await ask("p", signal, { t: "permission", toolCall: request.toolCall, options: request.options });
+      if (!reply?.optionId || over(signal)) throw new Error(ABORTED);
+      const model = modelRow();
+      result = request.decide(reply.optionId, { autoSupported: !model || model.supportsAutoMode === true });
+    } finally {
+      if (name === "SandboxNetworkAccess") result ? endCard(toolUseID, result.behavior === "allow") : dropCard(toolUseID);
+    }
     if (name === "ExitPlanMode") {
       if (result.behavior === "allow") {
         const mode = result.updatedPermissions?.find((u) => u.type === "setMode")?.mode;
@@ -353,11 +369,15 @@ export function createAgent({ cwd, emit, log, stderr }) {
   async function handle(msg) {
     // Read before the message moves the turns: the frame that ends the stopped work is still its own.
     const drop = turns.dropping() && (msg.type === "stream_event" || msg.type === "assistant");
+    // The late result of a turn that is over, or of work Claude Code did beside the one that runs.
+    const foreign = turns.foreign(msg);
+    const ends = msg.type === "result" && !foreign;
     // A stopped run's cards say so, also one that Claude Code ran on its own, and whatever its result claims.
-    if (msg.type === "result" && (turns.dropping() || msg.terminal_reason?.startsWith("aborted_"))) updates(translator.closeOpen(CANCELLED_CARD));
-    if (!drop) updates(translator.message(msg));
+    if (ends && (turns.dropping() || msg.terminal_reason?.startsWith("aborted_"))) updates(translator.closeOpen(CANCELLED_CARD));
+    const unreturned = ends ? translator.unreturned() : [];
+    if (!drop) updates(translator.message(msg, { foreign }));
     if (msg.type === "result" && state) reportFast(msg);
-    run(turns.frame(msg));
+    run(turns.frame(msg, unreturned));
     if (msg.type === "system" && !msg.parent_tool_use_id) await system(msg);
   }
 
@@ -404,11 +424,16 @@ export function createAgent({ cwd, emit, log, stderr }) {
   // --- the start ---------------------------------------------------------------------------------------------------
 
   async function startSession() {
-    try {
-      settings = filterEscalatingDefaultMode(await resolveSettings({ cwd })) ?? {};
-    } catch (e) {
-      log("could not resolve the settings", e.message);
-    }
+    let resolved;
+    const resolve = async (more) => {
+      try {
+        resolved = await control(resolveSettings({ cwd, ...more }));
+        return filterEscalatingDefaultMode(resolved) ?? {};
+      } catch (e) {
+        log("could not resolve the settings", e.message);
+      }
+    };
+    settings = (await resolve()) ?? {};
     const host = { root: (process.geteuid?.() ?? process.getuid?.()) === 0, sandbox: !!process.env.IS_SANDBOX };
     const spawned = startingMode(settings, host);
     const claude = installedClaude();
@@ -423,18 +448,39 @@ export function createAgent({ cwd, emit, log, stderr }) {
     // Read from the first moment, so a claude that dies at once fails the start and nothing hangs.
     read();
     const init = await control(q.initializationResult());
-    const report = await control(q.getSettings()).catch((e) => (log("could not read the applied settings", e.message), {}));
+    const report = await control(q.getSettings()).catch((e) => {
+      if (gone) throw e;
+      log("could not read the applied settings", e.message);
+      return {};
+    });
     // Claude Code goes on without a settings file it cannot read, and so without its deny and ask rules.
     if (report?.errors?.length) {
       const files = report.errors.map((e) => `${e.file ?? "a settings file"} (${e.path ? e.path + ": " : ""}${e.message})`).join("; ");
       throw new Error(`Claude Code skipped ${files}, so its permission rules, sandbox settings and hooks would not apply. Fix it and start the session again.`);
     }
     const policy = report?.sources?.find((s) => s.source === "policySettings")?.settings;
-    const start = underPolicy(spawned, settings, policy, host);
-    settings = report?.effective && Object.keys(report.effective).length ? report.effective : settings;
+    // This process does not read the managed policy that the server sends: what Claude Code reports goes in as that.
+    const withPolicy = policy === undefined ? undefined : await resolve({ serverManagedSettings: policy });
+    const start = underPolicy(spawned, settings, withPolicy, host);
+    const local = withPolicy ?? settings;
+    settings = report?.effective && Object.keys(report.effective).length ? report.effective : local;
 
-    const models = init.models ?? [];
-    const model = currentModel(models, { settings, applied: report?.applied?.model, env: process.env });
+    // A managed allowlist owns the whole list; the others add up (resolveSettings has done that).
+    const managed = Object.assign({}, ...(resolved?.sources ?? []).filter((s) => s.source === "managed").map((s) => s.settings));
+    const allowlist = managed.availableModels ?? local.availableModels;
+    const models = !Array.isArray(allowlist) ? (init.models ?? [])
+      : allowedModels(init.models ?? [], allowlist, { ...local.modelOverrides, ...managed.modelOverrides }, process.env.ANTHROPIC_CUSTOM_MODEL_OPTION);
+    let model = currentModel(models, { settings, applied: report?.applied?.model, env: process.env });
+    // A pin that stands on a row Claude does not have (an id of the allowlist) is set, so that what runs is what shows.
+    if (Array.isArray(allowlist) && model !== "default" && model === currentModel(models, { settings, env: process.env }) && !(init.models ?? []).some((m) => m.value === model)) {
+      try {
+        await control(q.setModel(model));
+      } catch (e) {
+        if (!e.message?.includes("blocked by a PreModelSwitch hook")) throw e;
+        log("could not set the model", e.message);
+        model = models[0].value;
+      }
+    }
     const row = models.find((m) => m.value === model);
     const modes = availableModes(start);
     let mode = start.mode;
@@ -460,6 +506,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
       agent: "default",
     };
     commandList = init.commands ?? [];
+    if (gone) throw gone; // no session for a process that is over
     started = true;
     emit({
       t: "session", sessionId, cwd,
@@ -495,6 +542,13 @@ export function createAgent({ cwd, emit, log, stderr }) {
         first = false;
         return { type: "text", text };
       });
+      // Claude Code's own /clear, under any of its names, starts a conversation that this session would not follow. A
+      // command of the person's by that name runs instead.
+      const last = content.at(-1);
+      const cleared = last?.type === "text" && /^\/(clear|reset|new)(?!\S)/.exec(last.text)?.[1];
+      if (cleared && !commandList.some((c) => c.name === cleared && !c.builtin)) {
+        throw new Error(`/${cleared} would start a new conversation that this session can't follow. Use + New.`);
+      }
       const uuid = randomUUID();
       const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject }));
       turns.add(uuid);
@@ -517,13 +571,13 @@ export function createAgent({ cwd, emit, log, stderr }) {
     permit: (id, optionId) => answered("p", id, { optionId }),
     answer: (id, action, content) => answered("q", id, { action, content }),
 
-    async setMode(modeId) {
+    setMode: (modeId) => inOrder(async () => {
       const mode = await selectMode(modeId);
       publishOptions();
       return mode === modeId ? undefined : mode;
-    },
+    }),
 
-    async setConfig(configId, value) {
+    setConfig: (configId, value) => inOrder(async () => {
       if (configId === "mode") {
         const mode = await selectMode(value);
         update({ sessionUpdate: "current_mode_update", currentModeId: mode });
@@ -544,7 +598,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
       else if (configId === "ultracode") state.ultracode = { ...state.ultracode, enabled: value === "on" };
       else if (configId === "agent") state.agent = value;
       return options();
-    },
+    }),
 
     close,
   };

@@ -50,10 +50,16 @@ test("two prompts are each settled once, in the order of their turns", () => {
   assert.deepEqual(settled(turns.frame(result("b"))), [["b", "end_turn"]]);
 });
 
-test("one result for prompts Claude Code took together settles both", () => {
+test("prompts Claude Code took together end once each: the first at the second's echo, as with the adapter", () => {
+  const together = result(null, { user_message_uuids: ["a", "b"] });
   const turns = active("a", "b");
-  turns.frame(echo("b"));
-  assert.deepEqual(settled(turns.frame(result(null, { user_message_uuids: ["a", "b"] }))), [["a", "end_turn"], ["b", "end_turn"]]);
+  assert.deepEqual(settled(turns.frame(echo("b"))), [["a", "end_turn"]]);
+  assert.deepEqual(settled(turns.frame(together)), [["b", "end_turn"]]);
+  // Neither echoed: the one result ends both.
+  const unheard = createTurns();
+  unheard.add("a");
+  unheard.add("b");
+  assert.deepEqual(settled(unheard.frame(together)), [["a", "end_turn"], ["b", "end_turn"]]);
 });
 
 test("work Claude Code did on its own settles nothing", () => {
@@ -145,4 +151,54 @@ test("keeping to plan stops the turn without an interrupt of its own", () => {
   const turns = active("a");
   turns.keepPlanning();
   assert.deepEqual(settled(turns.frame(result("a", { subtype: "error_during_execution", is_error: true, errors: ["x"] }))), [["a", "cancelled"]]);
+});
+
+test("a second prompt's echo ends the first turn, and its late result is nobody's", () => {
+  const turns = active("a", "b");
+  const none = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 0 };
+  assert.deepEqual(turns.frame(echo("b")), [{ do: "resolve", uuid: "a", outcome: { stopReason: "end_turn", usage: none } }]);
+  assert.equal(turns.foreign(result("a")), true);
+  assert.deepEqual(turns.frame(result("a", { subtype: "error_during_execution", is_error: true, errors: ["late"] })), []);
+  assert.deepEqual(settled(turns.frame(result("b"))), [["b", "end_turn"]]);
+});
+
+test("a stopped turn handed off at the next echo is cancelled, and its idle is not the next one's", () => {
+  const turns = active("a");
+  turns.stop();
+  turns.add("b");
+  assert.deepEqual(settled(turns.frame(echo("b"))), [["a", "cancelled"]]);
+  assert.equal(turns.dropping(), false);
+  assert.deepEqual(turns.frame(idle), []);
+  assert.deepEqual(settled(turns.frame(result("b"))), [["b", "end_turn"]]);
+});
+
+test("a result for the second prompt alone, without its echo, ends the first too", () => {
+  const turns = active("a");
+  turns.add("b");
+  assert.deepEqual(settled(turns.frame(result("b"))), [["a", "end_turn"], ["b", "end_turn"]]);
+});
+
+for (const [name, over] of [["an idle", [idle]], ["the next message's echo", [echo("b")]], ["its late result", [result("a")]]]) {
+  test("after a stop that timed out, " + name + " ends the silence", () => {
+    const turns = active("a");
+    turns.stop();
+    turns.overdue("a");
+    assert.equal(turns.dropping(), true);
+    turns.add("b");
+    for (const frame of over) turns.frame(frame);
+    assert.equal(turns.dropping(), false);
+    turns.frame(echo("b"));
+    assert.deepEqual(turns.frame(result("a")), []);
+    assert.equal(turns.dropping(), false);
+    assert.deepEqual(turns.frame(life("a", "started")), []);
+    assert.deepEqual(settled(turns.frame(result("b"))), [["b", "end_turn"]]);
+  });
+}
+
+test("a turn that ends well with calls that gave no result fails once", () => {
+  assert.deepEqual(settled(active("a").frame(result("a"), ["t1", "t2"])), [["a", "Claude ended the turn without returning results for tool calls: t1, t2"]]);
+  assert.deepEqual(settled(active("a").frame(result("a", { stop_reason: "max_tokens" }), ["t1"])), [["a", "max_tokens"]]);
+  const stopped = active("a");
+  stopped.stop();
+  assert.deepEqual(settled(stopped.frame(result("a"), ["t1"])), [["a", "cancelled"]]);
 });

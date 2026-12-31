@@ -470,6 +470,33 @@ test("a sweep keeps the folder that a running bridge holds, and removes it once 
   await until(async () => { await t.run(); return !(await t.folders()).includes(held); });
 });
 
+// The bridge loads the SDK from the folder the link names then, and another start can install in between.
+test("an install while a bridge loads removes neither the folder from before the load nor the one after it", async () => {
+  const t = await setup();
+  await t.run();
+  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.mjs", import.meta.url)), join(t.bridge, "packages-hold.mjs"));
+  const { loadHeld } = await import(join(t.bridge, "packages-hold.mjs"));
+  const [first] = await t.folders();
+  let second;
+  const { loaded, release } = await loadHeld(async () => {
+    await t.lock(2);
+    assert.equal((await t.run()).code, 0);
+    assert.ok((await t.folders()).includes(first), "held from before the load");
+    second = (await t.folders()).find((f) => f !== first);
+    return "module";
+  }, { log: (...parts) => assert.fail(parts.join(" ")) });
+  try {
+    assert.equal(loaded, "module");
+    await t.lock(3);
+    assert.equal((await t.run()).code, 0);
+    const left = await t.folders();
+    assert.deepEqual([left.includes(first), left.includes(second)], [true, true]);
+  } finally {
+    release();
+  }
+  await until(async () => { await t.run(); return (await t.folders()).length === 1; });
+});
+
 test("nothing is started where node_modules is not a link of packages.sh", async () => {
   const t = await setup();
   await mkdir(join(t.bridge, "node_modules"));

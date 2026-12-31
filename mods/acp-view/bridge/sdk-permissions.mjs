@@ -265,8 +265,8 @@ function requestCall(name, input, asked, card) {
  * @param {{ toolUseID: string, suggestions?: unknown, matchedAskRule?: unknown, suppressAlwaysAllowRule?: boolean,
  *   displayName?: string, defaultToNo?: boolean, blockedPath?: string }} asked  What `canUseTool` got besides.
  * @param {{ cwd: string, home?: string, card: { title: string, kind: string, content?: unknown[], locations?: { path: string }[] },
- *   availableModes?: (string | { id: string })[], prePlanMode?: string, autoSupported?: boolean }} ctx  `card.content` is the
- *   preview when there is one. `autoSupported` false: the model has no auto mode, so a plan approved with it accepts edits.
+ *   availableModes?: (string | { id: string })[], prePlanMode?: string }} ctx  `card.content` is the preview when there is one.
+ *   `decide`'s `autoSupported` false: the model has no auto mode, so a plan approved with it accepts edits.
  */
 export function permissionRequest(name, input, asked, ctx) {
   if (name === "AskUserQuestion") throw new Error("AskUserQuestion is a question, not a permission");
@@ -284,7 +284,8 @@ export function permissionRequest(name, input, asked, ctx) {
   const offered = new Set(options.map((o) => o.optionId));
   const toolUseID = asked.toolUseID;
 
-  function decide(optionId) {
+  // `autoSupported`: of the model in use when the person answers, which need not be the one at the request.
+  function decide(optionId, { autoSupported } = {}) {
     if (!offered.has(optionId)) throw new Error(`Permission option was not offered: ${optionId}`);
     const allow = (updatedPermissions, permanent) => ({
       behavior: "allow",
@@ -301,7 +302,7 @@ export function permissionRequest(name, input, asked, ctx) {
     if (name === "ExitPlanMode") {
       let mode = EXIT_PLAN_MODES[optionId];
       if (!mode) throw new Error(`Unknown permission option: ${optionId}`);
-      if (mode === "auto" && ctx.autoSupported === false) mode = "acceptEdits";
+      if (mode === "auto" && autoSupported === false) mode = "acceptEdits";
       return allow([{ type: "setMode", mode, destination: "session" }], mode !== "default");
     }
     if (optionId === "allow-once") return allow(undefined, false);

@@ -25,14 +25,18 @@ test("bypass is off for root outside a sandbox and when the settings turn it off
   assert.equal(mode(set("bypassPermissions", { disableBypassPermissionsMode: "disable" })), "default");
 });
 
-test("the managed policy can take a mode away, and gives back none", () => {
+test("the settings with the managed policy decide again: they can take a mode away, and give back none", () => {
   const settings = set("bypassPermissions");
   const started = startingMode(settings);
-  const under = underPolicy(started, settings, { permissions: { disableBypassPermissionsMode: "disable" } });
+  const under = underPolicy(started, settings, set("bypassPermissions", { disableBypassPermissionsMode: "disable" }));
   assert.deepEqual([under.mode, under.allowBypass], ["default", false]);
   assert.equal(underPolicy(started, settings, undefined), started);
+  assert.equal(underPolicy(started, settings, { ...settings, model: "x" }), started);
+  // A managed default that is gone: what is left counts.
+  assert.equal(underPolicy(started, settings, set("default")).mode, "default");
+  assert.equal(underPolicy(started, settings, {}).mode, "auto");
   const off = startingMode({ disableAutoMode: "disable" });
-  assert.equal(underPolicy(off, {}, { model: "x" }).allowAuto, false);
+  assert.deepEqual([underPolicy(off, { disableAutoMode: "disable" }, {}).allowAuto, underPolicy(off, {}, {}).mode], [false, "default"]);
 });
 
 test("thinking from the environment", () => {

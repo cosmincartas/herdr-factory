@@ -45,10 +45,22 @@ async function play(kind) {
       if (frames.length) await w.sdk.frame(...frames);
       frames = [];
     };
+    // What the view has of Claude's text, and what the frames so far said.
+    const heard = () => view.frames.map((f) => JSON.parse(f)).filter((m) => m.update?.sessionUpdate === "agent_message_chunk").map((m) => m.update.content.text).join("");
+    let said = "";
     for (const raw of recording) {
       if (raw.answer) continue;
       if (raw.frame) {
-        frames.push(here(raw).frame);
+        const { frame } = here(raw);
+        // The result ends the turn, so it goes only once the view has all the text before it. bridge.mjs can send the
+        // turn's end ahead of a chunk that it reads together with the adapter's answer to the prompt. An agent that held
+        // text back until the result would never get there.
+        if (frame.type === "result") {
+          await flush();
+          await view.seen(() => heard() === said, "all of Claude's text before the result");
+        }
+        if (frame.type === "assistant") said += frame.message.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+        frames.push(frame);
         continue;
       }
       await flush();
@@ -77,6 +89,7 @@ async function play(kind) {
     }
     await flush();
     await view.seen((m) => m.t === "turn_end" || m.t === "error", "the end of the turn");
+    await view.seen((m) => m.t === "usage" && m.update.cost !== undefined, "the turn's cost");
     // The adapter learns the kinds of the commands later; they may have come before the view connected, too.
     const listed = (m) => m.t === "update" && m.update.sessionUpdate === "available_commands_update" && m.update.availableCommands.every((c) => c.kind);
     await view.seen((m) => (m.t === "hello" ? m.history.some(listed) : listed(m)), "the commands");

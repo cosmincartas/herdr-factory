@@ -75,6 +75,28 @@ export function modelRows(models, current) {
 }
 
 /**
+ * The list under the settings' `availableModels`: their ids, as written (or as `modelOverrides` renames them), each with
+ * the name and levels of Claude's row for that model. "default" and the person's custom model stay.
+ */
+export function allowedModels(models, allowlist, overrides, custom) {
+  const fallback = models.find((m) => m.value === "default") ?? { value: "default", displayName: "Default", description: "" };
+  const out = new Map([["default", fallback]]);
+  const others = models.filter((m) => m.value !== "default");
+  for (const entry of allowlist) {
+    const id = entry.trim();
+    if (!id) continue;
+    const value = overrides?.[id] ?? id;
+    if (out.has(id) || out.has(value)) continue;
+    const is = (other) => !!other && canonical(other) === canonical(id);
+    const row = others.find((m) => is(m.value) || is(m.displayName)) ?? others.find((m) => is(m.resolvedModel));
+    out.set(value, row ? { ...row, value } : { value, displayName: id, description: "" });
+  }
+  const own = models.find((m) => m.value === custom?.trim());
+  if (own) out.set(own.value, own);
+  return [...out.values()];
+}
+
+/**
  * The row of the model a new session runs: the one a setting names (ANTHROPIC_MODEL, then `model`), else the one Claude
  * reports, where the default row wins when it is that model.
  * @param {{ settings?: { model?: unknown, env?: Record<string, string> }, applied?: string, env?: Record<string, string | undefined> }} [from]

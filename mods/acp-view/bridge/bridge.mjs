@@ -26,7 +26,7 @@ import { createTwoFilesPatch } from "diff";
 import { Assets } from "./assets.mjs";
 import { TerminalSide } from "./terminal.mjs";
 import { chooseAgent } from "./agent-choice.mjs";
-import { holdPackages } from "./packages-hold.mjs";
+import { loadHeld } from "./packages-hold.mjs";
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -144,8 +144,9 @@ function liveChildren() {
 // Only the chosen agent is loaded: with the setting off, nothing of the SDK agent runs.
 const choice = chooseAgent({ resume: args.resume });
 log("agent:", choice.kind, "(" + choice.why + ")");
-const { createAgent } = await import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");
-const releasePackages = choice.kind === "sdk" ? holdPackages({ log }) : () => {};
+const load = () => import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");
+// The SDK agent's packages are held from before they are loaded (see packages-hold.mjs).
+const { loaded: { createAgent }, release: releasePackages } = choice.kind === "sdk" ? await loadHeld(load, { log }) : { loaded: await load(), release: () => {} };
 const agent = createAgent({ cwd: CWD, emit: fromAgent, log, stderr: (d) => logStream.write(d) });
 
 // Open permission prompts: key -> { title, shown }, shown being the promise of its card going out.
