@@ -1,15 +1,9 @@
 // node --test mods/subagents/test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-
-// Herdr loads these as modules without a package.json; import them the same way.
-const url = async (name, swap = (s) => s) =>
-  "data:text/javascript," + encodeURIComponent(swap(await readFile(new URL("../" + name, import.meta.url), "utf8")));
-const commandUrl = await url("command.js");
-const { editCommand, parseCommand, words } = await import(commandUrl);
-const { nameError, parseTemplate, writeTemplate } = await import(await url("template.js", (s) => s.replace('"./command.js"', () => JSON.stringify(commandUrl))));
-const { codexModels, loadModels, matching, piModels } = await import(await url("models.js"));
+import { editCommand, parseCommand, words } from "../logic/command.ts";
+import { nameError, parseTemplate, writeTemplate } from "../logic/template.ts";
+import { codexModels, loadModels, matching, piModels } from "../data/models.ts";
 
 const CODEX = 'codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort="xhigh"';
 
