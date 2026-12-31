@@ -30,8 +30,16 @@ const store = () => (globalThis[Symbol.for("herdr-factory.runs.v1")] ??= {
   waiters: [], // wakes the copies that wait for a change
   stage: {}, // run id -> the stage the person selected
   answers: {}, // run id -> { asked, option, at, error }: the last answer pressed, see answerOf
+  stops: {}, // run id -> why its Stop failed, see stopError
   reviews: {}, // run id/review id -> { answer, at, error }: the last answer pressed in the review window, see reviewOf
 });
+
+/** Why a run couldn't be stopped, or "": for every view, so that the one that has Stop now shows it. */
+export const stopError = (id) => store().stops?.[id] ?? "";
+export function setStopError(id, text) {
+  (store().stops ??= {})[id] = text; // a store made by an older copy has none
+  changed();
+}
 
 const allFar = () => (store().far ??= {}); // a store made by an older copy has none
 /** What is known of another machine: its runs (null: not listed yet), why its last list failed, and `none`: it has no herdr-factory. */
@@ -138,7 +146,7 @@ function failure(machine, r) {
   return said || "runs.mjs failed";
 }
 
-const OF_A_RUN = ["viewer", "reap", "stop", "diff", "stages", "reviews", "answer", "review"]; // their first word is a run's id
+const OF_A_RUN = ["viewer", "reap", "stop", "diff", "stages", "texts", "reviews", "answer", "review"]; // their first word is a run's id
 /**
  * Runs a command of runs.mjs → its JSON, or null when it prints none. Throws its error. One about a run is
  * run on that run's machine, any other on `machine`; null: this computer.

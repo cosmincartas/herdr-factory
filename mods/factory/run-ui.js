@@ -2,13 +2,15 @@
 // Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
 import { div } from "gpui-kit";
-import { h_flex, TextView } from "gpui-base";
-import { exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
+import { h_flex, TextView, v_flex } from "gpui-base";
+import { checking, exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
 import { bars, currentStage, duration, idOn, machineOf, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
-import { command, refresh, runsNow, selectStage } from "./run-store.js";
+import { command, reached, refresh, runsNow, selectStage, setStopError, stopError } from "./run-store.js";
 
 const MAX_TEXT = 64 << 10;
+const GOING = ["running", "needs-you"];
 const STOP_MS = 5000; // how long Stop waits for its second press
+const TEXTS_RETRY_MS = 10e3; // before a failed read of an older run's texts is tried again
 
 /** The run of the space that is shown, or null. */
 export function activeRun() {
@@ -110,15 +112,20 @@ export const stagesNow = (r, kind) => bars(r, kind).map((b, i) => ({ ...r.stages
 // What a row says besides its text, for a state that the person shouldn't read off the mark alone.
 const ROW_WORDS = { needs: "asks you", failed: "failed", stopped: "stopped", skipped: "skipped" };
 
-/** `ended`: when the run ended, for a stage it left unfinished. `clip`: one line, for a narrow view. */
-export function stageRow(t, r, s, ended, clip = false) {
+/**
+ * A stage: its name and time, and under them its text in full, which wraps. `ended`: when the run ended, for a stage it
+ * left unfinished. `said`: what the view says already, which the row doesn't say again.
+ */
+export function stageRow(t, r, s, ended, said = null) {
   const time = s.started && (s.ended ?? ended ?? Date.now()) - s.started;
+  const text = [ROW_WORDS[s.state], s.text !== said && s.text].filter(Boolean).join(" · ");
   // The mark is 14 px high: 3 px down, it is level with the first line.
-  return h_flex().id("stage-" + r.id + s.id).gap(8).items_start().text_size(13).line_height("20px")
-    .child(mark(t, s.state).mt(3))
-    .child(div().flex_none().w(84).text_color(s.state === "waiting" ? t.muted : t.foreground).when(s.state === "working", (el) => el.font_semibold()).child(s.id))
-    .child(div().flex_1().min_w(0).when(clip, (el) => el.truncate()).text_color(t.muted).child([ROW_WORDS[s.state], s.text].filter(Boolean).join(" · ")))
-    .when(!!time, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(duration(time))));
+  return v_flex().id("stage-" + r.id + s.id).gap(1).text_size(13).line_height("20px")
+    .child(h_flex().gap(8).items_start()
+      .child(mark(t, s.state).mt(3))
+      .child(div().flex_1().min_w(0).text_color(s.state === "waiting" ? t.muted : t.foreground).when(s.state === "working", (el) => el.font_semibold()).child(s.id))
+      .when(!!time, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(duration(time)))))
+    .when(!!text, (el) => el.child(div().min_w(0).pl(22).text_color(t.muted).child(text)));
 }
 
 /** Only web addresses: an issue's text can name any other handler of the desktop. */
@@ -142,15 +149,48 @@ export const answerButton = (t, c) => c.kind === "needs" && c.terminal
 export const reviewButton = (t, r, c) => c.review
   ? button("review", "Review", () => openOverlay(reviewWindow(r.id, props()?.overlay)), t, true).tooltip("Read it, then approve or comment") : null;
 
+/**
+ * An older run that is still going comes in the list with each stage's text cut, and a `textHash` of the whole ones.
+ * This reads them on the run's machine, once that is reached, and keeps what it read only when it has the hash of the latest entry, whatever the order of the answers.
+ * A read that failed or didn't fit is tried again after a while by its own timer: that works in every view, whether or
+ * not it calls load again. The timer ends with its view (its cx throws then) and stops being set once nothing is left to read.
+ */
+export class FullTexts {
+  // got: the helper's { texts, textHash }; busy: the hashes with a read on its way or waiting out the delay; last: the entry given last
+  constructor() { this.id = null; this.got = null; this.latest = null; this.busy = new Set(); this.last = null; }
+
+  load(r, cx) {
+    this.last = r; // what the timer reads again for, also when r is no longer short
+    if (!r.short || !r.textHash || checking()) return;
+    if (this.id !== r.id) Object.assign(this, { id: r.id, got: null, busy: new Set() });
+    const key = this.latest = r.textHash;
+    if (this.got?.textHash === key || this.busy.has(key)) return;
+    this.busy.add(key);
+    cx.spawn(async (cx) => {
+      const got = reached(machineOf(r.id)) ? await command(["texts", r.id]).catch(() => null) : null;
+      if (this.id !== r.id) return; // another run is shown now
+      if (got?.textHash === this.latest) { this.got = got; this.busy.delete(key); }
+      else cx.timer.after(TEXTS_RETRY_MS, (cx) => { if (this.id === r.id) { this.busy.delete(key); this.load(this.last, cx); } }); // failed, or not the latest
+      cx.notify();
+    });
+  }
+
+  /** `r` with the whole texts, when they are the ones of its hash. */
+  apply(r) {
+    if (!r.short || this.id !== r.id || this.got?.textHash !== r.textHash) return r;
+    return { ...r, stages: r.stages.map((s) => ({ ...s, text: Object.hasOwn(this.got.texts, s.id) ? this.got.texts[s.id] : s.text })) };
+  }
+}
+
 /** The name of a machine that isn't this computer, in small print beside what is there. */
 export const machineChip = (t, machine) => div().flex_none().px(5).rounded(4).border(1).border_color(t.border).text_size(12).text_color(t.muted).child(machine);
 
 /** Stop, which takes two presses. */
 export class Stopper {
-  constructor() { this.asked = null; this.failed = null; } // asked: the run whose Stop was pressed once; failed: { id, text }
+  constructor() { this.asked = null; } // the run whose Stop was pressed once
 
-  /** Why a run couldn't be stopped, or "". */
-  error(r) { return r && this.failed?.id === r.id ? this.failed.text : ""; }
+  /** Why a run couldn't be stopped, or "": only while it still offers Stop. */
+  error(r) { return r && GOING.includes(r.status) && r.away === undefined ? stopError(r.id) : ""; }
 
   button(r, t) {
     return button("stop", this.asked === r.id ? "Press again to end its agents" : "Stop", (_e, cx) => this.press(r, cx), t);
@@ -164,10 +204,10 @@ export class Stopper {
       return cx.notify();
     }
     this.asked = null;
-    this.failed = null;
+    setStopError(r.id, "");
     cx.notify();
     cx.spawn(async (cx) => {
-      try { await command(["stop", r.id]); } catch (e) { this.failed = { id: r.id, text: e.message }; }
+      try { await command(["stop", r.id]); } catch (e) { setStopError(r.id, e.message); }
       refresh();
       cx.notify();
     });

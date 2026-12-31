@@ -11,6 +11,7 @@
 //   node runs.mjs list [--unless <stamp>]                         the newest runs (JSON), without reports or diffs; { same: true } when they still have that stamp
 //   node runs.mjs diff <run>                                      the size of its changes (JSON)
 //   node runs.mjs stages <run>                                    what its runbook says per stage (JSON)
+//   node runs.mjs texts <run>                                     each stage's text in full and their textHash, as `list` has it (JSON)
 //   node runs.mjs instructions <run>                              the same as text, of the stages that are open now
 //   node runs.mjs stage <run> <stage> working|done|skipped|failed [text]
 //                              with a flow also [--result agents/<name>/<file>]… [--exception <question id>]
@@ -166,7 +167,7 @@ const goingRuns = async (at) => (await everyRun(at)).map((x) => x.run).filter((r
 
 /** An older run that is still going, as the list has it: its question in full, the start of each stage's text, no events. */
 const short = (run) => ({
-  ...run, short: true, events: [],
+  ...run, short: true, textHash: textHash(run.stages), events: [],
   stages: run.stages.map((s) => ({ ...s, text: s.text?.length > SHORT_TEXT ? s.text.slice(0, SHORT_TEXT) + "…" : s.text })),
 });
 
@@ -1055,6 +1056,15 @@ export function startWords(words) {
   return out;
 }
 
+/** Names the stages' texts in full, which `list` cuts for an older run: any change of one moves it, though the cut may not. */
+const textHash = (stages) => createHash("sha1").update(JSON.stringify(stages.map((s) => s.text))).digest("hex").slice(0, 12);
+
+/** Each stage's text in full, with the `textHash` of those texts that `list` has for them. */
+export async function runTexts(id, at = paths()) {
+  const dir = folder(at, id), { stages } = fold(await known(dir, id), await readEvents(dir));
+  return { texts: Object.fromEntries(stages.filter((s) => s.text).map((s) => [s.id, s.text])), textHash: textHash(stages) };
+}
+
 function checkWords({ root, worktree, branch, folder, base }) {
   if (root !== undefined && worktree !== undefined) throw new Error("--root doesn't go with --worktree");
   if (branch !== undefined && root === undefined) throw new Error("--branch needs --root");
@@ -1083,6 +1093,7 @@ async function main() {
     case "stages": return print({ stages: await runStages(id) });
     case "instructions": return process.stdout.write((await instructions(id)) + "\n");
     case "reviews": return print({ reviews: await runReviews(id) });
+    case "texts": return print(await runTexts(id));
     case "stage": {
       // Only a run with a flow has options among its words: without one every word is text, as it was.
       const { flow } = await known(folder(paths(), id), id);
@@ -1132,7 +1143,7 @@ async function main() {
       return;
     }
     case "review": return review(id, { review: a, answer: b, text: flag("--text") });
-    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|stage|note|finish|show|viewer|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
+    default: throw new Error("usage: runs.mjs options|start|list|diff|stages|instructions|reviews|texts|stage|note|finish|show|viewer|reap|answer|question-answer|stop|gates|gate|gate-answer|review (see the top of the file)");
   }
 }
 

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { append } from "../helper/log.mjs";
 import { addWorktree, exec } from "../helper/repos.mjs";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.mjs";
-import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runReviews, runDiff, runStages, slug, start, startWords, stop } from "../helper/runs.mjs";
+import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runReviews, runDiff, runStages, runTexts, slug, start, startWords, stop } from "../helper/runs.mjs";
 import { condition, duration, word } from "../run-state.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -1426,4 +1426,37 @@ test("gate-answer: the words in single quotes, as the brief says, arrive as they
   assert.ok(b.includes("gate-answer <gate> comment 'their words'`") && b.includes("write each apostrophe as `'\\''`") && !b.includes('comment "their words"'));
   execFileSync("sh", ["-c", `${join(w.dir, "progress")} gate-answer specs comment '${words.replaceAll("'", "'\\''")}'`], { stdio: "ignore" });
   assert.equal((await w.run()).answered.text, words);
+});
+
+test("texts: each stage's text in full, which list cuts for an older run; none for a stage without one, an error for an unknown run", async (t) => {
+  const w = await world(t), dir = join(w.at.runs, "r1"), long = "Long result words. ".repeat(20).trim();
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "run.json"), JSON.stringify({ id: "r1", created: 1, stages: ["prepare", "fix", "deliver"], issue: { key: "k", ref: "A#1", title: "T" }, worktree: "/w1", branch: "b" }));
+  const events = [{ type: "launched", at: 0, terminal: "t1", space: "s1" }, { type: "stage", at: 1, stage: "prepare", state: "done", text: long }, { type: "stage", at: 2, stage: "fix", state: "working", text: "Fixing" }];
+  await writeFile(join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  const cli = (...args) => execFileSync(process.execPath, [join(import.meta.dirname, "../helper/runs.mjs"), ...args], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const got = JSON.parse(cli("texts", "r1"));
+  assert.deepEqual(got.texts, { prepare: long, fix: "Fixing" });
+  assert.match(got.textHash, /^[0-9a-f]{12}$/);
+  assert.throws(() => cli("texts", "nope"), /no run nope/);
+});
+
+test("list: an older run's entry has a hash of its stage texts that moves with any one of them, also when two events have the same time", async (t) => {
+  const w = await world(t), text = (end) => "x".repeat(120) + end;
+  const make = async (i, events) => {
+    const dir = join(w.at.runs, "r" + i);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "run.json"), JSON.stringify({ id: "r" + i, created: i, stages: ["fix"], issue: { key: "k" + i, ref: "A#" + i, title: "T" }, worktree: "/w" + i, branch: "b" }));
+    await writeFile(join(dir, "events.jsonl"), [{ type: "launched", at: 0, terminal: "t1", space: "s" + i }, ...events].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  };
+  const working = (end) => [{ type: "stage", at: 5, stage: "fix", state: "working", text: text("one") }, { type: "stage", at: 5, stage: "fix", state: "working", text: text(end) }];
+  await Promise.all(Array.from({ length: 200 }, (_, n) => make(n + 1, [{ type: "finish", state: "done", at: 9 }])));
+  const hash = async () => { const old = (await listRuns(w.at)).at(-1); assert.deepEqual([old.id, old.short, old.stages[0].text.length], ["r0", true, 101]); return old.textHash; };
+  await make(0, working("A"));
+  const [a, again] = [await hash(), await hash()];
+  assert.match(a, /^[0-9a-f]{12}$/);
+  assert.equal(again, a, "the same texts, the same hash");
+  assert.equal((await runTexts("r0", w.at)).textHash, a, "what texts reads has the hash that the list's entry has");
+  await make(0, working("B")); // the same time and the same first 100 characters
+  assert.notEqual(await hash(), a);
 });

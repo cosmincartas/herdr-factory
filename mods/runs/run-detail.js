@@ -6,9 +6,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces } from "herdr";
-import { agentsOf, condition, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
+import { agentsOf, condition, currentStage, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
 import { command } from "./run-store.js";
-import { Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
+import { FullTexts, Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
 
 export const goes = (r) => ["running", "needs-you"].includes(r.status);
 
@@ -18,11 +18,13 @@ export class RunDetail {
     this.open = open;
     this.go = go;
     this.stopper = new Stopper();
+    this.texts = new FullTexts(); // an older run's list entry cuts its stages' texts
     this.extra = {}; // the shown run's { id, diff, report, reportAt, history, historyError, and load's read numbers }
   }
 
   /** What the list leaves out, for the shown run only: its report, the size of its changes and its older reviews. */
   load(r, cx) {
+    this.texts.load(r, cx);
     if (this.extra.id !== r.id) this.extra = { id: r.id, diff: undefined, report: "", reportAt: null, reports: 0, diffs: 0, reported: 0, diffed: 0, history: null, historyError: "", version: 0, histories: 0 };
     const x = this.extra;
     // Reads are numbered as they start: a slow one can end after a newer one, and is dropped then. One that
@@ -75,8 +77,8 @@ export class RunDetail {
       .child(div().flex_none().text_size(12).text_color(t.muted).child(status === "blocked" ? "needs you" : status));
   }
 
-  draw(t, r, all) {
-    const now = Date.now(), c = condition(r, all, now), over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
+  draw(t, run, all) {
+    const r = this.texts.apply(run), now = Date.now(), c = condition(r, all, now), over = r.ended ?? (["failed", "stopped"].includes(c.kind) ? now : null);
     const lead = orchestratorOf(r, all), agents = agentsOf(r, all);
     const to = goTo(r, spaces()), { diff, report, history, historyError } = this.extra.id === r.id ? this.extra : {};
     // By hand: the app's engine ignores toLocaleTimeString's options, and a long time wraps.
@@ -111,7 +113,7 @@ export class RunDetail {
           .child(div().text_size(12).text_color(t.muted).child(date(x.answer.at) + (x.answer.via === "terminal" ? " in the orchestrator's terminal" : "")))
           .when(x.answer.answer === "comment", (y) => y.child(div().text_color(t.muted).child(x.answer.text ?? "")))
           .when(x.answer.answer === "comment" && x.answer.text?.length >= 500 && !!x.answer.file, (y) => y.child(div().text_size(12).text_color(t.muted).child(`All of it: ${r.dir}/${x.answer.file}`)))))))
-      .child(v_flex().gap(7).child(heading(t, "Stages")).children(stagesNow(r, c.kind).map((s) => stageRow(t, r, s, over))))
+      .child(v_flex().gap(7).child(heading(t, "Stages")).children(stagesNow(r, c.kind).map((s) => stageRow(t, r, s, over, s.id === currentStage(r)?.id ? c.text : null))))
       .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))
         .when(!!lead, (x) => x.child(this.agent(t, lead, "orchestrator")))
         .children(agents.map((x) => this.agent(t, x, label(x))))))

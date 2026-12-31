@@ -37,7 +37,8 @@ The columns share the width and don't get narrower than their cards need: in a n
 open, the board scrolls sideways. Beside the details it keeps at least one column, and the details narrow a little;
 when both still don't fit, they scroll sideways together. In a low window, what is above the board scrolls by itself.
 
-Selecting a run shows its details beside the board, as **Past runs** does: stages, agents, the branch
+Selecting a run shows its details beside the board, as **Past runs** does: the title and state once (the text of the
+stage that the state box says isn't repeated in its row), each stage with its result in full, agents, the branch
 and size of its changes, approvals and comments, report, activity, **Review** at a gate, **Open issue** and, while it is going, **Stop** (press twice). The size and the
 report are read for the selected run only.
 

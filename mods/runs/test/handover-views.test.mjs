@@ -171,5 +171,6 @@ test("Run tab: a goal in full, as text, and whose folder it is", async () => {
   resetHost({ props: () => ({ part: "run" }), spaces: () => [{ id: "s1", folder: "/w", machine: null, active: true }], readTextFile: async (path) => (path === "/runs/a/goal.md" ? goal + "\n" : null),
     exec: async (_cmd, args) => ({ code: 0, stdout: args[1] === "command -v node" ? "/bin/node" : args[1] === "list" ? JSON.stringify({ runs: [r] }) : '{"stages":{"build":"Build it."}}', stderr: "" }) });
   const v = new Runs(), cx = fakeCx(); v.init(null, cx); await settle(); v.render(cx); await settle();
+  click(v.render(cx), "fold-branch", cx); // the folder and commit are under "Branch and start point"
   has(v.render(cx), goal, "Works in your own folder, on feat. It started at commit 01234567.");
 });

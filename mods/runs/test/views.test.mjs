@@ -31,6 +31,8 @@ async function view(props, { runs = [RUN], terminals = [LEAD], stages = { prepar
   w.draw = async () => { v.render(w.cx); await settle(); return v.render(w.cx); };
   return w;
 }
+/** The Run tab with its folds `names` opened. */
+const unfolded = async (w, ...names) => { const el = await w.draw(); for (const n of names) click(el, "fold-" + n, w.cx); return w.draw(); };
 const has = (el, ...texts) => { for (const x of texts) assert.ok(says(el).includes(x), `says "${x}":\n${says(el)}`); };
 const lacks = (el, ...texts) => { for (const x of texts) assert.ok(!says(el).includes(x), `doesn't say "${x}"`); };
 
@@ -93,15 +95,17 @@ test("a failed Stop shows with its own run only", async () => {
   const other = await w.draw(); has(other, "Other"); lacks(other, "couldn't end");
 });
 
-test("Run: the current stage with its text and result, no agents, and any stage by a click", async () => {
+test("Run: what happens now, the agents, the finished stages, what is next; the runbook's text for any stage by a click", async () => {
   const w = await view({ part: "run" }, { terminals: [LEAD, { ...HELPER, status: "working" }] });
   let el = await w.draw();
-  has(el, "Checkout fails", "Acme/Shop#7 · Fix a bug", "prepare", "Ready to go", "Fixing it", "Change it.", "in progress");
-  lacks(el, "Read it.", "worker-1", "Report");
+  has(el, "Checkout fails", "Acme/Shop#7 · Fix a bug", "Fixing it", "worker-1", "orchestrator", "Ready to go", "Next: deliver", "What the agent was told for fix");
+  lacks(el, "Read it.", "Change it.", "Report"); // folded
+  click(el, "fold-told", w.cx);
+  has(await w.draw(), "Change it.");
   click(el, "stage-aprepare", w.cx);
   el = await w.draw();
-  has(el, "Read it.", "Result"); lacks(el, "Change it.");
-  click(el, "stage-afix", w.cx); // the current one: follow the run again
+  has(el, "What the agent was told for prepare", "Read it."); lacks(el, "Change it.");
+  click(el, "strip-stage-fix", w.cx); // the current one, in the tab's bars: follow the run again
   w.runs = [{ ...RUN, stages: RUN.stages.map((s) => (s.id === "fix" ? { ...s, state: "done" } : s.id === "deliver" ? { ...s, state: "working" } : s)) }];
   const s = globalThis[Symbol.for("herdr-factory.runs.v1")]; s.wanted = s.loadedAt + 1; w.cx.timers.find(([ms]) => ms === 2000)[1](w.cx); await settle();
   has(await w.draw(), "Hand over.");
@@ -115,7 +119,7 @@ test("Run: the question, the terminals and Stop", async () => {
   has(el, question);
   click(el, "answer", w.cx);
   assert.deepEqual(w.commands.pop(), ["pane.focus", { terminal: "t1" }]);
-  assert.equal(byId(el, "lead"), null);
+  assert.equal(byId(el, "lead"), null); // the orchestrator is in the list of agents
   click(el, "stop", w.cx); await settle();
   assert.deepEqual(w.calls, [["stages", "a"]]);
   el = await w.draw();
@@ -126,7 +130,7 @@ test("Run: the question, the terminals and Stop", async () => {
   const helper = await view({ part: "run" }, { terminals: [LEAD, HELPER] });
   el = await helper.draw();
   has(el, "worker-1 is waiting for your answer");
-  click(el, "answer", helper.cx); click(el, "lead", helper.cx);
+  click(el, "answer", helper.cx); click(el, "open-t1", helper.cx);
   assert.deepEqual(helper.commands, [["terminal.peek", { terminal: "t2" }], ["pane.focus", { terminal: "t1" }]]);
 });
 
@@ -138,12 +142,12 @@ test("Run: the report when there is one, and no Stop after the end", async () =>
 });
 
 test("Run: an old run whose text wasn't kept, a space without a run", async () => {
-  has(await (await view({ part: "run" }, { stages: null })).draw(), "The runbook's text wasn't kept for this run.");
+  has(await unfolded(await view({ part: "run" }, { stages: null }), "told"), "The runbook's text wasn't kept for this run.");
   has(await (await view({ part: "run" }, { active: "s2" })).draw(), "This space has no factory run.");
 });
 
 test("Runs pane: one that is still open shows its run, whichever space is active", async () => {
-  const el = await (await view({ run: "a" }, { active: "s2" })).draw();
+  const el = await unfolded(await view({ run: "a" }, { active: "s2" }), "told");
   has(el, "Checkout fails", "Change it.", "Runs now show in their space's Run tab");
 });
 
@@ -165,9 +169,10 @@ test("Issue: the text without raw HTML, and only web addresses open", async () =
 
 test("a run's details say which branch it started from; one without the field still shows", async () => {
   for (const part of ["run", "list"]) {
-    has(await (await view({ part }, { runs: [{ ...RUN, startedFrom: "origin/release/2.4" }] })).draw(), "Started from origin/release/2.4");
+    const show = async (startedFrom) => { const w = await view({ part }, { runs: [{ ...RUN, startedFrom }] }); return part === "run" ? unfolded(w, "branch") : w.draw(); };
+    has(await show("origin/release/2.4"), "Started from origin/release/2.4");
     for (const startedFrom of [null, undefined]) {
-      const el = await (await view({ part }, { runs: [{ ...RUN, startedFrom }] })).draw();
+      const el = await show(startedFrom);
       has(el, "Checkout fails"); lacks(el, "Started from");
     }
   }
@@ -331,6 +336,7 @@ test("a run on another machine: its strip and tab, its files and commands there,
   });
   const v = new Runs(); v.init(null, cx); await settle();
   v.render(cx); await settle();
+  click(v.render(cx), "fold-told", cx);
   const el = v.render(cx);
   has(el, "Checkout fails", "Fixing it", "Change it.", "All good");
   assert.deepEqual([calls, reads], [[["stages", "a"]], [["/runs/a/report.md", "jarvis"]]]);
