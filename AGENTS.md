@@ -18,7 +18,7 @@ npm run build             # node build.mjs [name…]: mods/<name>/ to dist/mods/
   the root packages when they are missing or older than the lockfile, and the build and the install and watch scripts are among the tests. One file:
   `node --test mods/runs/test/install.test.mjs`. In `mods/herdr-explorer`:
   `node --import ./test/hooks.mjs --test test/<file>`.
-  `mods/acp-view` needs its bridge's packages: `npm ci --ignore-scripts --prefix mods/acp-view/bridge`.
+  `mods/acp-view` needs its bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
 - A test that needs the repository works on a temporary copy of the checkout (`tests/checkout.mjs`), with `node_modules`
   symlinked and a fake `npm`. A test never writes the checkout's own `dist/`: where Herdr is linked to it, that would
   change the mods Herdr loads. It never touches the real Herdr home either: use a throwaway `HERDR_APP_HOME` and `HOME`.
@@ -89,6 +89,7 @@ symlink; the bundle removes both limits. `dist/` is ignored by git and never edi
 - **Herdr writes its editor types** (`gpui-kit.d.ts`, and `jsconfig.json`) into the folder it is linked to, which is
   `dist/mods/<name>/` now, not `mods/<name>/`. A source folder keeps its tracked `jsconfig.json` but has no `gpui-kit.d.ts` on a clean
   clone: for types in an editor, copy `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it), until `types/` exists.
-- **The bridge's packages** of `acp-view` are installed on first use, in `dist/mods/acp-view/bridge/`; a build keeps them.
+- **The bridge's packages** of `acp-view` are installed at a start, in `dist/mods/acp-view/bridge/` (`packages.sh`: `node_modules` is a
+  link into `.packages/`), when they aren't those of its lockfile; a build keeps them.
 - `mods/factory-tabs/install.js` (the Factory button) finds the repository from the real path of its own link, `dist/mods/`
   or an old `mods/` one, and starts `install.sh` with Node found as `nodePath` does.

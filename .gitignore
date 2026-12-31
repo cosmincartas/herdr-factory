@@ -1,5 +1,7 @@
-# Installed packages: the root's (npm ci, by install.sh) and the bridge's (npm install in mods/acp-view/bridge, on first start)
-node_modules/
+# Installed packages: the root's (npm ci, by install.sh) and the bridge's (mods/acp-view/bridge/packages.sh, at a start), where
+# node_modules is a link: no slash after it
+node_modules
+.packages/
 # What build.mjs makes of mods/ (the mods Herdr loads are linked to it)
 dist/
 # Herdr writes the API types into each mod folder; they follow the app version

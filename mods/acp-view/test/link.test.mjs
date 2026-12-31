@@ -1,15 +1,23 @@
 // node --test mods/acp-view/test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 
 // link.js with Herdr's modules replaced: `host.connect` makes the sockets.
 // `files`: "machine:path" -> text, with `info` for every other path; `ran`: what ran, as [machine, command, …arguments].
+// `sh`: { app, home, env } lets this computer's `sh` run for real, on the folders `app` and `home`.
 const INFO = JSON.stringify({ pid: 1, port: 5, token: "t" });
-const host = globalThis.linkHost = { connect: null, info: INFO, files: {}, ran: [], away: false, dead: new Set(), terminals: [], spaces: [], hc: null,
+const host = globalThis.linkHost = { connect: null, info: INFO, files: {}, ran: [], away: false, dead: new Set(), terminals: [], spaces: [], hc: null, sh: null,
   async exec(command, args, { on = null } = {}) {
     if (on && host.away) throw new Error(on + " is unreachable");
     host.ran.push([on, command, ...args]);
+    if (host.sh && !on && command === "sh") {
+      return new Promise((done) => execFile("sh", args, { env: host.sh.env }, (e, stdout, stderr) => done({ code: e ? (e.code ?? 1) : 0, stdout, stderr })));
+    }
     const out = (stdout, code = 0) => ({ code, stdout, stderr: "" });
     if (command === "kill" && args[0] === "-0") return out("", host.dead.has(`${on ?? ""}:${args[1]}`) ? 1 : 0);
     if (args[1]?.includes("@herdr-factory")) return out("\n@herdr-factory\n/j/node\n/j/bin\n/j/app\n/home/j\n");
@@ -25,7 +33,7 @@ const host = globalThis.linkHost = { connect: null, info: INFO, files: {}, ran: 
 const module = (src) => JSON.stringify("data:text/javascript," + encodeURIComponent(src));
 const source = (await readFile(new URL("../link.js", import.meta.url), "utf8"))
   .replace('"websocket"', () => module("export const WebSocket = { connect: (url) => linkHost.connect(url) };"))
-  .replace('"herdr"', () => module(`export const exec = (...a) => linkHost.exec(...a), hc = (args) => exec("hc", args), appHome = () => "/app", home = () => "/home/me",
+  .replace('"herdr"', () => module(`export const exec = (...a) => linkHost.exec(...a), hc = (args) => exec("hc", args), appHome = () => linkHost.sh?.app ?? "/app", home = () => linkHost.sh?.home ?? "/home/me",
     readTextFile = (...a) => linkHost.read(...a), spaces = () => linkHost.spaces, terminals = () => linkHost.terminals;`))
   .replace('"./run-machine.js"', JSON.stringify(new URL("../run-machine.js", import.meta.url).href));
 const { Link } = await import("data:text/javascript," + encodeURIComponent(source));
@@ -188,4 +196,98 @@ test("the same tab in another window joins the bridge that runs for its pane", a
   host.terminals = [terminal("jarvis/t9", "p1"), terminal("t8", "p2"), terminal("t9", "p1")];
   await l.loop(cx);
   assert.deepEqual([host.started, host.urls], [[], ["ws://127.0.0.1:70/?token=own&view=v1"]]);
+});
+
+// ---------- the bridge's packages, through bridge/packages.sh and a fake npm ----------
+
+// A copy of the bridge's folder in a temp folder, with a fake `npm` that writes package `dep` at the lockfile's version.
+async function bridgeHere({ withScript = true } = {}) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "link-packages-")));
+  const app = join(root, "app"), bridge = join(app, "mods/acp-view/bridge"), fake = join(root, "fake");
+  await mkdir(bridge, { recursive: true });
+  await mkdir(fake);
+  await writeFile(join(fake, "npm"), String.raw`#!/bin/sh
+echo "$*" >>"$FAKE/calls"
+if [ "$(cat "$FAKE/mode" 2>/dev/null)" = fail ]; then printf 'npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/nope\n' >&2; exit 1; fi
+mkdir -p node_modules/dep node_modules/@resvg/resvg-js
+printf 'module.exports = {};' >node_modules/@resvg/resvg-js/index.js
+sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package-lock.json | head -n 1 >node_modules/dep/version
+`, { mode: 0o755 });
+  if (withScript) await copyFile(new URL("../bridge/packages.sh", import.meta.url), join(bridge, "packages.sh"));
+  await writeFile(join(bridge, "package.json"), "{}");
+  const t = {
+    root, bridge, fake,
+    lock: (v) => writeFile(join(bridge, "package-lock.json"), `{"packages":{"node_modules/dep":{"version": "${v}"}}}\n`),
+    mode: (m) => writeFile(join(fake, "mode"), m),
+    calls: async () => (await readFile(join(fake, "calls"), "utf8").catch(() => "")).split("\n").filter(Boolean).length,
+    version: () => readFile(join(bridge, "node_modules/dep/version"), "utf8").then((s) => s.trim(), () => null),
+  };
+  await t.lock(1);
+  host.sh = { app, home: join(root, "home"), env: { ...process.env, PATH: fake + delimiter + process.env.PATH, FAKE: fake } };
+  return t;
+}
+const leave = async (t) => { host.sh = null; await rm(t.root, { recursive: true, force: true }); };
+
+test("an update of the lockfile is installed before the next bridge starts", async () => {
+  const t = await bridgeHere();
+  try {
+    const seen = [], gaveUp = [];
+    for (const v of [1, 2]) {
+      await t.lock(v);
+      const { l } = far({ machine: null, tab: null });
+      const base = host.hc;
+      host.hc = (on, args) => { seen.push(readFileSync(join(t.bridge, "node_modules/dep/version"), "utf8").trim()); return base(on, args); }; // what the bridge would load
+      let naps = 0;
+      await l.loop({ ...cx, sleep: async () => { if (++naps > 20) { gaveUp.push(l.error); l.stopped = true; } } }); // a pane that can't start fails here, it doesn't retry for ever
+    }
+    assert.deepEqual([gaveUp, seen, await t.calls()], [[], ["1", "2"], 2]);
+  } finally { await leave(t); }
+});
+
+test("a bridge whose packages can't be installed says why, and starts when they can", async () => {
+  const t = await bridgeHere();
+  try {
+    { // the packages of the first lockfile, and a bridge that went live on them: a regression fails here, it doesn't retry for ever
+      const { l } = far({ machine: null, tab: null }), states = [];
+      l.onState = (state) => states.push(state);
+      let naps = 0;
+      await l.loop({ ...cx, sleep: async () => { if (++naps > 20) l.stopped = true; } });
+      assert.deepEqual([host.started.length, states.at(-1)], [1, "live"], String(l.error)); // hc was called, and the pane is connected
+    }
+    await t.lock(2);
+    await t.mode("fail");
+    const { l } = far({ machine: null, tab: null }), states = [], errors = new Set();
+    l.onState = (state) => { states.push(state); errors.add(l.error); };
+    let naps = 0, installs = 0, gaveUp = null;
+    await l.loop({ ...cx, sleep: async () => {
+      errors.add(l.error);
+      if (naps > 40) { gaveUp = l.error ?? "no error"; l.stopped = true; return; } // the packages never came
+      if (++naps < 6) return;
+      installs = await t.calls();
+      assert.deepEqual(host.started, [], "nothing started with the old packages");
+      await t.mode("ok");
+    } });
+    assert.equal(gaveUp, null);
+    assert.deepEqual([...errors].filter(Boolean).map((e) => /E404 404 Not Found/.test(e) && e.includes("npm.log")), [true]);
+    assert.deepEqual(states.filter((s, i) => s !== states[i - 1]), ["starting", "error", "live"], "the reason stays on screen");
+    assert.equal(installs, 1 + 6, "one try for each pass, and the limit of four starts doesn't end them");
+    assert.equal(await t.version(), "2");
+    assert.equal(host.started.length, 1);
+  } finally { await leave(t); }
+});
+
+test("a computer whose herdr-factory has no packages.sh says to update it", async () => {
+  const t = await bridgeHere({ withScript: false });
+  try {
+    const { l } = far({ machine: null, tab: null });
+    await l.loop({ ...cx, sleep: async () => { l.stopped = true; } });
+    assert.equal(l.error, "herdr-factory is older than this one: update it");
+  } finally { await leave(t); }
+});
+
+test("in a space of jarvis the packages are made ready there", async () => {
+  const { l } = far();
+  await l.loop(cx);
+  const [on, command, , shell, , , , state, dir] = host.ran.find((ran) => ran.some((a) => String(a).includes("packages.sh"))) ?? [];
+  assert.deepEqual([on, command, shell, state, dir], ["jarvis", "env", "sh", "/home/j/.local/state/herdr-acp-view", "/j/app/mods/acp-view/bridge"]);
 });

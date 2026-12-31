@@ -243,8 +243,8 @@ changing one, restart Herdr (the terminals keep running).
   sub-agents nested, and a click focuses the ACP pane (or peeks at the
   bridge when the pane is gone). The header's hc chip peeks at it too. The folder is the focused pane's, else a
   terminal's in that tab or space (space folders can be stale).
-- Pinned: `@agentclientprotocol/claude-agent-acp@0.119.2`. Update in `bridge/package.json` and its lockfile, run `npm run build`, then `npm install` in `dist/mods/acp-view/bridge`: the
-  build copies the bridge and keeps the packages installed there, and never reinstalls them.
+- Pinned: `@agentclientprotocol/claude-agent-acp@0.119.2`. Update in `bridge/package.json`, run `npm install --package-lock-only` there, then `npm run build` in the repository; the next pane that starts installs them, and the panes that run keep theirs.
+- Packages: in `dist/mods/acp-view/`, where Herdr runs the bridge from (a build keeps them), `bridge/node_modules` is a link to `bridge/.packages/<time>-<pid>/node_modules`, a folder that one `npm ci` made (`bridge/packages.sh`, run at every start). An old folder stays while a bridge runs from it and goes at the next start after that. A failed install shows npm's reason in the pane, which tries again every few seconds; the full output is `bridge/.packages/npm.log`. To start over by hand, close the Claude (ACP) panes and remove `bridge/node_modules` and `bridge/.packages`.
 - Claude Code: the bridge runs your installed `claude` (`CLAUDE_CODE_EXECUTABLE` if set,
   else `claude` on `PATH`, else `~/.local/bin/claude`), so it updates with `claude update`.
   Without one, the adapter uses the CLI bundled with its SDK. The adapter needs Claude

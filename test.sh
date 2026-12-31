@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs every test of this repository, in groups at the same time, as the pull request check does.
 # Needs Node.js 22.15 or later with npm, git, ripgrep, flock (util-linux) and inotify-tools (the watch test); no Herdr.
-# The root's packages (Rolldown) are installed here when they aren't, as are acp-view's bridge's. herdr-explorer has stubs
-# of its own to load first. The build tests run in copies of the checkout: this one's dist/ is never written.
+# The root's packages (Rolldown) are installed here when they aren't, as are acp-view's bridge's when they aren't its
+# lockfile's. herdr-explorer has stubs of its own to load first. The build tests run in copies of the checkout: this one's
+# dist/ is never written.
 # Don't run it as root: a test takes away the right to read a file, which root keeps.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
@@ -14,11 +15,16 @@ unset GH_TOKEN GITHUB_TOKEN # a test checks logins without them
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 
+# The bridge's packages are made ready before any group starts: a group that reads this checkout (the
+# install test of main) must not see them arrive.
+packages=0
+sh mods/acp-view/bridge/packages.sh >"$logs/packages" 2>&1 || packages=1
+
 main() { node --test mods/{agent-usage,factory,issues,runs,subagents}/test/*.test.mjs tests/port-forward/*.test.mjs; }
 build() { node --test tests/build/*.test.mjs; }
 explorer() { cd mods/herdr-explorer && node --import ./test/hooks.mjs --test test/*.test.mjs; }
 acp() {
-  [ -d mods/acp-view/bridge/node_modules ] || npm ci --ignore-scripts --no-audit --no-fund --prefix mods/acp-view/bridge || return
+  [ "$packages" = 0 ] || { cat "$logs/packages"; cat mods/acp-view/bridge/.packages/npm.log 2>/dev/null; return 1; }
   node --test mods/acp-view/test/*.test.mjs
 }
 

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkout } from "../checkout.mjs";
@@ -203,6 +203,23 @@ test("build: nothing is copied from a hidden folder", async (t) => {
   }
   assert.equal(build(c).status, 0);
   assert.deepEqual((await readdir(join(c.repo, "dist/mods/issues"), { recursive: true })).filter((f) => /(^|\/)\./.test(f)), []);
+});
+
+test("build: the bridge's packages, node_modules as a link into .packages, are not copied from mods/ and stay in dist/", async (t) => {
+  const c = await checkout(t), bridge = (root) => join(c.repo, root, "acp-view/bridge");
+  const install = async (root) => { // as mods/acp-view/bridge/packages.sh leaves them
+    await mkdir(join(bridge(root), ".packages/1/node_modules/dep"), { recursive: true });
+    await symlink(".packages/1/node_modules", join(bridge(root), "node_modules"));
+  };
+  await install("mods");
+  let r = build(c);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual((await readdir(bridge("dist/mods"))).filter((f) => /^(node_modules|\.packages)$/.test(f)), []);
+  await install("dist/mods");
+  await edit(c, "mods/acp-view/bridge/package-lock.json", (s) => s + "\n");
+  r = build(c);
+  assert.deepEqual([r.status, r.stdout], [0, "built acp-view\n"], r.stderr);
+  assert.ok(await exists(join(bridge("dist/mods"), "node_modules/dep")));
 });
 
 test("build: a name with no files changes nothing, not even the manifest", async (t) => {

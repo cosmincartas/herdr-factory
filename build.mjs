@@ -28,8 +28,9 @@ const readdirOr = (dir, lenient) => { try { return readdirSync(dir, { withFileTy
 function* walk(dir, at = "", lenient = false) {
   for (const e of readdirOr(join(dir, at), lenient)) {
     const rel = at ? at + "/" + e.name : e.name;
+    if (e.name === "node_modules") continue; // a folder, or the link to one that acp-view/bridge/packages.sh makes
     if (!e.isDirectory()) yield rel;
-    else if (e.name !== "node_modules" && !e.name.startsWith(".")) yield* walk(dir, rel, lenient);
+    else if (!e.name.startsWith(".")) yield* walk(dir, rel, lenient);
   }
 }
 

@@ -44,12 +44,14 @@ build() {
 build
 
 inotifywait -mrq -e close_write,moved_to,moved_from,create,delete \
-  --exclude '/(node_modules|\.git)/' --format '%w%f' "$repo/layouts" "$repo/mods" |
+  --exclude '/(node_modules|\.git|\.packages)(/|$)' --format '%w%f' "$repo/layouts" "$repo/mods" |
 while read -r path; do
   declare -A mods=()
   while :; do
     rel="${path#"$repo"/}"
-    case "$rel" in
+    # What an install makes, the folders themselves included, isn't a change of the mod.
+    case "$rel/" in
+      */node_modules/*|*/.packages/*|*/.git/*) ;;
       mods/*)    name="${rel#mods/}"; mods["${name%%/*}"]=1 ;;
       layouts/*) if [ -L "$home/$rel" ]; then reload "$rel"; fi ;;
     esac

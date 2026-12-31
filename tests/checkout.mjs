@@ -27,7 +27,7 @@ export async function checkout(t, { packages = true } = {}) {
   await symlink(process.execPath, join(bin, "node"));
   await cp(source, repo, { recursive: true, filter: (from) => {
     const rel = from.slice(source.length + 1); // "" for the checkout itself
-    return !rel || (COPIED.includes(rel.split("/")[0]) && !/(^|\/)(node_modules|gpui-kit\.d\.ts)$/.test(rel));
+    return !rel || (COPIED.includes(rel.split("/")[0]) && !/(^|\/)(node_modules|\.packages|gpui-kit\.d\.ts)$/.test(rel));
   } });
   if (packages) await symlink(join(source, "node_modules"), join(repo, "node_modules"));
   const log = join(root, "npm.log"), env = { ...process.env, PATH: bin + ":" + process.env.PATH, NPM_LOG: log, NPM_MODULES: join(source, "node_modules") };
