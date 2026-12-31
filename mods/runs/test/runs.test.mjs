@@ -33,7 +33,7 @@ async function world(t) {
 
 test("runbooks: every one loads, and its brief has no gaps", async () => {
   const all = await loadRunbooks();
-  assert.deepEqual(all.map((r) => [r.name, r.error]), [["bug", undefined], ["docs", undefined], ["feature", undefined], ["investigate", undefined]]);
+  assert.deepEqual(all.map((r) => [r.name, r.error]), [["bug", undefined], ["docs", undefined], ["feature", undefined], ["hunt", undefined], ["investigate", undefined]]);
   assert.equal(all.filter((r) => r.default).length, 1);
   const facts = Object.fromEntries(["run", "dir", "ref", "url", "task", "code", "worktree", "branch", "base"].map((k) => [k, "<" + k + ">"]));
   for (const r of all) assert.ok(!(await brief(r, facts)).includes("{{"));
@@ -46,7 +46,7 @@ test("runbooks: a stage without its section is refused", () => {
 });
 
 test("runbooks: what a branch starts with", async () => {
-  assert.deepEqual((await loadRunbooks()).map((r) => [r.name, r.branch]), [["bug", "fix"], ["docs", "docs"], ["feature", "feat"], ["investigate", "chore"]]);
+  assert.deepEqual((await loadRunbooks()).map((r) => [r.name, r.branch]), [["bug", "fix"], ["docs", "docs"], ["feature", "feat"], ["hunt", "chore"], ["investigate", "chore"]]);
   const parse = (line) => parseRunbook(`---\nname: x\n${line}stages: a\n---\n## a\n`).branch;
   assert.equal(parse(""), "feat");
   assert.equal(parse("branch: perf\n"), "perf");
@@ -72,6 +72,8 @@ test("suggest: labels and type first, then the title, else the default", async (
   assert.equal(s("Story", [], "Something"), "feature");
   assert.equal(s(null, ["documentation"], "Fix the guide"), "docs");
   assert.equal(s("Spike", [], "Payments"), "investigate");
+  assert.equal(s("Task", [], "Find bugs with random scenarios"), "hunt");
+  assert.equal(s("Task", [], "Fix two bugs in the login"), "bug");
   assert.equal(s(null, ["FE"], "Zebra"), "feature");
 });
 
@@ -147,9 +149,10 @@ test("project: an issue that left the project's list says to refresh", async (t)
 
 test("project: the branch and folder shown are the ones made, plain and numbered, for every runbook", async (t) => {
   const w = await project(t);
-  for (const name of ["bug", "docs", "feature", "investigate"]) {
-    const branch = { bug: "fix", docs: "docs", feature: "feat", investigate: "chore" }[name] + "/" + NAME;
-    for (const want of [branch, branch + "-2"]) {
+  for (const name of ["bug", "docs", "feature", "hunt", "investigate"]) {
+    const branch = { bug: "fix", docs: "docs", feature: "feat", hunt: "chore", investigate: "chore" }[name] + "/" + NAME;
+    const first = name === "investigate" ? 3 : 1; // hunt's two have the same prefix
+    for (const want of [first, first + 1].map((n) => (n === 1 ? branch : `${branch}-${n}`))) {
       const shown = (await w.look()).runbooks.find((r) => r.name === name);
       assert.equal(shown.branch, want);
       const run = await start({ key: ISSUE.key, runbook: name, root: w.repo, branch: shown.branch }, w.deps);
@@ -1030,7 +1033,7 @@ const DOC = "# Specs\n\n1. It works.\n";
 
 test("gates: a start keeps the ones that are on, with their instructions; options says which", async (t) => {
   const w = await world(t), shown = async () => (await projectOptions(w.on, w.deps)).runbooks.map((r) => [r.name, r.gates.map((g) => g.on), r.gatesError]);
-  assert.deepEqual(await shown(), [["bug", [false], null], ["docs", [], null], ["feature", [false, false], null], ["investigate", [], null]]);
+  assert.deepEqual(await shown(), [["bug", [false], null], ["docs", [], null], ["feature", [false, false], null], ["hunt", [], null], ["investigate", [], null]]);
   await gatesOn(w, { feature: { plan: true } });
   assert.deepEqual((await projectOptions(w.on, w.deps)).runbooks[2].gates, [{ id: "specs", title: "Specs", on: false }, { id: "plan", title: "Implementation plan", on: true }]);
   const run = await start({ ...w.on, runbook: "feature" }, w.deps), dir = join(w.at.runs, run.id), b = await readFile(join(dir, "brief.md"), "utf8");
@@ -1051,7 +1054,7 @@ test("gates: a file that can't be used refuses a start only for a runbook with g
   assert.equal(found.runbooks[1].gatesError, null);
   for (const runbook of ["feature", "bug"]) await assert.rejects(start({ ...w.on, runbook }, w.deps), /gates\.json can't be used: it isn't JSON/);
   assert.deepEqual([await listRuns(w.at), git(w.repo, "worktree", "list").split("\n").length], [[], 1]);
-  for (const runbook of ["docs", "investigate"]) {
+  for (const runbook of ["docs", "hunt", "investigate"]) {
     const run = await start({ ...w.on, runbook }, w.deps);
     assert.deepEqual(run.gates, []);
     await rm(join(w.at.runs, run.id), { recursive: true });

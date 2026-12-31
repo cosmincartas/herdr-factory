@@ -196,7 +196,7 @@ test("options: only read the folder", async (t) => {
   await rm(join(w.dir, "ran"));
   const index = await stat(join(w.repo, ".git", "index")), before = await readFile(join(w.repo, ".git", "index"));
   const { tree, runbooks, suggested, missing } = await handOptions({ goal: "Fix the crash", worktree: join(w.repo, "new"), space: "sp1" }, w.deps);
-  assert.deepEqual([tree.top, tree.repo, tree.branch, tree.from, tree.isDefault, suggested, missing, runbooks.length], [w.repo, w.repo, "feat", w.from, false, "bug", [], 4]);
+  assert.deepEqual([tree.top, tree.repo, tree.branch, tree.from, tree.isDefault, suggested, missing, runbooks.length], [w.repo, w.repo, "feat", w.from, false, "bug", [], 5]);
   assert.ok(!existsSync(join(w.dir, "ran"))); // nor does it start what the repository names
   const after = await stat(join(w.repo, ".git", "index"));
   assert.deepEqual([after.mtimeMs, after.ino], [index.mtimeMs, index.ino]);

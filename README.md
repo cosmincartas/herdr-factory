@@ -64,7 +64,7 @@ Herdr's `main` layout plus:
 | `mods/subagents/` | **Subagents** window: lists, adds and edits the templates `hc run` can start; see its README |
 | `mods/issues/` | **New space** dialog, and the issue connectors of the Factory: OAuth logins, one issue format for GitHub and Jira; see its README |
 | `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, the **Hand to the factory** window, and the helper that starts an orchestrator on an issue or a goal; see its README |
-| `skills/runbooks/` | What the agents do per scenario: bug, feature, docs, investigate; also the `runbooks` skill, for the same work without the Factory; see its README |
+| `skills/runbooks/` | What the agents do per scenario: bug, feature, docs, investigate, hunt; also the `runbooks` skill, for the same work without the Factory; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
 | `build.mjs`, `dist/` | The build: each mod of `mods/` goes to `dist/mods/<name>/`, which Herdr runs; git ignores `dist/`. See [AGENTS.md](AGENTS.md), which also has the structure of the code |
 

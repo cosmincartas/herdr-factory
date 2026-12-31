@@ -38,7 +38,7 @@ test("gates: a file that can't be used is said, refuses the runbooks with gates,
     assert.ok(parseGates(text).error, text);
     await put(file, text);
     for (const name of ["feature", "bug"]) await assert.rejects(gatesFor(byName(name), file), /gates\.json can't be used: .*Fix it or move it away; until then nothing is written to it\.$/);
-    for (const name of ["docs", "investigate"]) assert.deepEqual(await gatesFor(byName(name), file), []);
+    for (const name of ["docs", "hunt", "investigate"]) assert.deepEqual(await gatesFor(byName(name), file), []);
     await assert.rejects(setGate(byName("feature"), "plan", true, file), /can't be used/);
     assert.equal(await readFile(file, "utf8"), text);
     const found = await gateSettings(all, file);
@@ -159,10 +159,10 @@ test("instructions: with a flow the brief names every stage and has the text of 
   assert.ok((await brief(byName("investigate"), FACTS)).includes("This runbook changes nothing in the repository: no edits, no commits.\n\nIts stages"));
 });
 
-test("runbooks: the four are read from the repository, and none of them speaks of the Factory", async () => {
+test("runbooks: all are read from the repository, and none of them speaks of the Factory", async () => {
   // Not from where the skill is installed: that may be nowhere, or another checkout.
   assert.equal(FOLDER, join(import.meta.dirname, "../../../skills/runbooks/"));
-  assert.deepEqual(all.map((r) => [r.name, r.error]), [["bug", undefined], ["docs", undefined], ["feature", undefined], ["investigate", undefined]]);
+  assert.deepEqual(all.map((r) => [r.name, r.error]), [["bug", undefined], ["docs", undefined], ["feature", undefined], ["hunt", undefined], ["investigate", undefined]]);
   for (const r of all) {
     const text = await readFile(join(FOLDER, r.name + ".md"), "utf8");
     assert.doesNotMatch(text, /progress|needs-you|\{\{|run folder|`(finish|skipped|working|done|failed)/i, r.name);

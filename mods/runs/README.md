@@ -58,7 +58,7 @@ terminals, those that show its orchestrator included, and the space is a plain o
 
 The orchestrator reports its stages with the run's `progress` script. A runbook's [flow](../../skills/runbooks/README.md#order-and-evidence)
 says in which order they go and what each needs, and a step that doesn't fit is refused: nothing is written, and the
-answer says what is missing and what can be done next. The four runbooks here have one.
+answer says what is missing and what can be done next. The runbooks here all have one.
 
 With a flow the orchestrator sees only the current stages: its brief has the names of all of them and the text of the
 first, `progress` prints the text of each stage that a report unlocks, and `progress instructions` prints those of the
