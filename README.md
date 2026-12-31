@@ -87,7 +87,8 @@ replaces that isn't a link is moved to
 ### On more than one machine
 
 Install it on each machine that should run or show factory runs, at the same version, and connect them with
-`hc machine add`. Each then shows the other's projects and runs, can add and change its projects and start work there: see
+`hc machine add`. Each then shows the other's projects and runs, can add and change its projects and start work there, and opens
+Claude (ACP) in a space of the other one with Claude running there: see [mods/acp-view](mods/acp-view/README.md) and
 [mods/runs/README.md](mods/runs/README.md#runs-on-another-machine).
 
 ### Update
@@ -130,6 +131,7 @@ Some mods also need setup outside this repo:
 `acp-view` needs:
 
 - Node.js; the bridge runs `npm install` in `mods/acp-view/bridge` on its first start.
+- In a space of another machine: this repository installed on both, and an SSH machine as for `port-forward`.
 - Its Claude Code `SessionStart` hook in `~/.claude/settings.json`, which marks
   sessions that are open in a terminal:
 

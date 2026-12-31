@@ -73,7 +73,13 @@ test("plain: Claude (ACP) gets a space first, then its tab there, and only then 
   assert.deepEqual(w.execs.at(-1).slice(0, 2), ["herdr-app", ["do", "space.new", '{"folder":"/w/shop","machine":"","focus":true}']]);
   assert.deepEqual(w.log.map(([name]) => name), ["tab.new", "close"]);
   const { props, ...tab } = w.log[0][1];
-  assert.deepEqual([tab, props.cwd, props.adoptTab], [{ name: "Claude (ACP)", space: "s5", mod: "acp-view" }, "/w/shop", true]);
+  assert.deepEqual([tab, props.cwd, props.machine, props.adoptTab], [{ name: "Claude (ACP)", space: "s5", mod: "acp-view" }, "/w/shop", null, true]);
+
+  const far = await world({ machine: "vps" }, VPS); far.made = '{"space":"s7"}'; await far.see();
+  await far.click("what-acp"); await far.click("create"); await far.press("enter"); // looked at first
+  assert.deepEqual(far.execs.find(([cmd]) => cmd === "herdr-app")[1][2], '{"folder":"/home/them","machine":"vps","focus":true}');
+  const there = far.log.find(([name]) => name === "tab.new")[1];
+  assert.deepEqual([there.space, there.props.cwd, there.props.machine], ["vps/s7", "/home/them", "vps"]);
 
   const bad = await world({}); await bad.see(); bad.made = '{"error":"no window"}';
   await bad.click("what-acp"); has(await bad.click("create"), "Couldn't open the space: no window");
@@ -129,7 +135,7 @@ test("while a space is being made, neither Escape nor From an issue… closes th
 const VPS = { machines: [{ name: "vps", state: "connected" }], git: { ":/trees/fix": "/w/shop", ":/w/api": "/w/api", ":/notes": null, "vps:/home/them": null, "vps:/srv/a b": "/srv/a b" } };
 test("plain: another machine's folder is typed and looked at there, without a shell", async () => {
   const w = await world({ machine: "vps" }, VPS), el = await w.see();
-  has(el, "Folder on vps", "this computer only");
+  has(el, "Folder on vps");
   await w.press("enter"); // its home folder, as the + of a machine did
   assert.deepEqual(w.log[0], ["space.new", { folder: "/home/them", machine: "vps" }]);
   assert.deepEqual(gitOn(w, "vps").map(([cmd]) => cmd), ["sh", "git"]);

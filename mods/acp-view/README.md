@@ -8,6 +8,13 @@ folder, a new one or any earlier Claude Code session there.
 acp-view pane (GPUI mod) ──WebSocket (127.0.0.1, token)──▶ bridge/bridge.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
 ```
 
+Claude and its bridge run on the machine of the pane's space. In a space of another machine:
+
+```
+here:    acp-view pane ──WebSocket (127.0.0.1, token)──▶ bridge/relay.mjs ══ssh -W══╗
+there:   ╚══▶ bridge/bridge.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
+```
+
 ## Use it
 
 `ctrl-shift-a` (`"ctrl-shift-a": "mod.open:acp-view"` in `keys.json`, `global`) splits
@@ -174,6 +181,23 @@ Files: bridge info (`pid`, `port`, `token`) and logs in `~/.local/state/herdr-ac
 pictures in `~/.config/herdr-app/mods/acp-view-assets/` (content-named, safe to delete).
 `bridge/sessions.mjs CWD` prints the session list the picker shows.
 
+## In a space of another machine
+
+**Claude (ACP)** in the + menu, `ctrl-shift-a` and New space start Claude on the machine of the space you are in, for
+example `jarvis` in a space of `jarvis` that you see on your laptop: its files, its `claude` and login, its sessions,
+and an hc address there (`jarvis/t5`), so sub-agents run there too. The header shows the machine before the folder.
+
+It needs herdr-factory on both machines, at the same version, and what `port-forward` needs: an SSH machine from
+`hc machine ls`, with key or agent authentication, a known host key, and TCP forwarding allowed by its SSH server.
+
+- Herdr draws a mod in the window that shows it, so the pane itself always runs here. A relay (`bridge/relay.mjs`, in an
+  hc terminal here without a pane, label `acp-view.relay`) passes its connection on through `ssh -W`. It ends
+  a minute after its last view.
+- While the machine can't be reached the pane says so and tries again; it doesn't start another bridge. Claude goes on
+  there: a turn is finished, and after 30 minutes without a view an idle bridge ends. The pane then resumes the session.
+- Pictures are copied here as the messages that name them come in. Images you attach are sent along, at most 20 MB per message.
+- Each window that shows the tab, such as Herdr on `jarvis` itself, joins the same bridge (label `acp-view.pane`).
+
 ## Fonts
 
 `fonts/` has the two that Herdr lacks. It loads them at app start, so after adding or
@@ -189,8 +213,9 @@ changing one, restart Herdr (the terminals keep running).
 
 ## Limits
 
-- Local only: the bridge and transcripts are on this computer. The key refuses
-  a focused pane on another machine.
+- A machine added with `--via` has no SSH address, so Claude (ACP) can't be shown from there.
+- Two windows that show the same pane share its session, but **+ New** and **Sessions** in one aren't
+  followed by the other: it may resume the earlier session in a bridge of its own.
 - Nothing locks a terminal running the same session (see the warning above).
 - Herdr places the bridge's terminal pane in the tab itself; the mod doesn't
   choose where. Adoption turns on core keep, so a bridge killed by a signal

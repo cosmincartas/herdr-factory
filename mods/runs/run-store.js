@@ -4,6 +4,7 @@
 // connection, and everything about such a run is done there: its id is `jarvis/<id>` (see run-state.js). Edit it in mods/runs: other mods hold exact copies (see run-state.js).
 
 import { appHome, exec, home, machines, notify, terminals, watchFolder, window } from "herdr";
+import { askPlace } from "./run-machine.js";
 import { bareOf, currentStage, machineOf, runFrom, settled, toEnd, toTell } from "./run-state.js";
 
 const FOLDER = () => home() + "/.local/state/herdr-factory/runs";
@@ -104,21 +105,10 @@ export async function nodePath() {
   throw new Error("node not found on PATH or in your login shell");
 }
 
-// Prints, after a line of its own (an rc file can print too): node, PATH, the app's folder and the home folder.
-const PLACE = 'n=$(command -v node) && command -v hc >/dev/null && printf "\\n@herdr-factory\\n%s\\n%s\\n%s\\n%s\\n" "$n" "$PATH" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}" "$HOME"';
-
-/** Where things are on another machine: { node, path, app, home }. Its login shell is asked once, as in nodePath. */
+/** Where things are on another machine: { node, path, app, home }. Asked once. */
 export async function placeOn(machine) {
   const m = farOf(machine);
-  if (m.place) return m.place;
-  let why = "", answered = false;
-  for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {
-    const r = await exec(shell, [flags, PLACE], { on: machine, timeout: 15000 }).catch((e) => { why ||= e.message; return null; });
-    const [node, path, app, home] = r?.stdout.split("\n@herdr-factory\n")[1]?.split("\n") ?? [];
-    if (r?.code === 0 && node?.startsWith("/")) return (m.place = { node, path, app, home });
-    answered ||= Boolean(r);
-  }
-  throw Object.assign(new Error(answered ? `node and hc weren't found on ${machine}, on PATH or in its login shell` : why || `Couldn't reach ${machine}`), { missing: answered });
+  return (m.place ??= await askPlace(exec, machine));
 }
 
 /** What runs a script of the app's folder (`file`: its path in there) with node, here or on a machine: [program, …arguments]. */

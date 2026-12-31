@@ -4,7 +4,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
-import { helpersFolded, viewed } from "./run-state.js";
+import { helpersFolded, idOn, machineOf, viewed } from "./run-state.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -19,7 +19,7 @@ function detachedAcp(all, have) {
   const sps = spaces(), ps = panes(), f = focused();
   const out = [];
   for (const t of all) {
-    const tabId = t.labels?.["acp-view.tab"];
+    const tabId = idOn(machineOf(t.address), t.labels?.["acp-view.tab"]); // a label has the id its own machine knows
     if (!tabId || t.state !== "live" || have.has(t.address)) continue;
     const space = sps.find(s => s.tabs.some(x => x.id === tabId));
     if (!space) continue;

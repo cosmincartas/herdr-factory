@@ -90,9 +90,9 @@ export function whereChoices(git) {
 }
 
 /** What the space can start with: [{ id, label, off, argv? }]. `agents`: knownAgents of that machine. */
-export const whatChoices = (machine, agents) => [
+export const whatChoices = (agents) => [
   { id: "terminal", label: "Terminal", off: null },
-  { id: "acp", label: "Claude (ACP)", off: machine ? "this computer only" : null },
+  { id: "acp", label: "Claude (ACP)", off: null },
   ...(agents ?? []).filter((a) => a.installed).map((a) => ({ id: "agent:" + a.key, label: a.name, off: null, argv: a.run })),
 ];
 
@@ -100,12 +100,12 @@ export const whatChoices = (machine, agents) => [
 export const usable = (choices, id) => choices.find((c) => c.id === id && !c.off) ?? choices.find((c) => !c.off);
 
 /**
- * What Create does: { overlay } hands over to another dialog, { acp: folder } makes a space with
+ * What Create does: { overlay } hands over to another dialog, { acp: [folder, machine] } makes a space with
  * Claude (ACP), { command, args } runs a command. `where` and `what`: a choice of each list.
  */
 export function plan({ machine, folder, where, what }) {
   const argv = what.argv ? { argv: what.argv } : {};
-  if (where.id === "folder") return what.id === "acp" ? { acp: folder } : { command: "space.new", args: { folder, machine: machine ?? "", ...argv } };
+  if (where.id === "folder") return what.id === "acp" ? { acp: [folder, machine ?? null] } : { command: "space.new", args: { folder, machine: machine ?? "", ...argv } };
   return { overlay: { mod: "factory-worktree", kind: "dialog", width: 460, height: 420, props: {
     folder, machine: machine ?? null, action: "new", ...argv, ...(what.id === "acp" ? { acp: true } : {}), ...(where.id === "branch" ? { existing: true } : {}),
   } } };

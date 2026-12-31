@@ -19,7 +19,7 @@ Pick three things and press `Enter`; no issue and no runbook involved.
   folder there).
 - **Where:** the folder itself; a **new worktree**, or an **existing branch** in a worktree of its own, which go on in the
   worktree dialog. A folder that git doesn't know can only be opened as it is.
-- **Open with:** a terminal, Claude (ACP) (this computer only; the space gets a terminal tab first), or an agent
+- **Open with:** a terminal, Claude (ACP) (the space gets a terminal tab first), or an agent
   installed on that machine.
 
 `↑`/`↓` choose, `←`/`→` go to the next list. A machine that can't be reached is grey and says why. Herdr reconnects by

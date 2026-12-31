@@ -70,9 +70,9 @@ export default class NewMenu extends View {
         // Like ctrl-shift-a: the focused pane's folder, then a terminal's in its tab,
         // then one in this space; the space's own folder can be stale.
         const all = panes(), f = all.find(p => p.focused), inSpace = new Set(space?.tabs?.map(t => t.id) ?? []);
-        const cwd = f?.cwd || all.find(p => p.tab === f?.tab && p.cwd)?.cwd || all.find(p => inSpace.has(p.tab) && p.cwd)?.cwd || space?.folder || undefined;
-        run("tab.new", { name: "Claude (ACP)", space: space?.id, mod: "acp-view", props: { id: newId(), cwd, adoptTab: true } });
-      }, space?.machine ? "this computer only" : "", !space?.machine))
+        const cwd = f?.cwd || all.find(p => p.tab === f?.tab && p.cwd)?.cwd || all.find(p => inSpace.has(p.tab) && p.cwd)?.cwd || space?.folder || null;
+        run("tab.new", { name: "Claude (ACP)", space: space?.id, mod: "acp-view", props: { id: newId(), cwd, machine: space?.machine ?? null, adoptTab: true } });
+      }))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
           () => run("tab.new", { name: a.name, space: space?.id, argv: a.run }), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))
