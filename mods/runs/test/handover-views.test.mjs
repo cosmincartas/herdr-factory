@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
-const { default: Runs } = await import("../main.js");
+const { default: Runs } = await import("../main.ts");
 const { SidebarMenu } = await import("../../factory-side/menus.js");
 const { SpaceList } = await import("../../factory-side/spaces.js");
 const STORE = Symbol.for("herdr-factory.runs.v1"), DRAFTS = Symbol.for("herdr-factory.handover.v1");

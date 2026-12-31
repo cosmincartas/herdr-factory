@@ -45,9 +45,33 @@ test("build: a mod's built files import only its own folder and Herdr's modules;
     }
   }
   assert.ok(checked > 40, "found the imports (" + checked + ")");
-  for (const [name, shared] of [["acp-view", "shared/runs/machine.js"], ["herdr-explorer", "router.js"], ["port-forward", "forward.js"]]) {
+  for (const [name, shared] of [["acp-view", "shared/runs/machine.js"], ["herdr-explorer", "data/router.js"], ["port-forward", "forward.js"]]) {
     assert.equal(manifest[name].filter((f) => f.split("/").pop() === shared.split("/").pop()).length, 1, name + " has " + shared + " once");
     for (const entry of ["main.js", "link.js"]) assert.ok(imports(await read(c, "dist/mods/" + name + "/" + entry)).includes("./" + shared), name + "/" + entry);
+  }
+});
+
+test("build: main.ts and link.ts are entries, built as main.js and link.js without their types; no .ts file reaches dist/", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, "mods/typed", path);
+  await mkdir(at("data"), { recursive: true });
+  await writeFile(at("mod.json"), "{}\n");
+  await writeFile(at("data/say.ts"), "export const say = (what: string): string => what;\n");
+  for (const entry of ["main", "link"]) await writeFile(at(entry + ".ts"), 'import { say } from "./data/say.ts";\nexport const ' + entry + ": string = say(\"" + entry + '");\n');
+  const r = build(c);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual((await readdir(join(c.repo, "dist/mods/typed"), { recursive: true })).sort(), ["data", "data/say.js", "link.js", "main.js", "mod.json"]);
+  assert.doesNotMatch(await read(c, "dist/mods/typed/main.js"), /: string/);
+  for (const name of ["typed", "herdr-explorer"]) {
+    assert.deepEqual((await readdir(join(c.repo, "dist/mods", name), { recursive: true })).filter((f) => f.endsWith(".ts")), [], name);
+  }
+  const before = await tree(join(c.repo, "dist"));
+  for (const entry of ["main", "link"]) {
+    await writeFile(at(entry + ".js"), "export {};\n");
+    const both = build(c);
+    assert.notEqual(both.status, 0, entry);
+    assert.match(both.stderr, new RegExp("typed has both " + entry + "\\.js and " + entry + "\\.ts"));
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, "dist is as before");
+    await rm(at(entry + ".js"));
   }
 });
 
@@ -193,6 +217,34 @@ test("build: with any umask, a build that changes nothing changes nothing", asyn
   assert.equal(run().status, 0);
   const before = await tree(dist), again = run();
   assert.deepEqual([again.status, again.stdout, await tree(dist)], [0, "", before]);
+});
+
+test("build: main.ts is built to main.js, and no .ts file of a mod is copied, apart from what other programs run", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, path);
+  for (const dir of ["mods/typed/logic", "mods/typed/hooks"]) await mkdir(at(dir), { recursive: true });
+  await writeFile(at("mods/typed/main.ts"), 'import type { Name } from "./logic/types.ts";\nimport { greet } from "./logic/greet.ts";\nconst name: Name = "typed";\nglobalThis.greeting = greet(name);\n');
+  await writeFile(at("mods/typed/logic/greet.ts"), "export const greet = (name: string): string => `hello ${name}`;\n");
+  await writeFile(at("mods/typed/logic/types.ts"), "export type Name = string;\n");
+  await writeFile(at("mods/typed/hooks/register.ts"), "export const hook: number = 1;\n");
+  const r = build(c, "typed");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual((await readdir(at("dist/mods/typed"), { recursive: true })).sort(), ["hooks", "hooks/register.ts", "main.js"]);
+  delete globalThis.greeting;
+  await import(pathToFileURL(at("dist/mods/typed/main.js")));
+  assert.equal(globalThis.greeting, "hello typed");
+});
+
+test("build: a mod with a .js and a .ts of one entry fails and changes nothing", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist");
+  for (const [mod, entry] of [["runs", "main"], ["acp-view", "link"]]) {
+    const other = join(c.repo, "mods", mod, entry + (mod === "runs" ? ".js" : ".ts"));
+    await writeFile(other, "export {};\n");
+    const before = await tree(dist), r = build(c);
+    assert.notEqual(r.status, 0, entry);
+    assert.ok(r.stderr.includes(`${mod} has both ${entry}.js and ${entry}.ts: keep one`), r.stderr);
+    assert.deepEqual(await tree(dist), before, entry);
+    await rm(other);
+  }
 });
 
 test("build: nothing is copied from a hidden folder", async (t) => {

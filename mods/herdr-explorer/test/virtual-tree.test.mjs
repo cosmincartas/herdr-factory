@@ -7,15 +7,15 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { onExec, reset, state } from "herdr";
-import Explorer from "../main.js";
-import { createCx, flush } from "./stubs/cx.mjs";
-import { callsNamed, resetUi, VirtualListScrollHandle } from "./stubs/ui.mjs";
+import { all, called, constructed, host, lists, onExec, says, settle } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { default: Explorer } = await import("../main.ts");
+const { VirtualListScrollHandle } = await import("gpui-base");
 
 beforeEach(() => {
-  reset();
-  resetUi();
-  localStorage.clear();
+  scriptedHost();
 });
 
 const ROW_H = 24;
@@ -25,8 +25,8 @@ const flat = n => Array.from({ length: n }, (_, i) => ({ name: `file-${String(i)
 
 /** A seeded Explorer: checking() stops init before the timers and the folder watch start. */
 function seededExplorer({ entries = [["", []]], open = [] } = {}) {
-  state.checking = () => true;
-  const cx = createCx();
+  host.checking = () => true;
+  const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
   explorer.root = "/repo";
@@ -36,38 +36,28 @@ function seededExplorer({ entries = [["", []]], open = [] } = {}) {
   return { explorer, cx };
 }
 
-/** Renders once and returns the v_virtual_list calls it made. */
+/** Renders once and returns the tree's virtual lists: every one that render constructs is in the tree. */
 function render(explorer, cx) {
-  resetUi();
-  explorer.render(cx);
-  return callsNamed("v_virtual_list");
+  let tree;
+  const built = constructed(() => { tree = explorer.render(cx); }).filter(el => el.fake.tag === "vlist");
+  assert.deepEqual(built, lists(tree), "render builds no list that it leaves out");
+  return built;
 }
 
 /** The id a row element was built with. */
-const idOf = el => el.calls.find(c => c.name === "id")?.args[0];
+const idOf = el => called(el, "id")?.[0];
 
 /** The key down a test sends to the view. */
 const key = (explorer, cx, k) => explorer.key({ keystroke: k, key_char: k }, cx);
 
 /** The indices passed to the tree's (or Find files') scroll handle, in order. */
-const scrolls = handle => handle.calls.filter(c => c.name === "scroll_to_item").map(c => c.args[0]);
+const scrolls = handle => handle.calls.filter(([name]) => name === "scroll_to_item").map(([, index]) => index);
 
 /** The scroll handle a recorded virtual list is bound to (via track_scroll), or undefined. */
-const tracked = list => list.el.calls.find(c => c.name === "track_scroll")?.args[0];
+const tracked = list => called(list, "track_scroll")?.[0];
 
 /** The gw label drawn on a rendered row element, or null. */
-function labelOf(el) {
-  for (const kid of el.kids ?? []) {
-    if (!kid || typeof kid !== "object") continue;
-    if (kid.calls?.some(c => c.name === "font_semibold")) {
-      const text = kid.kids.find(k => typeof k === "string");
-      if (text) return text;
-    }
-    const nested = labelOf(kid);
-    if (nested) return nested;
-  }
-  return null;
-}
+const labelOf = el => all(el).slice(1).filter(x => called(x, "font_semibold")).map(says).find(Boolean) ?? null;
 
 /** `n` Find files rows under one folder, for the Find files list tests. */
 const foundRows = n => Array.from({ length: n }, (_, i) => ({
@@ -80,19 +70,19 @@ const listing = entries => entries.map(e => `${e.dir ? "d" : "f"}\0${e.name}\0`)
 
 test("tree: one v_virtual_list with the row count and row height", () => {
   const { explorer, cx } = seededExplorer({ entries: [["", flat(120)]] });
-  const lists = render(explorer, cx);
-  assert.equal(lists.length, 1, "one v_virtual_list for the tree");
-  assert.equal(lists[0].args[1], 120, "the list's item count is the row count");
-  assert.equal(lists[0].args[2], ROW_H, "rows are 24 px tall");
-  assert.equal(tracked(lists[0]), explorer.scroll, "the list tracks the tree's scroll handle");
+  const vlists = render(explorer, cx);
+  assert.equal(vlists.length, 1, "one v_virtual_list for the tree");
+  assert.equal(vlists[0].fake.args[1], 120, "the list's item count is the row count");
+  assert.equal(vlists[0].fake.args[2], ROW_H, "rows are 24 px tall");
+  assert.equal(tracked(vlists[0]), explorer.scroll, "the list tracks the tree's scroll handle");
   assert.ok(explorer.scroll instanceof VirtualListScrollHandle, "the tree handle is a VirtualListScrollHandle");
 });
 
 test("tree: the renderer returns exactly the rows of the range it is asked for", () => {
   const { explorer, cx } = seededExplorer({ entries: [["", flat(120)]] });
-  const lists = render(explorer, cx);
-  assert.equal(lists.length, 1, "one v_virtual_list for the tree");
-  const [, , , getKey, build] = lists[0].args;
+  const vlists = render(explorer, cx);
+  assert.equal(vlists.length, 1, "one v_virtual_list for the tree");
+  const [, , , getKey, build] = vlists[0].fake.args;
   assert.equal(getKey(3), "file-0003.js", "a row's key is its path");
 
   const els = build({ start: 10, end: 14 }, cx);
@@ -129,7 +119,7 @@ test("tree: refresh drops the cached rows of a folder that went away", async () 
   });
 
   explorer.refresh(cx);
-  await flush();
+  await settle();
   assert.ok(!explorer.open.has("gone"), "the missing folder is closed");
   assert.ok(listed.includes("/repo/slow"), "the refresh is still waiting on the second folder");
   assert.deepEqual(explorer.rows().map(r => r.path),
@@ -137,7 +127,7 @@ test("tree: refresh drops the cached rows of a folder that went away", async () 
     "rows cached from the closed folder are dropped while the refresh is still running");
 
   releaseSlow();
-  await flush();
+  await settle();
 });
 
 test("find: one v_virtual_list with the row count and row height", () => {
@@ -149,14 +139,14 @@ test("find: one v_virtual_list with the row count and row height", () => {
     depth: 1, dir: false, hits: [[2, 3], [4, 5]],
   }));
 
-  const lists = render(explorer, cx);
-  assert.equal(lists.length, 1, "one v_virtual_list for Find files");
-  assert.equal(lists[0].args[1], 90, "the list's item count is the matched row count");
-  assert.equal(lists[0].args[2], ROW_H, "rows are 24 px tall");
-  assert.equal(tracked(lists[0]), explorer.fscroll, "the list tracks the Find files scroll handle");
+  const vlists = render(explorer, cx);
+  assert.equal(vlists.length, 1, "one v_virtual_list for Find files");
+  assert.equal(vlists[0].fake.args[1], 90, "the list's item count is the matched row count");
+  assert.equal(vlists[0].fake.args[2], ROW_H, "rows are 24 px tall");
+  assert.equal(tracked(vlists[0]), explorer.fscroll, "the list tracks the Find files scroll handle");
   assert.ok(explorer.fscroll instanceof VirtualListScrollHandle, "the Find files handle is a VirtualListScrollHandle");
 
-  const [, , , getKey, build] = lists[0].args;
+  const [, , , getKey, build] = vlists[0].fake.args;
   assert.equal(getKey(2), "a/file-0002.ts", "a row's key is its path");
   const els = build({ start: 5, end: 7 }, cx);
   assert.equal(els.length, 2, "the renderer builds only the rows in the range");
@@ -170,9 +160,9 @@ test("tree: on_item_click toggles a folder, opens a file and moves the cursor", 
   });
   const opened = [];
   explorer.router.open = async (path, opts) => { opened.push({ path, focus: opts.focus }); return null; };
-  const lists = render(explorer, cx);
-  assert.equal(lists.length, 1, "one v_virtual_list for the tree");
-  const click = lists[0].el.calls.find(c => c.name === "on_item_click").args[0];
+  const vlists = render(explorer, cx);
+  assert.equal(vlists.length, 1, "one v_virtual_list for the tree");
+  const click = called(vlists[0], "on_item_click")[0];
 
   click("src", cx);
   assert.equal(explorer.cursor, "src", "a click moves the cursor to the row");
@@ -186,7 +176,7 @@ test("tree: on_item_click toggles a folder, opens a file and moves the cursor", 
 
   click("a.js", cx);
   assert.equal(explorer.cursor, "a.js", "clicking a file selects its row");
-  await flush();
+  await settle();
   assert.deepEqual(opened, [{ path: "/repo/a.js", focus: true }],
     "clicking a file opens that file in Helix, focused");
   assert.deepEqual(cx.errors(), [], "opening a file adopts no error");
@@ -203,9 +193,9 @@ test("find: on_item_click folds a folder and selects a file", async () => {
   explorer.buildFiltered();
   const opened = [];
   explorer.router.open = async (path, opts) => { opened.push({ path, focus: opts.focus }); return null; };
-  const lists = render(explorer, cx);
-  assert.equal(lists.length, 1, "one v_virtual_list for Find files");
-  const click = lists[0].el.calls.find(c => c.name === "on_item_click").args[0];
+  const vlists = render(explorer, cx);
+  assert.equal(vlists.length, 1, "one v_virtual_list for Find files");
+  const click = called(vlists[0], "on_item_click")[0];
   assert.deepEqual(explorer.frows.map(r => r.path), ["a", "a/x.ts", "a/y.ts", "b.ts"]);
 
   click("a", cx);
@@ -214,7 +204,7 @@ test("find: on_item_click folds a folder and selects a file", async () => {
 
   click("b.ts", cx);
   assert.equal(explorer.fsel, 1, "clicking a file selects it");
-  await flush();
+  await settle();
   assert.deepEqual(opened, [{ path: "/repo/b.ts", focus: true }],
     "clicking a Find files file opens that file in Helix, focused");
   assert.deepEqual(cx.errors(), [], "opening a file adopts no error");
@@ -255,7 +245,7 @@ test("tree: j, k, gg, ge and reveal scroll the list to the cursor's row", async 
   // Reveal: the file under a closed folder; the folder loads, then the row is scrolled to.
   explorer.runtime = "/run/herdr-explorer";
   const reveal = "term1\t/repo/src/x.js\n";
-  state.readTextFile = path => (String(path).endsWith("/reveal") ? reveal : null);
+  host.readTextFile = path => (String(path).endsWith("/reveal") ? reveal : null);
   await explorer.reveal(cx);
   assert.equal(explorer.cursor, "src/x.js", "reveal selects the file");
   const rows = explorer.rows();
@@ -268,9 +258,9 @@ test("find: the list tracks the Find files handle and j, k, gg, ge reveal the se
   explorer.findQuery = "file";
   explorer.frows = foundRows(120);
 
-  const lists = render(explorer, cx);
-  assert.equal(lists.length, 1, "one v_virtual_list for Find files");
-  const handle = tracked(lists[0]);
+  const vlists = render(explorer, cx);
+  assert.equal(vlists.length, 1, "one v_virtual_list for Find files");
+  const handle = tracked(vlists[0]);
   assert.ok(handle, "the list tracks a scroll handle");
   assert.equal(handle, explorer.fscroll, "the handle is the one the cursor keys scroll");
   assert.equal(scrolls(handle).length, 0, "rendering alone does not scroll");
@@ -300,7 +290,7 @@ test("find: the list tracks the Find files handle and j, k, gg, ge reveal the se
 test("tree: gw labels the rows the scroll handle reports as visible", () => {
   const { explorer, cx } = seededExplorer({ entries: [["", flat(200)]] });
 
-  explorer.scroll.setViewport(240).setOffset(0);
+  explorer.scroll.set_viewport(240).set_offset(0);
   key(explorer, cx, "g");
   key(explorer, cx, "w");
   assert.ok(explorer.jump, "gw labels rows while focused");
@@ -308,7 +298,7 @@ test("tree: gw labels the rows the scroll handle reports as visible", () => {
   assert.equal(explorer.jump.at.get("j"), 9, "the labels cover the rows at least half on screen");
 
   explorer.jump = null;
-  explorer.scroll.setOffset(2400);
+  explorer.scroll.set_offset(2400);
   key(explorer, cx, "g");
   key(explorer, cx, "w");
   assert.equal(explorer.jump.at.get("a"), 100, "the labels start at the scrolled-to row");
@@ -323,17 +313,17 @@ test("tree: gw labels the rows the scroll handle reports as visible", () => {
 test("tree: gw labels the visible rendered rows only, with the note above them", () => {
   const { explorer, cx } = seededExplorer({ entries: [["", flat(5000)]] });
   explorer.handle.focus();
-  explorer.scroll.setViewport(240).setOffset(13);
+  explorer.scroll.set_viewport(240).set_offset(13);
 
   key(explorer, cx, "g");
   key(explorer, cx, "w");
   assert.ok(explorer.jump, "gw labels the tree");
 
-  const lists = render(explorer, cx);
-  assert.ok(callsNamed("child").some(c => c.args[0] === "Showing the first 5,000 entries"),
+  const tree = explorer.render(cx), vlists = lists(tree);
+  assert.ok(says(tree).split("\n").includes("Showing the first 5,000 entries"),
     "the note is above the rows");
   // The host asks for the visible rows plus overscan; only rows 1..10 are at least half on screen.
-  const rows = lists[0].args[4]({ start: 0, end: 14 }, cx);
+  const rows = vlists[0].fake.args[4]({ start: 0, end: 14 }, cx);
   assert.deepEqual(rows.map(labelOf), [
     null, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", null, null, null,
   ], "labels reach the visible rows, not the note or the overscan rows");
@@ -347,7 +337,7 @@ test("find: gw labels the Find files rows the handle reports as visible", () => 
     path: `a/file-${String(i).padStart(4, "0")}.ts`, name: `file-${String(i).padStart(4, "0")}.ts`,
     depth: 1, dir: false, hits: [[2, 3]],
   }));
-  explorer.fscroll.setViewport(240).setOffset(0);
+  explorer.fscroll.set_viewport(240).set_offset(0);
 
   key(explorer, cx, "g");
   key(explorer, cx, "w");
@@ -366,17 +356,17 @@ test("find: gw labels the visible rendered Find files rows only, with the note a
   explorer.found = foundRows(200);
   explorer.frows = foundRows(200);
   explorer.handle.focus();
-  explorer.fscroll.setViewport(240).setOffset(13);
+  explorer.fscroll.set_viewport(240).set_offset(13);
 
   key(explorer, cx, "g");
   key(explorer, cx, "w");
   assert.ok(explorer.jump, "gw labels the Find files rows");
 
-  const lists = render(explorer, cx);
-  assert.ok(callsNamed("child").some(c => c.args[0] === "Best 200 matches: keep typing"),
+  const tree = explorer.render(cx), vlists = lists(tree);
+  assert.ok(says(tree).split("\n").includes("Best 200 matches: keep typing"),
     "the note is above the rows");
   // The host asks for the visible rows plus overscan; only rows 1..10 are at least half on screen.
-  const rows = lists[0].args[4]({ start: 0, end: 14 }, cx);
+  const rows = vlists[0].fake.args[4]({ start: 0, end: 14 }, cx);
   assert.deepEqual(rows.map(labelOf), [
     null, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", null, null, null,
   ], "labels reach the visible rows, not the note or the overscan rows");

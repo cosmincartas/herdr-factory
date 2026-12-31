@@ -4,19 +4,36 @@
 // helper/runs.ts checks and delivers the answer.
 
 import { div } from "gpui-kit";
+import type { Context, FocusHandle, NativeElement } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
-import { closeOverlay, readTextFile, terminals } from "herdr";
-import { machineOf, orchestratorOf, titleOf } from "../../shared/runs/state.ts";
-import { answeredOf, command, join, refresh, review, reviewOf, runsError, runsNow } from "../../shared/runs/store.ts";
-import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "../../shared/runs/ui.ts";
+import { closeOverlay, readTextFile } from "herdr";
+import { MAX_COMMENT, docOf, standing } from "../logic/review.ts";
+import type { Doc } from "../logic/review.ts";
+import type { AnsweredReview, Run, RunReviews } from "../../../shared/runs/contract.ts";
+import { machineOf, orchestratorOf, titleOf } from "../../../shared/runs/state.ts";
+import { answeredOf, command, join, listTerminals, messageOf, refresh, review, reviewOf, runsError, runsNow } from "../../../shared/runs/store.ts";
+import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 
-const MAX_DOC = 64 << 10; // bytes; helper/runs.ts refuses a longer document, so this only guards
-const MAX_COMMENT = 8000; // as in helper/runs.ts
-const bytes = (s) => encodeURIComponent(s).replace(/%../g, "_").length;
+/** The review being read: one the list has as open, or one of its history, with its answer. */
+type Read = NonNullable<Run["review"]> | AnsweredReview;
 
 export class ReviewView {
+  declare id: string;
+  declare under: string | undefined;
+  declare focus: FocusHandle;
+  declare close: () => void;
+  declare shown: Read | null;
+  declare doc: Doc | null;
+  declare commenting: boolean;
+  declare sent: { id: string; text: string } | null;
+  declare past: AnsweredReview | null;
+  declare pastError: string;
+  declare reads: number;
+  declare comment: TextareaState;
+
   /** `under`: the overlay it was opened from, if any. `focus`: the window's focus handle. `close` closes it. */
-  constructor(run, under, focus, close) {
+  constructor(run: string, under: string | undefined, focus: FocusHandle, close: () => void) {
     this.id = run;
     this.under = under;
     this.focus = focus;
@@ -32,7 +49,7 @@ export class ReviewView {
     this.comment.on("change", (_e, cx) => cx.notify());
   }
 
-  open(cx) {
+  open(cx: Context) {
     this.focus.focus();
     join(cx, (cx) => this.follow(cx));
     refresh();
@@ -42,20 +59,21 @@ export class ReviewView {
   run() { return runsNow()?.find((r) => r.id === this.id) ?? null; }
 
   /** Takes up the first review there is to show. A newer one waits for the person's press. */
-  follow(cx) {
+  follow(cx: Context) {
     if (this.shown) return this.recall(cx);
     const r = this.run(), first = r?.review ?? r?.reviews?.at(-1);
     if (first) this.show(r, first, cx);
   }
 
   /** The list keeps only a run's last reviews: once the read one has left it, its answer comes from the history. */
-  recall(cx) {
+  recall(cx: Context) {
     const s = this.shown, r = this.run();
     if (this.past?.answer || r?.review?.id === s.id || r?.reviews?.some((x) => x.id === s.id)) return;
     const n = ++this.reads;
     cx.spawn(async (cx) => {
-      let past = null, error = "";
-      try { past = (await command(["reviews", this.id])).reviews.find((x) => x.id === s.id) ?? null; } catch (e) { error = e.message; }
+      let past: AnsweredReview | null = null, error = "";
+      // Asserted, not checked: an answer of another shape shows as it did.
+      try { past = (await command(["reviews", this.id]) as RunReviews).reviews.find((x) => x.id === s.id) ?? null; } catch (e) { error = messageOf(e); }
       if (n !== this.reads || this.shown !== s) return;
       this.past = past;
       this.pastError = error;
@@ -63,19 +81,16 @@ export class ReviewView {
     });
   }
 
-  show(r, shown, cx) {
+  show(r: Run, shown: Read, cx: Context) {
     this.shown = shown;
     this.doc = null;
     this.past = null;
     this.pastError = "";
     const path = `${r.dir}/${shown.doc}`;
     cx.spawn(async (cx) => {
-      let doc;
-      try {
-        const text = await readTextFile(path, { on: r.machine }), size = text === null ? 0 : bytes(text);
-        doc = text === null ? { problem: `The document isn't there: ${path}` }
-          : size > MAX_DOC ? { problem: `The document has ${size} bytes, too many to show here: ${path}` } : { text };
-      } catch (e) { doc = { problem: `Couldn't read ${path}: ${e.message}` }; }
+      let doc: Doc;
+      try { doc = docOf(await readTextFile(path, { on: r.machine }), path); }
+      catch (e) { doc = { problem: `Couldn't read ${path}: ${messageOf(e)}` }; }
       if (this.shown !== shown) return;
       this.doc = doc;
       cx.notify();
@@ -83,13 +98,13 @@ export class ReviewView {
   }
 
   /** To the orchestrator's terminal: what this window lies over would cover it. */
-  terminal(address) {
+  terminal(address: string) {
     if (this.under) closeOverlay(this.under);
     openTerminal(address);
     this.close(); // last: it ends this copy's tasks
   }
 
-  send(r, answer, cx) {
+  send(r: Run, answer: "approve" | "comment", cx: Context) {
     const id = this.shown.id, text = answer === "comment" ? this.comment.value() : "";
     cx.spawn(async (cx) => {
       if (!(await review(r, id, answer, text)) || answer !== "comment") return;
@@ -98,28 +113,24 @@ export class ReviewView {
     });
   }
 
-  render(t, cx) {
+  render(t: Theme, cx: Context) {
     const r = this.run(), s = this.shown;
     const root = v_flex().id("review-window").size_full().p(18).gap(10).bg(t.surface).text_color(t.foreground).text_size(13);
-    const line = (id, el) => el.id(id).flex_none().text_size(13);
-    const quiet = (text) => div().text_color(t.muted).child(text);
-    const done = (text) => h_flex().gap(6).items_start().line_height("20px").child(mark(t, "done").mt(3)).child(div().flex_1().min_w(0).child(text));
-    const off = (b, is) => b.when(is, (el) => el.opacity(0.45));
+    const line = (id: string, el: NativeElement) => el.id(id).flex_none().text_size(13);
+    const quiet = (text: string) => div().text_color(t.muted).child(text);
+    const done = (text: string) => h_flex().gap(6).items_start().line_height("20px").child(mark(t, "done").mt(3)).child(div().flex_1().min_w(0).child(text));
+    const off = (b: NativeElement, is: boolean) => b.when(is, (el) => el.opacity(0.45));
 
-    const pending = r && s ? reviewOf(r, s.id) : null, past = this.past?.answer;
-    const sending = !!pending?.sending && !(past && !past.claimed); // the history can know before the list
-    const answered = s && !sending ? (r && answeredOf(r, s.id)) ?? past ?? null : null;
-    const newer = s && r?.review && r.review.id !== s.id ? r.review : null;
-    const open = !!s && r?.status === "needs-you" && r.review?.id === s.id;
-    const canSend = open && !answered && !sending;
-    // The comment that went from here is with the orchestrator, and nothing was typed since: nothing is left to keep.
-    const mineWent = !!answered?.delivered && answered.via === "button" && answered.answer === "comment" && this.sent?.id === s.id && this.sent.text === this.comment.value();
-    const typed = this.comment.value().trim(), length = [...typed].length; // characters, as the helper counts them
-    const writing = this.commenting && !mineWent;
-    const lead = r ? orchestratorOf(r, terminals()) : null;
+    const past = this.past?.answer;
+    const pending = r && s ? reviewOf(r, s.id) : null;
+    const { sending, answered, newer, open, canSend, mineWent, typed, length, writing } = standing(r, s, {
+      pending, listed: r && s ? answeredOf(r, s.id) : null, past,
+      sent: this.sent, comment: this.comment.value(), commenting: this.commenting,
+    });
+    const lead = r ? orchestratorOf(r, listTerminals()) : null;
     const newerName = newer && (newer.gate === s.gate ? `revision ${newer.rev}` : `${newer.title}, revision ${newer.rev}`);
 
-    const says = [];
+    const says: NativeElement[] = [];
     if (!s || (!r && !answered)) says.push(line("state", quiet(!runsNow() ? "Loading…" : "This review isn't open any more")));
     else if (sending) says.push(line("state", quiet("Sending… This waits while someone types in the orchestrator's terminal.")));
     else if (answered && !answered.delivered) says.push(line("state", warnLine(t, "Not sure that your answer arrived: look at the orchestrator's terminal")));

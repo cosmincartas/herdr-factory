@@ -23,12 +23,12 @@ set -u
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 mod=$(CDPATH= cd -- "$here/.." && pwd)
-main=$mod/main.js
+main=$mod/main.ts
 evidence=$here/evidence
 
 # H-1 passes when the tree, Find files and Search results are all lazy lists. Today the three
 # row areas are plain scroll areas built with overflow_y_scrollbar(); once virtual they are
-# v_virtual_list and no plain row scroll area is left in main.js.
+# v_virtual_list and no plain row scroll area is left in main.ts.
 if ! grep -q 'v_virtual_list' "$main" || grep -q 'overflow_y_scrollbar' "$main"; then
   echo "missing: virtual lists"
   exit 1

@@ -1,5 +1,5 @@
 {
-  // main.ts and views/: a view assigns its state in init(), so strict null checks are off (see a mod's jsconfig.json).
+  // main.ts and views/: a view assigns its state in init(), so strict null checks are off (see a JavaScript mod's jsconfig.json).
   // typecheck.mjs reports only the errors in these files: what they import is checked by its own tsconfig.
   "extends": "./tsconfig.json",
   "compilerOptions": { "strictNullChecks": false },

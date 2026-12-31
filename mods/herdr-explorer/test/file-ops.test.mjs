@@ -9,12 +9,13 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { calls, onExec, pushCommand, reset, state, useRealExec } from "herdr";
-import { createEntry, deleteEntry, parseName, renameEntry, trashTool } from "../fileops.js";
-import { listFolder } from "../listing.js";
-import Explorer from "../main.js";
-import { createCx, flushReal } from "./stubs/cx.mjs";
-import { resetUi, setInputContext } from "./stubs/ui.mjs";
+import { calls, host, onExec } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { pushCommand, realExec, scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { createEntry, deleteEntry, parseName, renameEntry, trashTool } = await import("../data/fileops.ts");
+const { listFolder } = await import("../data/listing.ts");
+const { default: Explorer } = await import("../main.ts");
 
 /** The Trash probe (fileops.js's TRASH script) answered with `tool` for machine `on`. */
 const probe = (tool, on = null) => onExec((command, args, options) =>
@@ -22,10 +23,8 @@ const probe = (tool, on = null) => onExec((command, args, options) =>
 () => ({ code: 0, stdout: `${tool}\n`, stderr: "" }));
 
 beforeEach(() => {
-  reset();
-  resetUi();
-  localStorage.clear();
-  useRealExec();
+  scriptedHost();
+  host.exec = realExec;
   probe("rm");  // nothing here reaches the real Trash
 });
 
@@ -42,7 +41,7 @@ const tempRoot = async () => {
 async function until(check, what, ms = 3000) {
   for (const end = Date.now() + ms; Date.now() < end;) {
     if (check()) return;
-    await flushReal(10);
+    await new Promise(resolve => setTimeout(resolve, 10));
   }
   assert.fail(`timed out waiting for ${what}`);
 }
@@ -52,9 +51,9 @@ const key = (explorer, cx, keystroke, key_char = keystroke.length === 1 ? keystr
 
 /** An Explorer on a real folder, its root listed, with `open` folders listed too, focused. */
 async function seeded(open = []) {
-  state.checking = () => true;
+  host.checking = () => true;
   const root = await tempRoot();
-  const cx = setInputContext(createCx());
+  const cx = host.inputCx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
   explorer.root = root;
@@ -145,7 +144,7 @@ test("a on a folder types the name at the top of that folder; Enter creates the 
   assert.equal(rows[at].depth, 1);
 
   explorer.editInput.set_value("new.js");
-  explorer.editInput.fire("submit", {}, cx);
+  explorer.editInput.tell("submit", {}, cx);
   await until(() => explorer.cursor === "src/new.js", "the cursor on the new file");
   assert.ok((await stat(join(root, "src", "new.js"))).isFile());
   assert.equal(explorer.edit, null);
@@ -161,7 +160,7 @@ test("a on a file creates beside it; a trailing / makes a folder, which is not o
   key(explorer, cx, "a");
   assert.equal(explorer.edit.parent, "src");
   explorer.editInput.set_value("parts/deep/");
-  explorer.editInput.fire("submit", {}, cx);
+  explorer.editInput.tell("submit", {}, cx);
   await until(() => explorer.cursor === "src/parts/deep", "the cursor on the new folder");
   assert.ok((await stat(join(root, "src", "parts", "deep"))).isDirectory());
   assert.ok(explorer.open.has("src/parts"), "the folders above it open");
@@ -180,11 +179,11 @@ test("a name that exists keeps the input open with the reason", async () => {
   const { explorer, cx } = await seeded();
   key(explorer, cx, "a");
   explorer.editInput.set_value("README.md");
-  explorer.editInput.fire("submit", {}, cx);
+  explorer.editInput.tell("submit", {}, cx);
   await until(() => explorer.edit?.error, "the error");
   assert.match(explorer.edit.error, /already exists/);
   assert.equal(explorer.edit.busy, false);
-  explorer.editInput.fire("change", {}, cx);
+  explorer.editInput.tell("change", {}, cx);
   assert.equal(explorer.edit.error, null, "typing clears it");
 });
 
@@ -193,7 +192,7 @@ test("an invalid name is refused without running anything", async () => {
   key(explorer, cx, "a");
   const before = calls.exec.length;
   explorer.editInput.set_value("../escape");
-  explorer.editInput.fire("submit", {}, cx);
+  explorer.editInput.tell("submit", {}, cx);
   assert.match(explorer.edit.error, /\.\./);
   assert.equal(calls.exec.length, before);
 });
@@ -231,7 +230,7 @@ test("r types over the row with the name before the extension selected; Enter re
   assert.deepEqual(explorer.editInput.selected, { start: 0, end: 6 });
   assert.ok(explorer.rows().find(r => r.path === "README.md").edit, "the row itself is edited");
   explorer.editInput.set_value("NOTES.md");
-  explorer.editInput.fire("submit", {}, cx);
+  explorer.editInput.tell("submit", {}, cx);
   await until(() => explorer.cursor === "NOTES.md" && explorer.rows().some(r => r.path === "NOTES.md"), "the renamed row");
   assert.ok(existsSync(join(root, "NOTES.md")) && !existsSync(join(root, "README.md")));
   assert.ok(!explorer.rows().some(r => r.path === "README.md"));
@@ -243,7 +242,7 @@ test("renaming an open folder keeps it and its open subfolders open under the ne
   key(explorer, cx, "r");
   assert.deepEqual(explorer.editInput.selected, { start: 0, end: 3 }, "a folder's whole name is selected");
   explorer.editInput.set_value("source");
-  explorer.editInput.fire("submit", {}, cx);
+  explorer.editInput.tell("submit", {}, cx);
   // The cursor moves before the folders have been listed again.
   await until(() => explorer.cursor === "source" && explorer.rows().some(r => r.path === "source/lib/util.js"), "the renamed folder");
   assert.ok(existsSync(join(root, "source", "lib", "util.js")));
@@ -255,7 +254,7 @@ test("an unchanged name ends the rename without running anything", async () => {
   explorer.cursor = "README.md";
   key(explorer, cx, "r");
   const before = calls.exec.length;
-  explorer.editInput.fire("submit", {}, cx);
+  explorer.editInput.tell("submit", {}, cx);
   assert.equal(explorer.edit, null);
   assert.equal(calls.exec.length, before);
 });

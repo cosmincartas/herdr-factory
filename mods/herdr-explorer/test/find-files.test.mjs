@@ -7,7 +7,7 @@
 // ties are in code-unit order.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as search from "../search.js";
+import * as search from "../logic/search.ts";
 
 const { findFiles } = search;
 // What the last findFiles call examined arrives with the narrowing, so a RED run reads this

@@ -1,24 +1,21 @@
-// Find files (fuzzy over the checkout's file list) and content search (ripgrep),
-// modelled on Orca's: rg --files / rg --json, hidden files in, .git out, .gitignore respected.
-import { exec } from "herdr";
-
+// The pure half of Find files (fuzzy over the checkout's file list) and of content search (ripgrep):
+// matching, ranking and parsing what `rg --json` prints. data/search.ts runs the commands.
 export const MAX_FILES = 50000, MAX_FILE_RESULTS = 200, MAX_MATCHES = 2000;
 
-/** What the file list may print, so a huge tree stops early (MAX_FILES paths of 256 bytes). */
-const MAX_FILES_BYTES = MAX_FILES * 256;
-
-/** Every file under `root` (relative paths), .gitignore respected, hidden files included. */
-export async function listFiles(root, on) {
-  const rg = 'rg --files --no-config --null --hidden --glob "!.git" . 2>/dev/null';
-  const find = 'find . -name .git -prune -o -type f -print0 2>/dev/null';
-  // Bounded in bytes, not paths: `head -z` is GNU-only (macOS's head has no -z), `head -c` is
-  // everywhere. The path count is capped below.
-  const r = await exec("sh", ["-c", `{ if command -v rg >/dev/null 2>&1; then ${rg}; else ${find}; fi; } | head -c ${MAX_FILES_BYTES}`],
-    { cwd: root, on, timeout: 15000 });
-  // Every path ends with NUL: the last field is empty, or a path head -c cut short. Drop it.
-  return r.stdout.split("\0").slice(0, -1).filter(Boolean).slice(0, MAX_FILES)
-    .map(p => (p.startsWith("./") ? p.slice(2) : p));
-}
+/** A Find files match: the matched positions in the path, and its score. */
+export type FileMatch = { path: string; hits: number[]; score: number };
+/** [start, end) in a text, UTF-16 indices. */
+export type Range = [number, number];
+/** What `columnOf` needs to count the column later; `text` is null once `chars` is known. */
+type ColumnAt = { text: string | null; byte: number; chars?: number };
+/** One matching line. `col` is null while it waits in `colAt` for the row's opening. */
+export type Match = { line: number; col: number | null; colAt?: ColumnAt; text: string; ranges: Range[] };
+type FileResult = { path: string; matches: Match[] };
+export type SearchResults = { files: FileResult[]; total: number; truncated: boolean };
+/** A byte range of a match in its line, as rg reports it. */
+type Submatch = { start: number; end: number };
+/** What is read of one of rg's "match" records. */
+type RgMatch = { line_number: number; submatches?: Submatch[]; path?: { text?: string }; lines?: { text?: string } };
 
 const BOUNDARY = new Set(["/", "_", "-", ".", " "]);
 
@@ -26,11 +23,11 @@ const BOUNDARY = new Set(["/", "_", "-", ".", " "]);
 // Prefers a match inside the file name, then matches at word starts and runs of letters.
 // A greedy match for a query is a prefix of the greedy match for any extension of it, so a
 // longer query can only match paths the shorter one matched too (see findFiles).
-function match(qs, path, lower) {
+function match(qs: string[], path: string, lower: string) {
   const base = path.lastIndexOf("/") + 1;
-  let hits = null;
+  let hits: number[] | null = null;
   for (let start = base; ; start = 0) {
-    const found = [];
+    const found: number[] = [];
     let j = start, i = 0;
     while (i < qs.length) {
       j = lower.indexOf(qs[i], j);
@@ -53,8 +50,8 @@ function match(qs, path, lower) {
 }
 
 /** The lowercased file list, computed once per list instead of once per keystroke. */
-const loweredLists = new WeakMap();
-function lowerOf(paths) {
+const loweredLists = new WeakMap<string[], string[]>();
+function lowerOf(paths: string[]) {
   let lower = loweredLists.get(paths);
   if (!lower || lower.length !== paths.length) {
     lower = new Array(paths.length);
@@ -65,13 +62,13 @@ function lowerOf(paths) {
 }
 
 /** Each file list's last query and every path index it matched, to narrow the next query. */
-const previousQueries = new WeakMap();
+const previousQueries = new WeakMap<string[], { query: string; candidates: number[] }>();
 
 /** What the last findFiles call examined, and whether it narrowed from the previous query. */
 export const findStats = { examined: 0, narrowed: false };
 
 // Best first: score, then the shorter path, then code-unit order (localeCompare is not for hot paths).
-function rank(a, b) {
+function rank(a: FileMatch, b: FileMatch) {
   if (a.score !== b.score) return a.score > b.score ? -1 : 1;
   if (a.path.length !== b.path.length) return a.path.length < b.path.length ? -1 : 1;
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
@@ -79,7 +76,7 @@ function rank(a, b) {
 
 // The best `limit` without sorting every match: a worst-first heap, so heap[0] is the one a better
 // match replaces. siftUp and siftDown keep the worse of two matches on top (rank > 0 means "worse").
-function siftUp(heap, i) {
+function siftUp(heap: FileMatch[], i: number) {
   while (i > 0) {
     const p = (i - 1) >> 1;
     if (rank(heap[i], heap[p]) <= 0) break;
@@ -88,7 +85,7 @@ function siftUp(heap, i) {
   }
 }
 
-function siftDown(heap, i) {
+function siftDown(heap: FileMatch[], i: number) {
   for (;;) {
     const l = 2 * i + 1;
     let worst = i;
@@ -101,7 +98,7 @@ function siftDown(heap, i) {
 }
 
 /** Adds `item` to the `limit` best kept so far. */
-function keep(heap, item, limit) {
+function keep(heap: FileMatch[], item: FileMatch, limit: number) {
   if (heap.length < limit) {
     heap.push(item);
     siftUp(heap, heap.length - 1);
@@ -112,7 +109,7 @@ function keep(heap, item, limit) {
 }
 
 /** The best files for `query`: [{ path, hits }], best first. Spaces in the query are ignored. */
-export function findFiles(query, paths, limit = MAX_FILE_RESULTS) {
+export function findFiles(query: string, paths: string[], limit = MAX_FILE_RESULTS): FileMatch[] {
   const q = query.toLowerCase().replace(/\s+/g, "");
   findStats.narrowed = false;
   findStats.examined = 0;
@@ -120,7 +117,7 @@ export function findFiles(query, paths, limit = MAX_FILE_RESULTS) {
   const lower = lowerOf(paths);
   // Match by code point, as before: indexing the query by UTF-16 unit lets a surrogate half pair
   // with half of an unrelated character. One array per keystroke, not one per path.
-  const qs = [];
+  const qs: string[] = [];
   for (const c of q) qs.push(c);
   // A query that extends the previous one over the same file list can match only its matches.
   const last = previousQueries.get(paths);
@@ -128,7 +125,7 @@ export function findFiles(query, paths, limit = MAX_FILE_RESULTS) {
   const count = pool ? pool.length : paths.length;
   findStats.narrowed = Boolean(pool);
   findStats.examined = count;
-  const best = [], candidates = [];
+  const best: FileMatch[] = [], candidates: number[] = [];
   for (let n = 0; n < count; n++) {
     const i = pool ? pool[n] : n;
     const m = match(qs, paths[i], lower[i]);
@@ -140,9 +137,6 @@ export function findFiles(query, paths, limit = MAX_FILE_RESULTS) {
   best.sort(rank);
   return best;
 }
-
-// "*.ts, src/**" -> ["*.ts", "src/**"]
-const globs = text => (text ?? "").split(",").map(s => s.trim()).filter(Boolean);
 
 // A search row keeps at most this many characters of a matching line: a window around the first
 // match, with the ranges shifted into it. A 3.7 MB line would otherwise be row text for render.
@@ -158,16 +152,16 @@ const EAGER = WINDOW + LEAD;
 /** UTF-16 units per chunk when measuring how many bytes came before a match (see `atByte`). */
 const CHUNK = 1024;
 
-const utf8Length = c => (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4);
-const isHighSurrogate = c => c >= 0xd800 && c <= 0xdbff;
-const isLowSurrogate = c => c >= 0xdc00 && c <= 0xdfff;
+const utf8Length = (c: number) => (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4);
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
 
 /**
  * How many bytes `text` takes in UTF-8. `encodeURIComponent` writes every byte of a non-ASCII
  * character as %XX, so unescaping it back leaves one character per byte; both halves run natively
  * in one pass, where `codePointAt` in a loop is about 40 times slower in QuickJS.
  */
-const utf8Bytes = text => unescape(encodeURIComponent(text)).length;
+const utf8Bytes = (text: string) => unescape(encodeURIComponent(text)).length;
 
 /**
  * The UTF-16 index of `byte`, a UTF-8 byte offset into `text`, and the byte offset reached there
@@ -175,7 +169,7 @@ const utf8Bytes = text => unescape(encodeURIComponent(text)).length;
  * byte offset means counting every character before it, so the chunks before the offset are
  * measured whole and only the chunk that holds it is walked.
  */
-function atByte(text, byte) {
+function atByte(text: string, byte: number) {
   let units = 0, bytes = 0;
   while (units < text.length) {
     const take = Math.min(CHUNK, text.length - units);
@@ -189,7 +183,7 @@ function atByte(text, byte) {
     units = end;
   }
   while (units < text.length && bytes < byte) {
-    const c = text.codePointAt(units);
+    const c = text.codePointAt(units)!;
     bytes += utf8Length(c);
     units += c >= 0x10000 ? 2 : 1;
   }
@@ -202,10 +196,10 @@ function atByte(text, byte) {
  * an all-ASCII line needs no walk at all (byte offset == index == character column). `start` and
  * `startBytes` put the cursor inside the line, for a window far from its start.
  */
-function utf8Cursor(text, start = 0, startBytes = 0) {
+function utf8Cursor(text: string, start = 0, startBytes = 0) {
   let bytes = startBytes, index = start, chars = 0;
   const step = () => {
-    const c = text.codePointAt(index);
+    const c = text.codePointAt(index)!;
     bytes += utf8Length(c);
     index += c >= 0x10000 ? 2 : 1;
     chars++;
@@ -215,14 +209,14 @@ function utf8Cursor(text, start = 0, startBytes = 0) {
     get index() { return index; },
     get chars() { return chars; },
     /** Advances to the character holding `byte`. */
-    to(byte) { while (index < text.length && bytes < byte) step(); return this; },
+    to(byte: number) { while (index < text.length && bytes < byte) step(); return this; },
     /** Advances to `unit`, a UTF-16 index. */
-    toIndex(unit) { while (index < unit) step(); return this; },
+    toIndex(unit: number) { while (index < unit) step(); return this; },
   };
 }
 
 /** The window [start, end) in `full`, moved inwards so neither cut point splits a surrogate pair. */
-function previewBounds(full, start, end) {
+function previewBounds(full: string, start: number, end: number) {
   if (start > 0 && isLowSurrogate(full.charCodeAt(start))) start++;
   if (end < full.length && isLowSurrogate(full.charCodeAt(end))) end--;
   return { start, end: Math.max(start, end) };
@@ -234,8 +228,9 @@ function previewBounds(full, start, end) {
  * offset inside the window into a UTF-16 index and `endByte` is the byte offset of `end`; a
  * submatch at or past `endByte` is skipped without converting it, so no walk passes the window.
  */
-function windowRanges(subs, start, end, full, indexAt, endByte) {
-  const ranges = [], last = end === full.length;
+function windowRanges(subs: Submatch[], start: number, end: number, full: string,
+  indexAt: (byte: number) => number, endByte: number) {
+  const ranges: Range[] = [], last = end === full.length;
   for (const s of subs) {
     if (s.start >= endByte) {
       // Only a real zero-width match (a regex `$`) sitting at the line's own end belongs here.
@@ -253,7 +248,7 @@ function windowRanges(subs, start, end, full, indexAt, endByte) {
 }
 
 /** One match record's row: { line, col, text, ranges }, with `colAt` when `col` waits for opening. */
-function rowFor(data, raw) {
+function rowFor(data: RgMatch, raw: string): Match {
   const full = raw.replace(/\r?\n$/, "");
   const subs = data.submatches ?? [];
   if (!subs.length) return { line: data.line_number, col: 1, text: full.slice(0, WINDOW), ranges: [] };
@@ -295,14 +290,14 @@ function rowFor(data, raw) {
  * The exact 1-based character column of a match row, computed on opening it when the parse left
  * it to here (a first match far into a non-ASCII line). Cached on the row's `colAt`.
  */
-export function columnOf(match) {
+export function columnOf(match: { col?: number | null; colAt?: ColumnAt }): number {
   if (match.col != null) return match.col;
   const at = match.colAt;
   if (!at) return 1;
   if (at.chars === undefined) {
     let bytes = 0, chars = 0, index = 0;
-    while (index < at.text.length && bytes < at.byte) {
-      const c = at.text.codePointAt(index);
+    while (index < at.text!.length && bytes < at.byte) {  // the text is there until chars is
+      const c = at.text!.codePointAt(index)!;
       bytes += utf8Length(c);
       index += c >= 0x10000 ? 2 : 1;
       chars++;
@@ -320,43 +315,21 @@ export function columnOf(match) {
  * and cover their matched text (clipped where a match runs past the window), and `col` is the
  * 1-based character column in the full line, or null when `columnOf` resolves it on opening.
  */
-export function parseMatches(stdout) {
+export function parseMatches(stdout: string): SearchResults {
   const lines = stdout.split("\n");
-  const files = new Map();
+  const files = new Map<string, FileResult>();
   let total = 0, truncated = lines.length >= MAX_MATCHES * 3;
   for (const line of lines) {
     if (!line.startsWith('{"type":"match"')) continue;
     if (total >= MAX_MATCHES) { truncated = true; break; }
-    let data;
+    let data: RgMatch;
     try { data = JSON.parse(line).data; } catch { continue; }
     const path = data.path?.text, raw = data.lines?.text;
     if (!path || raw === undefined) continue;  // not UTF-8
     const rel = path.startsWith("./") ? path.slice(2) : path;
     if (!files.has(rel)) files.set(rel, { path: rel, matches: [] });
-    files.get(rel).matches.push(rowFor(data, raw));
+    files.get(rel)!.matches.push(rowFor(data, raw));
     total++;
   }
   return { files: [...files.values()], total, truncated };
-}
-
-/**
- * Searches file contents under `root`.
- * opts: { caseSensitive, wholeWord, regex, include, exclude }.
- * Resolves with { files: [{ path, matches: [{ line, col, text, ranges: [[start, end]] }] }], total, truncated }.
- */
-export async function searchContent(root, on, query, opts) {
-  // rg 15's --json ignores --max-columns, so a long line arrives whole; parseMatches windows it.
-  const args = ["--no-config", "--json", "--hidden", "--glob", "!.git", "--max-filesize", "5M",
-    "--max-count", "200"];
-  if (!opts.caseSensitive) args.push("--ignore-case");
-  if (opts.wholeWord) args.push("--word-regexp");
-  if (!opts.regex) args.push("--fixed-strings");
-  for (const g of globs(opts.include)) args.push("--glob", g);
-  for (const g of globs(opts.exclude)) args.push("--glob", `!${g}`);
-  args.push("--", query, ".");
-  // head bounds the output (rg stops on the closed pipe); 3 lines per match covers begin/end records.
-  const r = await exec("sh", ["-c", `rg "$@" | head -n ${MAX_MATCHES * 3}`, "rg", ...args], { cwd: root, on, timeout: 15000 });
-  const result = parseMatches(r.stdout);
-  if (!result.total && r.stderr.trim()) throw new Error(r.stderr.trim().split("\n").pop());
-  return result;
 }

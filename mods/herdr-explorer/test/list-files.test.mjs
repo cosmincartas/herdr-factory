@@ -6,10 +6,12 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { reset, useRealExec } from "herdr";
-import { listFiles } from "../search.js";
+import "../../../shared/testing/fakes.ts";
+import { realExec, scriptedHost } from "../../../shared/testing/scripted.ts";
 
-beforeEach(() => { reset(); useRealExec(); });
+const { listFiles } = await import("../data/search.ts");
+
+beforeEach(() => { scriptedHost({ exec: realExec }); });
 
 test("listFiles lists every file, hidden ones too, and leaves .git out", async () => {
   const root = await mkdtemp(join(tmpdir(), "herdr-explorer-list-"));

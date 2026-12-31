@@ -4,32 +4,25 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { layout, run, terminals } from "herdr";
-import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "../../shared/runs/state.ts";
-import { runsError, selectedStage } from "../../shared/runs/store.ts";
-import { Stopper, activeRun, answerButton, button, errorLine, filled, hold, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "../../shared/runs/ui.ts";
+import { layout, run } from "herdr";
+import { showing } from "../logic/layout.ts";
+import type { LayoutNode } from "../logic/layout.ts";
+import type { Run, RunStatus, Stage } from "../../../shared/runs/contract.ts";
+import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "../../../shared/runs/state.ts";
+import type { ShownState } from "../../../shared/runs/state.ts";
+import { listTerminals, runsError, selectedStage } from "../../../shared/runs/store.ts";
+import { Stopper, activeRun, answerButton, button, errorLine, filled, hold, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 
-const GOING = ["running", "needs-you"];
+const GOING: readonly RunStatus[] = ["running", "needs-you"];
 
 function openRunTab() {
   run("layout.select", { stack: "panel-body", child: "run" });
   run("layout.show", { id: "panel" });
 }
 
-/**
- * Whether the layout shows the block `id`: it and everything above it isn't hidden, and every stack on the way
- * has it in front. A layout that doesn't have it (or none) doesn't show it: a view that must not repeat the other
- * then draws more, never less.
- */
-export function showing(node, id) {
-  if (!node || node.hidden) return false;
-  if (node.id === id) return true;
-  const kids = node.children ?? [], front = node.type === "stack" || node.active ? node.active ?? kids[0]?.id : null;
-  return kids.some((k) => (front === null || k.id === front) && showing(k, id));
-}
-
 /** A stage's bar; with `name` under it when there is room. `after` runs after a click selected the stage. */
-export function stageButton(t, r, s, state, name, after) {
+export function stageButton(t: Theme, r: Run, s: Omit<Stage, "state"> & { state: ShownState }, state: ShownState, name: boolean, after?: () => void) {
   const on = s.id === selectedStage(r);
   return v_flex().id("strip-stage-" + s.id).gap(4).py(name ? 3 : 8).cursor_pointer().rounded(4)
     .when(name, (el) => el.flex_1().min_w(0).hover((x) => x.bg(t.hover))).when(!name, (el) => el.flex_none().w(18))
@@ -40,24 +33,26 @@ export function stageButton(t, r, s, state, name, after) {
 }
 
 export class StripView {
+  declare stopper: Stopper;
+
   constructor() { this.stopper = new Stopper(); }
 
   run() { return activeRun(); }
 
-  render(t) {
+  render(t: Theme) {
     const r = this.run();
     // Without a background of its own: the layout rounds the block when panes have gaps.
     const root = v_flex().id("run-strip").size_full().overflow_hidden().px(12).py(6).gap(4).text_color(t.foreground).text_size(13);
     if (!r) return root; // for the moment until it is hidden
-    const now = Date.now(), c = condition(r, terminals(), now);
+    const now = Date.now(), c = condition(r, listTerminals(), now);
     // The Run tab has the question, and says how the run stands, while it is in front.
-    const tabOpen = showing(layout(), "run"), states = bars(r, c.kind), ask = c.kind === "needs" && !tabOpen, over = !GOING.includes(r.status), answer = reviewButton(t, r, c) ?? answerButton(t, c);
+    const tabOpen = showing(layout() as LayoutNode | null, "run"), states = bars(r, c.kind), ask = c.kind === "needs" && !tabOpen, over = !GOING.includes(r.status), answer = reviewButton(t, r, c) ?? answerButton(t, c);
     const error = this.stopper.error(r) || runsError(r.machine);
-    const about = [r.runbookTitle, (over || c.kind === "failed" || c.kind === "away") && !tabOpen ? word(r, terminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
+    const about = [r.runbookTitle, (over || c.kind === "failed" || c.kind === "away") && !tabOpen ? word(r, listTerminals(), now) : null, duration((r.ended ?? now) - r.created)].filter(Boolean).join(" · ");
     // Its pane was closed, and no answer button leads there.
-    const lead = over ? null : orchestratorOf(r, terminals());
+    const lead = over ? null : orchestratorOf(r, listTerminals());
     const hidden = lead?.state === "live" && (!!c.review || lead.address !== c.terminal) && !inPane(lead.address);
-    const stages = (names) => r.stages.map((s, i) => stageButton(t, r, s, states[i].state, names, openRunTab));
+    const stages = (names: boolean) => r.stages.map((s, i) => stageButton(t, r, s, states[i].state, names, openRunTab));
     return root
       .child(h_flex().h(22).flex_none().gap(8).items_center()
         .child(mark(t, c.kind))

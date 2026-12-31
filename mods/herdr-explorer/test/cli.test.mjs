@@ -14,9 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { reset as resetHerdr, state as herdrState } from "herdr";
-import Explorer from "../main.js";
-import { createCx, flush } from "./stubs/cx.mjs";
+import { calls, host, settle } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { default: Explorer } = await import("../main.ts");
 
 const CLI = fileURLToPath(new URL("../bin/herdr-explorer", import.meta.url));
 
@@ -178,14 +180,14 @@ test("herdr-explorer search: the mod applies the text the CLI left, tab and all"
   const { runtime, env } = await environment();
   assert.equal(cli(["search", "left\tright"], env).result.status, 0);
 
-  resetHerdr();
+  scriptedHost();
   const dir = join(runtime, "herdr-explorer");
-  herdrState.exec = () => ({ code: 0, stdout: dir, stderr: "" });
-  herdrState.readTextFile = path => { try { return readFileSync(path, "utf8"); } catch { return null; } };
-  const cx = createCx();
+  host.exec = () => ({ code: 0, stdout: dir, stderr: "" });
+  host.readTextFile = path => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+  const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  await flush();
+  await settle();
 
   assert.equal(explorer.runtime, dir);
   assert.equal(explorer.view, "search");

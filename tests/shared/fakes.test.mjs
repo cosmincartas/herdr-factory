@@ -1,23 +1,20 @@
-// The test facilities themselves: each stub behaves as the host API that later tasks rely on.
-//
-// These pin the fixes a review found, so a regression shows up here rather than as a confusing
-// failure in a refresh, search or reveal test.
+// The fakes of shared/testing/: each answers like the part of Herdr that tests of the mods rely on, so that a fault
+// in them shows up here, not as a confusing failure in a mod's test.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { calls, host, onExec } from "../../shared/testing/fakes.ts";
+import { clockCx } from "../../shared/testing/clock.ts";
+import { realExec, resolveWatch, scriptedHost, watches } from "../../shared/testing/scripted.ts";
 
-import { readTextFile, realExec, reset, resolveWatch, state, watchFolder, watches } from "herdr";
-import { InputState, VirtualListScrollHandle, resetUi, setInputContext } from "gpui-base";
-import { createCx, flush } from "./stubs/cx.mjs";
+const { exec, readTextFile, watchFolder } = await import("herdr");
+const { InputState, VirtualListScrollHandle } = await import("gpui-base");
 
-beforeEach(() => {
-  reset();
-  resetUi();
-});
+beforeEach(() => { scriptedHost(); });
 
 // ---- cx: timers run in due-time order ----
 
 test("cx.advance: timers run at their own due time, in due-time order", () => {
-  const cx = createCx();
+  const cx = clockCx();
   const ran = [];
   cx.timer.after(100, () => ran.push(["slow", cx.now]));
   cx.timer.after(20, () => ran.push(["fast", cx.now]));
@@ -26,7 +23,7 @@ test("cx.advance: timers run at their own due time, in due-time order", () => {
 });
 
 test("cx.advance: sleeps and timers interleave by deadline", async () => {
-  const cx = createCx();
+  const cx = clockCx();
   const ran = [];
   const slept = cx.sleep(60).then(() => ran.push(["sleep", cx.now]));
   cx.timer.after(30, () => ran.push(["timer", cx.now]));
@@ -38,8 +35,7 @@ test("cx.advance: sleeps and timers interleave by deadline", async () => {
 // ---- input focus and blur: the host passes (event, cx) ----
 
 test("InputState: focus and blur hand the view's cx to handlers that notify", () => {
-  const cx = createCx();
-  setInputContext(cx);
+  const cx = host.inputCx = clockCx();
   const input = InputState.new({ placeholder: "find" });
   let typing = null;
   input.on("focus", (_event, cx) => { typing = "find"; cx.notify(); });
@@ -47,21 +43,21 @@ test("InputState: focus and blur hand the view's cx to handlers that notify", ()
 
   input.focus();
   assert.equal(typing, "find");
-  assert.equal(cx.notifications, 1);
+  assert.equal(cx.redraws, 1);
 
   input.blur();
   assert.equal(typing, null);
-  assert.equal(cx.notifications, 2);
+  assert.equal(cx.redraws, 2);
 });
 
 test("InputState: a context set after the input exists still reaches its handlers", () => {
   const input = InputState.new({ placeholder: "find" });
   let got = null;
   input.on("focus", (_event, cx) => { got = cx; cx.notify(); });
-  const cx = setInputContext(createCx());
+  const cx = host.inputCx = clockCx();
   input.focus();
   assert.equal(got, cx);
-  assert.equal(cx.notifications, 1);
+  assert.equal(cx.redraws, 1);
 });
 
 test("InputState: a handler still gets a usable cx when a test supplies none", () => {
@@ -72,17 +68,17 @@ test("InputState: a handler still gets a usable cx when a test supplies none", (
   assert.equal(notified, 1);
 });
 
-// ---- reset: outstanding watches are detached, not settled ----
+// ---- scriptedHost: outstanding watches are detached, not settled ----
 
 test("reset: a pending watch stays pending, so the previous test's view cannot resume", async () => {
   let resumed = false;
   const pending = watchFolder("/repo").then(() => { resumed = true; });
   assert.equal(watches.length, 1);
 
-  reset();
+  scriptedHost();
   assert.equal(watches.length, 0);
   assert.equal(resolveWatch("/repo", ["/repo/a"]), false);
-  await flush();
+  await new Promise((go) => setImmediate(go));
   assert.equal(resumed, false);
 
   void pending; // it never settles, by design
@@ -95,10 +91,20 @@ test("readTextFile: always a promise, for the null default and for a synchronous
   assert.ok(defaulted instanceof Promise);
   assert.equal(await defaulted, null);
 
-  state.readTextFile = () => "pair-1\t/repo/src/a.js\n";
+  host.readTextFile = () => "pair-1\t/repo/src/a.js\n";
   const scripted = readTextFile("/repo/reveal");
   assert.ok(scripted instanceof Promise);
   assert.equal(await scripted, "pair-1\t/repo/src/a.js\n");
+});
+
+test("exec and readTextFile: a fixture that throws rejects, and the call is recorded at once", async () => {
+  onExec("git", () => { throw new Error("no git"); });
+  host.readTextFile = () => { throw new Error("I/O error"); };
+
+  const ran = exec("git", ["status"]), read = readTextFile("/repo/reveal");
+  assert.deepEqual([calls.exec.length, calls.readTextFile.length], [1, 1]);
+  await assert.rejects(ran, /no git/);
+  await assert.rejects(read, /I\/O error/);
 });
 
 // ---- realExec: a signal-killed child is a failure ----
@@ -123,16 +129,16 @@ test("VirtualListScrollHandle: records scrolling and reports the offset and view
   handle.scroll_to_bottom();
 
   assert.deepEqual(handle.calls, [
-    { name: "new", args: [] },
-    { name: "scroll_to_item", args: [5, "top"] },
-    { name: "scroll_to_item", args: [2, "center"] },
-    { name: "scroll_to_bottom", args: [] },
+    ["new"],
+    ["scroll_to_item", 5, "top"],
+    ["scroll_to_item", 2, "center"],
+    ["scroll_to_bottom"],
   ]);
   assert.equal(handle.offset().y, 48);
 
-  handle.setViewport(240, 400);
+  handle.set_viewport(240, 400);
   assert.deepEqual(handle.viewport_size(), { width: 400, height: 240 });
 
-  handle.setOffset(72);
+  handle.set_offset(72);
   assert.equal(handle.offset().y, 72);
 });

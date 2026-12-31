@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Builds mods/<name>/ into dist/mods/<name>/: main.js and link.js bundled by Rolldown, each helper/*.ts written as .mjs
-// without its types, everything else a mod needs copied.
+// Builds mods/<name>/ into dist/mods/<name>/: main and link (.js or .ts) bundled by Rolldown into main.js and link.js,
+// each helper/*.ts written as .mjs without its types, everything else a mod needs copied.
 //   node build.mjs [name…]   every mod, or the named ones. Prints "built <name>" for each mod whose files changed.
 // Everything is planned in memory first, so an error in one mod changes nothing. Then each changed file is written
 // beside its place and renamed over it, so what runs never sees half a file. dist/manifest.json lists what the last
@@ -20,6 +20,8 @@ const EXTERNAL = ["herdr", "gpui-kit", "gpui-base", "websocket"];
 // Not copied: tests, notes, and what Herdr writes into a mod's folder. node_modules is never entered (see walk).
 const SKIP = /^test\/|(^|\/)(\.[^/]*|README\.md|jsconfig\.json|gpui-kit\.d\.ts|[^/]*\.error)$/;
 const STAGED = /^\..*\.tmp$/;
+// A .ts file is only copied from these folders, which other programs run. Anywhere else it is source of the bundle.
+const RUNS_AS_IS = /^(bin|bridge|helper|hooks)\//;
 const TYPED_HELPER = /^helper\/[^/]+\.ts$/;
 
 // Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
@@ -81,7 +83,11 @@ function stripped(path) {
 /** What dist/mods/<name>/ must hold: a Map of path → { data, mode }. */
 async function plan(name) {
   const dir = join(SRC, name), files = new Map(), input = {};
-  for (const entry of ["main", "link"]) if (present(join(dir, entry + ".js"))) input[entry] = join(dir, entry + ".js");
+  for (const entry of ["main", "link"]) {
+    const found = [entry + ".js", entry + ".ts"].filter((file) => present(join(dir, file)));
+    if (found.length > 1) throw new Error(name + " has both " + found.join(" and ") + ": keep one");
+    if (found.length) input[entry] = join(dir, found[0]);
+  }
   let bundled = new Set();
   if (Object.keys(input).length) { // a mod of assets only has nothing to bundle
     const entries = new Set(Object.values(input)), warnings = [];
@@ -91,7 +97,7 @@ async function plan(name) {
     try {
       const { output } = await bundle.generate({ format: "es", minify: false, minifyInternalExports: false,
         entryFileNames: "[name].js", chunkFileNames: "[name].js", // a name that doesn't change with the content
-        // What main.js and link.js both import is one file named as its source: a router keeps state, two copies split it.
+        // What main and link both import is one file named as its source: a router keeps state, two copies split it.
         codeSplitting: { groups: [{ debugName: "shared", minShareCount: 2, name: (id) => entries.has(id) ? null
           : relative(id.startsWith(dir + "/") ? dir : root, id).replace(/\.[jt]s$/, "") }] } });
       // An unknown bare import is only a warning to Rolldown, and Herdr would refuse the mod at load.
@@ -106,6 +112,7 @@ async function plan(name) {
   for (const rel of walk(dir)) {
     const path = join(dir, rel);
     if (SKIP.test(rel) || bundled.has(path)) continue;
+    if (rel.endsWith(".ts") && !RUNS_AS_IS.test(rel)) continue; // also one that is only imported for its types
     const typed = TYPED_HELPER.test(rel), to = typed ? rel.slice(0, -3) + ".mjs" : rel;
     if (files.has(to)) throw new Error(name + ": " + to + " is both built and copied");
     files.set(to, { data: typed ? stripped(path) : readFileSync(path), mode: statSync(path).mode & 0o777 });
