@@ -9,12 +9,12 @@ import { checkout } from "../checkout.mjs";
 
 const missing = spawnSync("sh", ["-c", "command -v inotifywait && command -v flock"]).status !== 0;
 
-test("watch: a save builds that mod and touches its link and no other; a layout is touched; an error leaves the build", { skip: missing && "needs inotifywait and flock" }, async (t) => {
+test("watch: a save builds that mod and touches its link and no other; a save in shared/ touches the users of that file, direct or through another shared file; a layout is touched; an error leaves the build", { skip: missing && "needs inotifywait and flock" }, async (t) => {
   const c = await checkout(t), home = join(dirname(c.repo), "herdr home"), at = (path) => join(c.repo, path);
   assert.equal(spawnSync(process.execPath, [at("build.mjs")], { cwd: c.repo, env: c.env }).status, 0);
   await mkdir(join(home, "mods"), { recursive: true });
   await mkdir(join(home, "layouts"));
-  for (const name of ["md-preview", "issues"]) await symlink(at("dist/mods/" + name), join(home, "mods", name));
+  for (const name of ["md-preview", "issues", "acp-view", "runs"]) await symlink(at("dist/mods/" + name), join(home, "mods", name));
   await symlink(at("layouts/herdr-factory.json"), join(home, "layouts/herdr-factory.json"));
 
   const out = [], err = [];
@@ -79,4 +79,25 @@ test("watch: a save builds that mod and touches its link and no other; a layout 
   assert.match(await readFile(built, "utf8"), /globalThis\.saved = 3/);
   assert.ok(lines(err, /mods\/issues\/plain\.js/) > errors, "the broken one is reported");
   assert.equal(reloaded("mods/issues"), 1);
+
+  // A save in shared/ builds every mod by name, and only the users of the file come out changed. issues is still broken
+  // from the burst above: it fails alone, and the others arrive. acp-view imports machine.js; runs imports state.js, which
+  // imports machine.js; md-preview imports neither.
+  const state = at("shared/runs/state.js"), machine = at("shared/runs/machine.js");
+  const [acp, runs, md] = [await touched("mods/acp-view"), await touched("mods/runs"), await touched("mods/md-preview")];
+  await writeFile(state, (await readFile(state, "utf8")) + "\nglobalThis.sharedState = 1;\n");
+  await until(() => reloaded("mods/runs") === 1, "reload of runs after a save of shared/runs/state.js");
+  assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedState = 1/);
+  assert.ok(await touched("mods/runs") > runs, "the link of a mod that imports the file is touched");
+  await sleep(300);
+  assert.equal(reloaded("mods/acp-view"), 0, "a mod that doesn't import it is not reloaded");
+  assert.equal(await touched("mods/acp-view"), acp);
+  await writeFile(machine, (await readFile(machine, "utf8")) + "\nglobalThis.sharedMachine = 1;\n");
+  await until(() => reloaded("mods/acp-view") === 1 && reloaded("mods/runs") === 2, "reload of acp-view and of runs after a save of shared/runs/machine.js");
+  assert.match(await readFile(at("dist/mods/acp-view/main.js"), "utf8") + await readFile(at("dist/mods/acp-view/shared/runs/machine.js"), "utf8"), /globalThis\.sharedMachine = 1/);
+  assert.match(await readFile(at("dist/mods/runs/main.js"), "utf8"), /globalThis\.sharedMachine = 1/, "through shared/runs/state.js");
+  await sleep(300);
+  assert.equal(reloaded("mods/md-preview"), 3, "md-preview is not reloaded again");
+  assert.equal(await touched("mods/md-preview"), md);
+  assert.equal(reloaded("mods/issues"), 1, "the broken mod stays as it was");
 });

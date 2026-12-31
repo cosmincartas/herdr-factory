@@ -1,8 +1,8 @@
 // What the views derive from the runs, the spaces and the terminals.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as state from "../run-state.js";
-import { asking, bars, canHandOver, currentStage, goTo, helpersFolded, placeOf, refOf, runOf, titleOf, toTell, word } from "../run-state.js";
+import * as state from "../../../shared/runs/state.js";
+import { asking, bars, canHandOver, currentStage, goTo, helpersFolded, placeOf, refOf, runOf, titleOf, toTell, word } from "../../../shared/runs/state.js";
 
 const NOW = 1e9;
 const run = (id, more = {}) => ({

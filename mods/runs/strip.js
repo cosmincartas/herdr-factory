@@ -5,9 +5,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { layout, run, terminals } from "herdr";
-import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "./run-state.js";
-import { runsError, selectedStage } from "./run-store.js";
-import { Stopper, activeRun, answerButton, button, errorLine, filled, hold, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "./run-ui.js";
+import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "../../shared/runs/state.js";
+import { runsError, selectedStage } from "../../shared/runs/store.js";
+import { Stopper, activeRun, answerButton, button, errorLine, filled, hold, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "../../shared/runs/ui.js";
 
 const GOING = ["running", "needs-you"];
 

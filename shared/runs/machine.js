@@ -1,5 +1,5 @@
 // Other machines that Herdr is connected to (`hc machine ls`): how this computer names what is on them, and where
-// things are there. A machine is its name, or null for this computer. mods/runs/test/copies.test.mjs has the copies.
+// things are there. A machine is its name, or null for this computer.
 
 /** The machine that an id or an address of this computer names (`jarvis/t3`), or null. */
 export const machineOf = (id) => (id?.includes("/") ? id.slice(0, id.indexOf("/")) : null);

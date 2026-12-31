@@ -1,14 +1,13 @@
 // One run's details, as Past runs and the Factory's Dashboard show them: state, stages, agents,
 // approvals, changes, report, activity, Review or Answer, Go to its space, Open issue and Stop. The screen says how a
 // terminal is opened and how to go to a space: both close it.
-// Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces } from "herdr";
-import { agentsOf, condition, currentStage, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./run-state.js";
-import { command } from "./run-store.js";
-import { FullTexts, Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./run-ui.js";
+import { agentsOf, condition, currentStage, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./state.js";
+import { command } from "./store.js";
+import { FullTexts, Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./ui.js";
 
 export const goes = (r) => ["running", "needs-you"].includes(r.status);
 

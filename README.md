@@ -52,8 +52,8 @@ Herdr's `main` layout plus:
 | `layouts/herdr-factory.svg` | Its preview in Herdr's settings |
 | `themes/saffron-nightfall.json` | Rex's Saffron Nightfall theme, from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes); pick it in Herdr's theme picker |
 | `mods/factory/` | The Factory screen, over the whole window: a Dashboard of every factory run, and projects with a root workspace, issue sources and their open issues; see its README |
-| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; the **Factory** button opens `factory`; offers Run and Issue and shows the run strip in a space with a factory run, and the hand-over band above Changes in one without; also keeps the factory runs up to date for the other mods (copies of `run-state.js` and `run-store.js` from `mods/runs/`) |
-| `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (same copies as `factory-tabs`); New space and a machine's + open the New space dialog; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
+| `mods/factory-tabs/` | Clone of Herdr's `sheet-tabs`: + opens `factory-new-menu`; the **Factory** button opens `factory`; offers Run and Issue and shows the run strip in a space with a factory run, and the hand-over band above Changes in one without; also keeps the factory runs up to date for the other mods (`shared/runs/store.js`) |
+| `mods/factory-side/` | Clone of Herdr's `sheet-side` (sidebar top, spaces, agents, footer): a space's worktree items open `factory-worktree`; spaces show their factory run's stages (from `shared/runs/`, as `factory-tabs`); New space and a machine's + open the New space dialog; the agents list also shows detached ACP bridges (`acp-view.tab` label) |
 | `mods/factory-new-menu/` | Clone of `new-menu`: adds **Claude (ACP)**; New space opens the New space dialog, New and Open worktree open `factory-worktree` |
 | `mods/factory-worktree/` | Clone of `worktree`: New worktree picks the branch it starts from, or checks out an existing one; see its README |
 | `mods/acp-view/` | Claude Code over ACP, drawn natively; see its README |
@@ -66,6 +66,7 @@ Herdr's `main` layout plus:
 | `mods/runs/` | The run strip, the Run and Issue tabs, the **Past runs** dialog, the **Hand to the factory** window, and the helper that starts an orchestrator on an issue or a goal; see its README |
 | `skills/runbooks/` | What the agents do per scenario: bug, feature, docs, investigate, hunt; also the `runbooks` skill, for the same work without the Factory; see its README |
 | `mods/port-forward/` | Ctrl+click forwards a remote `localhost` port and opens the page; **Port forwards** dialog adds, lists and stops forwards |
+| `shared/` | The JavaScript that more than one mod uses (the runs, the ACP space, the sidebar, the fakes of the tests); the build bundles it into each mod that imports it, and it is never linked itself |
 | `build.mjs`, `dist/` | The build: each mod of `mods/` goes to `dist/mods/<name>/`, which Herdr runs; git ignores `dist/`. See [AGENTS.md](AGENTS.md), which also has the structure of the code |
 
 The `factory-*` mods are clones of Herdr's shipped mods (`cloned_from` in
@@ -113,7 +114,7 @@ build, no link.
 Edit the sources in `mods/<name>/`, never `dist/`. Herdr reloads a mod or layout when it sees a change in its own
 folder, and a change inside a symlinked folder doesn't reach it. While editing, keep this running; it builds first, then
 on every save rebuilds that mod and touches its link when what Herdr runs changed (saving a README, a test or a comment
-touches nothing). A source error is printed, the last build stays, and the next good save builds:
+touches nothing). A save in `shared/` rebuilds every mod and touches the links of the mods that use that file. A source error is printed, the last build stays, and the next good save builds:
 
 ```sh
 ./watch.sh        # needs inotify-tools

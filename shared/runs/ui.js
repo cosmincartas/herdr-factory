@@ -1,11 +1,10 @@
 // What the views of a run share: buttons, state marks, stage rows and bars, errors and the panel that asks, a run's files, Review, Answer and Stop.
-// Edit it in mods/runs. mods/factory holds an exact copy (see run-state.js).
 
 import { div } from "gpui-kit";
 import { h_flex, TextView, v_flex } from "gpui-base";
 import { checking, exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
-import { bars, currentStage, duration, idOn, machineOf, openSpace, reviewWindow, runOf, viewed } from "./run-state.js";
-import { command, reached, refresh, runsNow, selectStage, setStopError, stopError } from "./run-store.js";
+import { bars, currentStage, duration, idOn, machineOf, openSpace, reviewWindow, runOf, viewed } from "./state.js";
+import { command, reached, refresh, runsNow, selectStage, setStopError, stopError } from "./store.js";
 
 const MAX_TEXT = 64 << 10;
 const GOING = ["running", "needs-you"];

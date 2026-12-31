@@ -10,13 +10,14 @@ Needs Node.js 22.12 or later with npm (22.15 for the tests), git and ripgrep; `w
 ```sh
 npm ci --ignore-scripts --include=dev   # root packages: Rolldown, pinned exactly
 npm run build             # node build.mjs [name…]: mods/<name>/ to dist/mods/<name>/, all mods without a name
-./watch.sh                # builds, then rebuilds the mod you save in and touches its link, so Herdr reloads it
+./watch.sh                # builds, then rebuilds the mod you save in (all mods for a save in shared/) and touches the links of those that changed, so Herdr reloads them
 ./install.sh              # packages when node_modules differs from the lockfile, build, then links dist/mods/<name>
 ```
 
 - **Test**: `./test.sh` runs every test in groups at the same time, without Herdr (CI runs it on Node 22). It installs
   the root packages when they are missing or older than the lockfile, and the build and the install and watch scripts are among the tests. One file:
-  `node --test mods/runs/test/install.test.mjs`. In `mods/herdr-explorer`:
+  `node --test mods/runs/test/install.test.mjs`. The tests of what `shared/` does are in the mods that use it, apart from
+  `tests/shared/` (no duplicate code files; two built mods share the runs). In `mods/herdr-explorer`:
   `node --import ./test/hooks.mjs --test test/<file>`.
   `mods/acp-view` needs its bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
 - A test that needs the repository works on a temporary copy of the checkout (`tests/checkout.mjs`), with `node_modules`
@@ -45,7 +46,7 @@ types/              Herdr's own types
 
 - A small mod stays flat: `main.ts` and maybe one more file.
 - Herdr runs `main`, `views/`, `data/` and `logic/` in QuickJS, without Node. Only `helper/` runs in Node.
-- A page gets the callbacks and data it needs, never the whole screen. `RunDetail` in `mods/factory/run-detail.js` is
+- A page gets the callbacks and data it needs, never the whole screen. `RunDetail` in `shared/runs/detail.js` is
   the example.
 - Code moves to `shared/` when a second mod uses it, not before.
 - `herdr` gets no wrapper: tests replace it at import.
@@ -56,9 +57,13 @@ types/              Herdr's own types
 - The four clones (`factory-side`, `factory-tabs`, `factory-worktree`, `factory-new-menu`) stay JavaScript and close to
   Herdr's originals.
 
-**Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. There is no
-`shared/`, `types/` or TypeScript yet. A file two mods use is a copy in each, kept identical by
-`mods/runs/test/copies.test.mjs`: change one, copy it to the others. Later changes move code to the target; until then
+**Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. `shared/`
+holds the JavaScript that more than one mod uses, still flat in `shared/runs/` (`machine.js`, `state.js`, `store.js`,
+`ui.js`, `detail.js`: the runs), `shared/acp/space.js`, `shared/ui/sidebar.js` and `shared/testing/fakes.mjs` (the
+fake `herdr` of the tests). There is no `types/` or TypeScript yet. A file two mods use goes to `shared/`, and a mod imports it from there
+(`../../shared/runs/store.js`); never a copy in each mod: `tests/shared/duplicates.test.mjs` fails when two code files
+under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/`: they run
+unbundled, and their depth differs between `mods/` and `dist/mods/`. Later changes move code to the target; until then
 add to the flat layout and don't half-move a mod. `dist/mods/<name>/` and the build below are real already.
 
 ## The build
@@ -73,7 +78,12 @@ symlink; the bundle removes both limits. `dist/` is ignored by git and never edi
   `main` when `import.meta.url` is the started file; merged into one file, all of them would think they were started.
 - **Helper paths stay** the same below `mods/<name>/`: other machines, maybe on an older version, call
   `mods/runs/helper/runs.mjs` by that path. `runbooks.mjs` finds `skills/runbooks/` from `mods/` and from `dist/mods/`.
-- **One copy.** A module that `main.js` and `link.js` both import (`acp-view/run-machine.js`,
+- **Shared files.** A file of `shared/` is bundled into each mod that imports it, so every built mod has its own module
+  instance of it, inlined in `main.js`, or a chunk named by its path from the repository when `main.js` and `link.js` both
+  import it (`dist/mods/acp-view/shared/runs/machine.js`). State that mods must
+  share therefore lives on `globalThis` (`shared/runs/store.js` does, under `Symbol.for("herdr-factory.runs.v1")`), not in a module.
+  `shared/` itself is never built or linked.
+- **One file.** A module that `main.js` and `link.js` both import (`shared/runs/machine.js`,
   `herdr-explorer/router.js`, `port-forward/forward.js`) is one file in `dist` that both import, named after its source:
   `router.js` keeps state in it.
 - **Copied** as they are, with their mode: everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,

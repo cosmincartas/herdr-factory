@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const source = await realpath(join(import.meta.dirname, ".."));
-const COPIED = ["mods", "layouts", "themes", "skills", "install.sh", "watch.sh", "build.mjs", "package.json", "package-lock.json"];
+const COPIED = ["mods", "shared", "layouts", "themes", "skills", "install.sh", "watch.sh", "build.mjs", "package.json", "package-lock.json"];
 const NPM = '#!/bin/sh\necho "$*" >> "$NPM_LOG"\n[ -z "$NPM_FAIL" ] || { echo "npm error: no network" >&2; exit 1; }\n'
   + 'case " $* " in *" --include=dev "*) ;; *) [ "$NODE_ENV" != production ] || exit 0 ;; esac\n'
   + 'rm -rf node_modules\nln -s "$NPM_MODULES" node_modules\n';

@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { mainRemote, mismatch } from "./projects.js";
-import { errorLine, heading, warnLine } from "./run-ui.js";
+import { errorLine, heading, warnLine } from "../../shared/runs/ui.js";
 import { button, field, tilde } from "./ui.js";
 
 const KINDS = [["github", "GitHub repositories"], ["jira", "Jira projects"]];

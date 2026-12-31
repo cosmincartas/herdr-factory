@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Live reload for the linked layout and mods. A change in mods/<name>/ rebuilds dist/mods/<name>/ (build.mjs); then the
-# link in Herdr's home is touched, because Herdr doesn't see changes inside a symlinked folder. A save that changes
+# Live reload for the linked layout and mods. A change in mods/<name>/ rebuilds dist/mods/<name>/ (build.mjs); a change in
+# shared/ rebuilds every mod, and only the mods that import the file come out changed. Then the link in Herdr's home is
+# touched, because Herdr doesn't see changes inside a symlinked folder. A save that changes
 # nothing in dist/ (a README, a test, a comment) reloads nothing. A layout is linked as it is, and touched. A source
 # error is printed and the last build stays; the next good save builds. Leave it running while editing (Ctrl+C stops it).
 # Needs Node.js, inotify-tools and flock (util-linux).
@@ -12,7 +13,7 @@ home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 command -v inotifywait >/dev/null || { echo "watch.sh needs inotifywait (inotify-tools)" >&2; exit 1; }
 command -v flock >/dev/null || { echo "watch.sh needs flock (util-linux)" >&2; exit 1; }
 command -v node >/dev/null || { echo "watch.sh needs Node.js 22.12 or later" >&2; exit 1; }
-echo "Watching $repo/{layouts,mods} -> $home"
+echo "Watching $repo/{layouts,mods,shared} -> $home"
 
 # Touches a link of Herdr's home so Herdr reloads what it leads to; a link it can't touch is said, and watching goes on.
 reload() {
@@ -44,18 +45,25 @@ build() {
 build
 
 inotifywait -mrq -e close_write,moved_to,moved_from,create,delete \
-  --exclude '/(node_modules|\.git|\.packages)(/|$)' --format '%w%f' "$repo/layouts" "$repo/mods" |
+  --exclude '/(node_modules|\.git|\.packages)(/|$)' --format '%w%f' "$repo/layouts" "$repo/mods" "$repo/shared" |
 while read -r path; do
   declare -A mods=()
+  all=0
   while :; do
     rel="${path#"$repo"/}"
     # What an install makes, the folders themselves included, isn't a change of the mod.
     case "$rel/" in
       */node_modules/*|*/.packages/*|*/.git/*) ;;
       mods/*)    name="${rel#mods/}"; mods["${name%%/*}"]=1 ;;
+      shared/*)  all=1 ;;
       layouts/*) if [ -L "$home/$rel" ]; then reload "$rel"; fi ;;
     esac
     read -r -t 0.2 path || break # a burst of saves (a git checkout) is one build
   done
-  [ "${#mods[@]}" -eq 0 ] || build "${!mods[@]}"
+  # A shared file is built into the mods that import it. Naming every mod (not none) lets one broken mod fail alone.
+  if [ "$all" -eq 1 ]; then
+    names=()
+    for d in "$repo"/mods/*/; do names+=("$(basename "$d")"); done
+    build "${names[@]}"
+  elif [ "${#mods[@]}" -gt 0 ]; then build "${!mods[@]}"; fi
 done

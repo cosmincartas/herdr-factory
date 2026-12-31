@@ -1,6 +1,5 @@
 // Opens a folder of a machine as a space there with Claude (ACP). A space can't start with a mod: it
-// gets a terminal first, then the tab. Edit it in mods/issues: mods/factory-worktree holds an exact
-// copy, because a mod can't import another mod's files.
+// gets a terminal first, then the tab.
 
 import { exec, run } from "herdr";
 

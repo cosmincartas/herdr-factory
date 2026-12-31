@@ -1,14 +1,14 @@
 // The Dashboard: the filters, every run on a board with a column per state, and the selected run's details beside it
-// (run-detail.js). `view` is the screen (main.js): it holds the state and carries the actions out.
+// (shared/runs/detail.js). `view` is the screen (main.js): it holds the state and carries the actions out.
 // dashboard.js has the rules.
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover, Scrollbar } from "gpui-base";
 import { spaces, terminals } from "herdr";
 import { HERE, OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "./dashboard.js";
-import { bars, goTo, refOf, titleOf } from "./run-state.js";
-import { farErrors, runsError, runsNow } from "./run-store.js";
-import { errorLine, filled, heading, machineChip, mark, reviewButton, stageBar } from "./run-ui.js";
+import { bars, goTo, refOf, titleOf } from "../../shared/runs/state.js";
+import { farErrors, runsError, runsNow } from "../../shared/runs/store.js";
+import { errorLine, filled, heading, machineChip, mark, reviewButton, stageBar } from "../../shared/runs/ui.js";
 import { goThere } from "./start-work.js";
 import { button, choice, field, square, stop } from "./ui.js";
 

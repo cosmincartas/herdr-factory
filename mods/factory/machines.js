@@ -4,8 +4,8 @@
 
 import { panes, spaces } from "herdr";
 import { CommentStore, IssueStore } from "./issue-store.js";
-import { placeOf } from "./run-state.js";
-import { hasFactory, otherMachines, reached } from "./run-store.js";
+import { placeOf } from "../../shared/runs/state.js";
+import { hasFactory, otherMachines, reached } from "../../shared/runs/store.js";
 import { Store } from "./store.js";
 
 export class Machines {
