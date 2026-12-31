@@ -40,7 +40,7 @@ async function control() {
     p.on("data", (d) => { buf += d; let at; while ((at = buf.indexOf("\n")) >= 0) { const m = JSON.parse(buf.slice(0, at)); buf = buf.slice(at + 1); got(m); } });
     connected();
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await within(new Promise((r) => server.listen(0, "127.0.0.1", r)), "control listener of the fake agent");
   async function send(op) {
     await within(ready, "connection of the fake agent");
     const id = ++n;
@@ -368,6 +368,19 @@ scene("/clear: a message that waits for it goes on in the continuation that ends
   await ctl.send({ op: "batch", ops: [{ op: "emit", event: session(w, "s2") }, { op: "emit", event: said("new"), from: "s2" }, { op: "settle", id: clear.n, ok: true }] });
   await v.seen((m) => m.t === "update" && m.update.content?.text === "new");
   assert.deepEqual(kinds(v, mark), ["cleared", "session", "working", "user", "working", "update"]);
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "in the new one" }]]);
+});
+
+scene("/clear: a message that waits for it goes on also when what the new session said can't be shown", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  const clear = await ctl.call("clear");
+  v.send({ t: "prompt", text: "in the new one", images: [] });
+  await asked(v, "k1"); // the bridge holds the message
+  // A list of commands that makes the bridge throw when the end of the clear shows it.
+  await ctl.emit({ t: "update", update: { sessionUpdate: "available_commands_update", availableCommands: [null] } }, "s2");
+  await ctl.emit(session(w, "s2"));
+  await clear.ok();
   assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "in the new one" }]]);
 });
 

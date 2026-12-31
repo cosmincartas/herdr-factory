@@ -335,13 +335,17 @@ function endClear(old) {
   const release = clearEnded;
   clearEnded = null;
   clearing = null;
-  // After a failed /clear these are from a session that isn't used.
-  for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
-  working--;
-  emit({ t: "working", working });
-  if (!drain()) report();
-  // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
-  release?.();
+  try {
+    // After a failed /clear these are from a session that isn't used.
+    for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
+    working--;
+    emit({ t: "working", working });
+    if (!drain()) report();
+  } finally {
+    // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
+    // Also after a throw, or it would wait for good.
+    release?.();
+  }
 }
 
 async function prompt(msg) {

@@ -132,7 +132,10 @@ scene("the fake adapter keeps a batch to one read: several lines of 4096 bytes o
   const big = (n) => ({ jsonrpc: "2.0", method: "some/notification", params: { filler: "x".repeat(n) } });
   await a.write(big(3000), big(10)); // fits
   await a.write(big(9000)); // one line: one message, however it is cut into reads
-  await assert.rejects(() => a.write(big(4096), big(10)), /refused write: a batch of \d+ bytes: over 4096/);
+  await assert.rejects(() => a.write(big(4096), big(10)), /refused write: a batch of \d+ bytes: not under 4096/);
+  // The lines really written count, not the items: one string can hold several.
+  await a.write("x".repeat(2047) + "\n" + "y".repeat(2046)); // 4095 bytes
+  await assert.rejects(() => a.write("x".repeat(2047) + "\n" + "y".repeat(2047)), /refused write: a batch of 4096 bytes/);
   await a.write("a", "b"); // still works after a refusal
 });
 
@@ -562,6 +565,22 @@ scene("commands: after a /clear the list of the current session is sent again wi
   await d.settle();
   // The old session's own list is sent again too, with its session: the bridge drops what is from a session it left.
   assert.deepEqual(d.lines.filter((l) => l.event?.t === "update").slice(4).map((l) => [l.from, l.event.update.availableCommands.map((c) => c.name)]), [["s1", ["old"]]]);
+});
+
+scene("commands: after a /clear that fails, the list of the session that did not come to be is not sent again", async (w, d, a) => {
+  await started(w, d, a);
+  await a.write(commandsUpdate("s1", ["review"]));
+  await d.event("update");
+  const id = d.send("clear", [{ mode: "live" }]);
+  const fresh = await a.request("session/new", 2);
+  await a.write(commandsUpdate("s2", ["clear"])); // the new session lists before the answer that fails
+  await d.event("update", 2);
+  await a.fail(fresh, "no room");
+  assert.equal((await d.result(id)).ok, false);
+  await w.sdk.release([{ name: "review", builtin: true }]);
+  await d.event("update", 3);
+  await d.settle();
+  assert.deepEqual(d.lines.filter((l) => l.event?.t === "update").slice(2).map((l) => [l.from, l.event.update.availableCommands.map((c) => c.name)]), [["s1", ["review"]]]);
 });
 
 scene("commands: Claude Code's own message gives the names without an event, for the next list", async (w, d, a) => {

@@ -200,7 +200,14 @@ export function createAgent({ cwd, emit, log, stderr }) {
     // A new session in the same agent process, in place of the current one.
     async clear({ mode }) {
       const old = sessionId;
-      const result = await request("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
+      let result;
+      try {
+        result = await request("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
+      } catch (e) {
+        // What a session that did not come to be listed is forgotten, so it is not sent again (see readBuiltin).
+        for (const from of commands.keys()) if (from !== old) commands.delete(from);
+        throw e;
+      }
       let modes = result.modes ?? null;
       // Like in the terminal, the permission mode outlives the conversation.
       const want = mode();

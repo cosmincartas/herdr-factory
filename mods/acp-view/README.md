@@ -277,7 +277,7 @@ a file replaced in the copy, so shipped code has no switch for it:
   `wire.golden.json`, the recording of the bridge before the split. Rewrite it only by hand, when the wire is meant to
   change, and read the diff of the file first: `REWRITE_WIRE_GOLDEN_FROM_THIS_BRIDGE=yes node --test mods/acp-view/test/wire.test.mjs`.
   A refactor leaves it as it is; a difference is then a defect of the change. A write of the fake adapter that has several
-  lines holds at most 4096 bytes, so that it reaches the bridge as one read, and the flows may rely on that. The scenarios that run the bridge on
+  lines holds under 4096 bytes, so that it reaches the bridge as one read, and the flows may rely on that. The scenarios that run the bridge on
   a terminal need util-linux `script`.
 - One difference from before the split is accepted: when a start or a /clear fails, an update that came in the same read as
   the failed reply may be numbered before the error. The error reaches the bridge one step after the reply, through the

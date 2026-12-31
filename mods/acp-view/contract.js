@@ -43,6 +43,8 @@
  * @property {string} [title]
  * @property {string} [kind]  read, edit, delete, move, search, execute, think, fetch, switch_mode, other.
  * @property {string} [status]  pending, in_progress, completed, failed.
+ * @property {string} [name]  The tool's own name. A subagent's `SubagentHandback` with a `rawInput.message` is its report: the
+ *   view draws it as Markdown in the subagent's card. A card without a `title` shows the name.
  * @property {ToolContent[] | Block | string} [content]  A list. What is none is not cleaned: it comes as the agent sent it.
  * @property {Record<string, unknown> & { command?: string, file_path?: string, message?: string }} [rawInput]
  * @property {string} [rawOutput]
@@ -51,7 +53,7 @@
  *   `parentToolUseId` names the subagent's call this one belongs to. The raw `toolResponse` is left out, unless `content` is no list.
  */
 
-/** @typedef {{ name: string, description: string, input: unknown, kind?: "claude" | "mcp" | "skill" }} Command */
+/** @typedef {{ name: string, description: string, input: { hint?: string } | null, kind?: "claude" | "mcp" | "skill" }} Command  `input`: takes arguments; the view shows the `hint`. */
 
 /**
  * @typedef {Object} ConfigOption  A setting of the session (model, effort, …). A select's options are flat or grouped.

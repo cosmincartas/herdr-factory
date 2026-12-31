@@ -218,7 +218,7 @@ async function realModules() {
 export async function makeWorld({ replace = {}, args = [], env = {}, pty = false, hc = false, children = false, noInfo = false, defaultArgs = true } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "acp-world-")));
   const w = { root, bridgeDir: join(root, "bridge"), cwd: join(root, "work"), appHome: join(root, "app-home"), home: join(root, "home"), info: join(root, "bridge.json"), log: join(root, "bridge.log"),
-    views: [], peers: new Set(), adapter: new AdapterSide(), sdk: new SdkSide(), stdout: "", stderr: "", tty: "", ttyHandlers: [], kids: [] };
+    views: [], strays: [], peers: new Set(), adapter: new AdapterSide(), sdk: new SdkSide(), stdout: "", stderr: "", tty: "", ttyHandlers: [], kids: [] };
   try {
     for (const d of [w.bridgeDir, w.cwd, w.appHome, w.home, join(root, "bin"), join(root, "tmp")]) await mkdir(d, { recursive: true });
 
@@ -264,8 +264,8 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
       let handle = (first) => { handle = (first.role === "adapter" ? w.adapter : w.sdk).attach(peer, first) ?? (() => {}); };
       lines(peer, (m) => handle(m));
     });
-    await new Promise((r) => server.listen(0, "127.0.0.1", r));
     w.server = server;
+    await withLimit(new Promise((r) => server.listen(0, "127.0.0.1", r)), "control listener");
 
     const environment = { HOME: w.home, HERDR_APP_HOME: w.appHome, XDG_CONFIG_HOME: join(w.home, ".config"), XDG_STATE_HOME: join(w.home, ".state"), TMPDIR: join(root, "tmp"),
       PATH: join(root, "bin"), SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "xterm", CLAUDE_CODE_EXECUTABLE: stub,
@@ -305,7 +305,12 @@ function helpers(w) {
       return v;
     },
     /** A connection with a wrong token, as the bridge answers it. */
-    refused: () => new Promise((ok) => { const ws = new WebSocket("ws://127.0.0.1:" + w.bridgeInfo.port + "/?token=wrong"); ws.on("close", (code, reason) => ok([code, String(reason)])); ws.on("error", () => {}); }),
+    refused() {
+      const ws = new WebSocket("ws://127.0.0.1:" + w.bridgeInfo.port + "/?token=wrong");
+      w.strays.push(ws); // no view: its frames are nobody's; stop() ends it
+      ws.on("error", () => {});
+      return withLimit(new Promise((ok) => ws.on("close", (code, reason) => ok([code, String(reason)]))), "close of the connection with a wrong token");
+    },
     ttyUntil(find, what) {
       return withLimit(new Promise((resolve) => {
         const check = () => { const x = find(w.tty); if (x) { w.ttyHandlers.splice(w.ttyHandlers.indexOf(check), 1); resolve(x); } };
@@ -367,7 +372,7 @@ async function check(w, modules, replaced) {
 /** Ends what runs and removes the folder: the process group of the bridge is killed and waited for, the sockets are closed, each within LIMIT. */
 async function stop(w) {
   try { if (w.proc && w.proc.pid) process.kill(-w.proc.pid, "SIGKILL"); } catch {}
-  for (const v of w.views) try { v.ws.terminate(); } catch {}
+  for (const ws of [...w.views.map((v) => v.ws), ...w.strays]) try { ws.terminate(); } catch {}
   for (const p of w.peers) p.destroy();
   const bounded = [];
   if (w.exit) bounded.push(withLimit(w.exit, "end of the killed bridge"));
