@@ -6,7 +6,7 @@ type Due = { at: number; every: number; run: () => void };
 
 type Handle = { cancel(): void };
 type Task = (cx: ClockCx) => unknown;
-export type ClockCx = Omit<ReturnType<typeof fakeCx>, "sleep" | "spawn" | "timer"> & {
+type ClockCx = Omit<ReturnType<typeof fakeCx>, "sleep" | "spawn" | "timer"> & {
   now: number;
   sleep(ms?: number): Promise<void>;
   spawn(body: Task): void;
