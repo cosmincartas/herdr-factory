@@ -514,3 +514,32 @@ test("the dialog's project removed elsewhere: it closes and the Dashboard shows"
   await settle();
   assert.deepEqual([byId(s.draw(), "start-work"), !!byId(s.draw(), "page-dashboard")], [null, true]);
 });
+
+const HUNT = { ...withBranches(), issue: null, suggested: "hunt", runbooks: [runbook("hunt", { branch: "chore/hunt", folder: TREES + "chore-hunt" })] };
+const HUNTS = ["--runbook", "hunt", "--root", "/code/app", "--branch", "chore/hunt", "--folder", TREES + "chore-hunt"];
+
+test("Hunt for bugs… needs no issue: pick the branch, and Start sends it", async () => {
+  const s = await open({ answer: HUNT });
+  s.view.selected = null;
+  await s.tap("hunt");
+  assert.deepEqual(s.sent("options"), [["--runbook", "hunt", "--root", "/code/app"]]);
+  assert.match(s.text("start-work"), /^Hunt for bugs\n/);
+  assert.match(s.text("start-where"), /on branch chore\/hunt, from origin\/main, and starts/);
+  await s.tap("start-from");
+  called(vlist(s), "on_item_click")[0](vlist(s).fake.args[3](1), s.cx);
+  await settle();
+  await s.key("enter");
+  assert.deepEqual([s.starts(), s.closed], [[[...HUNTS, "--base", RELEASE.ref]], ["o1"]]);
+});
+
+test("Hunt for bugs… is on both tabs of a project, not on the Dashboard; untouched it starts from the default branch", async () => {
+  const s = await open({ answer: HUNT });
+  await s.tap("nav-dashboard");
+  assert.equal(byId(s.draw(), "hunt"), null);
+  await s.tap("project-app");
+  assert.ok(byId(s.draw(), "hunt"));
+  await s.tap("tab-setup");
+  await s.tap("hunt");
+  await s.tap("start-go-ahead");
+  assert.deepEqual(s.starts(), [HUNTS]);
+});

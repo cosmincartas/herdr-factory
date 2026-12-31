@@ -26,7 +26,7 @@ import { RunDetail } from "./run-detail.js";
 import { join, reached, refresh, runsNow } from "./run-store.js";
 import { errorLine, filled, heading, machineChip, openTerminal } from "./run-ui.js";
 import { setup } from "./setup.js";
-import { goThere } from "./start-work.js";
+import { goThere, startWork } from "./start-work.js";
 import { button, choiceList, square, stop, tilde } from "./ui.js";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
@@ -529,6 +529,7 @@ export default class Factory extends View {
           .when(!!project?.machine, (el) => el.child(machineChip(t, project.machine)))
           .when(!!project, (el) => el.children(TABS.map(tab)))
           .child(div().flex_1())
+          .when(!!project, (el) => el.child(button(t, "hunt", "Hunt for bugs…", (_e, cx) => startWork(this, project, null, cx), false, !reached(project.machine))))
           .when(this.page === null, (el) => el.child(button(t, "past-runs", "Past runs…", () => this.pastRuns())))
           .child(h_flex().id("close").size(28).mr(-8).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
             .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
