@@ -85,7 +85,7 @@ export default class Runs extends View {
     const t = theme() as Theme; // Herdr's types call its colors strings
     if (this.view) return this.view.render(t, cx);
     return drawPastRuns(t, {
-      focus: this.focus, detail: this.detail, selected: this.selected, shown: this.shown(),
+      focus: this.focus, detail: this.detail, selected: this.selected, shown: () => this.shown(),
       select: (r, cx) => this.select(r, cx), close: () => this.close(),
     });
   }

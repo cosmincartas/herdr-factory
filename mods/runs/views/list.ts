@@ -11,9 +11,9 @@ import { listTerminals, runsError, runsNow } from "../../../shared/runs/store.ts
 import { button, errorLine, hold, mark, stateText } from "../../../shared/runs/ui.ts";
 import type { Theme } from "../../../shared/runs/ui.ts";
 
-/** What the page shows and does. `shown`: the run whose details are beside the list. */
+/** What the page shows and does. `shown`: the run whose details are beside the list, as it is when asked. */
 type Page = {
-  focus: FocusHandle; detail: RunDetail; selected: string | null; shown: Run | undefined;
+  focus: FocusHandle; detail: RunDetail; selected: string | null; shown: () => Run | undefined;
   select: (run: Run, cx: Context) => void; close: () => void;
 };
 
@@ -30,7 +30,7 @@ export function drawPastRuns(t: Theme, page: Page): NativeElement {
   const { focus, detail, shown, close } = page;
   const root = v_flex().id("root").size_full().text_color(t.foreground).text_size(13).track_focus(focus)
     .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); close(); } });
-  const all = listTerminals(), list = runsNow() ?? [], loading = !runsNow(), error = detail.stopper.error(shown) || runsError(shown?.machine);
+  const all = listTerminals(), list = runsNow() ?? [], loading = !runsNow(), error = detail.stopper.error(shown()) || runsError(shown()?.machine);
   const failure = errorLine(t, error).flex_none().px(16).py(6).text_size(12).bg(t.raised);
   const side = (r: Run | undefined): NativeElement => div().id("detail").flex_1().min_w(0).min_h(0).bg(t.background).overflow_y_scrollbar()
     .child(r ? detail.draw(t, r, all) : div().p(20).text_color(t.muted).child(loading ? "Loading…" : "No run selected."));
@@ -42,5 +42,5 @@ export function drawPastRuns(t: Theme, page: Page): NativeElement {
     .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", hold)
       .child(v_flex().id("list").w(340).flex_none().min_h(0).border_r(1).border_color(t.border).overflow_y_scrollbar()
         .children(list.length ? list.map((r) => row(t, r, all, page)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one from a project's issue in the Factory.")]))
-      .child(side(shown)));
+      .child(side(shown())));
 }

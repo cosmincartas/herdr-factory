@@ -69,11 +69,14 @@ export type RunTexts = { texts: Record<string, string>; textHash: string };
 /** `stages <run>`: what the runbook told the agent, by stage id; null: it wasn't kept for this run. */
 export type RunStages = { stages: Record<string, string> | null };
 
-/** A runbook as `options` offers it. `error`: why it can't be used. */
+/** A runbook as `options` offers it. One that failed to load has `error`, why, and no title, description or stages. */
 export type OfferedRunbook = {
-  name: string; title: string; description: string; stages: string[]; error?: string | null;
-  gates: { id: string; title: string; on: boolean }[]; gatesError?: string | null;
-};
+  name: string;
+  gates: { id: string; title: string; on: boolean | null }[]; gatesError?: string | null; // `on` null: the gate settings can't be used
+} & (
+  | { title: string; description: string; stages: string[]; error?: undefined }
+  | { title?: undefined; description?: undefined; stages?: undefined; error: string }
+);
 /** A folder as git has it. `files`: the first of the `changed` ones. */
 type Tree = {
   top: string; repo: string; branch: string | null; head: string | null; isDefault: boolean; from: string | null; busy: string | null;
