@@ -5,7 +5,8 @@ pieces do, and how to install them, is in [README.md](README.md). Linux only (`f
 
 ## Build, test, check
 
-Needs Node.js 22.12 or later with npm (22.18 for the tests and the type check), git and ripgrep; `watch.sh` also needs Bash 5 and `inotify-tools`.
+Needs Node.js 22.12 or later with npm (22.18 for the tests and the type check), git and ripgrep; `watch.sh` also needs Bash 5
+and `inotify-tools`, and the `mods/acp-view` tests that run the bridge on a terminal need util-linux `script`.
 
 ```sh
 npm ci --ignore-scripts --include=dev   # root packages: Rolldown, tsrs and Node's types, pinned exactly
@@ -22,6 +23,11 @@ node types/refresh.mjs    # after a Herdr update: writes types/ from the install
   `tests/shared/` (no duplicate code files) and `tests/build/shared.test.mjs` (two built mods share the runs). In `mods/herdr-explorer`:
   `node --import ./test/hooks.mjs --test test/<file>`.
   `mods/acp-view` needs its bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
+- `mods/acp-view`'s bridge tests (`test/world.mjs`) run the real bridge as a process in a temporary copy of `bridge/`, with the
+  copy's own `node_modules` (links to safe packages, fakes of the adapter and the SDK): what stands in for the agent is a
+  file replaced in the copy, never a flag in shipped code. `test/wire.golden.json` records what the bridge sends and takes;
+  rewrite it by hand only when the wire is meant to change (`REWRITE_WIRE_GOLDEN_FROM_THIS_BRIDGE=yes node --test
+  mods/acp-view/test/wire.test.mjs`, then read the diff), never for a refactor.
 - A test that needs the repository works on a temporary copy of the checkout (`tests/checkout.mjs`), with `node_modules`
   symlinked and a fake `npm`. A test never writes the checkout's own `dist/`: where Herdr is linked to it, that would
   change the mods Herdr loads. It never touches the real Herdr home either: use a throwaway `HERDR_APP_HOME` and `HOME`.
@@ -68,6 +74,12 @@ types/              Herdr's own types
   checks are on, except in `main.ts` and `views/`, where Herdr's `init()` would cause false errors.
 - The four clones (`factory-side`, `factory-tabs`, `factory-worktree`, `factory-new-menu`) stay JavaScript and close to
   Herdr's originals.
+
+In `mods/acp-view` the bridge talks to the agent only through `bridge/agent.mjs` (JSDoc, no code). `bridge/acp-agent.mjs` and
+`bridge/commands.mjs` are the adapter's side and the only source files of `bridge/` that name ACP methods, JSON-RPC, `_meta` or
+the adapter's package (`test/interface.test.mjs` searches the other source files of `bridge/`; it leaves out the manifests
+`package.json` and `package-lock.json`, which name the package too, installed packages and hidden files).
+`mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
 **Today**: `mods/runs` is converted: TypeScript, with `main.ts`, `views/` and `logic/`. The other mods are not yet: they
 are flat JavaScript with a `main.js` (and `link.js` in three). `shared/`

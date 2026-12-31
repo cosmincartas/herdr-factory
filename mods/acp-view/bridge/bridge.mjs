@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// acp-view bridge: the ACP *client* for one Claude Code session.
+// acp-view bridge: the session of one Claude Code, for the views.
 //
-//   acp-view mod  <--loopback WebSocket, JSON-->  bridge  <--stdio JSON-RPC (ACP)-->  claude-agent-acp
+//   acp-view mod  <--loopback WebSocket, JSON-->  bridge  <--agent.mjs-->  the agent (acp-agent.mjs: Claude over ACP)
 //
-// The bridge owns the agent process and keeps every event it produced, so a
+// The bridge owns the agent and keeps every event it produced, so a
 // view that reloads or reconnects gets the whole transcript replayed. It also
 // turns pictures (agent image blocks, Mermaid, Markdown image references)
-// into files the view can show, and turns ACP diffs into unified patches.
+// into files the view can show, and turns the agent's diffs into unified patches.
 //
 // The mod starts it in an hc terminal (see link.js), so the session is an hc
 // agent: it reports OSC 7501 status, text typed into the terminal (hc send,
@@ -18,17 +18,14 @@
 // Usage: node bridge.mjs --cwd DIR --app-home DIR --info FILE [--log FILE] [--resume SESSION_ID] [--idle-ms N]
 
 import { spawn } from "node:child_process";
-import { accessSync, constants, createWriteStream, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { createWriteStream } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile, rename, unlink } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
 import { WebSocketServer } from "ws";
 import { createTwoFilesPatch } from "diff";
 import { Assets } from "./assets.mjs";
 import { TerminalSide } from "./terminal.mjs";
-import { builtinCommands, builtinNames, withKinds } from "./commands.mjs";
+import { createAgent } from "./acp-agent.mjs";
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -46,8 +43,6 @@ if (!APP_HOME || !INFO) {
 
 const logStream = args.log ? createWriteStream(args.log, { flags: "a" }) : process.stderr;
 const log = (...a) => logStream.write(`${new Date().toISOString()} ${a.map((x) => (x instanceof Error ? x.stack : typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`);
-const require = createRequire(import.meta.url);
-const AGENT_JS = join(dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json")), "dist/index.js");
 const assets = new Assets(APP_HOME, CWD);
 
 // --- event log + clients ----------------------------------------------------
@@ -114,11 +109,11 @@ function drain() {
 function report() {
   if (!term) return;
   if (permissions.size) {
-    const title = [...permissionTitles.values()].at(-1);
+    const title = [...permissions.values()].at(-1).title;
     return term.status("blocked", { kind: "permission", msg: title ?? "Permission requested" });
   }
   if (questions.size) {
-    const title = [...questions.values()].at(-1).title;
+    const title = [...questions.values()].at(-1);
     return term.status("blocked", { kind: "question", msg: title ?? "Claude has a question" });
   }
   term.status(working ? "working" : "idle");
@@ -143,126 +138,96 @@ function liveChildren() {
   });
 }
 
-// --- agent process + JSON-RPC -------------------------------------------------
+// --- the agent (see agent.mjs) ---------------------------------------------------------
 
-// The installed Claude Code (so it updates with `claude update` and runs like the
-// terminal one): CLAUDE_CODE_EXECUTABLE if already set, else `claude` on PATH, else
-// ~/.local/bin/claude. With none, the adapter falls back to the CLI its SDK bundles.
-// The adapter needs 2.1.327 or newer here; an older one fails the session at start.
-function installedClaude() {
-  if (process.env.CLAUDE_CODE_EXECUTABLE) return process.env.CLAUDE_CODE_EXECUTABLE;
-  const dirs = [...(process.env.PATH ?? "").split(delimiter).filter(Boolean), join(homedir(), ".local/bin")];
-  for (const dir of dirs) {
-    const p = join(dir, "claude");
-    try { accessSync(p, constants.X_OK); if (statSync(p).isFile()) return p; } catch {}
-  }
-  return null;
-}
-const CLAUDE = installedClaude();
-log("claude cli:", CLAUDE ?? "(bundled with the adapter)");
+const agent = createAgent({ cwd: CWD, emit: fromAgent, log, stderr: (d) => logStream.write(d) });
 
-// HC_TERMINAL_ID passes through, so Claude's `hc run` makes children of this
-// terminal. The marker tells hooks/session-start.sh this isn't a terminal Claude.
-const AGENT_ENV = { ...process.env, HERDR_ACP_VIEW_BRIDGE: "1", ...(CLAUDE ? { CLAUDE_CODE_EXECUTABLE: CLAUDE } : {}) };
-const agent = spawn(process.execPath, [AGENT_JS], {
-  cwd: CWD,
-  stdio: ["pipe", "pipe", "pipe"],
-  env: AGENT_ENV,
-});
-agent.stderr.on("data", (d) => logStream.write(d));
-agent.on("exit", (code, signal) => {
-  log("agent exited", code, signal);
-  emit({ t: "exit", code, signal });
-  for (const [, p] of pending) p.reject(new Error("agent exited"));
-  setTimeout(() => shutdown(0), 1500);
-});
-
-let nextId = 0;
-const pending = new Map();
+// Open permission prompts: key -> { title, shown }, shown being the promise of its card going out.
 const permissions = new Map();
-const permissionTitles = new Map();
-// Open form elicitations (AskUserQuestion, MCP forms): key -> { id, title }.
+// Open form questions: key -> the question's own title.
 const questions = new Map();
 
-function request(method, params) {
-  const id = ++nextId;
-  agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-  return new Promise((resolve, reject) => pending.set(id, { resolve, reject, method }));
+/**
+ * @param {import("./agent.mjs").AgentEvent} ev
+ * @param {string} [from]  The session of an update.
+ */
+function fromAgent(ev, from) {
+  onAgent(ev, from).catch((e) => log("handler failed", e));
 }
-const notifyAgent = (method, params) => agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
-const respond = (id, result, error) => agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, ...(error ? { error } : { result }) }) + "\n");
 
-let buf = "";
-agent.stdout.on("data", (d) => {
-  buf += d;
-  let n;
-  while ((n = buf.indexOf("\n")) >= 0) {
-    const line = buf.slice(0, n).trim();
-    buf = buf.slice(n + 1);
-    if (!line) continue;
-    let m;
-    try { m = JSON.parse(line); } catch { log("bad line from agent", line.slice(0, 200)); continue; }
-    onAgentMessage(m).catch((e) => log("handler failed", e));
-  }
-});
-
-async function onAgentMessage(m) {
-  if (m.id !== undefined && !m.method) {
-    const p = pending.get(m.id);
-    pending.delete(m.id);
-    if (!p) return;
-    if (m.error) p.reject(Object.assign(new Error(m.error.message ?? "agent error"), { data: m.error }));
-    else p.resolve(m.result);
-    return;
-  }
-  switch (m.method) {
-    case "session/update": {
-      const update = await transformUpdate(m.params.update);
-      const from = m.params.sessionId;
+/**
+ * @param {import("./agent.mjs").AgentEvent} ev
+ * @param {string} [from]
+ */
+async function onAgent(ev, from) {
+  switch (ev.t) {
+    case "update": {
+      const update = await transformUpdate(ev.update);
       if (closed.has(from)) return;
       // The new session's first updates can come before the switch to it.
       if (clearing && from !== sessionId) early.push(update);
       else onUpdate(update);
       return;
     }
-    // Comes before the adapter's own update with the changed commands.
-    case "_claude/sdkMessage": {
-      const msg = m.params?.message;
-      if (msg?.subtype === "commands_changed" && msg.commands) builtin = builtinNames(msg.commands);
-      return;
-    }
-    case "session/request_permission": {
-      permissions.set(String(m.id), m.id);
-      permissionTitles.set(String(m.id), m.params.toolCall?.title ?? null);
+    case "permission": {
+      const p = { title: ev.toolCall.title ?? null };
+      permissions.set(ev.id, p);
       report();
-      emit({ t: "permission", id: String(m.id), toolCall: await transformToolCall(m.params.toolCall ?? {}), options: m.params.options ?? [] });
+      p.shown = transformToolCall(ev.toolCall);
+      emit({ t: "permission", id: ev.id, toolCall: await p.shown, options: ev.options });
       return;
     }
-    // AskUserQuestion (and MCP server forms) as an ACP form elicitation. The
-    // view draws the form; its answer goes back as the response (see "answer").
-    case "elicitation/create": {
-      const p = m.params ?? {};
-      if (p.mode !== "form" || !p.requestedSchema) {
-        respond(m.id, { action: "decline" });
-        return;
-      }
-      questions.set(String(m.id), { id: m.id, title: p.message ?? null });
-      report();
-      emit({ t: "question", id: String(m.id), toolCallId: p.toolCallId ?? null, message: p.message ?? "", schema: p.requestedSchema });
-      return;
-    }
-    // The agent withdrew a request it sent (an elicitation whose turn ended).
-    case "$/cancel_request": {
-      const key = String(m.params?.requestId);
-      if (questions.delete(key)) {
-        emit({ t: "question_done", id: key, action: "cancel" });
+    // The agent withdrew a permission prompt. Its card goes out first: a view that got the end before the
+    // card would show the card open for good.
+    case "permit_done": {
+      const p = permissions.get(ev.id);
+      await p?.shown;
+      if (permissions.delete(ev.id)) {
+        emit(ev);
         report();
       }
       return;
     }
-    default:
-      // fs/* and terminal/* are not advertised, so the agent uses its own tools.
-      if (m.id !== undefined) respond(m.id, undefined, { code: -32601, message: `method not supported by acp-view: ${m.method}` });
+    case "question":
+      questions.set(ev.id, ev.message);
+      report();
+      emit({ t: "question", id: ev.id, toolCallId: ev.toolCallId, message: ev.message ?? "", schema: ev.schema });
+      return;
+    case "question_done":
+      if (questions.delete(ev.id)) {
+        emit(ev);
+        report();
+      }
+      return;
+    case "session": {
+      const old = sessionId;
+      sessionId = ev.sessionId;
+      mode = ev.modes?.currentModeId ?? null;
+      if (!clearing) {
+        emit(ev);
+        // Until now hc counts it as working (it never reported): sends wait for this.
+        report();
+        drain();
+        return;
+      }
+      closed.add(old);
+      history.length = 0;
+      lastUsage = null;
+      // Kept as the first event, so a view that connects later knows of it too.
+      emit({ t: "cleared" });
+      emit(ev);
+      term?.title("Claude ACP");
+      endClear(old);
+      return;
+    }
+    case "status":
+    case "notice":
+      emit(ev);
+      return;
+    case "exit":
+      emit(ev);
+      setTimeout(() => shutdown(0), 1500);
+      return;
   }
 }
 
@@ -286,10 +251,6 @@ async function transformBlock(block) {
 
 async function transformToolCall(tc) {
   const out = { ...tc };
-  if (out._meta?.claudeCode?.toolResponse) {
-    out._meta = { ...out._meta, claudeCode: { ...out._meta.claudeCode } };
-    delete out._meta.claudeCode.toolResponse;
-  }
   // The view shows raw output only as text. Anything else (a picture Claude read,
   // as base64) is in `content` too, and would grow the replay past the 8 MB or so
   // the pane's WebSocket takes in one message: it could then never reconnect.
@@ -316,12 +277,11 @@ function onUpdate(update) {
   if (update.sessionUpdate === "usage_update") return emit({ t: "usage", update });
   if (update.sessionUpdate === "current_mode_update") mode = update.currentModeId;
   if (update.sessionUpdate === "available_commands_update") {
-    // The adapter leaves /clear out and refuses it; the bridge does it (see clear).
+    // The agent leaves /clear out and refuses it; the bridge does it (see clear).
     // A command of that name in the list is the person's own, and runs instead.
     const list = update.availableCommands ?? [];
     ownClear = list.some((c) => c.name === "clear");
-    commands = ownClear ? list : [...list, CLEAR_COMMAND];
-    update = commandsUpdate();
+    update = { sessionUpdate: "available_commands_update", availableCommands: ownClear ? list : [...list, CLEAR_COMMAND] };
   }
   emit({ t: "update", update });
 }
@@ -335,109 +295,56 @@ async function transformUpdate(u) {
 // --- session lifecycle -----------------------------------------------------------
 
 let sessionId = null;
-let session = null;
 let working = 0;
 let mode = null;
 
 const CLEAR_COMMAND = { name: "clear", description: "Start a new session with empty context; this one stays in Sessions", input: null, kind: "claude" };
 let ownClear = false;
-let commands = null; // the session's commands, as last listed
-let builtin = null; // names of Claude Code's own commands, once known
-const commandsUpdate = () => ({ sessionUpdate: "available_commands_update", availableCommands: withKinds(commands, builtin) });
-// Asks for Claude Code's own message when the commands change: it has the `builtin` marks.
-const SESSION_META = { claudeCode: { emitRawSDKMessages: [{ type: "system", subtype: "commands_changed" }] } };
-let clearing = null; // the promise of a /clear under way
+let clearing = null; // while a /clear is under way: a promise that endClear settles, for what waits for it
+let clearEnded = null; // settles it
 const early = []; // the new session's updates from before the switch to it
 const closed = new Set(); // sessions left by /clear: late updates are dropped
 const isClear = (text) => !ownClear && /^\/clear\s*$/.test(text ?? "");
 
-// Doesn't hold up the session: the list is sent again once the marks are known.
-function readBuiltin() {
-  builtinCommands({ cwd: CWD, claude: CLAUDE, env: AGENT_ENV }).then((names) => {
-    builtin ??= names;
-    if (commands) emit({ t: "update", update: commandsUpdate() });
-  }).catch((e) => log("could not tell skills from commands", e.message));
-}
-
+// The session message of the agent is where it begins (see onAgent).
 async function start() {
   emit({ t: "status", text: "Starting Claude…" });
-  readBuiltin();
-  const init = await request("initialize", {
-    protocolVersion: 1,
-    // Form elicitation lets Claude ask (AskUserQuestion); without it the agent disables the tool.
-    // promptSuggestions: Claude Code predicts the next message after each turn (one
-    // more model request, on the turn's cache). notices: hook messages, MCP failures
-    // and model fallbacks come as `notice` updates, not as quoted text in the reply.
-    clientCapabilities: {
-      fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
-      session: { promptSuggestions: {}, notices: {} },
-    },
-    clientInfo: { name: "herdr-acp-view", title: "Herdr ACP view", version: "0.1.0" },
-  });
-  let result = null;
-  if (args.resume && init.agentCapabilities?.loadSession) {
-    emit({ t: "status", text: "Loading the previous session…" });
-    try {
-      result = await request("session/load", { sessionId: args.resume, cwd: CWD, mcpServers: [], _meta: SESSION_META });
-      sessionId = args.resume;
-    } catch (e) {
-      log("session/load failed", e.message);
-      emit({ t: "notice", text: `Could not resume the previous session (${e.message}). Started a new one.` });
-    }
-  }
-  if (!sessionId) {
-    result = await request("session/new", { cwd: CWD, mcpServers: [], _meta: SESSION_META });
-    sessionId = result.sessionId;
-  }
-  session = { sessionId, cwd: CWD, agent: init.agentInfo ?? null, modes: result?.modes ?? null, models: result?.models ?? null, configOptions: result?.configOptions ?? null };
-  mode = session.modes?.currentModeId ?? null;
-  emit({ t: "session", ...session });
-  // Until now hc counts it as working (it never reported): sends wait for this.
-  report();
-  drain();
+  await agent.start({ resume: args.resume });
 }
 
-// /clear: a new session in the same agent process, in place of the current one.
+// /clear: a new session in the same agent, in place of the current one.
 // The bridge stays, and with it the hc address and the sub-agents. The old
 // session's transcript is kept, so the pane's Sessions list can resume it.
+// The switch to the new session is the agent's session message (see onAgent).
 async function clear() {
   const old = sessionId;
   working++;
   emit({ t: "working", working });
   report();
   try {
-    const result = await request("session/new", { cwd: CWD, mcpServers: [], _meta: SESSION_META });
-    let modes = result.modes ?? null;
-    // Like in the terminal, the permission mode outlives the conversation.
-    if (mode && modes && mode !== modes.currentModeId && modes.availableModes?.some((m) => m.id === mode)) {
-      try {
-        await request("session/set_mode", { sessionId: result.sessionId, modeId: mode });
-        modes = { ...modes, currentModeId: mode };
-      } catch (e) {
-        log("could not keep the mode after /clear", e.message);
-      }
-    }
-    sessionId = result.sessionId;
-    closed.add(old);
-    mode = modes?.currentModeId ?? null;
-    session = { ...session, sessionId, modes, models: result.models ?? null, configOptions: result.configOptions ?? null };
-    history.length = 0;
-    lastUsage = null;
-    // Kept as the first event, so a view that connects later knows of it too.
-    emit({ t: "cleared" });
-    emit({ t: "session", ...session });
-    term?.title("Claude ACP");
-    request("session/close", { sessionId: old }).catch((e) => log("session/close failed", e.message));
+    await agent.clear({ mode: () => mode });
   } catch (e) {
     log("/clear failed", e.message);
     emit({ t: "error", text: `Could not clear the session: ${e.message}` });
-  } finally {
-    clearing = null;
+    endClear(old);
+  }
+}
+
+function endClear(old) {
+  // Taken first: drain() below can start a queued /clear, which makes a gate of its own.
+  const release = clearEnded;
+  clearEnded = null;
+  clearing = null;
+  try {
     // After a failed /clear these are from a session that isn't used.
     for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
     working--;
     emit({ t: "working", working });
     if (!drain()) report();
+  } finally {
+    // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
+    // Also after a throw, or it would wait for good.
+    release?.();
   }
 }
 
@@ -449,9 +356,10 @@ async function prompt(msg) {
       emit({ t: "notice", text: "Claude is working. Stop the turn (or let it finish), then /clear." });
       return;
     }
-    clearing = clear();
-    return clearing;
+    clearing = new Promise((resolve) => (clearEnded = resolve));
+    return clear();
   }
+  /** @type {import("./agent.mjs").PromptBlock[]} */
   const blocks = [];
   const shown = [];
   for (const p of msg.images ?? []) {
@@ -475,7 +383,7 @@ async function prompt(msg) {
   const started = Date.now();
   let failed = null;
   try {
-    const r = await request("session/prompt", { sessionId, prompt: blocks });
+    const r = await agent.prompt(blocks);
     emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
   } catch (e) {
     failed = e.message;
@@ -493,15 +401,14 @@ async function prompt(msg) {
 
 // Stops the turn and turns down open permission prompts and questions (Stop, Esc, Ctrl+C).
 function cancel() {
-  if (sessionId) notifyAgent("session/cancel", { sessionId });
-  for (const [key, id] of permissions) {
-    respond(id, { outcome: { outcome: "cancelled" } });
+  if (sessionId) agent.stop();
+  for (const key of permissions.keys()) {
+    agent.permit(key, null);
     permissions.delete(key);
-    permissionTitles.delete(key);
     emit({ t: "permit_done", id: key, optionId: null });
   }
-  for (const [key, q] of questions) {
-    respond(q.id, { action: "cancel" });
+  for (const key of questions.keys()) {
+    agent.answer(key, "cancel");
     questions.delete(key);
     emit({ t: "question_done", id: key, action: "cancel" });
   }
@@ -515,33 +422,30 @@ async function onClientMessage(ws, msg) {
     case "prompt": return prompt(msg);
     case "cancel": return cancel();
     case "permit": {
-      const id = permissions.get(String(msg.id));
-      if (id === undefined) return;
-      permissions.delete(String(msg.id));
-      permissionTitles.delete(String(msg.id));
-      respond(id, { outcome: msg.optionId ? { outcome: "selected", optionId: msg.optionId } : { outcome: "cancelled" } });
-      emit({ t: "permit_done", id: String(msg.id), optionId: msg.optionId ?? null });
+      const key = String(msg.id);
+      if (!permissions.has(key)) return;
+      permissions.delete(key);
+      agent.permit(key, msg.optionId);
+      emit({ t: "permit_done", id: key, optionId: msg.optionId ?? null });
       report();
       return;
     }
     // An answer to a question: accept with the form's content, decline (Skip) or cancel.
     case "answer": {
       const key = String(msg.id);
-      const q = questions.get(key);
-      if (!q) return;
+      if (!questions.has(key)) return;
       questions.delete(key);
       const action = ["accept", "decline", "cancel"].includes(msg.action) ? msg.action : "cancel";
       const content = action === "accept" && msg.content && typeof msg.content === "object" ? msg.content : undefined;
-      respond(q.id, action === "accept" ? { action, content: content ?? {} } : { action });
+      agent.answer(key, action, content);
       emit({ t: "question_done", id: key, action, ...(content ? { content } : {}) });
       report();
       return;
     }
     case "mode":
       try {
-        await request("session/set_mode", { sessionId, modeId: msg.modeId });
-        mode = msg.modeId;
-        emit({ t: "update", update: { sessionUpdate: "current_mode_update", currentModeId: msg.modeId } });
+        mode = (await agent.setMode(msg.modeId)) ?? msg.modeId;
+        emit({ t: "update", update: { sessionUpdate: "current_mode_update", currentModeId: mode } });
       } catch (e) {
         emit({ t: "notice", text: `Could not switch mode: ${e.message}` });
       }
@@ -552,8 +456,8 @@ async function onClientMessage(ws, msg) {
     case "config":
       if (!sessionId) return;
       try {
-        const r = await request("session/set_config_option", { sessionId, configId: msg.configId, value: msg.value });
-        if (Array.isArray(r?.configOptions)) emit({ t: "update", update: { sessionUpdate: "config_option_update", configOptions: r.configOptions } });
+        const options = await agent.setConfig(msg.configId, msg.value);
+        if (Array.isArray(options)) emit({ t: "update", update: { sessionUpdate: "config_option_update", configOptions: options } });
       } catch (e) {
         emit({ t: "notice", text: `Could not change ${msg.configId}: ${e.message}` });
       }
@@ -654,7 +558,7 @@ async function shutdown(code) {
   if (stopping) return;
   stopping = true;
   term?.stop();
-  try { agent.kill("SIGTERM"); } catch {}
+  agent.close();
   for (const ws of clients) ws.close();
   wss.close();
   await unlink(INFO).catch(() => {});
