@@ -2,7 +2,7 @@
 // are fakes: nothing runs and nothing leaves this test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.mjs";
+import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { host, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.js");

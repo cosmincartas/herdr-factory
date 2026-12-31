@@ -2,7 +2,7 @@
 // (the strip above the terminals, and the Run tab alone), each state, and the Run tab's order, folds and full texts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, resetHost, says, settle } from "../../../shared/testing/fakes.mjs";
+import { all, byId, called, click, fakeCx, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: Runs } = await import("../main.js");
 const { showing } = await import("../strip.js");

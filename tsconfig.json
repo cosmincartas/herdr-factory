@@ -1,0 +1,9 @@
+{
+  // What Herdr runs, with strict null checks: shared/ and all of a mod that no other tsconfig takes.
+  // Not checked: hooks/, which other programs run, with packages of their own (agent-observatory's pi extension).
+  "extends": "./tsconfig.pure.json",
+  "compilerOptions": { "paths": { "herdr": ["./types/herdr.d.ts"] } },
+  "files": ["types/gpui-kit.d.ts"],
+  "include": ["shared/**/*.ts", "mods/**/*.ts"],
+  "exclude": ["shared/testing", "mods/*/helper", "mods/*/hooks", "mods/*/main.ts", "mods/*/views"]
+}

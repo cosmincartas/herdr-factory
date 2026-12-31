@@ -1,7 +1,7 @@
 // The Run and Issue tabs and an old Runs pane, drawn from the exported view.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.mjs";
+import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
 const { default: Runs } = await import("../main.js");
 const { openTerminal } = await import("../../../shared/runs/ui.js");

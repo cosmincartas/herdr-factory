@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { fakeCx, resetHost, says, settle } from "../../shared/testing/fakes.mjs";
+import { fakeCx, resetHost, says, settle } from "../../shared/testing/fakes.ts";
 import { checkout } from "../checkout.mjs";
 
 const KEY = 'Symbol.for("herdr-factory.runs.v1")';

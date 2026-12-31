@@ -22,6 +22,6 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: "22.18"
       - run: sudo apt-get update && sudo apt-get install -y ripgrep inotify-tools
       - run: ./test.sh

@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { host, resetHost } from "../../../shared/testing/fakes.mjs";
+import { host, resetHost } from "../../../shared/testing/fakes.ts";
 
 const { writeText } = await import("../files.js");
 

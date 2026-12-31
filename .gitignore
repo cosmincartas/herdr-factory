@@ -6,5 +6,6 @@ node_modules
 dist/
 # Herdr writes the API types into each mod folder; they follow the app version
 gpui-kit.d.ts
+!/types/gpui-kit.d.ts
 # Herdr's load errors for a layout or mod
 *.error

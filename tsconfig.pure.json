@@ -1,0 +1,21 @@
+{
+  // Pure code: logic/ and the contracts. No Herdr, no Node. The other three extend this.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "nodenext",
+    "lib": ["es2022"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    // Node runs the .ts files of the tests as they are: imports name the .ts file, and only syntax that Node strips.
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    // A .ts file may import a .js file that isn't converted yet: its types are read, its errors are not reported.
+    "allowJs": true,
+    "checkJs": false,
+    // Herdr's gpui-kit.d.ts has an error of its own (TS2499).
+    "skipLibCheck": true
+  },
+  "include": ["mods/*/logic/**/*.ts", "shared/*/contract.ts"]
+}

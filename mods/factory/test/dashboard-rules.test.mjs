@@ -1,7 +1,7 @@
 // The Dashboard's rules that the screen's tests don't pin down.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import "../../../shared/testing/fakes.mjs";
+import "../../../shared/testing/fakes.ts";
 
 const { OTHER, columns, emptyText, entries, matching, projectOf, runbooksOf, stateOf } = await import("../dashboard.js");
 const { condition, word } = await import("../../../shared/runs/state.js");

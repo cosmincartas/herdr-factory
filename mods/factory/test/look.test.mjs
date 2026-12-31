@@ -1,7 +1,7 @@
 // How the Factory's screen looks: the pages, dialogs and errors with the themes' real colours.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.mjs";
+import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { THEMES, faint } from "../../runs/test/contrast.mjs";
 import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 

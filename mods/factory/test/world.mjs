@@ -1,6 +1,6 @@
 // A made-up computer for the Factory's tests: its files, folders and git, behind the `herdr` fakes.
 // Import it before the mod.
-import { host, resetHost } from "../../../shared/testing/fakes.mjs";
+import { host, resetHost } from "../../../shared/testing/fakes.ts";
 
 export const FILE = "/home/me/.config/herdr-factory/projects.json";
 export const ISSUES = "/home/me/.local/state/herdr-factory/project-issues.json";
