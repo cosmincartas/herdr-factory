@@ -19,13 +19,16 @@ release() { [ "$(readlink "$lock" 2>/dev/null)" = "pid-$$" ] && rm -f "$lock"; }
 # installing into, not one in the command line of a process: each bridge's Claude adapter), and the
 # links and logs of a start that ended. What a start that runs owns stays, whoever sweeps.
 sweep() {
-  now=$(readlink node_modules 2>/dev/null) || return 0
+  [ -L node_modules ] || return 0
   procs=$(ps -A -ww -o args= 2>/dev/null) && [ -n "$procs" ] || return 0
   for d in "$store"/*/; do
     d=${d%/}
-    [ -d "$d" ] && [ "$d/node_modules" != "$now" ] || continue
+    [ -d "$d" ] || continue
     alive "${d##*-}" && continue
     case "$procs" in *"/$d/"*) continue ;; esac
+    # Where node_modules points is read last, after the checks that take time: an install that ended while this
+    # sweep ran has moved the link to its folder, and the folder it ended is not unused.
+    [ "$(readlink node_modules 2>/dev/null)" = "$d/node_modules" ] && continue
     rm -rf "$d"
   done
   for f in "$store"/link-*; do
@@ -38,32 +41,11 @@ sweep() {
   done
 }
 
-if ready; then
-  set -- "$store"/*/
-  [ $# -gt 1 ] || exit 0 # the usual start ends here; with a folder too many it goes on, to sweep
-  # The packages are right, so a lock that isn't free at once, or a store that can't be written, only
-  # means that nobody sweeps now.
-  ln -s "pid-$$" "$lock" 2>/dev/null || exit 0
-  trap release EXIT
-  trap 'exit 1' HUP INT TERM
-  sweep
-  exit 0
-fi
-
-mkdir -p "$store" 2>/dev/null && ln -s probe "$store/link-$$" 2>/dev/null && rm -f "$store/link-$$" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
-n=0 waited=
-# ln -s makes the lock and names its owner in one step, and fails when there is one.
-until ln -s "pid-$$" "$lock" 2>/dev/null; do
-  n=$((n + 1))
-  [ "$n" -le "$polls" ] || fail "Another start is still installing the bridge's packages ($(pwd -P)/$lock); this one tries again."
-  owner=$(readlink "$lock" 2>/dev/null) || { sleep 0.1; continue; }
-  if [ "$owner" != "pid-$$" ] && alive "${owner#pid-}"; then
-    ready && exit 0
-    waited=1; sleep 0.5
-  # Its owner is gone. Only the holder of the gate removes a lock, and only the one it saw:
-  # a waiter that saw the same owner earlier finds another lock, or none, and leaves it.
-  elif ln -s "pid-$$" "$gate" 2>/dev/null; then
-    [ "$(readlink "$lock" 2>/dev/null)" = "$owner" ] && rm -f "$lock"
+# The owner of the lock is gone. Only the holder of the gate removes a lock, and only the one it saw:
+# a waiter that saw the same owner earlier finds another lock, or none, and leaves it.
+takeover() {
+  if ln -s "pid-$$" "$gate" 2>/dev/null; then
+    [ "$(readlink "$lock" 2>/dev/null)" = "$1" ] && rm -f "$lock"
     rm -f "$gate"
   else
     # A take-over that was cut off leaves its gate. Two waiters can read that dead gate together; the
@@ -71,6 +53,47 @@ until ln -s "pid-$$" "$lock" 2>/dev/null; do
     # in a folder of its own and sweep leaves what a live start owns, so neither breaks the other.
     g=$(readlink "$gate" 2>/dev/null) && ! alive "${g#pid-}" && rm -f "$gate"
     sleep 0.1
+  fi
+}
+
+have=
+if ready; then
+  set -- "$store"/*/
+  [ $# -gt 1 ] || exit 0 # the usual start ends here; with a folder too many it goes on, to sweep
+  # The packages are right, so a lock that a live start has, or a store that can't be written, only means
+  # that nobody sweeps now. A lock whose owner is gone is taken over, as the start that waits does.
+  if ln -s probe "$store/link-$$" 2>/dev/null && rm -f "$store/link-$$"; then
+    n=0
+    until ln -s "pid-$$" "$lock" 2>/dev/null && have=1; do
+      n=$((n + 1))
+      [ "$n" -le 50 ] || break
+      owner=$(readlink "$lock" 2>/dev/null) || { sleep 0.1; continue; }
+      alive "${owner#pid-}" && break
+      takeover "$owner"
+    done
+  fi
+  if [ -n "$have" ]; then
+    trap release EXIT
+    trap 'exit 1' HUP INT TERM
+    sweep
+  fi
+  # The lockfile may have changed since the first check: ready now, or the start goes on to install.
+  ready && exit 0
+fi
+
+mkdir -p "$store" 2>/dev/null && ln -s probe "$store/link-$$" 2>/dev/null && rm -f "$store/link-$$" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
+n=0 waited=
+# ln -s makes the lock and names its owner in one step, and fails when there is one. A start that got it
+# above, with the packages right a moment ago, has it still.
+until [ -n "$have" ] || ln -s "pid-$$" "$lock" 2>/dev/null; do
+  n=$((n + 1))
+  [ "$n" -le "$polls" ] || fail "Another start is still installing the bridge's packages ($(pwd -P)/$lock); this one tries again."
+  owner=$(readlink "$lock" 2>/dev/null) || { sleep 0.1; continue; }
+  if [ "$owner" != "pid-$$" ] && alive "${owner#pid-}"; then
+    ready && exit 0
+    waited=1; sleep 0.5
+  else
+    takeover "$owner"
   fi
 done
 trap release EXIT
@@ -85,14 +108,22 @@ while ! ready; do
   [ "$tries" -le 3 ] || fail "The bridge's packages: package-lock.json changed again and again while npm ran. Start again."
   command -v npm >/dev/null 2>&1 || fail "The bridge's packages aren't installed, and npm isn't on PATH to install them."
   command -v node >/dev/null 2>&1 || fail "The bridge's packages are installed by npm, but node isn't on PATH to check them."
-  new=$store/$(date +%Y%m%d-%H%M%S)-$$ log=$store/npm.$$.log # a log for each attempt: an npm that outlives its start writes to its own
-  rm -rf "$new"
+  # A folder for each try, the number of the try before the pid (the pid last: alive needs it), so that a try
+  # never meets the folder that an earlier try of this start linked. A log for each start: an npm that
+  # outlives its start writes to its own.
+  new=$store/$(date +%Y%m%d-%H%M%S)-$tries-$$ log=$store/npm.$$.log
   mkdir "$new" && cp package.json package-lock.json "$new/" || fail "The bridge's packages: can't write in $(pwd -P)/$store"
   (cd "$new" && npm ci --ignore-scripts --no-audit --no-fund --no-progress --no-update-notifier --loglevel=error) >"$log" 2>&1
   status=$?
   if [ "$status" -eq 0 ]; then
     # npm leaves out a platform's native part of a package when it can't get it, and succeeds; the bridge needs it at its start.
-    check=$(cd "$new" && node -e 'try { require("@resvg/resvg-js") } catch (e) { console.error(String(e.message).split("\n")[0]); process.exit(1) }' 2>&1) || {
+    # Node looks in the folders above this one too, and finds the packages of the install before: every file that
+    # the require loaded must be in this folder (its real path), or the part is missing.
+    check=$(cd "$new" && node -e '
+      const root = require("node:fs").realpathSync(process.cwd()) + require("node:path").sep;
+      try { require("@resvg/resvg-js") } catch (e) { console.error(String(e.message).split("\n")[0]); process.exit(1) }
+      for (const f of Object.keys(require.cache)) if (!f.startsWith(root)) { console.error("not in the new packages, loaded from " + f); process.exit(1) }
+    ' 2>&1) || {
       status=1
       echo "npm error The packages came without what the bridge needs: $(printf %s "$check" | head -n 1 | cut -c 1-200)" >>"$log"
     }

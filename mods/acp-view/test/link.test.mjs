@@ -247,7 +247,12 @@ test("an update of the lockfile is installed before the next bridge starts", asy
 test("a bridge whose packages can't be installed says why, and starts when they can", async () => {
   const t = await bridgeHere();
   try {
-    { const { l } = far({ machine: null, tab: null }); await l.loop(cx); } // the packages of the first lockfile
+    { // the packages of the first lockfile, and a bridge that went live on them: a regression fails here, it doesn't retry for ever
+      const { l } = far({ machine: null, tab: null });
+      let naps = 0;
+      await l.loop({ ...cx, sleep: async () => { if (++naps > 20) l.stopped = true; } });
+      assert.equal(host.started.length, 1, String(l.error));
+    }
     await t.lock(2);
     await t.mode("fail");
     const { l } = far({ machine: null, tab: null }), states = [], errors = new Set();
