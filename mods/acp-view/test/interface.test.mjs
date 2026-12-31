@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AGENT_METHODS, makeWorld, until } from "./world.mjs";
 
 const MOD = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BRIDGE = join(MOD, "bridge");
@@ -18,13 +19,20 @@ const BRIDGE = join(MOD, "bridge");
 
 // The adapter's side: the one implementation and the lookup that is part of it, and the files that name the dependency.
 const ADAPTER_SIDE = ["acp-agent.mjs", "commands.mjs", "package.json", "package-lock.json"];
+// The SDK's side: the other implementation and its pure parts.
+const SDK_SIDE = /^sdk-[a-z]+\.mjs$/;
+// Who may name the SDK's package.
+const NAMES_SDK = ["commands.mjs", "sdk-agent.mjs", "package.json", "package-lock.json"];
 // What only the adapter's protocol has. The bare word ACP is not here: the pane shows "Claude ACP" to people.
-const PROTOCOL = [
-  ["a method of the adapter", /\b(?:session|elicitation|terminal)\/[a-z_]+|\bfs\/(?:read|write)_text_file|\binitialize\b|\$\/cancel_request|_claude\//],
-  ["JSON-RPC framing", /jsonrpc|JSON-RPC|-32601|\bnextId\b|"2\.0"/],
-  ["_meta", /_meta/],
-  ["the adapter's package", /claude-agent-acp|agentclientprotocol/],
-];
+const METHOD = ["a method of the adapter", /\b(?:session|elicitation|terminal)\/[a-z_]+|\bfs\/(?:read|write)_text_file|\$\/cancel_request/];
+const INITIALIZE = ["the adapter's initialize", /\binitialize\b/]; // also a value of the SDK's options
+const EXTENSION = ["an extension of the protocol", /_claude\//];
+const RPC = ["JSON-RPC framing", /jsonrpc|JSON-RPC|-32601|\bnextId\b|"2\.0"/];
+const META = ["_meta", /_meta/];
+const PACKAGE = ["the adapter's package", /claude-agent-acp|agentclientprotocol/];
+const PROTOCOL = [METHOD, INITIALIZE, EXTENSION, RPC, META, PACKAGE];
+/** What the file must not say. The view reads the option of a question's choice in _meta: sdk-questions.mjs writes it. */
+const banned = (name) => !SDK_SIDE.test(name) ? PROTOCOL : name === "sdk-questions.mjs" ? [METHOD, RPC, PACKAGE] : [METHOD, EXTENSION, RPC, META, PACKAGE];
 
 async function sources(dir = BRIDGE) {
   const out = [];
@@ -36,18 +44,17 @@ async function sources(dir = BRIDGE) {
   }
   return out;
 }
+const shipped = async () => Promise.all((await sources()).map(async (path) => ({ name: relative(BRIDGE, path), text: await readFile(path, "utf8") })));
 
 test("outside the adapter's side, no file of bridge/ names the adapter's protocol", async () => {
-  const all = await sources();
-  const names = all.map((p) => relative(BRIDGE, p));
+  const all = await shipped();
+  const names = all.map((f) => f.name);
   // The search must see the files it is for.
-  for (const f of ["bridge.mjs", "agent.mjs", "acp-agent.mjs", "commands.mjs", "relay.mjs", "terminal.mjs", "packages.sh", "package.json"]) assert.ok(names.includes(f), f + " is not found by the search");
+  for (const f of ["bridge.mjs", "agent.mjs", "agent-choice.mjs", "acp-agent.mjs", "commands.mjs", "command-kinds.mjs", "claude-cli.mjs", "packages-hold.mjs", "relay.mjs", "terminal.mjs", "packages.sh", "package.json"]) assert.ok(names.includes(f), f + " is not found by the search");
   const found = [];
-  for (const path of all) {
-    const name = relative(BRIDGE, path);
+  for (const { name, text } of all) {
     if (ADAPTER_SIDE.includes(name)) continue;
-    const text = await readFile(path, "utf8");
-    text.split("\n").forEach((line, i) => { for (const [what, re] of PROTOCOL) if (re.test(line)) found.push(name + ":" + (i + 1) + " " + what + ": " + line.trim()); });
+    text.split("\n").forEach((line, i) => { for (const [what, re] of banned(name)) if (re.test(line)) found.push(name + ":" + (i + 1) + " " + what + ": " + line.trim()); });
   }
   assert.deepEqual(found, []);
 });
@@ -55,6 +62,40 @@ test("outside the adapter's side, no file of bridge/ names the adapter's protoco
 test("the search finds what it looks for in the adapter's own file", async () => {
   const text = await readFile(join(BRIDGE, "acp-agent.mjs"), "utf8");
   for (const [what, re] of PROTOCOL) assert.ok(re.test(text), "the words for " + what + " are not in acp-agent.mjs: the search would find nothing anywhere");
+});
+
+test("the SDK's package is named by the SDK agent, the lookup of commands and the manifests only", async () => {
+  assert.deepEqual((await shipped()).filter((f) => /claude-agent-sdk/.test(f.text) && !NAMES_SDK.includes(f.name)).map((f) => f.name), []);
+});
+
+/** The code of a file, without its comments. */
+const code = (text) => text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+/** What a file imports: the names between quotes of import … from, import "…", import("…") and require("…"). */
+const imports = (text) => [...code(text).matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
+// No Node, no package: only each other.
+const PURE = /^(sdk-(options|turns|messages|tools|permissions|questions|session)|command-kinds)\.mjs$/;
+
+test("neither agent's side imports the other, and the pure files import only each other", async () => {
+  const all = (await shipped()).filter((f) => f.name.endsWith(".mjs"));
+  for (const { name, text } of all) {
+    const found = imports(text);
+    if (SDK_SIDE.test(name)) assert.deepEqual(found.filter((x) => /(acp-agent|commands)\.mjs$/.test(x)), [], name);
+    if (ADAPTER_SIDE.includes(name)) assert.deepEqual(found.filter((x) => /\/sdk-[a-z]+\.mjs$/.test(x)), [], name);
+    if (PURE.test(name)) assert.deepEqual(found.filter((x) => !(x.startsWith("./") && PURE.test(x.slice(2)))), [], name);
+  }
+});
+
+test("bridge.mjs names the two agents in the one line that loads the chosen one", async () => {
+  const lines = code(await readFile(join(BRIDGE, "bridge.mjs"), "utf8")).split("\n").filter((l) => /(acp|sdk)-agent\.mjs/.test(l));
+  assert.deepEqual(lines.map((l) => l.trim()), ['const { createAgent } = await import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");']);
+});
+
+test("the adapter's agent has the methods of agent.mjs", async (t) => {
+  const driver = 'import { createAgent } from "./acp-agent.mjs";\nconst a = createAgent({ cwd: process.cwd(), emit() {}, log() {}, stderr() {} });\nprocess.stdout.write(JSON.stringify(Object.keys(a)) + "\\n");\na.close();\n';
+  const w = await makeWorld({ replace: { "bridge.mjs": { text: driver } }, noInfo: true });
+  t.after(() => w.stop());
+  const keys = await until(() => w.stdout.endsWith("\n") && JSON.parse(w.stdout), "list of the methods");
+  assert.deepEqual(keys.sort(), [...AGENT_METHODS].sort());
 });
 
 // --- 2. the contract and the recording --------------------------------------------------------------------------

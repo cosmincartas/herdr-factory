@@ -450,3 +450,31 @@ test("with the right packages, a take-over that a live start holds up is not wai
   assert.deepEqual([r.code, r.stderr, await t.calls(), await t.folders().then((f) => f.length)], [0, "", 1, 2]);
   assert.ok((await t.sleeps()).length <= 1, "no polling: " + (await t.sleeps()).length + " sleeps");
 });
+
+// The SDK agent's Claude has no path of the bridge in its command line: packages-hold.mjs names the folder instead.
+test("a sweep keeps the folder that a running bridge holds, and removes it once the bridge let it go", async () => {
+  const t = await setup();
+  await t.run();
+  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.mjs", import.meta.url)), join(t.bridge, "packages-hold.mjs"));
+  const { holdPackages } = await import(join(t.bridge, "packages-hold.mjs"));
+  const held = (await t.folders())[0];
+  const release = holdPackages({ log: (...parts) => assert.fail(parts.join(" ")) });
+  try {
+    await t.lock(2);
+    const r = await t.run();
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual([await t.version(), (await t.folders()).length, (await t.folders()).includes(held)], ["2", 2, true]);
+  } finally {
+    release();
+  }
+  await until(async () => { await t.run(); return !(await t.folders()).includes(held); });
+});
+
+test("nothing is started where node_modules is not a link of packages.sh", async () => {
+  const t = await setup();
+  await mkdir(join(t.bridge, "node_modules"));
+  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.mjs", import.meta.url)), join(t.bridge, "packages-hold.mjs"));
+  const { holdPackages } = await import(join(t.bridge, "packages-hold.mjs"));
+  holdPackages({ log() {} })();
+  assert.ok(!execFileSync("ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8" }).includes(t.bridge + "/node_modules/"));
+});
