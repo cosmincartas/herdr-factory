@@ -194,7 +194,8 @@ the login that `hc machine login` shares while hc is connected: that covers a pa
 - Herdr draws a mod in the window that shows it, so the pane itself always runs here. A relay (`bridge/relay.mjs`, in an
   hc terminal here without a pane, label `acp-view.relay`) passes its connection on through `ssh -W`. It ends
   a minute after its last view.
-- While the machine can't be reached the pane says so and tries again; it doesn't start another bridge. Claude goes on
+- While the machine can't be reached the pane says so and tries again; after a refused login only when you click
+  **Try again**, because an SSH server may block a computer that keeps failing. It doesn't start another bridge. Claude goes on
   there: a turn is finished, and after 30 minutes without a view an idle bridge ends. The pane then resumes the session.
 - Pictures are copied here as the messages that name them come in. Images you attach are sent along, at most 20 MB per message.
 - Each window that shows the tab, such as Herdr on `jarvis` itself, joins the same bridge (label `acp-view.pane`).

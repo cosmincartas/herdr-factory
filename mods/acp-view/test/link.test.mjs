@@ -165,6 +165,21 @@ test("a relay that can't connect says why", async () => {
   assert.equal(l.error, "Permission denied");
 });
 
+test("a refused login isn't tried again until the person asks", async () => {
+  const { l } = far({ kept: { "bridge-info": THERE + "b.json" } });
+  host.files["jarvis:" + THERE + "b.json"] = JSON.stringify({ pid: 7, port: 70, token: "far" });
+  const works = host.hc;
+  let tries = 0, naps = 0;
+  host.hc = (_on, args) => { tries++; host.files[":" + after(args, "--info")] = JSON.stringify({ error: "no", refused: true }); return "{}"; };
+  await l.loop({ ...cx, sleep: async () => {
+    if (++naps < 50) return;
+    assert.deepEqual([tries, l.state, l.refused], [1, "error", true]);
+    host.hc = works;
+    l.retry(cx);
+  } });
+  assert.deepEqual([tries, l.state, l.refused], [1, "live", false]);
+});
+
 test("the same tab in another window joins the bridge that runs for its pane", async () => {
   const terminal = (address, pane) => ({ address, state: "live", labels: { "acp-view": "b", "acp-view.pane": pane } });
   // On jarvis itself the tab and the bridge are this computer's: no relay.

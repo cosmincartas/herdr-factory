@@ -68,8 +68,8 @@ async function sharedLogin(host, port) {
   return [];
 }
 
-/** What to do about a login that ssh would have to ask for. */
-const loginHint = (text) => (/permission denied|host key verification failed/i.test(text) ? ` Run \`hc machine login ${MACHINE}\` in a terminal on this computer.` : "");
+/** Whether only a person can help: a login that ssh would have to ask for. */
+const isRefusal = (text) => /permission denied|host key verification failed|too many authentication failures/i.test(text);
 
 const quoted = (path) => `'${path.replaceAll("'", `'\\''`)}'`;
 const fileThere = (path, max) => output("ssh", [...SSH, ...target, `cat ${quoted(path)}`], max);
@@ -138,7 +138,8 @@ wss.on("connection", (view, req) => {
   clearTimeout(idle);
   const id = new URL(req.url, "http://x").searchParams.get("view") ?? "";
   const there = new WebSocket(`ws://127.0.0.1:${bridge.port}/?token=${bridge.token}&view=${encodeURIComponent(id)}`, { createConnection: () => tunnel(bridge.port), maxPayload: 0 });
-  const opened = new Promise((done) => { there.once("open", done); there.once("close", done); });
+  let reached = false;
+  const opened = new Promise((done) => { there.once("open", () => { reached = true; done(); }); there.once("close", done); });
   const up = inOrder(), down = inOrder();
   const send = (ws, text) => { if (ws.readyState === WebSocket.OPEN) ws.send(text); };
   const tell = (text) => send(view, JSON.stringify({ t: "notice", text }));
@@ -147,7 +148,8 @@ wss.on("connection", (view, req) => {
   // Each side's last messages first: a view says that it is closing just before it goes.
   view.on("close", () => { up(async () => { await opened; there.close(); }); armIdle(); });
   there.on("close", () => down(() => view.close()));
-  there.on("error", (e) => log("bridge", e));
+  // Without a way to the bridge this relay is of no use. The view starts another, which finds out why.
+  there.on("error", (e) => { log("bridge", e); if (!reached) end(0); });
   view.on("error", (e) => log("view", e));
 });
 
@@ -171,6 +173,7 @@ try {
   armIdle();
 } catch (e) {
   log("could not start", e);
-  await say({ error: `Can't connect to Claude on ${MACHINE}: ${e.message}${loginHint(e.message)}` });
+  const refused = isRefusal(e.message);
+  await say({ error: `Can't connect to Claude on ${MACHINE}: ${e.message}${refused ? ` Run \`hc machine login ${MACHINE}\` in a terminal on this computer.` : ""}`, refused });
   await end(1);
 }

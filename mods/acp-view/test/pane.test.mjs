@@ -83,4 +83,7 @@ test("why the pane can't connect is there in full", async () => {
   const why = "Can't connect to Claude on jarvis: them@jarvis: Permission denied (publickey).";
   Object.assign(w.link, { state: "error", error: why });
   assert.equal(says(byId(w.draw(), "why")), why);
+  assert.equal(byId(w.draw(), "chip-retry"), null, "it tries by itself");
+  w.link.refused = true;
+  assert.ok(byId(w.draw(), "chip-retry"));
 });

@@ -116,9 +116,19 @@ test("only link.js, which can read the info file, gets in", async () => {
 test("why it can't connect is in the info file", async () => {
   const refused = await world({ refuse: true });
   assert.equal(refused.info.error, "Can't connect to Claude on jarvis: them@jarvis: Permission denied (publickey). Run `hc machine login jarvis` in a terminal on this computer.");
+  assert.equal(refused.info.refused, true);
   assert.equal(await refused.ended, 1);
   const other = await world({ machines: [{ name: "jarvis", target: "x", via: true }] });
   assert.match(other.info.error, /jarvis isn't an SSH machine/);
+  assert.equal(other.info.refused, false);
+});
+
+test("a relay that no longer gets to the bridge ends, so it doesn't log in over and over", async () => {
+  const w = await world();
+  await writeFile(join(w.dir, "refuse"), "");
+  await w.view();
+  assert.equal(await w.ended, 0);
+  await assert.rejects(readFile(join(w.dir, "relay.json")));
 });
 
 test("it uses the login that hc's ssh to that machine shares", async () => {

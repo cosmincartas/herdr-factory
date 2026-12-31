@@ -48,6 +48,7 @@ export class Link {
     this.stopped = false;
     this.state = "starting";
     this.error = null;
+    this.refused = false; // the machine refused the login: it waits for retry()
     this.info = this.store.get("bridge-info"); // the bridge's info file, on its machine
     this.place = null; // see where()
     // This pane's id towards the bridge, kept across reloads. A reload stops the
@@ -93,12 +94,12 @@ export class Link {
         if (this.stopped) { await (this.leaving ? sayClosing(ws) : ws.close()); break; }
         this.ws = ws;
         this.set("live", cx);
-        backoff = 500;
-        fresh = 0;
         for (;;) {
           const text = await this.ws.read();
           if (this.stopped) break;
           if (typeof text !== "string") continue;
+          backoff = 500; // only now: a relay takes the connection before it has reached the bridge
+          fresh = 0;
           let msg;
           try { msg = JSON.parse(text); } catch { continue; }
           this.onEvent(msg, cx);
@@ -109,11 +110,24 @@ export class Link {
         this.ws = null;
         // A dead bridge leaves its info file behind only after a crash.
         if (this.info && (await this.read(this.info).catch(() => "unknown")) === null) this.info = null;
+        this.refused = Boolean(e?.refused);
         this.set("error", cx, reason(e));
+        // Trying on would fail the same way, and an SSH server may block a computer that keeps failing.
+        if (this.refused) {
+          while (this.refused && !this.stopped) await cx.sleep(300);
+          backoff = 500;
+          continue;
+        }
         await cx.sleep(backoff);
         backoff = Math.min(backoff * 2, 8000);
       }
     }
+  }
+
+  // Tries again after a refused login.
+  retry(cx) {
+    this.refused = false;
+    this.set("starting", cx);
   }
 
   dial(addr) {
@@ -203,7 +217,7 @@ export class Link {
   async waitFor(info, cx, machine = this.machine) {
     for (let i = 0; i < 150; i++) {
       const a = await this.read(info, machine);
-      if (a?.error) throw new Error(a.error);
+      if (a?.error) throw Object.assign(new Error(a.error), { refused: a.refused });
       if (a) return a;
       await cx.sleep(200);
     }
