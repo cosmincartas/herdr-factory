@@ -67,7 +67,7 @@ open stages again. The **Run** tab shows all of them.
 | The orchestrator runs, in the run folder | |
 |---|---|
 | `progress stage <stage> done "…" --result agents/<name>/<file>` | an agent's result as evidence; `<name>` starts with its role |
-| `check <command> [arguments]` | runs the command in the worktree and records command, exit code, output and commit |
+| `check <command> [arguments]` | runs the command in the worktree and records command, exit code, output and commit; prints the output's end, less of it when it passed |
 | `progress question-answer '<words>'` | records what you answered in its terminal |
 | `progress stage … --exception <question id>` | passes one refused step on the strength of that answer |
 
