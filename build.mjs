@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds mods/<name>/ into dist/mods/<name>/: main.js and link.js bundled by Rolldown, everything else a mod needs copied.
+// Builds mods/<name>/ into dist/mods/<name>/: main and link (.js or .ts) bundled by Rolldown into main.js and link.js, everything else a mod needs copied.
 //   node build.mjs [name…]   every mod, or the named ones. Prints "built <name>" for each mod whose files changed.
 // Everything is planned in memory first, so an error in one mod changes nothing. Then each changed file is written
 // beside its place and renamed over it, so what runs never sees half a file. dist/manifest.json lists what the last
@@ -47,7 +47,11 @@ const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
 /** What dist/mods/<name>/ must hold: a Map of path → { data, mode }. */
 async function plan(name) {
   const dir = join(SRC, name), files = new Map(), input = {};
-  for (const entry of ["main", "link"]) if (present(join(dir, entry + ".js"))) input[entry] = join(dir, entry + ".js");
+  for (const entry of ["main", "link"]) {
+    const found = [".js", ".ts"].map((ext) => join(dir, entry + ext)).filter(present);
+    if (found.length > 1) throw new Error(name + ": both " + entry + ".js and " + entry + ".ts: keep one");
+    if (found.length) input[entry] = found[0];
+  }
   let bundled = new Set();
   if (Object.keys(input).length) { // a mod of assets only has nothing to bundle
     const entries = new Set(Object.values(input)), warnings = [];

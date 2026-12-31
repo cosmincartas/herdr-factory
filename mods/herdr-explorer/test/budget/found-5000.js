@@ -1,11 +1,10 @@
 // Budget scenario: a 5,000-row Find files list renders inside the host's render budget (C-5a).
 //
-// `sh test/budget.sh found-5000` installs this file as the mod's main.js, with the real one
-// renamed to explorer.js. It seeds the matches the Find files tree would show and enters that
-// view after super.init() because init returns early while checking() is true (herdr-app check).
+// `sh test/budget.sh found-5000` bundles this file as the mod's main.js. It seeds the matches the
+// Find files tree would show and enters that view after super.init() because init returns early while checking() is true (herdr-app check).
 // Building one element per match row in render, as the Find files list did before
 // virtualization, is over the host's ~50 ms render budget: check interrupts it.
-import Explorer from "./explorer.js";
+import Explorer from "../../main.ts";
 
 const ROWS = 5000;
 

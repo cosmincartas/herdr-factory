@@ -1,12 +1,11 @@
 // Budget scenario: a 4,000-row search results list renders inside the host's render budget (C-6a).
 //
-// `sh test/budget.sh search-4000` installs this file as the mod's main.js, with the real one
-// renamed to explorer.js. It seeds 2,000 matches in 2,000 files — a file row and a match row each,
-// 4,000 rows — and enters the Search view after super.init() because init returns early while
+// `sh test/budget.sh search-4000` bundles this file as the mod's main.js. It seeds 2,000 matches in
+// 2,000 files — a file row and a match row each, 4,000 rows — and enters the Search view after super.init() because init returns early while
 // checking() is true (herdr-app check). Building one element per result row in render, as the
 // results list did before virtualization, is over the host's ~50 ms render budget: check
 // interrupts it.
-import Explorer from "./explorer.js";
+import Explorer from "../../main.ts";
 
 const FILES = 2000;
 

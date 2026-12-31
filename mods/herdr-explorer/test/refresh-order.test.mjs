@@ -7,15 +7,14 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { onExec, reset, state } from "herdr";
-import Explorer from "../main.js";
-import { createCx, flush } from "./stubs/cx.mjs";
-import { resetUi } from "./stubs/ui.mjs";
+import { host, onExec, settle } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { default: Explorer } = await import("../main.ts");
 
 beforeEach(() => {
-  reset();
-  resetUi();
-  localStorage.clear();
+  scriptedHost();
 });
 
 const ROOT = "/repo", OTHER = "/other";
@@ -44,8 +43,8 @@ function pending() {
 }
 
 function seededExplorer(root = ROOT) {
-  state.checking = () => true;  // no timers and no folder watch: the test drives refresh itself
-  const cx = createCx();
+  host.checking = () => true;  // no timers and no folder watch: the test drives refresh itself
+  const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
   explorer.root = root;
@@ -59,24 +58,24 @@ test("the tree shows before git status answers", async () => {
   const status = pending();
   routeCommands(() => status.promise);
 
-  const notified = cx.notifications;
+  const notified = cx.redraws;
   explorer.refresh(cx);
-  await flush(50);
+  await settle();
 
   // The listing commit: rows are there and the panel was told to render while git status hangs.
   assert.deepEqual(explorer.rows().map(r => r.path), ["src", "src/main.js", "a.js"],
     "rows before git status returned");
-  assert.ok(cx.notifications > notified, "cx.notify fired before git status returned");
+  assert.ok(cx.redraws > notified, "cx.notify fired before git status returned");
   assert.deepEqual(explorer.marks, {}, "no marks before git status returned");
 
   // The marks commit: a second notify once git status answers.
-  const afterListing = cx.notifications;
+  const afterListing = cx.redraws;
   status.resolve({ code: 0, stdout: " M src/a.js\0", stderr: "" });
-  await flush(50);
+  await settle();
 
   assert.deepEqual(explorer.marks, { [`${ROOT}/src/a.js`]: "M" }, "marks after git status returned");
   assert.deepEqual([...explorer.dirty], [`${ROOT}/src`], "dirty folders after git status returned");
-  assert.ok(cx.notifications > afterListing, "cx.notify fired again for the marks");
+  assert.ok(cx.redraws > afterListing, "cx.notify fired again for the marks");
   assert.equal(explorer.loading, false, "the refresh is finished");
 });
 
@@ -90,16 +89,16 @@ test("a root switch during the wait still discards the old result", async () => 
   });
 
   explorer.refresh(cx);
-  await flush(50);             // listings of ROOT are in, git status of ROOT still hangs
+  await settle();             // listings of ROOT are in, git status of ROOT still hangs
   explorer.setRoot(OTHER, null, cx);
-  await flush(50);             // the new root's refresh has answered git status already
+  await settle();             // the new root's refresh has answered git status already
 
   assert.deepEqual(explorer.rows().map(r => r.path), ["sub", "b.js"], "the new root's rows");
   assert.deepEqual(explorer.marks, { [`${OTHER}/sub/b.js`]: "M" }, "the new root's marks");
 
   // The old refresh answers last; its listings and marks belong to the root that went away.
   stale.resolve({ code: 0, stdout: " M src/a.js\0", stderr: "" });
-  await flush(50);
+  await settle();
 
   assert.deepEqual(explorer.rows().map(r => r.path), ["sub", "b.js"], "stale listings discarded");
   assert.deepEqual(explorer.marks, { [`${OTHER}/sub/b.js`]: "M" }, "stale marks discarded");

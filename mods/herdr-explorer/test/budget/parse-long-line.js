@@ -1,22 +1,21 @@
 // Budget scenario: a long matching line parses inside the host's init budget (C-1b).
 //
-// `sh test/budget.sh parse-long-line` installs this file as the mod's main.js, with the real one
-// renamed to explorer.js. In init it parses one 3.7 MB ASCII line with 40,000 submatches and one
-// 300 KB non-ASCII line with 3,000 through search.js, then seeds a one-row tree so render() has
+// `sh test/budget.sh parse-long-line` bundles this file as the mod's main.js. In init it parses one 3.7 MB
+// ASCII line with 40,000 submatches and one 300 KB non-ASCII line with 3,000 through logic/search.ts, then seeds a one-row tree so render() has
 // something to draw. The host's uncatchable interrupt is the oracle: exit 1 with "interrupted"
 // means the parse is over the ~500 ms init budget.
-import Explorer from "./explorer.js";
-import * as search from "./search.js";
+import Explorer from "../../main.ts";
+import * as search from "../../logic/search.ts";
 
 const NEEDLE = "needle";
 const MAX_MATCHES = 2000;
 
 // ---- today's parse, for the RED run ----
 //
-// search.js gains parseMatches in Task 1. Before that the same work runs in searchContent and
+// logic/search.ts (then search.js) gains parseMatches in Task 1. Before that the same work runs in searchContent and
 // walks the line from its start for every submatch, which is quadratic: this copy reproduces it
 // so the RED run really is interrupted rather than failing on a missing export. Unused once
-// search.js exports parseMatches.
+// it exports parseMatches.
 function byteToIndex(text, byte) {
   let bytes = 0, i = 0;
   while (i < text.length && bytes < byte) {

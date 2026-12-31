@@ -19,8 +19,8 @@ node types/refresh.mjs    # after a Herdr update: writes types/ from the install
 - **Test**: `./test.sh` runs every test and the type check in groups at the same time, without Herdr (CI runs it on Node 22.18). It installs
   the root packages when they are missing or older than the lockfile, and the build and the install and watch scripts are among the tests. One file:
   `node --test mods/runs/test/install.test.mjs`. The tests of what `shared/` does are in the mods that use it, apart from
-  `tests/shared/` (no duplicate code files) and `tests/build/shared.test.mjs` (two built mods share the runs). In `mods/herdr-explorer`:
-  `node --import ./test/hooks.mjs --test test/<file>`.
+  `tests/shared/` (no duplicate code files) and `tests/build/shared.test.mjs` (two built mods share the runs). The explorer's run like any other, with no preload:
+  `node --test mods/herdr-explorer/test/<file>`.
   `mods/acp-view` needs its bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
 - A test that needs the repository works on a temporary copy of the checkout (`tests/checkout.mjs`), with `node_modules`
   symlinked and a fake `npm`. A test never writes the checkout's own `dist/`: where Herdr is linked to it, that would
@@ -69,19 +69,21 @@ types/              Herdr's own types
 - The four clones (`factory-side`, `factory-tabs`, `factory-worktree`, `factory-new-menu`) stay JavaScript and close to
   Herdr's originals.
 
-**Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. `shared/`
-is TypeScript: `shared/runs/` (`contract.ts`: what `runs.mjs` prints; `machine.ts`, `state.ts`, `store.ts`,
-`ui.ts`, `detail.ts`: the runs), `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/fakes.ts` (the
-fake `herdr` of the tests). A file two mods use goes to `shared/`, and a mod imports it from there
+**Today**: `mods/herdr-explorer` is TypeScript in the target layout: `main.ts` and `link.ts` flat, `data/`
+(listing, search, file operations, preview, the router) and `logic/` (Find files and Search's pure rules). The
+other mods are flat JavaScript with a `main.js` (and `link.js` in two). `shared/` is TypeScript:
+`shared/runs/` (`contract.ts`: what `runs.mjs` prints; `machine.ts`, `state.ts`, `store.ts`,
+`ui.ts`, `detail.ts`: the runs), `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/` (the fakes
+of the tests). A file two mods use goes to `shared/`, and a mod imports it from there
 (`../../shared/runs/store.ts`); never a copy in each mod: `tests/shared/duplicates.test.mjs` fails when two code files
 under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/`: they run
-unbundled, and their depth differs between `mods/` and `dist/mods/`. Later changes move the mods to the target; until then
-add to the flat layout and don't half-move a mod. `dist/mods/<name>/` and the build below are real already.
+unbundled, and their depth differs between `mods/` and `dist/mods/`. Later changes move the other mods to the target; until
+then add to their flat layout and don't half-move a mod. `dist/mods/<name>/` and the build below are real already.
 
 ## The build
 
-`build.mjs` bundles `main.js` and `link.js` of each mod with Rolldown (JavaScript API) and copies the rest to the same
-path in `dist/mods/<name>/`. Herdr loads only JavaScript and refuses an import from outside a mod's folder, also through a
+`build.mjs` bundles `main` and `link` (`.js` or `.ts`, not both) of each mod with Rolldown (JavaScript API) into
+`main.js` and `link.js`, and copies the rest to the same path in `dist/mods/<name>/`. Herdr loads only JavaScript and refuses an import from outside a mod's folder, also through a
 symlink; the bundle removes both limits. It also strips the types of a `.ts` file, which keeps its `.js` name in `dist/`.
 `dist/` is ignored by git and never edited by hand.
 
@@ -97,8 +99,8 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
   share therefore lives on `globalThis` (`shared/runs/store.ts` does, under `Symbol.for("herdr-factory.runs.v1")`), not in a module.
   `shared/` itself is never built or linked.
 - **One file.** A module that `main.js` and `link.js` both import (`shared/runs/machine.ts`,
-  `herdr-explorer/router.js`, `port-forward/forward.js`) is one file in `dist` that both import, named after its source:
-  `router.js` keeps state in it.
+  `herdr-explorer/data/router.ts`, `port-forward/forward.js`) is one file in `dist` that both import, named after its
+  source (`data/router.js` for the explorer): the router keeps state in it.
 - **Copied** as they are, with their mode: everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,
   `hooks/`, `bin/`, `bridge/`, fonts and their licences, scripts). **Not copied**: tests, `jsconfig.json`, README files,
   `node_modules`, hidden files and folders, and what Herdr writes (`gpui-kit.d.ts`, `*.error`).
@@ -110,7 +112,7 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
   build repairs it.
   One build runs at a time (`flock` on the repository folder).
 - **Herdr writes its editor types** (`gpui-kit.d.ts`, and `jsconfig.json`) into the folder it is linked to, which is
-  `dist/mods/<name>/` now, not `mods/<name>/`. A source folder keeps its tracked `jsconfig.json` but has no `gpui-kit.d.ts` on a clean
+  `dist/mods/<name>/` now, not `mods/<name>/`. A JavaScript mod's source folder keeps its tracked `jsconfig.json` but has no `gpui-kit.d.ts` on a clean
   clone: for types in an editor on a mod's JavaScript, copy
   `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it, and the type check leaves the copy out). `shared/` has its
   types from the root `tsconfig.json`.

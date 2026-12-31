@@ -22,11 +22,11 @@ const TRASH = 'if [ "$(uname -s)" = Darwin ]; then '
   + '[ -x /usr/bin/trash ] && { echo /usr/bin/trash; exit 0; }; command -v trash >/dev/null 2>&1 && { echo trash; exit 0; }; '
   + 'else for t in gio trash-put trash; do command -v "$t" >/dev/null 2>&1 && { echo "$t"; exit 0; }; done; fi; echo rm';
 
-const baseOf = path => path.slice(path.lastIndexOf("/") + 1);
+const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** A name typed for a new or renamed entry: { rel, dir } (rel is relative to the folder it goes
  *  in, and "a/b" makes folder a on the way; dir: it ended with "/"), or { error }. */
-export function parseName(text) {
+export function parseName(text: unknown) {
   const raw = String(text ?? "").trim();
   if (!raw) return { error: "A file or folder name must be provided" };
   if (raw.startsWith("/")) return { error: "The name cannot start with /" };
@@ -37,7 +37,7 @@ export function parseName(text) {
 }
 
 /** Runs one of the scripts above; `target` is the path an EXISTS answer is about. */
-async function run(script, args, on, what, target) {
+async function run(script: string, args: string[], on: string | null, what: string, target: string): Promise<void> {
   const r = await exec("sh", ["-c", script, "herdr-explorer", ...args], { on });
   if (r.code === EXISTS) throw new Error(`"${baseOf(target)}" already exists`);
   if (r.code === MISSING) throw new Error(`"${baseOf(args[0])}" no longer exists`);
@@ -45,20 +45,20 @@ async function run(script, args, on, what, target) {
 }
 
 /** Makes an empty file, or a folder when `dir`, at `path`, with any missing folders above it. */
-export function createEntry(path, dir, on) {
+export function createEntry(path: string, dir: boolean, on: string | null) {
   return run(CREATE, [path, dir ? "d" : "f"], on, "create", path);
 }
 
 /** Renames (or moves) `from` to `to`, making missing folders above `to`; never replaces anything. */
-export function renameEntry(from, to, on) {
+export function renameEntry(from: string, to: string, on: string | null) {
   return run(RENAME, [from, to], on, "rename", to);
 }
 
 /** Per machine ("" for this one): its probe, so TRASH runs once. */
-const tools = new Map();
+const tools = new Map<string, Promise<string>>();
 
 /** How `on` deletes: a trash program ("/usr/bin/trash", "trash", "gio", "trash-put"), or "rm". */
-export function trashTool(on) {
+export function trashTool(on: string | null): Promise<string> {
   const key = on ?? "";
   let tool = tools.get(key);
   if (!tool) {
@@ -70,9 +70,9 @@ export function trashTool(on) {
 }
 
 /** Moves `path` to the Trash with `tool` (from trashTool), or removes it for good with "rm". */
-export async function deleteEntry(path, tool, on) {
+export async function deleteEntry(path: string, tool: string, on: string | null): Promise<void> {
   if (!path.startsWith("/") || /^\/+$/.test(path)) throw new Error(`Refusing to delete ${path}`);
-  const [command, argv] = tool === "rm" ? ["rm", ["-rf", "--", path]]
+  const [command, argv]: [string, string[]] = tool === "rm" ? ["rm", ["-rf", "--", path]]
     : tool === "gio" ? ["gio", ["trash", "--", path]] : [tool, [path]];
   const r = await exec(command, argv, { on });
   if (r.code !== 0) throw new Error(r.stderr.trim() || `Cannot delete ${path}`);

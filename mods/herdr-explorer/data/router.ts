@@ -5,6 +5,14 @@
 // terminal, so a press can wait seconds after you touch the editor. Opens made meanwhile don't press
 // again: they replace the queued path, and the press already waiting opens the newest file, once.
 import { panes, focused, exec, hc, run, readTextFile, writeTextFile } from "herdr";
+import type { PaneInfo } from "herdr";
+
+/** A pane of a terminal (not of a mod). */
+type TerminalPane = PaneInfo & { terminal: string };
+/** What is stored per tab. */
+type Kind = "paired" | "lastEditor";
+type Stored = Record<Kind, Record<string, string>>;
+type Sleep = (ms: number) => Promise<void>;
 
 /** Program keys for panes with the F12 binding. */
 export const EDITORS = new Set(["hx", "nvim"]);
@@ -19,7 +27,7 @@ export const EDITOR_ARGV = ["nvim"];
 
 // Only numeric positions enter the Ex command. A filename is always one
 // separate argument, even with spaces or Ex metacharacters.
-function editorArgs(path) {
+function editorArgs(path: string) {
   if (EDITOR_ARGV[0] !== "nvim") return [...EDITOR_ARGV, path];
   const at = /^(.+?):(\d+)(?::(\d+))?$/.exec(path);
   if (!at) return [...EDITOR_ARGV, "--", path];
@@ -34,13 +42,19 @@ const STORE = "router";
 
 /** terminal -> its hand-over still being pressed. Module-wide, so every Router (link.js makes its
  *  own) sees it. Local editors only: a remote queue file isn't read back. */
-const sending = new Map();
+const sending = new Map<string, Promise<void>>();
 
-const machineOf = address => (address?.includes("/") ? address.split("/")[0] : null);
-const idOf = address => address.split("/").pop();
-export const isEditor = p => Boolean(p?.terminal) && EDITORS.has(p.program?.key);
+const machineOf = (address: string) => (address?.includes("/") ? address.split("/")[0] : null);
+const idOf = (address: string) => address.split("/").pop()!;
+export const isEditor = (p: PaneInfo | null | undefined): p is TerminalPane => Boolean(p?.terminal) && EDITORS.has(p!.program?.key);
 
 export class Router {
+  // declare: no property of its own until it is assigned
+  declare lastPane: Map<string, string>;
+  declare seen: Map<string, string>;
+  /** Set by the explorer, once it knows its runtime folder. */
+  declare runtime?: string | null;
+
   // Everything is kept per tab: a file only ever goes to an editor in the tab you're in.
   // `paired` (tab -> the editor files go to: the last one opened into, or the one that asked
   // to reveal) and `lastEditor` (tab -> the last focused editor) live in localStorage, so the
@@ -51,19 +65,19 @@ export class Router {
     this.seen = new Map();  // tab -> the lastEditor last stored, so render doesn't rewrite it
   }
 
-  stored() {
+  stored(): Stored {
     try {
       const s = JSON.parse(localStorage.getItem(STORE) ?? "{}");
       return { paired: s.paired ?? {}, lastEditor: s.lastEditor ?? {} };
     } catch { return { paired: {}, lastEditor: {} }; }
   }
 
-  remember(kind, tab, terminal) {
+  remember(kind: Kind, tab: string, terminal: string) {
     const s = this.stored();
     if (s[kind][tab] === terminal) return;
     s[kind][tab] = terminal;
     const live = new Set(panes().map(p => p.tab));  // closed tabs drop out
-    for (const k of ["paired", "lastEditor"]) for (const t of Object.keys(s[k])) if (!live.has(t)) delete s[k][t];
+    for (const k of ["paired", "lastEditor"] as const) for (const t of Object.keys(s[k])) if (!live.has(t)) delete s[k][t];
     localStorage.setItem(STORE, JSON.stringify(s));
   }
 
@@ -81,17 +95,17 @@ export class Router {
   }
 
   /** Pairs an editor (one that asked to reveal) for its own tab. */
-  pair(terminal) {
+  pair(terminal: string) {
     const tab = panes().find(p => p.terminal === terminal)?.tab ?? focused()?.tab;
     if (tab) this.remember("paired", tab, terminal);
   }
 
   /** The editor pane in `tab` (default: the current one) to open in: the paired one, else the
    *  last focused one, else any. Null: that tab has none (an editor in another tab doesn't count). */
-  target(tab = focused()?.tab) {
+  target(tab: string | null | undefined = focused()?.tab): TerminalPane | null {
     if (!tab) return null;
-    const editors = panes().filter(p => p.tab === tab && isEditor(p)), s = this.stored();
-    const live = t => (t ? editors.find(p => p.terminal === t) : null);
+    const editors = panes().filter((p): p is TerminalPane => p.tab === tab && isEditor(p)), s = this.stored();
+    const live = (t: string | undefined) => (t ? editors.find(p => p.terminal === t) : null);
     return live(s.paired[tab]) ?? live(s.lastEditor[tab]) ?? editors[0] ?? null;
   }
 
@@ -99,7 +113,9 @@ export class Router {
    *  { terminal, queued, on } for a handed-over file, or null for a new pane. */
   /** `sleep(ms)`: the caller's cx.sleep (scripts have no setTimeout); without one, Esc and
    *  OPEN_KEY go together. `tab`: open in that tab's editor; `beside`: the pane a new one splits from. */
-  async open(path, { folder, focus = true, sleep, tab, beside } = {}) {
+  async open(path: string, { folder, focus = true, sleep, tab, beside }:
+    { folder?: string; focus?: boolean; sleep?: Sleep; tab?: string | null; beside?: string | null } = {},
+  ): Promise<{ terminal: string; queued: string; on: string | null } | null> {
     const p = this.target(tab);
     if (!p) { this.spawn(path, folder, beside); return null; }
     const on = machineOf(p.terminal);
@@ -128,7 +144,7 @@ export class Router {
    *  FALLBACK_AFTER, and once more if a newer path landed after the editor took the last one (an open
    *  that came while this press was held, but just after the editor ran `take`). Resolves once the editor
    *  has taken the path or the fallback has had FALLBACK_AFTER to work. */
-  async deliver(terminal, queued, sleep) {
+  async deliver(terminal: string, queued: string, sleep: Sleep): Promise<void> {
     for (let round = 0; round < 2; round++) {
       await this.press(terminal, [OPEN_KEY]);
       if (!(await this.taken(queued, FALLBACK_AFTER, sleep))) {
@@ -142,7 +158,7 @@ export class Router {
 
   /** Leaves `path` where `herdr-explorer take` finds it; resolves with that file. Here it's
    *  written in-process (`runtime`: the explorer's runtime folder, once known), else by a shell. */
-  async queue(id, path, on) {
+  async queue(id: string, path: string, on: string | null): Promise<string> {
     if (!on && this.runtime) {
       const file = `${this.runtime}/${id}`;
       // A file the editor never took gets replaced; `take` may delete it under us, so try again.
@@ -155,13 +171,13 @@ export class Router {
     return q.stdout;
   }
 
-  async press(terminal, keys) {
+  async press(terminal: string, keys: string[]) {
     const k = await hc(["keys", terminal, ...keys]);
     if (k.code !== 0) throw new Error(k.stderr.trim() || `hc keys ${terminal} failed`);
   }
 
   /** True once the editor has taken the queued file (`take` deletes it), false after `ms`. */
-  async taken(file, ms, sleep) {
+  async taken(file: string, ms: number, sleep: Sleep) {
     for (const end = Date.now() + ms; Date.now() < end;) {
       if ((await readTextFile(file).catch(() => "")) === null) return true;
       await sleep(10);
@@ -176,7 +192,7 @@ export class Router {
     return Boolean(p);
   }
 
-  spawn(path, folder, beside) {
+  spawn(path: string, folder?: string, beside?: string | null) {
     const args = { argv: editorArgs(path), folder };
     // A split goes beside the focused pane; start from this tab's last terminal pane, not the explorer.
     const tab = focused()?.tab, last = beside ?? (tab ? this.lastPane.get(tab) : null);

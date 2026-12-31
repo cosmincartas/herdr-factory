@@ -1,9 +1,8 @@
 // Budget scenario: a 50-row tree renders inside the host's render budget (C-0b).
 //
-// `sh test/budget.sh tree-50` installs this file as the mod's main.js, with the real one renamed
-// to explorer.js. It seeds the tree after super.init() because init returns early while
-// checking() is true (herdr-app check): the timers and the folder watch never start under check.
-import Explorer from "./explorer.js";
+// `sh test/budget.sh tree-50` bundles this file as the mod's main.js. It seeds the tree after
+// super.init() because init returns early while checking() is true (herdr-app check): the timers and the folder watch never start under check.
+import Explorer from "../../main.ts";
 
 export default class Tree50 extends Explorer {
   init(props, cx) {

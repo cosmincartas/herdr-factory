@@ -12,25 +12,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
 
-import { TEST_THEME, calls, onExec, reset, state } from "herdr";
-import { searchContent } from "../search.js";
-import Explorer from "../main.js";
-import { createCx, flush } from "./stubs/cx.mjs";
-import { callsNamed, resetUi } from "./stubs/ui.mjs";
+import { all, called, calls, host, onExec, settle } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { scriptedHost, TEST_THEME } from "../../../shared/testing/scripted.ts";
 
-// parseMatches is the new export this task adds; reach it through the namespace so this file
-// still loads (and fails on its timing, not on a link error) before the change.
-import * as search from "../search.js";
+const { searchContent } = await import("../data/search.ts");
+const { default: Explorer } = await import("../main.ts");
+
+// parseMatches is reached through the namespace, so this file loads without it (and fails on its timing).
+import * as search from "../logic/search.ts";
 
 const parse = stdout => {
-  if (typeof search.parseMatches !== "function") throw new Error("search.js does not export parseMatches");
+  if (typeof search.parseMatches !== "function") throw new Error("logic/search.ts does not export parseMatches");
   return search.parseMatches(stdout);
 };
 
 beforeEach(() => {
-  reset();
-  resetUi();
-  localStorage.clear();
+  scriptedHost();
 });
 
 const NEEDLE = "needle";
@@ -116,8 +114,8 @@ function countingCodePointAt(fn) {
 // ---- opening a result row (the keyboard path: activate -> openFile) ----
 
 function seededExplorer(result) {
-  state.checking = () => true;
-  const cx = createCx();
+  host.checking = () => true;
+  const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
   explorer.root = "/repo";
@@ -131,20 +129,20 @@ function seededExplorer(result) {
 async function openedArgs(result) {
   const { explorer, cx } = seededExplorer(result);
   explorer.activate("search", true, cx);
-  await flush();
+  await settle();
   return calls.run.find(call => call.name === "terminal.open")?.args.argv ?? null;
 }
 
-// ---- resultRow's rendered text (the UI stubs record it) ----
+// ---- resultRow's rendered text (the fake elements record it) ----
 
 /** The parts of a result row's text: { text, lit }, where `lit` is a highlighted range. */
 function renderedParts(row) {
   const { explorer } = seededExplorer({ files: [], total: 0, truncated: false });
-  resetUi();
-  explorer.resultRow({ kind: "match", path: "src/big.txt", ...row }, 0, TEST_THEME, true);
-  return callsNamed("children").pop().args[0].map(el => ({
-    text: el.calls.find(call => call.name === "child" && typeof call.args[0] === "string")?.args[0] ?? "",
-    lit: el.calls.some(call => call.name === "bg"),
+  const drawn = explorer.resultRow({ kind: "match", path: "src/big.txt", ...row }, 0, TEST_THEME, true);
+  const spans = all(drawn).filter(el => called(el, "children")).pop();
+  return called(spans, "children")[0].map(el => ({
+    text: el.fake.calls.find(([name, child]) => name === "child" && typeof child === "string")?.[1] ?? "",
+    lit: Boolean(called(el, "bg")),
   }));
 }
 

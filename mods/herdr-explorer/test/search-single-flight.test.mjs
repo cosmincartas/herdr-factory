@@ -6,15 +6,14 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { onExec, reset, state } from "herdr";
-import Explorer from "../main.js";
-import { createCx, flush } from "./stubs/cx.mjs";
-import { resetUi } from "./stubs/ui.mjs";
+import { host, onExec, settle } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { default: Explorer } = await import("../main.ts");
 
 beforeEach(() => {
-  reset();
-  resetUi();
-  localStorage.clear();
+  scriptedHost();
 });
 
 /** A rg result the mod can parse: one match in src/a.js. */
@@ -38,8 +37,8 @@ function deferred() {
 
 /** An Explorer rooted at /repo with Search showing, and init's timers kept out of the way. */
 function searchExplorer() {
-  state.checking = () => true;
-  const cx = createCx();
+  host.checking = () => true;
+  const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
   explorer.root = "/repo";
@@ -62,7 +61,7 @@ test("three queries while the first rg runs: one rg, then one more with the last
     explorer.searchInput.set_value(query);
     explorer.scheduleSearch(cx);
     cx.advance(300);
-    await flush(50);
+    await settle();
   };
 
   await type("a");
@@ -79,14 +78,14 @@ test("three queries while the first rg runs: one rg, then one more with the last
 
   // The first rg settles: it is stale, so exactly one more starts, with the latest query.
   runs[0].answer.resolve({ code: 0, stdout: rgLine("a here", 1, "a"), stderr: "" });
-  await flush(50);
+  await settle();
   assert.equal(runs.length, 2);
   assert.equal(runs[1].args[runs[1].args.length - 2], "abc", "the waiting search runs the last query");
   assert.equal(explorer.searching, true, "the spinner stays on across the handover");
   assert.equal(explorer.results, null, "the stale query's results are not shown");
 
   runs[1].answer.resolve({ code: 0, stdout: rgLine("abc here", 4, "abc"), stderr: "" });
-  await flush(50);
+  await settle();
 
   assert.deepEqual(explorer.results, {
     files: [{ path: "src/a.js", matches: [{ line: 4, col: 1, text: "abc here", ranges: [[0, 3]] }] }],
