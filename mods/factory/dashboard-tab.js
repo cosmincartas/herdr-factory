@@ -30,11 +30,11 @@ const upOrDown = (d) => Math.abs(d.y) > Math.abs(d.x);
 
 /** Every run as the Dashboard sees it now. Once per draw: the side menu counts the same ones. */
 export const runsOf = (view) => entries(runsNow() ?? [], {
-  terminals: terminals(), now: Date.now(), projects: view.projects(), keyOf: (folder) => view.store.keyOf(folder),
+  terminals: terminals(), now: Date.now(), projects: view.machines.projects(), keyOf: (folder, machine) => view.machines.at(machine).store.keyOf(folder),
 });
 
 /** The machines there is a choice of: this computer and those with herdr-factory. */
-const machinesOf = (view) => [HERE, ...view.far.machines()];
+const machinesOf = (view) => [HERE, ...view.machines.others()];
 /** The chosen machine: null for all, also when there is only one. */
 function machineChosen(view) {
   const { machine } = view.runFilters, all = machinesOf(view);
@@ -44,7 +44,7 @@ function machineChosen(view) {
 /** The chosen project: null for all, also once a chosen one was removed. */
 function projectChosen(view) {
   const { project } = view.runFilters;
-  return project === OTHER || view.projects().some((p) => p.id === project) ? project : null;
+  return project === OTHER || view.machines.projects().some((p) => p.id === project) ? project : null;
 }
 
 /** The chosen runbook: null for all, also once no run has the chosen one. */
@@ -176,7 +176,7 @@ function machineChoice(view, t) {
 
 function projectChoice(view, t, all) {
   const chosen = projectChosen(view), other = chosen === OTHER || all.some((e) => !e.project);
-  const options = [[null, "All projects", "run-project-all"], ...view.projects().map((p) => [p.id, p.name + (p.machine ? ` · ${p.machine}` : ""), "run-project:" + p.id]),
+  const options = [[null, "All projects", "run-project-all"], ...view.machines.projects().map((p) => [p.id, p.name + (p.machine ? ` · ${p.machine}` : ""), "run-project:" + p.id]),
     ...(other ? [[OTHER, "Other folders", "run-project-other"]] : [])];
   return choiceOf(view, t, "project", "Project", chosen, options);
 }
@@ -271,12 +271,12 @@ function side(view, t, r) {
 /** `all`: runsOf(view). `offer`: what comes above the runs while there is no project, or null. */
 export function dashboardTab(view, t, all, offer) {
   const total = runsNow() ? all.length : null, error = runsError();
-  const failed = [...farErrors().map(([name, why]) => [name, `Couldn't list the runs on ${name}: ${why}`]), ...view.far.errors().map(([name, why]) => [name + "-projects", `${name}: ${why}`])];
+  const failed = [...farErrors().map(([name, why]) => [name, `Couldn't list the runs on ${name}: ${why}`]), ...view.machines.ready().filter((m) => m.name && m.store.error).map((m) => [m.name + "-projects", m.store.error])];
   const found = kept(view, all), machine = machineChosen(view), project = projectChosen(view), runbook = runbookChosen(view), words = view.fields.runs.value();
   const selected = found.find((e) => e.run.id === view.runSelected);
   const empty = found.length ? "" : emptyText({
     total, error, words, machine: machine === null ? null : machineName(machine),
-    project: project === null ? null : view.projects().find((p) => p.id === project)?.name ?? "other folders",
+    project: project === null ? null : view.machines.projects().find((p) => p.id === project)?.name ?? "other folders",
     runbook: runbook === null ? null : runbooksOf(all).find(([id]) => id === runbook)[1],
   });
   const why = empty ? div().id("run-empty").flex_none().py(8).text_color(t.muted).child(empty) : null;

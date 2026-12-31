@@ -1,0 +1,38 @@
+// What the Factory knows of each machine: its projects, their issues and comments. This computer comes first,
+// then the others that have herdr-factory. All of it is kept on its own machine and works the same way there;
+// only the ids of another machine's projects say where they are (`jarvis/shop`).
+
+import { panes, spaces } from "herdr";
+import { CommentStore, IssueStore } from "./issue-store.js";
+import { placeOf } from "./run-state.js";
+import { hasFactory, otherMachines, reached } from "./run-store.js";
+import { Store } from "./store.js";
+
+export class Machines {
+  constructor() { this.known = new Map(); } // name, null for this computer -> see at()
+
+  /** `folders`: where the open spaces of the machine were at the last look. */
+  at(name) {
+    if (!this.known.has(name)) this.known.set(name, { name, store: new Store(name), issues: new IssueStore(name), comments: new CommentStore(name), folders: [] });
+    return this.known.get(name);
+  }
+
+  /** The other machines with herdr-factory, also while they can't be reached. */
+  others() { return otherMachines().map((m) => m.name).filter((name) => hasFactory(name) || this.known.get(name)?.store.loaded).sort(); }
+
+  all() { return [null, ...this.others()].map((name) => this.at(name)); }
+
+  /** Those that can be asked now. */
+  ready() { return this.all().filter((m) => reached(m.name)); }
+
+  /** Those whose projects can be changed now. */
+  open() { return this.ready().filter((m) => m.store.loaded && !m.store.error); }
+
+  projects() { return this.all().flatMap((m) => m.store.projects); }
+}
+
+/** Where the open spaces of a machine are now. */
+export function openFolders(machine) {
+  const all = panes();
+  return [...new Set(spaces().filter((s) => (s.machine ?? null) === machine).map((s) => placeOf(s, all)).filter(Boolean))];
+}
