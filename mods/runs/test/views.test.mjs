@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
-const { default: Runs } = await import("../main.js");
+const { default: Runs } = await import("../main.ts");
 const { openTerminal } = await import("../../../shared/runs/ui.ts");
 const { AgentList, listAgents } = await import("../../factory-side/agents.js");
 const RUN = {

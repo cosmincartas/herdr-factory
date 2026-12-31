@@ -3,27 +3,45 @@
 // nothing here changes it.
 
 import { div } from "gpui-kit";
+import type { AsyncContext, Context, FocusHandle, NativeElement } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { home, panes, spaces, window } from "herdr";
-import { gatesText, placeOf } from "../../shared/runs/state.ts";
-import { command, refresh } from "../../shared/runs/store.ts";
-import { button, errorLine, heading, hold, warnLine } from "../../shared/runs/ui.ts";
+import { MAX_GOAL, blockersOf, canStart } from "../logic/handover.ts";
+import type { HandOptions } from "../../../shared/runs/contract.ts";
+import { gatesText, placeOf } from "../../../shared/runs/state.ts";
+import { command, messageOf, refresh } from "../../../shared/runs/store.ts";
+import { button, errorLine, heading, hold, warnLine } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 
 const START_TIMEOUT = 480000;
-const MAX_GOAL = 4000; // as in helper/runs.mjs
 const FOCUS_EVERY = 1000, TYPED = 800; // ms: how soon a window that came back is noticed; how long a pause ends typing
-const EXISTING = [
+const EXISTING: [id: "draft" | "keep", title: string, about: string][] = [
   ["draft", "A draft", "It shows what you want. The agents may rewrite or drop it."],
   ["keep", "Code to keep", "The agents build on it and change it only where the goal needs."],
 ];
 
 // The goal typed for a space survives closing the window, as it does a reload. Data only.
-const drafts = () => (globalThis[Symbol.for("herdr-factory.handover.v1")] ??= {});
-const tilde = (path) => (path.startsWith(home() + "/") ? "~" + path.slice(home().length) : path);
+const DRAFTS = Symbol.for("herdr-factory.handover.v1");
+const drafts = () => ((globalThis as { [DRAFTS]?: Record<string, string> })[DRAFTS] ??= {});
+const tilde = (path: string) => (path.startsWith(home() + "/") ? "~" + path.slice(home().length) : path);
 
 export class HandOver {
+  declare space: string;
+  declare focus: FocusHandle;
+  declare close: () => void;
+  declare info: (HandOptions & { goal: string }) | null;
+  declare looks: number;
+  declare looking: boolean;
+  declare runbook: string | null;
+  declare existing: "draft" | "keep";
+  declare onDefault: boolean;
+  declare busy: boolean;
+  declare error: string;
+  declare away: boolean;
+  declare goal: TextareaState;
+
   /** `focus`: the window's focus handle. `close` closes the window. */
-  constructor(space, focus, close) {
+  constructor(space: string, focus: FocusHandle, close: () => void) {
     this.space = space;
     this.focus = focus;
     this.close = close;
@@ -45,7 +63,7 @@ export class HandOver {
     });
   }
 
-  open(cx) {
+  open(cx: Context) {
     this.goal.focus();
     cx.spawn(async (cx) => this.look(cx));
     // The person may have committed in another window.
@@ -57,7 +75,7 @@ export class HandOver {
   }
 
   /** Asks git, hc and the runs how things are now. */
-  async look(cx) {
+  async look(cx: AsyncContext) {
     if (this.busy) return;
     const mine = ++this.looks, goal = this.goal.value(), space = spaces().find((s) => s.id === this.space), folder = space && placeOf(space, panes());
     this.looking = true;
@@ -65,8 +83,9 @@ export class HandOver {
     let info = null, error = "";
     try {
       if (!folder) throw new Error("This space is closed.");
-      info = { ...(await command(["options", "--worktree", folder, "--space", this.space, "--goal", goal])), goal };
-    } catch (e) { error = e.message; }
+      // Asserted, not checked: an answer of another shape shows as it did.
+      info = { ...(await command(["options", "--worktree", folder, "--space", this.space, "--goal", goal]) as HandOptions), goal };
+    } catch (e) { error = messageOf(e); }
     if (mine !== this.looks) return;
     if (info?.tree?.branch !== this.info?.tree?.branch) this.onDefault = false; // the tick was for another branch
     Object.assign(this, { info, error, looking: false });
@@ -77,18 +96,11 @@ export class HandOver {
 
   runbookChosen() { return this.info?.runbooks.find((r) => r.name === this.chosen()); }
 
-  /** What keeps it from starting, as sentences. */
-  blockers() {
-    const i = this.info;
-    return i ? [...(i.problem ? [i.problem] : []), ...i.missing] : [];
-  }
-
   ready() {
-    const i = this.info, goal = this.goal.value().trim();
-    return Boolean(i?.tree && !this.looking && !this.blockers().length && !this.runbookChosen()?.gatesError && !i.tree.changed && goal && goal.length <= MAX_GOAL && this.chosen() && (!i.tree.isDefault || this.onDefault));
+    return canStart(this.info, { looking: this.looking, goal: this.goal.value(), chosen: this.chosen(), book: this.runbookChosen(), onDefault: this.onDefault });
   }
 
-  async start(cx) {
+  async start(cx: AsyncContext) {
     if (this.busy || !this.ready()) return;
     this.busy = true;
     this.error = "";
@@ -99,7 +111,7 @@ export class HandOver {
     } catch (e) {
       this.busy = false;
       await this.look(cx); // it can be uncommitted files, or another run
-      this.error = e.message;
+      this.error = messageOf(e);
       return cx.notify();
     }
     delete drafts()[this.space];
@@ -109,7 +121,7 @@ export class HandOver {
 
   // ---------- pieces ----------
 
-  option(t, id, title, about, on, pick) {
+  option(t: Theme, id: string, title: string, about: string, on: boolean, pick: (() => void) | null) {
     return v_flex().id(id).flex_none().gap(2).px(12).py(7).rounded(7).border(1).border_color(t.border).bg(on ? t.selected : t.background)
       .on_mouse_down("left", hold)
       .when(!!pick, (el) => el.cursor_pointer().on_click((_e, cx) => { if (!this.busy) pick(); cx.notify(); }))
@@ -117,7 +129,7 @@ export class HandOver {
   }
 
   /** Files to commit first: how many, the first ones, and Look again. */
-  uncommitted(t, tree) {
+  uncommitted(t: Theme, tree: HandOptions["tree"]) {
     const { changed, files } = tree, more = changed - files.length;
     return v_flex().id("uncommitted").flex_none().gap(4).px(12).py(9).rounded(7).border(1).border_color(t.border)
       .child(warnLine(t, changed === 1 ? "1 uncommitted file" : `${changed} uncommitted files`))
@@ -126,10 +138,10 @@ export class HandOver {
       .child(div().text_size(12).child("Commit them first, for example in the Changes tab. The factory never commits your changes."));
   }
 
-  render(t) {
-    const i = this.info, tree = i?.tree, length = this.goal.value().trim().length, blockers = this.blockers();
+  render(t: Theme): NativeElement {
+    const i = this.info, tree = i?.tree, length = this.goal.value().trim().length, blockers = blockersOf(i);
     const book = this.runbookChosen(), gates = gatesText(book);
-    const warn = (text, k) => errorLine(t, text).id("warn-" + k).flex_none().text_size(12);
+    const warn = (text: string, k: string | number) => errorLine(t, text).id("warn-" + k).flex_none().text_size(12);
     return v_flex().id("handover").size_full().p(18).gap(12).bg(t.surface).text_color(t.foreground).text_size(13)
       .track_focus(this.focus).on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); if (!this.busy) this.close(); } })
       .child(v_flex().flex_none().gap(3)

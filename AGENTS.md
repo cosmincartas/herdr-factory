@@ -81,20 +81,21 @@ the adapter's package (`test/interface.test.mjs` searches the other source files
 `package.json` and `package-lock.json`, which name the package too, installed packages and hidden files).
 `mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
-**Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. `shared/`
+**Today**: `mods/runs` is converted: TypeScript, with `main.ts`, `views/` and `logic/`. The other mods are not yet: they
+are flat JavaScript with a `main.js` (and `link.js` in three). `shared/`
 is TypeScript: `shared/runs/` (`contract.ts`: what `runs.mjs` prints; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/fakes.ts` (the
 fake `herdr` of the tests). A file two mods use goes to `shared/`, and a mod imports it from there
 (`../../shared/runs/store.ts`); never a copy in each mod: `tests/shared/duplicates.test.mjs` fails when two code files
 under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/`: they run
 unbundled, and their depth differs between `mods/` and `dist/mods/`. Later changes move the mods to the target; until then
-add to the flat layout and don't half-move a mod. `dist/mods/<name>/` and the build below are real already.
+add to a flat mod's layout and don't half-move it. `dist/mods/<name>/` and the build below are real already.
 
 ## The build
 
-`build.mjs` bundles `main.js` and `link.js` of each mod with Rolldown (JavaScript API) and copies the rest to the same
-path in `dist/mods/<name>/`. Herdr loads only JavaScript and refuses an import from outside a mod's folder, also through a
-symlink; the bundle removes both limits. It also strips the types of a `.ts` file, which keeps its `.js` name in `dist/`.
+`build.mjs` bundles the entries of each mod, `main` and `link` (`.js` or `.ts`, not both of one), with Rolldown (JavaScript
+API) into `main.js` and `link.js`, and copies the rest to the same path in `dist/mods/<name>/`. Herdr loads only JavaScript and refuses an import from outside a mod's folder, also through a
+symlink; the bundle removes both limits. It also strips the types of a `.ts` file: an entry, or a chunk named after one, is `.js` in `dist/`.
 `dist/` is ignored by git and never edited by hand.
 
 - **Herdr provides** `herdr`, `gpui-kit`, `gpui-base` and `websocket`: they stay imports. Any other bare import (or a
@@ -113,7 +114,8 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
   `router.js` keeps state in it.
 - **Copied** as they are, with their mode: everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,
   `hooks/`, `bin/`, `bridge/`, fonts and their licences, scripts). **Not copied**: tests, `jsconfig.json`, README files,
-  `node_modules`, hidden files and folders, and what Herdr writes (`gpui-kit.d.ts`, `*.error`).
+  `node_modules`, hidden files and folders, what Herdr writes (`gpui-kit.d.ts`, `*.error`), and `.ts` files outside
+  `helper/`, `hooks/`, `bin/` and `bridge/`, which other programs run.
 - **A rebuild is safe for what runs.** It never empties `dist/`, writes a file beside its place and renames it, leaves an
   unchanged file alone, and removes only what the last build wrote (`dist/manifest.json`), so a file whose source is gone
   goes, and `acp-view/bridge/node_modules`, `gpui-kit.d.ts` and `*.error` stay. A build that fails before the renames
@@ -122,10 +124,11 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
   build repairs it.
   One build runs at a time (`flock` on the repository folder).
 - **Herdr writes its editor types** (`gpui-kit.d.ts`, and `jsconfig.json`) into the folder it is linked to, which is
-  `dist/mods/<name>/` now, not `mods/<name>/`. A source folder keeps its tracked `jsconfig.json` but has no `gpui-kit.d.ts` on a clean
-  clone: for types in an editor on a mod's JavaScript, copy
+  `dist/mods/<name>/` now, not `mods/<name>/`. A JavaScript mod's source folder keeps its tracked `jsconfig.json` but has no
+  `gpui-kit.d.ts` on a clean clone: for types in an editor on it, copy
   `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it, and the type check leaves the copy out). `shared/` has its
-  types from the root `tsconfig.json`.
+  types from the root `tsconfig.json`. A TypeScript mod (`runs`) has no `jsconfig.json`: the type check reads its
+  `main.ts` and `views/` with `tsconfig.views.json`.
 - **The bridge's packages** of `acp-view` are installed at a start, in `dist/mods/acp-view/bridge/` (`packages.sh`: `node_modules` is a
   link into `.packages/`), when they aren't those of its lockfile; a build keeps them.
 - `mods/factory-tabs/install.js` (the Factory button) finds the repository from the real path of its own link, `dist/mods/`

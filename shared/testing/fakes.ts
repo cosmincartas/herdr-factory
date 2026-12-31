@@ -1,10 +1,12 @@
 // Loads this repository's views in node: `herdr` answers from `host`, and elements record what was
 // called on them. Import it before a mod.
 import { registerHooks } from "node:module";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 
 const folders = ["../../mods/runs", "../../mods/factory-tabs", "../../mods/issues", "../../mods/factory-worktree", "../../mods/factory-side", "../../mods/factory", "../../mods/factory-new-menu", "../runs", "../acp", "../ui"].map((f) => new URL(f + "/", import.meta.url));
-const NAMES = new Set(folders.flatMap((dir) => readdirSync(dir).filter((f) => /\.[jt]s$/.test(f))
+// The names to fake are read from these folders, and from a mod's views/, logic/ and data/.
+const sources = folders.flatMap((dir) => [dir, ...["views/", "logic/", "data/"].map((f) => new URL(f, dir)).filter((sub) => existsSync(sub))]);
+const NAMES = new Set(sources.flatMap((dir) => readdirSync(dir).filter((f) => /\.[jt]s$/.test(f))
   .flatMap((f) => [...readFileSync(new URL(f, dir), "utf8").matchAll(/import \{([^}]*)\} from "herdr"/g)].flatMap((m) => m[1].split(",").map((x) => x.trim()).filter((x) => !x.startsWith("type "))))));
 
 /** What the `herdr` module answers; a test replaces what it needs. */

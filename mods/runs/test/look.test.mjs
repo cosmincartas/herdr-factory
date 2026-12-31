@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 import { THEMES, faint } from "./contrast.mjs";
 
-const { default: Runs } = await import("../main.js");
+const { default: Runs } = await import("../main.ts");
 const { mark } = await import("../../../shared/runs/ui.ts");
 const { SpaceList } = await import("../../factory-side/spaces.js");
 
@@ -212,9 +212,9 @@ test("a selected hand-over choice has the border of the others, filled with sele
 });
 
 test("text comes in four sizes: 12 details, 13 text, 15 headings and questions, 20 titles", () => {
-  for (const mod of ["runs", "factory"]) {
+  for (const mod of ["runs", "runs/views", "factory"]) {
     const dir = new URL(`../../${mod}/`, import.meta.url);
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".js")))
+    for (const file of readdirSync(dir).filter((f) => /\.[jt]s$/.test(f) && !f.endsWith(".d.ts")))
       for (const [call, size] of readFileSync(new URL(file, dir), "utf8").matchAll(/text_size\(([^)]*)\)/g))
         assert.ok(["12", "13", "15", "20"].includes(size), `${mod}/${file}: ${call}`);
   }
