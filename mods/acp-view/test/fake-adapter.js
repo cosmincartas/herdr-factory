@@ -4,7 +4,10 @@
 //
 // It does nothing by itself. Each line it gets from the bridge is logged (to FAKE_ADAPTER_LOG, and to the test over
 // a control connection on FAKE_ADAPTER_PORT). The test tells it what to write, and when:
-//   { op: "write", items }       items are objects (written as a JSON line) or strings (as they are); all in ONE write
+//   { op: "write", items }       items are objects (written as a JSON line) or strings (as they are); all in ONE write, which
+//                                must stay under 4096 bytes when it has several items: so small a write reaches the bridge as one
+//                                read, which is what the flows that put several lines in one write rely on. A bigger batch is
+//                                refused (the ack has an error). One big line is one message, however it is cut into reads.
 //   { op: "auto", method, result | error }   answers each request of that method at once, from now on
 //   { op: "sync" }               sends a request of its own and waits for the bridge's answer: the bridge has then read
 //                                every line that came before (the pipe keeps the order)
@@ -23,6 +26,7 @@ control.on("close", () => process.exit(0));
 const auto = new Map(); // method -> { result } or { error }
 const syncing = new Map(); // id -> n of the command that waits for its answer
 let syncs = 0;
+const BATCH_LIMIT = 4096;
 const write = (text) => process.stdout.write(text);
 const line = (obj) => (typeof obj === "string" ? obj : JSON.stringify(obj)) + "\n";
 
@@ -60,7 +64,13 @@ control.on("data", (d) => {
 
 function run(c) {
   switch (c.op) {
-    case "write": write(c.items.map(line).join("")); return tell({ ack: c.n });
+    case "write": {
+      const text = c.items.map(line).join("");
+      // One line is one message, whichever way it is cut into reads; it is several lines that have to arrive together.
+      if (c.items.length > 1 && Buffer.byteLength(text) >= BATCH_LIMIT) return tell({ ack: c.n, error: "a batch of " + Buffer.byteLength(text) + " bytes: over " + BATCH_LIMIT + ", it may arrive as more than one read" });
+      write(text);
+      return tell({ ack: c.n });
+    }
     case "auto": auto.set(c.method, c.error ? { error: c.error } : { result: c.result ?? {} }); return tell({ ack: c.n });
     case "sync": {
       const id = "sync-" + ++syncs;

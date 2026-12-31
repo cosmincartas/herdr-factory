@@ -6,6 +6,25 @@
 // otherwise: this is what the agent hands over, before the bridge turns pictures into files and diffs into patches.
 
 /**
+ * What the agent hands over differs from the contract's messages in what the bridge changes: a picture is a base64 block
+ * (the bridge saves it as a file), a diff has the old and new text (the bridge makes the patch), a tool call's raw output
+ * is anything (the bridge keeps a string), and a question's `message` is null when there is none. All else is written once,
+ * in the contract.
+ * @typedef {{ type: "text", text: string }
+ *   | { type: "image", mimeType: string, data: string }
+ *   | { type: "resource", resource: { blob?: string, text?: string, mimeType?: string, uri?: string } }
+ *   | { type: "resource_link", uri: string, name?: string, title?: string }} AgentBlock  `data` and `blob` are base64.
+ *
+ * @typedef {{ type: "content", content: AgentBlock }
+ *   | { type: "diff", path: string, oldText?: string | null, newText?: string | null }
+ *   | { type: "terminal", terminalId?: string }} AgentToolContent
+ *
+ * @typedef {Omit<import("../contract.js").ToolCall, "content" | "rawOutput"> & { content?: AgentToolContent[] | AgentBlock | string, rawOutput?: unknown }} AgentToolCall
+ *
+ * @typedef {{ sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk", content: AgentBlock, messageId?: string | null }} AgentChunkUpdate
+ * @typedef {{ sessionUpdate: "tool_call" | "tool_call_update" } & AgentToolCall} AgentToolCallUpdate
+ * @typedef {AgentChunkUpdate | AgentToolCallUpdate | import("../contract.js").OtherUpdate} AgentSessionUpdate
+ *
  * @typedef {Omit<import("../contract.js").Status, "seq">
  *   | Omit<import("../contract.js").Notice, "seq">
  *   | Omit<import("../contract.js").Exit, "seq">
@@ -19,30 +38,28 @@
  * question_done (action "cancel"), permit_done (optionId null): the agent withdrew a request the person has not
  *   answered. Never for one the bridge answered itself; the bridge ignores one it has none of.
  *
- * @typedef {Object} AgentUpdate  An update of the session, raw: a picture is a base64 block, a diff has the old and new text.
+ * @typedef {Object} AgentUpdate  An update of the session. Its session comes with it (see Emit).
  * @property {"update"} t
- * @property {object} update  A SessionUpdate of the contract. Commands come with their kind, without the bridge's own /clear.
+ * @property {AgentSessionUpdate} update  The commands have their `kind` once the agent knows which are Claude Code's own: until then
+ *   they have none, and the agent says each session's list again, with the kinds, when it learns them. The bridge's own /clear is not in it.
  *
  * @typedef {Object} AgentPermission  A tool waits: answer with permit(id, …). `toolCall` is raw like an update's content.
  * @property {"permission"} t
  * @property {string} id
- * @property {object} toolCall
- * @property {object[]} options
+ * @property {AgentToolCall} toolCall
+ * @property {import("../contract.js").PermissionOption[]} options
  *
  * @typedef {Object} AgentQuestion  A form waits: answer with answer(id, …). Its `message` is null when the agent gave none.
  * @property {"question"} t
  * @property {string} id
  * @property {string | null} toolCallId
  * @property {string | null} message
- * @property {object} schema
+ * @property {import("../contract.js").FormSchema} schema
  *
- * @callback Emit
- * @param {AgentEvent} event
- * @param {string} [sessionId]  With an update: the session it is from. The bridge drops the updates of a session that
- *   clear() left, and holds those of the next one until clear() has made it.
- * @returns {void}
- * Called as things happen, never before the call that causes it has returned; the events of one incoming message
- * in the order of its content. The bridge may keep and change the event object.
+ * @typedef {((event: AgentUpdate, sessionId: string) => void) & ((event: Exclude<AgentEvent, AgentUpdate>) => void)} Emit
+ * Called as things happen, never before the call that causes it has returned; the events of one incoming message in the order
+ * of its content. An update comes with the session it is from, always: the bridge drops the updates of a session that clear()
+ * left, and holds those of the next one until clear() has made it. The bridge may keep and change the event object.
  *
  * @typedef {Object} AgentOptions
  * @property {string} cwd  The folder of the session.
@@ -59,12 +76,14 @@
  *   Once. Starts a session, or resumes the one of `resume`: its transcript comes as updates (from that session)
  *   before the session event. A session that cannot be resumed is no error: the agent says so in a notice and starts
  *   a new one. Resolves after the session event. Rejects when no session could be made; the message of its Error is shown.
+ *   The rejection comes one step after the failed reply, so an update that was read together with it may reach the bridge before it.
  * @property {(options: { mode: () => string | null }) => Promise<void>} clear
  *   A new session in place of the current one; the old one stays resumable. The new one is in the mode `mode()` says
  *   when it offers that mode, read as late as possible: the session event says which it is in. Until the session event,
  *   prompt, stop, permit, answer, setMode and setConfig mean the old session, while the new one's updates already come.
  *   The agent has asked to end the old session before it emits, so what the bridge sends then goes to the new one. Resolves after
  *   the session event. Rejects when no new session could be made: the old one is the current one still.
+ *   As with start(), an update that was read together with the failed reply may reach the bridge before the rejection.
  * @property {(blocks: PromptBlock[]) => Promise<TurnResult>} prompt
  *   Sends a message. Resolves when its turn is over, also a stopped one (stopReason "cancelled"). May be called while a
  *   turn runs. Rejects when the turn failed or the agent ended.
@@ -77,7 +96,7 @@
  * @property {(modeId: string) => Promise<string | void>} setMode
  *   Resolves when the mode is set: with the mode now in effect when that can differ from the one asked for, else with
  *   nothing. Rejects when refused.
- * @property {(configId: string, value: unknown) => Promise<object[] | null | undefined>} setConfig
+ * @property {(configId: string, value: unknown) => Promise<import("../contract.js").ConfigOption[] | null | undefined>} setConfig
  *   Sets one of the session's config options (model, effort, …) by the id the agent listed. Resolves with all the
  *   options, since one changes another (nothing when the agent does not say). Rejects when refused.
  * @property {() => void} close

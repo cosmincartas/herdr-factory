@@ -7,7 +7,8 @@
 // The order of the bridge's frames is not always the order of the adapter's lines (an update with a picture waits for a
 // file, an update is awaited where a response is not), so the flows make it certain: a step that could overtake another
 // waits until the first one shows (a frame, or a sync: the bridge has read all that came before). What a single write of
-// the adapter holds is read at once; the flows that need that write several lines in one write on purpose.
+// the adapter holds is read at once (so small a write fits one socket buffer: the fake adapter refuses several lines of 4096 bytes
+// or more); the flows that need that write several lines in one write on purpose.
 //
 // The recording is rewritten only by hand, from the bridge that is in this checkout:
 //   REWRITE_WIRE_GOLDEN_FROM_THIS_BRIDGE=yes node --test mods/acp-view/test/wire.test.mjs
@@ -559,6 +560,25 @@ flow("commands", async (w) => {
   await a.sync();
 });
 
+// The commands of the session that is current get their kinds, also when the list of a session that was left came after theirs.
+flow("commands-clear", async (w) => {
+  const a = w.adapter;
+  await a.auto("session/close");
+  const v = await begin(w);
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  await a.respond(await a.request("session/new", 2), session("s2"));
+  await v.next("session");
+  await v.next(working(0));
+  const names = (id, list) => update(id, { sessionUpdate: "available_commands_update", availableCommands: list.map((name) => ({ name, description: name, input: null })) });
+  await a.write(names("s2", ["compact", "deploy"]));
+  await v.next(kind("available_commands_update")); // the marks of Claude Code's own are not known yet
+  await a.write(names("s1", ["compact", "old"])); // from the session that was left: dropped
+  await a.sync();
+  await w.sdk.release([{ name: "compact", builtin: true }, { name: "deploy" }]);
+  await v.next(kind("available_commands_update")); // the list of the new session, with kinds
+  await a.sync();
+});
+
 flow("own-clear", async (w) => {
   const a = w.adapter, v = await begin(w);
   await a.write(update("s1", { sessionUpdate: "available_commands_update", availableCommands: [{ name: "clear", description: "My own clear", input: null }] }));
@@ -686,6 +706,52 @@ flow("clear-view-mode", async (w) => {
   await a.respond(c, { configOptions: options("opus", "low") });
   await v.next(kind("config_option_update"));
   await end(w, v, p);
+});
+
+// A message of the view that waits for the clear goes on when the clear ends: its own frames come before an update of the
+// new session that the adapter wrote in the same write as its answer.
+flow("clear-waiting-prompt", async (w) => {
+  const a = w.adapter;
+  await a.auto("session/close");
+  const v = await begin(w);
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  const created = await a.request("session/new", 2);
+  v.send({ t: "prompt", text: "in the new one", images: [] });
+  await asked(v, "after-wait"); // the bridge has the message, and holds it
+  await a.write(res(created, session("s2")), text("s2", "new"));
+  await v.seen(said("new"));
+  const p = await a.request("session/prompt");
+  assert.equal(p.params.sessionId, "s2");
+  await end(w, v, p);
+  const again = await w.view("v2"); // the history starts with the clear, and has the message
+  await again.next("hello");
+  await a.sync();
+});
+
+// Two /clear are queued: the second starts in the continuation that ends the first. A message of the view that waited for
+// the first goes on all the same, and does not wait for the second.
+flow("clear-queued-twice", { pty: true, hc: true }, async (w) => {
+  const a = w.adapter;
+  await a.auto("session/close");
+  const v = await begin(w);
+  const p = await turn(w, v, "first");
+  w.type("/clear");
+  w.type("/clear");
+  await w.ttyUntil((tty) => tty.includes("(queued: 2 messages for the next turn)") || null, "the second queued");
+  w.key("\x1b"); // Esc: stops the turn, and the first /clear goes
+  await a.notification("session/cancel");
+  await end(w, v, p, "cancelled");
+  await v.next(working(1));
+  const first = await a.request("session/new", 2);
+  v.send({ t: "prompt", text: "in the new one", images: [] });
+  await asked(v, "after-wait"); // the bridge has the message, and holds it
+  await a.respond(first, session("s2"));
+  const second = await a.request("session/new", 3);
+  const q = await a.request("session/prompt", 2);
+  await a.respond(second, session("s3"));
+  await a.respond(q, { stopReason: "end_turn" });
+  await a.sync();
+  await asked(v, "at-the-end");
 });
 
 flow("exit-in-turn", async (w) => {

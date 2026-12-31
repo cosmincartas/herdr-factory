@@ -5,7 +5,8 @@ pieces do, and how to install them, is in [README.md](README.md). Linux only (`f
 
 ## Build, test, check
 
-Needs Node.js 22.12 or later with npm (22.15 for the tests), git and ripgrep; `watch.sh` also needs `inotify-tools`.
+Needs Node.js 22.12 or later with npm (22.15 for the tests), git and ripgrep; `watch.sh` also needs `inotify-tools`, and the
+`mods/acp-view` tests that run the bridge on a terminal need util-linux `script`.
 
 ```sh
 npm ci --ignore-scripts --include=dev   # root packages: Rolldown, pinned exactly
@@ -62,9 +63,10 @@ types/              Herdr's own types
   Herdr's originals.
 
 In `mods/acp-view` the bridge talks to the agent only through `bridge/agent.mjs` (JSDoc, no code). `bridge/acp-agent.mjs` and
-`bridge/commands.mjs` are the adapter's side and the only files of `bridge/` that name ACP methods, JSON-RPC, `_meta` or the
-adapter's package (`test/interface.test.mjs` searches the rest). `mods/acp-view/contract.js` writes down the messages
-between bridge and view; #60 makes it `shared/acp/contract.ts`.
+`bridge/commands.mjs` are the adapter's side and the only source files of `bridge/` that name ACP methods, JSON-RPC, `_meta` or
+the adapter's package (`test/interface.test.mjs` searches the other source files of `bridge/`; it leaves out the manifests
+`package.json` and `package-lock.json`, which name the package too, installed packages and hidden files).
+`mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
 **Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. There is no
 `shared/`, `types/` or TypeScript yet. A file two mods use is a copy in each, kept identical by

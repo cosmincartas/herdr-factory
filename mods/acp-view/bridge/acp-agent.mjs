@@ -65,8 +65,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
   // Requests of the adapter that wait for the person: key -> the adapter's request id.
   const permissions = new Map();
   const questions = new Map();
-  let commands = null; // the session's commands, as last listed, and the session that listed them
-  let commandsFrom = null;
+  const commands = new Map(); // session -> the commands it listed last, as the adapter sent them
   let builtin = null; // names of Claude Code's own commands, once known
 
   function request(method, params, map) {
@@ -105,9 +104,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
         const u = m.params.update;
         const from = m.params.sessionId;
         if (u.sessionUpdate === "available_commands_update") {
-          commands = u.availableCommands ?? [];
-          commandsFrom = from;
-          emit({ t: "update", update: { ...u, availableCommands: withKinds(commands, builtin) } }, from);
+          const list = u.availableCommands ?? [];
+          commands.set(from, list);
+          emit({ t: "update", update: { ...u, availableCommands: withKinds(list, builtin) } }, from);
           return;
         }
         const tool = u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update";
@@ -149,11 +148,12 @@ export function createAgent({ cwd, emit, log, stderr }) {
     }
   }
 
-  // Doesn't hold up the session: the list is sent again once the marks are known.
+  // Doesn't hold up the session: the list of each session is sent again, with its session, once the marks are known.
+  // The bridge keeps the one of the session it shows and drops the one of a session it left.
   function readBuiltin() {
     builtinCommands({ cwd, claude, env }).then((names) => {
       builtin ??= names;
-      if (commands) emit({ t: "update", update: { sessionUpdate: "available_commands_update", availableCommands: withKinds(commands, builtin) } }, commandsFrom);
+      for (const [from, list] of commands) emit({ t: "update", update: { sessionUpdate: "available_commands_update", availableCommands: withKinds(list, builtin) } }, from);
     }).catch((e) => log("could not tell skills from commands", e.message));
   }
 
@@ -213,6 +213,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
         }
       }
       sessionId = result.sessionId;
+      commands.delete(old);
       request("session/close", { sessionId: old }).catch((e) => log("session/close failed", e.message));
       emit(sessionEvent(sessionId, result, modes));
     },

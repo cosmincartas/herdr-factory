@@ -81,13 +81,16 @@ class Driver {
   has(id) { return this.lines.some((l) => l.id === id); }
   /** The calls to come: what a call to the agent was given, as a session event is emitted. */
   after(method, args) { const id = ++this.n; this.write({ op: "after", id, method, args }); return id; }
-  live(value) { this.write({ op: "live", value }); }
+  /** Sets what the mode of clear() says; returns when the driver has it (its stdin is in order, so a ping after it is a barrier). */
+  async live(value) { this.write({ op: "live", value }); await this.barrier(); }
   /** The events so far. */
   get events() { return this.lines.filter((l) => l.event).map((l) => l.event); }
   event(t, nth = 1) { return this.until((l) => l.event?.t === t && this.lines.filter((x) => x.event?.t === t).indexOf(l) === nth - 1, "event " + t).then((l) => l.event); }
   index(find) { return this.lines.findIndex(find); }
   /** Returns when the agent has read what the adapter wrote before, and the driver has written what it was to. */
-  async settle() { await this.w.adapter.sync(); const id = ++this.n; this.write({ op: "ping", id }); await this.until((l) => l.pong === id, "pong"); }
+  async settle() { await this.w.adapter.sync(); await this.barrier(); }
+  /** Returns when the driver has done all that was written to its stdin before. */
+  async barrier() { const id = ++this.n; this.write({ op: "ping", id }); await this.until((l) => l.pong === id, "pong"); }
 }
 
 function scene(name, body) {
@@ -124,6 +127,14 @@ async function started(w, d, a, { resume, load = false, session = made("s1") } =
   await d.result(id);
   return id;
 }
+
+scene("the fake adapter keeps a batch to one read: several lines of 4096 bytes or more are refused", async (w, d, a) => {
+  const big = (n) => ({ jsonrpc: "2.0", method: "some/notification", params: { filler: "x".repeat(n) } });
+  await a.write(big(3000), big(10)); // fits
+  await a.write(big(9000)); // one line: one message, however it is cut into reads
+  await assert.rejects(() => a.write(big(4096), big(10)), /refused write: a batch of \d+ bytes: over 4096/);
+  await a.write("a", "b"); // still works after a refusal
+});
 
 // --- start --------------------------------------------------------------------------------------------------
 
@@ -387,7 +398,7 @@ scene("setConfig: resolves with the options the adapter gave, or with nothing; r
 
 scene("clear: new session, the mode kept, the old one closed before the session event, so the next request is after it", async (w, d, a) => {
   await started(w, d, a);
-  d.live("plan");
+  await d.live("plan");
   // What a caller sends in the session event is sent right after it, in the order the adapter reads it.
   const next = d.after("prompt", [[{ type: "text", text: "next" }]]);
   const id = d.send("clear", [{ mode: "live" }]);
@@ -401,7 +412,7 @@ scene("clear: new session, the mode kept, the old one closed before the session 
   assert.ok(!d.has(id), "not before the mode is set");
   assert.ok(!methods(a).includes("session/close"), "the old session is ended when the new one is there");
   // The mode that was live when the adapter answered is the one the session event says.
-  d.live("acceptEdits");
+  await d.live("acceptEdits");
   await a.respond(set);
   assert.deepEqual(await d.result(id), { id, ok: true, value: NONE });
   const session = d.events.find((e) => e.t === "session" && e.sessionId === "s2");
@@ -421,21 +432,21 @@ scene("clear: new session, the mode kept, the old one closed before the session 
 
 scene("clear: no mode request when the new session already is in the mode, or does not offer it; a refused one is only logged", async (w, d, a) => {
   await started(w, d, a);
-  d.live("default");
+  await d.live("default");
   const same = d.send("clear", [{ mode: "live" }]);
   await a.respond(await a.request("session/new", 2), made("s2"));
   await d.result(same);
-  d.live("unheard-of");
+  await d.live("unheard-of");
   const none = d.send("clear", [{ mode: "live" }]);
   await a.respond(await a.request("session/new", 3), made("s3"));
   await d.result(none);
-  d.live(null);
+  await d.live(null);
   const idle = d.send("clear", [{ mode: "live" }]);
   await a.respond(await a.request("session/new", 4), made("s4"));
   await d.result(idle);
   await d.settle();
   assert.ok(!methods(a).includes("session/set_mode"));
-  d.live("plan");
+  await d.live("plan");
   const refused = d.send("clear", [{ mode: "live" }]);
   await a.respond(await a.request("session/new", 5), made("s5"));
   await a.fail(await a.request("session/set_mode"), "not now");
@@ -513,6 +524,44 @@ scene("commands: the list has kinds once Claude Code's own names are known, and 
   // The bridge's own /clear is not in what the agent says: that is the bridge's to add.
   await a.write(commandsUpdate("s1", ["review"]));
   assert.deepEqual((await d.event("update", 3)).update.availableCommands.map((c) => c.name), ["review"]);
+});
+
+scene("commands: each session's list is sent again with its own session, also while a /clear waits for its answer", async (w, d, a) => {
+  await started(w, d, a);
+  await a.write(commandsUpdate("s1", ["review", "deploy"]));
+  await d.event("update");
+  const id = d.send("clear", [{ mode: "live" }]);
+  const fresh = await a.request("session/new", 2);
+  await a.write(commandsUpdate("s2", ["review", "init"])); // the new session lists before it is the current one
+  await d.event("update", 2);
+  await w.sdk.release([{ name: "review", builtin: true }, { name: "init", builtin: true }, { name: "deploy" }]);
+  await d.event("update", 4);
+  const ups = d.lines.filter((l) => l.event?.t === "update");
+  assert.deepEqual(ups.map((l) => l.from), ["s1", "s2", "s1", "s2"]);
+  assert.deepEqual(ups[1].event.update.availableCommands.map((c) => c.kind), [undefined, undefined], "the first list of the new session has no kinds yet");
+  assert.deepEqual(ups.slice(2).map((l) => l.event.update.availableCommands.map((c) => [c.name, c.kind])), [[["review", "claude"], ["deploy", "skill"]], [["review", "claude"], ["init", "claude"]]]);
+  await a.respond(fresh, made("s2"));
+  await d.result(id);
+});
+
+scene("commands: after a /clear the list of the current session is sent again with its kinds; a late list of the old one does not take its place", async (w, d, a) => {
+  await started(w, d, a);
+  await a.write(commandsUpdate("s1", ["review"]));
+  await d.event("update");
+  const id = d.send("clear", [{ mode: "live" }]);
+  await a.respond(await a.request("session/new", 2), made("s2"));
+  await d.result(id);
+  await a.write(commandsUpdate("s2", ["deploy", "init"]));
+  await a.write(commandsUpdate("s1", ["old"])); // from the session that was left
+  await d.event("update", 3);
+  await w.sdk.release([{ name: "init", builtin: true }]);
+  await d.event("update", 4);
+  const ups = d.lines.filter((l) => l.event?.t === "update");
+  assert.equal(ups[3].from, "s2", "the current session's list is the first to come again");
+  assert.deepEqual(ups[3].event.update.availableCommands.map((c) => [c.name, c.kind]), [["deploy", "skill"], ["init", "claude"]]);
+  await d.settle();
+  // The old session's own list is sent again too, with its session: the bridge drops what is from a session it left.
+  assert.deepEqual(d.lines.filter((l) => l.event?.t === "update").slice(4).map((l) => [l.from, l.event.update.availableCommands.map((c) => c.name)]), [["s1", ["old"]]]);
 });
 
 scene("commands: Claude Code's own message gives the names without an event, for the next list", async (w, d, a) => {

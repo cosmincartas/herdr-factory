@@ -662,6 +662,31 @@
    {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}}
   ]
  },
+ "commands-clear": {
+  "views": {
+   "v1": [
+    {"t":"hello","sessionId":null,"cwd":"<root>/work","history":[{"t":"status","text":"Starting Claude…","seq":1}],"working":0,"terminal":null},
+    {"t":"session","sessionId":"s1","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":2},
+    {"t":"working","working":1,"seq":3},
+    {"t":"cleared","seq":4},
+    {"t":"session","sessionId":"s2","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":5},
+    {"t":"working","working":0,"seq":6},
+    {"t":"update","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"compact","input":null},{"name":"deploy","description":"deploy","input":null},{"name":"clear","description":"Start a new session with empty context; this one stays in Sessions","input":null,"kind":"claude"}]},"seq":7},
+    {"t":"update","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"compact","input":null,"kind":"claude"},{"name":"deploy","description":"deploy","input":null,"kind":"skill"},{"name":"clear","description":"Start a new session with empty context; this one stays in Sessions","input":null,"kind":"claude"}]},"seq":8}
+   ]
+  },
+  "sent": {
+   "v1": [
+    {"t":"prompt","text":"/clear","images":[]}
+   ]
+  },
+  "adapter": [
+   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{}},"session":{"promptSuggestions":{},"notices":{}}},"clientInfo":{"name":"herdr-acp-view","title":"Herdr ACP view","version":"0.1.0"}}},
+   {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}},
+   {"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}},
+   {"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"s1"}}
+  ]
+ },
  "own-clear": {
   "views": {
    "v1": [
@@ -875,6 +900,86 @@
    {"jsonrpc":"2.0","id":5,"method":"session/set_mode","params":{"sessionId":"s2","modeId":"plan"}},
    {"jsonrpc":"2.0","id":6,"method":"session/set_config_option","params":{"sessionId":"s2","configId":"effort","value":"low"}},
    {"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s2","prompt":[{"type":"text","text":"in the new one"}]}}
+  ]
+ },
+ "clear-waiting-prompt": {
+  "views": {
+   "v1": [
+    {"t":"hello","sessionId":null,"cwd":"<root>/work","history":[{"t":"status","text":"Starting Claude…","seq":1}],"working":0,"terminal":null},
+    {"t":"session","sessionId":"s1","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":2},
+    {"t":"working","working":1,"seq":3},
+    {"t":"asset","key":"after-wait","error":"ENOENT: no such file or directory, open '/nowhere/after-wait.png'"},
+    {"t":"cleared","seq":4},
+    {"t":"session","sessionId":"s2","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":5},
+    {"t":"working","working":0,"seq":6},
+    {"t":"user","text":"in the new one","images":[],"seq":7},
+    {"t":"working","working":1,"seq":8},
+    {"t":"update","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"new"}},"seq":9},
+    {"t":"turn_end","stopReason":"end_turn","usage":null,"ms":0,"seq":10},
+    {"t":"working","working":0,"seq":11}
+   ],
+   "v2": [
+    {"t":"hello","sessionId":"s2","cwd":"<root>/work","history":[{"t":"cleared","seq":4},{"t":"session","sessionId":"s2","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":5},{"t":"user","text":"in the new one","images":[],"seq":7},{"t":"update","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"new"}},"seq":9},{"t":"turn_end","stopReason":"end_turn","usage":null,"ms":0,"seq":10}],"working":0,"terminal":null}
+   ]
+  },
+  "sent": {
+   "v1": [
+    {"t":"prompt","text":"/clear","images":[]},
+    {"t":"prompt","text":"in the new one","images":[]},
+    {"t":"render","key":"after-wait","kind":"file","src":"/nowhere/after-wait.png"}
+   ]
+  },
+  "adapter": [
+   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{}},"session":{"promptSuggestions":{},"notices":{}}},"clientInfo":{"name":"herdr-acp-view","title":"Herdr ACP view","version":"0.1.0"}}},
+   {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}},
+   {"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}},
+   {"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"s1"}},
+   {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"s2","prompt":[{"type":"text","text":"in the new one"}]}}
+  ]
+ },
+ "clear-queued-twice": {
+  "views": {
+   "v1": [
+    {"t":"hello","sessionId":null,"cwd":"<root>/work","history":[{"t":"status","text":"Starting Claude…","seq":1}],"working":0,"terminal":"term-1"},
+    {"t":"session","sessionId":"s1","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":2},
+    {"t":"user","text":"first","images":[],"seq":3},
+    {"t":"working","working":1,"seq":4},
+    {"t":"turn_end","stopReason":"cancelled","usage":null,"ms":0,"seq":5},
+    {"t":"working","working":0,"seq":6},
+    {"t":"working","working":1,"seq":7},
+    {"t":"asset","key":"after-wait","error":"ENOENT: no such file or directory, open '/nowhere/after-wait.png'"},
+    {"t":"cleared","seq":8},
+    {"t":"session","sessionId":"s2","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":9},
+    {"t":"working","working":0,"seq":10},
+    {"t":"working","working":1,"seq":11},
+    {"t":"user","text":"in the new one","images":[],"seq":12},
+    {"t":"working","working":2,"seq":13},
+    {"t":"cleared","seq":14},
+    {"t":"session","sessionId":"s3","cwd":"<root>/work","agent":{"name":"claude-agent-acp","title":"Claude Agent","version":"0.0.0-fake"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default","description":"Asks before it edits"},{"id":"acceptEdits","name":"Accept Edits","description":"Edits go through"},{"id":"plan","name":"Plan","description":"Makes no edits"}]},"models":{"currentModelId":"opus","availableModels":[{"modelId":"opus","name":"Opus"},{"modelId":"sonnet","name":"Sonnet"}]},"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"sonnet","name":"Sonnet"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"},{"value":"low","name":"Low"}]}],"seq":15},
+    {"t":"working","working":1,"seq":16},
+    {"t":"turn_end","stopReason":"end_turn","usage":null,"ms":0,"seq":17},
+    {"t":"working","working":0,"seq":18},
+    {"t":"asset","key":"at-the-end","error":"ENOENT: no such file or directory, open '/nowhere/at-the-end.png'"}
+   ]
+  },
+  "sent": {
+   "v1": [
+    {"t":"prompt","text":"first","images":[]},
+    {"t":"prompt","text":"in the new one","images":[]},
+    {"t":"render","key":"after-wait","kind":"file","src":"/nowhere/after-wait.png"},
+    {"t":"render","key":"at-the-end","kind":"file","src":"/nowhere/at-the-end.png"}
+   ]
+  },
+  "adapter": [
+   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{}},"session":{"promptSuggestions":{},"notices":{}}},"clientInfo":{"name":"herdr-acp-view","title":"Herdr ACP view","version":"0.1.0"}}},
+   {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}},
+   {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"first"}]}},
+   {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}},
+   {"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}},
+   {"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":"s1"}},
+   {"jsonrpc":"2.0","id":6,"method":"session/new","params":{"cwd":"<root>/work","mcpServers":[],"_meta":{"claudeCode":{"emitRawSDKMessages":[{"type":"system","subtype":"commands_changed"}]}}}},
+   {"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s2","prompt":[{"type":"text","text":"in the new one"}]}},
+   {"jsonrpc":"2.0","id":8,"method":"session/close","params":{"sessionId":"s2"}}
   ]
  },
  "exit-in-turn": {

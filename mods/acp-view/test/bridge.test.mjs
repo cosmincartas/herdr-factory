@@ -42,7 +42,7 @@ async function control() {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   async function send(op) {
-    await ready;
+    await within(ready, "connection of the fake agent");
     const id = ++n;
     const done = new Promise((r) => acks.set(id, r));
     peer.write(JSON.stringify({ ...op, n: id }) + "\n");
@@ -72,7 +72,7 @@ async function control() {
       await send({ op: "readMode" });
       return within(p, "answer of readMode");
     },
-    async close() { peer?.destroy(); await new Promise((r) => server.close(r)); },
+    async close() { peer?.destroy(); await within(new Promise((r) => server.close(r)), "close of the control listener of the fake agent"); },
   };
 }
 
@@ -80,15 +80,17 @@ function scene(name, opts, body) {
   if (typeof opts === "function") [opts, body] = [{}, opts];
   test(name, async () => {
     const ctl = await control();
-    const w = await makeWorld({ replace: { "acp-agent.mjs": FAKE }, env: { FAKE_AGENT_PORT: String(ctl.port) }, args: opts.args ?? [] });
+    let w;
     try {
+      w = await makeWorld({ replace: { "acp-agent.mjs": FAKE }, env: { FAKE_AGENT_PORT: String(ctl.port) }, args: opts.args ?? [] });
       await body(w, ctl);
       assert.ok(!w.claudeStarted(), "the stub of the real Claude was started");
     } catch (e) {
-      e.message += "\n--- calls of the agent\n" + JSON.stringify((await ctl.log())) + "\n--- bridge log\n" + (await readFile(w.log, "utf8").catch(() => "")) + "--- bridge stderr\n" + w.stderr;
+      // A bridge that did not start has no log, and an agent that never connected has no calls.
+      e.message += "\n--- calls of the agent\n" + JSON.stringify(ctl.calls.map((c) => [c.name, ...c.args])) + "\n--- bridge log\n" + (w ? await readFile(w.log, "utf8").catch(() => "") : "") + "--- bridge stderr\n" + (w?.stderr ?? "");
       throw e;
     } finally {
-      await w.stop();
+      await w?.stop();
       await ctl.close();
     }
   });
@@ -353,6 +355,20 @@ scene("/clear that fails: an error, the old session goes on, what the new one sa
   // The same again can be tried.
   v.send({ t: "prompt", text: "/clear", images: [] });
   await ctl.call("clear", 2);
+});
+
+scene("/clear: a message that waits for it goes on in the continuation that ends it, before an update that came with the end", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  const clear = await ctl.call("clear");
+  v.send({ t: "prompt", text: "in the new one", images: [] });
+  await asked(v, "k1"); // the bridge holds the message
+  const mark = v.frames.length;
+  // The agent ends the clear and says something of the new session, in one tick.
+  await ctl.send({ op: "batch", ops: [{ op: "emit", event: session(w, "s2") }, { op: "emit", event: said("new"), from: "s2" }, { op: "settle", id: clear.n, ok: true }] });
+  await v.seen((m) => m.t === "update" && m.update.content?.text === "new");
+  assert.deepEqual(kinds(v, mark), ["cleared", "session", "working", "user", "working", "update"]);
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "in the new one" }]]);
 });
 
 scene("/clear while a turn runs is refused with a notice", async (w, ctl) => {

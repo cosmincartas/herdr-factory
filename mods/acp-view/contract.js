@@ -32,21 +32,23 @@
  * lines (`added` and `removed` are counted before that).
  * @typedef {{ type: "content", content: Block }
  *   | { type: "diff", path: string, isNew: boolean, added: number, removed: number, unified: string }
- *   | { type: "terminal" }} ToolContent
+ *   | { type: "terminal", terminalId?: string }} ToolContent
  */
 
 /**
- * A tool call as the view reads it. `rawOutput` is only there when it is a string, cut at 20000 characters.
+ * A tool call as the view reads it: in a `tool_call` or `tool_call_update` update (then only the fields that are new or
+ * changed) and in a permission. `rawOutput` is only there when it is a string, cut at 20000 characters.
  * @typedef {Object} ToolCall
  * @property {string} [toolCallId]
  * @property {string} [title]
  * @property {string} [kind]  read, edit, delete, move, search, execute, think, fetch, switch_mode, other.
  * @property {string} [status]  pending, in_progress, completed, failed.
- * @property {ToolContent[]} [content]
- * @property {{ command?: string, file_path?: string, message?: string }} [rawInput]
+ * @property {ToolContent[] | Block | string} [content]  A list. What is none is not cleaned: it comes as the agent sent it.
+ * @property {Record<string, unknown> & { command?: string, file_path?: string, message?: string }} [rawInput]
  * @property {string} [rawOutput]
  * @property {{ path: string }[]} [locations]
- * @property {{ claudeCode?: { parentToolUseId?: string } }} [_meta]  Names the subagent's call this one belongs to.
+ * @property {{ claudeCode?: { parentToolUseId?: string, toolName?: string, toolResponse?: unknown } }} [_meta]
+ *   `parentToolUseId` names the subagent's call this one belongs to. The raw `toolResponse` is left out, unless `content` is no list.
  */
 
 /** @typedef {{ name: string, description: string, input: unknown, kind?: "claude" | "mcp" | "skill" }} Command */
@@ -64,25 +66,54 @@
 /** @typedef {{ currentModeId: string, availableModes: { id: string, name: string, description?: string }[] }} Modes */
 
 /**
- * An update of the session, from the agent. `sessionUpdate` says which fields it has.
- * @typedef {Object} SessionUpdate
- * @property {"user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan"
- *   | "notice" | "prompt_suggestions_update" | "current_mode_update" | "config_option_update" | "session_info_update"
- *   | "available_commands_update" | "usage_update"} sessionUpdate
- * @property {Block} [content]  The chunks. The tool call kinds have ToolContent[] in `content` (see ToolCall).
- * @property {string | null} [messageId]  Chunks of one message share it.
- * @property {{ content: string, status: string }[]} [entries]  plan
- * @property {string} [severity]  notice
- * @property {string} [title]  notice, or the session's title in session_info_update
- * @property {string} [description]  notice
- * @property {{ prompt: Block[] }[]} [suggestions]  prompt_suggestions_update
- * @property {string} [currentModeId]
- * @property {ConfigOption[]} [configOptions]
- * @property {Command[]} [availableCommands]  The agent's, with /clear (the bridge's own) added unless the agent has one.
- * @property {number} [used]  usage_update (it goes as `usage`, not as `update`)
- * @property {number} [size]
- * @property {{ amount: number, currency?: string }} [cost]
+ * What a form (a question) asks, as questions.js reads it. A select has its choices in `oneOf` or `anyOf` (an array field:
+ * in `items`) or in `enum`; a field named like another one and ending in `_custom` is that one's "Other" box.
+ * @typedef {Object} FormChoice
+ * @property {unknown} const
+ * @property {string} [title]
+ * @property {string} [description]
+ * @property {{ "_claude/askUserQuestionOption"?: { preview?: string } }} [_meta]  `preview` is Markdown for that choice.
+ *
+ * @typedef {Object} FormChoices
+ * @property {FormChoice[]} [oneOf]
+ * @property {FormChoice[]} [anyOf]
+ * @property {unknown[]} [enum]
+ * @property {string[]} [enumNames]
+ *
+ * @typedef {FormChoices & { type?: "string" | "number" | "integer" | "boolean" | "array", title?: string, description?: string, default?: unknown, items?: FormChoices }} FormField
+ *
+ * @typedef {{ type?: "object", properties?: Record<string, FormField>, required?: string[] }} FormSchema
  */
+
+/** @typedef {{ optionId: string, name: string, kind?: string }} PermissionOption  `kind` starts with "allow" or "reject". */
+
+// --- session updates, from the agent ---------------------------------------------------------
+
+/**
+ * A chunk of the person's message, of Claude's, or of its thoughts.
+ * @typedef {Object} ChunkUpdate
+ * @property {"user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk"} sessionUpdate
+ * @property {Block} content
+ * @property {string | null} [messageId]  Chunks of one message share it.
+ */
+
+/** @typedef {{ sessionUpdate: "tool_call" | "tool_call_update" } & ToolCall} ToolCallUpdate */
+
+/** @typedef {{ sessionUpdate: "usage_update", used: number, size: number, cost?: { amount: number, currency?: string } }} UsageUpdate  It goes as `usage`, not as `update`. */
+
+/**
+ * The other updates, by `sessionUpdate`. The commands are the agent's, with /clear (the bridge's own) added unless the agent has one.
+ * @typedef {{ sessionUpdate: "plan", entries: { content: string, status: string, priority?: string }[] }
+ *   | { sessionUpdate: "notice", severity?: string, title?: string, description?: string }
+ *   | { sessionUpdate: "prompt_suggestions_update", suggestions: { prompt: Block[] }[] }
+ *   | { sessionUpdate: "current_mode_update", currentModeId: string }
+ *   | { sessionUpdate: "config_option_update", configOptions: ConfigOption[] }
+ *   | { sessionUpdate: "session_info_update", title?: string }
+ *   | { sessionUpdate: "available_commands_update", availableCommands: Command[] }
+ *   | UsageUpdate} OtherUpdate
+ */
+
+/** @typedef {ChunkUpdate | ToolCallUpdate | OtherUpdate} SessionUpdate */
 
 // --- to the view ---------------------------------------------------------------------------
 
@@ -120,7 +151,7 @@
  * The context's fill and cost. Kept apart: only the last is in hello's history.
  * @typedef {Object} Usage
  * @property {"usage"} t
- * @property {SessionUpdate} update  A usage_update.
+ * @property {UsageUpdate} update
  * @property {number} seq
  */
 
@@ -130,7 +161,7 @@
  * @property {"permission"} t
  * @property {string} id
  * @property {ToolCall} toolCall
- * @property {{ optionId: string, name: string, kind?: string }[]} options  `kind` starts with "allow" or "reject".
+ * @property {PermissionOption[]} options
  * @property {number} seq
  */
 
@@ -150,7 +181,7 @@
  * @property {string} id
  * @property {string | null} toolCallId
  * @property {string} message  Empty when the agent gave none.
- * @property {{ properties?: Record<string, object>, required?: string[] }} schema  A JSON schema of a form, see questions.js.
+ * @property {FormSchema} schema
  * @property {number} seq
  */
 

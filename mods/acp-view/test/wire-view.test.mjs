@@ -35,11 +35,15 @@ async function open() {
   const panes = [{ pane: "xt1", tab: "t1", mod: "acp-view" }], w = { links: [], sent: [], shared: {} };
   resetHost({ ...w, props: () => ({ id: "p", cwd: "/code/app", adoptTab: true }), panes: () => panes, focused: () => panes[0], agents: () => [], shared: (k) => w.shared[k], setShared: (k, v) => { w.shared[k] = v; },
     run: () => {}, exec: async () => ({ code: 0, stdout: "", stderr: "" }) });
+  // The pane keeps its session id in localStorage; the shared fake has no removeItem, which a clear needs.
+  const saved = new Map();
+  globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => { saved.set(k, String(v)); }, removeItem: (k) => { saved.delete(k); } };
   const cx = fakeCx(), view = new Pane();
   cx.bind_keys = () => {};
   view.init({}, cx);
   await settle();
-  return Object.assign(w, { view, cx, feed: async (frame) => { view.onEvent(frame, cx); await settle(); } });
+  const stored = (key) => (saved.has("acp-view:" + key) ? JSON.parse(saved.get("acp-view:" + key)) : null);
+  return Object.assign(w, { view, cx, stored, store: (key, value) => saved.set("acp-view:" + key, JSON.stringify(value)), feed: async (frame) => { view.onEvent(frame, cx); await settle(); } });
 }
 
 const KINDS = ["prompt", "permit", "answer", "cancel", "mode", "config"];
@@ -66,6 +70,63 @@ test("the pane, given the frames of the main flow, sends what that flow sent to 
   assert.equal(view.working, 0);
   assert.equal(view.transcript.pendingPermission ?? null, null, "both permission cards are answered");
   assert.equal(view.transcript.pendingQuestion ?? null, null);
+});
+
+test("the pane, given the frames of the clear flow, sends its three messages and starts over at the clear", async () => {
+  const flow = golden.clear, w = await open(), { view } = w;
+  let sessions = 0;
+  for (const frame of flow.views.v1) {
+    await w.feed(frame);
+    const kind = frame.t === "update" ? frame.update.sessionUpdate : frame.t;
+    if (kind === "session" && ++sessions === 1) view.cycleMode();
+    else if (kind === "current_mode_update") { view.input.set_value("hi"); view.submit(w.cx); }
+    else if (kind === "user") assert.equal(w.stored("session"), "s1", "a message was sent: this session is the one to resume");
+    else if (kind === "turn_end") { view.input.set_value("/clear"); view.submit(w.cx); }
+    else if (kind === "cleared") {
+      assert.equal(w.stored("session"), null, "after the clear the old session is not resumed");
+      assert.deepEqual(view.transcript.items, [], "the transcript starts again");
+    }
+    await settle();
+  }
+  assert.deepEqual(w.sent, flow.sent.v1.map((m) => JSON.stringify(m)), "the pane's messages, in order, as the wire flow sent them");
+  produced.push(...w.sent);
+  assert.equal(view.transcript.session.sessionId, "s2");
+  assert.equal(w.stored("session"), null, "the new session has no message yet");
+  assert.deepEqual(view.transcript.items.map((it) => [it.kind, it.text]), [["agent", "early, from the new session" + "and now"]]);
+  assert.equal(view.working, 0);
+});
+
+test("a pane that comes back after a clear: the session to resume is the new one only when it has a message", async () => {
+  const w = await open();
+  w.store("session", "s1");
+  await w.feed(golden.clear.views.v2[0]); // cleared, a new session, no message yet
+  assert.equal(w.stored("session"), null);
+  assert.equal(w.view.transcript.session.sessionId, "s2");
+  await w.feed(golden["clear-waiting-prompt"].views.v2[0]); // the same, and a message
+  assert.equal(w.stored("session"), "s2");
+  assert.deepEqual(w.view.transcript.items.map((it) => it.kind), ["user", "agent", "turn"]);
+});
+
+test("a pane that reconnects gets the history with both cards open, answers them as the cards flow did, and closes them", async () => {
+  const flow = golden.cards, w = await open(), { view } = w;
+  const [hello, ...rest] = flow.views["v1#2"];
+  await w.feed(hello);
+  assert.equal(view.transcript.pendingPermission.id, "930");
+  assert.equal(view.transcript.pendingQuestion.id, "931");
+  assert.equal(view.transcript.items.some((it) => it.kind === "user"), true, "the history is there");
+  view.permit("930", view.transcript.pendingPermission.options.find((o) => o.kind === "allow_once").optionId);
+  view.answerAsk("decline", w.cx);
+  assert.deepEqual(w.sent, [flow.sent.v2[0], flow.sent["v1#2"][0]].map((m) => JSON.stringify(m)));
+  produced.push(...w.sent);
+  for (const frame of rest) await w.feed(frame);
+  assert.equal(view.transcript.pendingPermission ?? null, null);
+  assert.equal(view.transcript.pendingQuestion ?? null, null);
+  assert.equal(view.working, 0);
+  // A pane that connects when the permission is answered already: only the question is open.
+  const late = await open();
+  await late.feed(flow.views.v3[0]);
+  assert.equal(late.view.transcript.pendingPermission ?? null, null);
+  assert.equal(late.view.transcript.pendingQuestion.id, "931");
 });
 
 test("the other shapes the pane sends are those of the flows: a skipped question, a picture, and the key order of every kind", async () => {

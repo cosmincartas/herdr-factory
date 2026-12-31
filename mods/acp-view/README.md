@@ -256,8 +256,9 @@ changing one, restart Herdr (the terminals keep running).
 The bridge knows its agent only through `bridge/agent.mjs`, which is JSDoc and no code: start or resume a session, send a
 message, stop, answer a permission or a question, change mode, model and effort, clear, close, and the events that come
 back. `bridge/acp-agent.mjs` is the one implementation, with `bridge/commands.mjs`: the adapter's process, JSON-RPC, the
-ACP method names, `_meta`, Claude's path and the adapter's environment. They are the only files of `bridge/` that name any
-of that; `test/interface.test.mjs` searches the others. Everything else of the bridge is on the view's side:
+ACP method names, `_meta`, Claude's path and the adapter's environment. They are the only source files of `bridge/` that name
+any of that; `test/interface.test.mjs` searches the other source files (not the manifests `package.json` and
+`package-lock.json`, which name the adapter's package too, nor installed packages or hidden files). Everything else of the bridge is on the view's side:
 `bridge.mjs` (the views' server, the history, the queue, hc status, the timers, pictures and diffs), `relay.mjs`,
 `terminal.mjs`, `assets.mjs`, `sessions.mjs`.
 
@@ -275,4 +276,9 @@ a file replaced in the copy, so shipped code has no switch for it:
 - `wire.test.mjs`: everything real, against the fake adapter. Each flow's frames and lines are compared with
   `wire.golden.json`, the recording of the bridge before the split. Rewrite it only by hand, when the wire is meant to
   change, and read the diff of the file first: `REWRITE_WIRE_GOLDEN_FROM_THIS_BRIDGE=yes node --test mods/acp-view/test/wire.test.mjs`.
-  A refactor leaves it as it is; a difference is then a defect of the change.
+  A refactor leaves it as it is; a difference is then a defect of the change. A write of the fake adapter that has several
+  lines holds at most 4096 bytes, so that it reaches the bridge as one read, and the flows may rely on that. The scenarios that run the bridge on
+  a terminal need util-linux `script`.
+- One difference from before the split is accepted: when a start or a /clear fails, an update that came in the same read as
+  the failed reply may be numbered before the error. The error reaches the bridge one step after the reply, through the
+  rejection of `start()` or `clear()`; the two do not depend on each other for the view.

@@ -45,7 +45,11 @@ export async function until(ready, what = "something") {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
-const withLimit = (promise, what) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("no " + what + " in " + LIMIT + " ms")), LIMIT).unref())]);
+/** The promise, or a failure when it is not settled in LIMIT ms. A getter that gives one is only read where it is awaited. */
+export const withLimit = (promise, what) => {
+  let timer;
+  return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error("no " + what + " in " + LIMIT + " ms")), LIMIT); timer.unref(); })]).finally(() => clearTimeout(timer));
+};
 const lines = (peer, onLine) => {
   let buf = "";
   peer.setEncoding("utf8");
@@ -80,9 +84,12 @@ class AdapterSide {
     this.waiting = [];
     this.n = 0;
     this.acks = new Map();
-    this.connected = new Promise((r) => (this.up = r));
-    this.exited = new Promise((r) => (this.gone = r));
+    this.whenConnected = new Promise((r) => (this.up = r));
+    this.whenExited = new Promise((r) => (this.gone = r));
   }
+  /** Settles when the fake adapter has connected, and when it is gone (or fails at LIMIT). */
+  get connected() { return withLimit(this.whenConnected, "connection of the fake adapter"); }
+  get exited() { return withLimit(this.whenExited, "end of the fake adapter"); }
   attach(peer, first) {
     this.peer = peer;
     this.up();
@@ -94,7 +101,7 @@ class AdapterSide {
         this.received.push({ raw: m.line, msg });
         for (const w of [...this.waiting]) w.check();
       } else if (m.signal) this.signals.push(m.signal);
-      else if (m.ack !== undefined) this.acks.get(m.ack)?.();
+      else if (m.ack !== undefined) this.acks.get(m.ack)?.(m.error);
     };
   }
   async command(c) {
@@ -102,7 +109,8 @@ class AdapterSide {
     const n = ++this.n;
     const done = new Promise((r) => this.acks.set(n, r));
     this.peer.write(JSON.stringify({ ...c, n }) + "\n");
-    await withLimit(done, "answer of the fake adapter to " + c.op);
+    const refused = await withLimit(done, "answer of the fake adapter to " + c.op);
+    if (refused) throw new Error("the fake adapter refused " + c.op + ": " + refused);
   }
   /** The raw lines the bridge wrote to the adapter, in order, without the test's own syncs. */
   get lines() { return this.received.filter((x) => !String(x.msg?.id).startsWith("sync-")).map((x) => x.raw); }
@@ -138,7 +146,9 @@ export const update = (sessionId, u) => rpc("session/update", { sessionId, updat
 
 /** The control side of the fake SDK. */
 class SdkSide {
-  constructor() { this.opened = new Promise((r) => (this.open = r)); }
+  constructor() { this.whenOpened = new Promise((r) => (this.open = r)); }
+  /** What the SDK was opened with, when it is (or a failure at LIMIT). */
+  get opened() { return withLimit(this.whenOpened, "call of query() of the fake SDK"); }
   attach(peer, first) { this.peer = peer; this.open(first.opened); }
   /** The answer of supportedCommands(). */
   async release(commands) { await this.opened; this.peer.write(JSON.stringify({ commands }) + "\n"); }
@@ -153,7 +163,7 @@ class View {
     this.sent = []; // what it sent, as strings
     this.cursor = 0;
     this.waiting = [];
-    this.closed = new Promise((r) => ws.on("close", r));
+    this.whenClosed = new Promise((r) => ws.on("close", r));
     ws.on("message", (d) => { this.frames.push(String(d)); for (const w of [...this.waiting]) w(); });
   }
   send(msg) { const text = JSON.stringify(msg); this.sent.push(text); this.ws.send(text); }
@@ -191,6 +201,8 @@ class View {
       check();
     }), n + " frames for view " + this.id + "; got\n" + this.frames.join("\n"));
   }
+  /** Settles when the socket is closed (or fails at LIMIT). */
+  get closed() { return withLimit(this.whenClosed, "close of view " + this.id); }
   close() { this.ws.close(); return this.closed; }
 }
 
@@ -206,7 +218,7 @@ async function realModules() {
 export async function makeWorld({ replace = {}, args = [], env = {}, pty = false, hc = false, children = false, noInfo = false, defaultArgs = true } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "acp-world-")));
   const w = { root, bridgeDir: join(root, "bridge"), cwd: join(root, "work"), appHome: join(root, "app-home"), home: join(root, "home"), info: join(root, "bridge.json"), log: join(root, "bridge.log"),
-    views: [], adapter: new AdapterSide(), sdk: new SdkSide(), stdout: "", stderr: "", tty: "", ttyHandlers: [], kids: [] };
+    views: [], peers: new Set(), adapter: new AdapterSide(), sdk: new SdkSide(), stdout: "", stderr: "", tty: "", ttyHandlers: [], kids: [] };
   try {
     for (const d of [w.bridgeDir, w.cwd, w.appHome, w.home, join(root, "bin"), join(root, "tmp")]) await mkdir(d, { recursive: true });
 
@@ -246,6 +258,8 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
     w.claudeStarted = () => existsSync(join(root, "claude-was-started"));
 
     const server = createServer((peer) => {
+      w.peers.add(peer);
+      peer.on("close", () => w.peers.delete(peer));
       peer.on("error", () => {});
       let handle = (first) => { handle = (first.role === "adapter" ? w.adapter : w.sdk).attach(peer, first) ?? (() => {}); };
       lines(peer, (m) => handle(m));
@@ -268,8 +282,9 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
       w.proc.stdout.on("data", (d) => (w.stdout += d));
     }
     w.proc.stderr.on("data", (d) => (w.stderr += d));
-    w.proc.on("error", (e) => (w.stderr += String(e)));
-    w.ended = new Promise((r) => w.proc.on("exit", (code, signal) => r({ code, signal })));
+    w.exit = new Promise((r) => { w.proc.on("error", (e) => { w.stderr += String(e); r({ code: null, signal: null }); }); w.proc.on("exit", (code, signal) => r({ code, signal })); });
+    /** How the bridge ended: { code, signal }; a failure when it does not in LIMIT ms. */
+    Object.defineProperty(w, "ended", { get: () => withLimit(w.exit, "end of the bridge") });
     w.running = () => w.proc.exitCode === null && w.proc.signalCode === null;
     if (!noInfo) w.bridgeInfo = await until(() => readFile(w.info, "utf8").then(JSON.parse, () => null), "info file of the bridge");
     return Object.assign(w, helpers(w));
@@ -349,11 +364,14 @@ async function check(w, modules, replaced) {
   for (const pkg of SAFE) assert.ok(realpathSync(join(w.bridgeDir, "node_modules", pkg)).startsWith(modules + sep), pkg);
 }
 
-/** Ends what runs and removes the folder. */
+/** Ends what runs and removes the folder: the process group of the bridge is killed and waited for, the sockets are closed, each within LIMIT. */
 async function stop(w) {
   try { if (w.proc && w.proc.pid) process.kill(-w.proc.pid, "SIGKILL"); } catch {}
   for (const v of w.views) try { v.ws.terminate(); } catch {}
-  w.adapter.peer?.destroy();
-  await new Promise((r) => (w.server ? w.server.close(r) : r()));
+  for (const p of w.peers) p.destroy();
+  const bounded = [];
+  if (w.exit) bounded.push(withLimit(w.exit, "end of the killed bridge"));
+  if (w.server) bounded.push(withLimit(new Promise((r) => w.server.close(r)), "close of the control listener"));
+  await Promise.allSettled(bounded);
   if (!process.env.KEEP_WORLD) await rm(w.root, { recursive: true, force: true });
 }

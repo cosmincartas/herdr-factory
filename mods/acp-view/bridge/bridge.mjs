@@ -140,13 +140,25 @@ function liveChildren() {
 
 // --- the agent (see agent.mjs) ---------------------------------------------------------
 
-const agent = createAgent({ cwd: CWD, emit: (ev, from) => onAgent(ev, from).catch((e) => log("handler failed", e)), log, stderr: (d) => logStream.write(d) });
+const agent = createAgent({ cwd: CWD, emit: fromAgent, log, stderr: (d) => logStream.write(d) });
 
 // Open permission prompts: key -> { title, shown }, shown being the promise of its card going out.
 const permissions = new Map();
 // Open form questions: key -> the question's own title.
 const questions = new Map();
 
+/**
+ * @param {import("./agent.mjs").AgentEvent} ev
+ * @param {string} [from]  The session of an update.
+ */
+function fromAgent(ev, from) {
+  onAgent(ev, from).catch((e) => log("handler failed", e));
+}
+
+/**
+ * @param {import("./agent.mjs").AgentEvent} ev
+ * @param {string} [from]
+ */
 async function onAgent(ev, from) {
   switch (ev.t) {
     case "update": {
@@ -288,7 +300,8 @@ let mode = null;
 
 const CLEAR_COMMAND = { name: "clear", description: "Start a new session with empty context; this one stays in Sessions", input: null, kind: "claude" };
 let ownClear = false;
-let clearing = null; // the promise of a /clear under way
+let clearing = null; // while a /clear is under way: a promise that endClear settles, for what waits for it
+let clearEnded = null; // settles it
 const early = []; // the new session's updates from before the switch to it
 const closed = new Set(); // sessions left by /clear: late updates are dropped
 const isClear = (text) => !ownClear && /^\/clear\s*$/.test(text ?? "");
@@ -318,12 +331,17 @@ async function clear() {
 }
 
 function endClear(old) {
+  // Taken first: drain() below can start a queued /clear, which makes a gate of its own.
+  const release = clearEnded;
+  clearEnded = null;
   clearing = null;
   // After a failed /clear these are from a session that isn't used.
   for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
   working--;
   emit({ t: "working", working });
   if (!drain()) report();
+  // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
+  release?.();
 }
 
 async function prompt(msg) {
@@ -334,8 +352,8 @@ async function prompt(msg) {
       emit({ t: "notice", text: "Claude is working. Stop the turn (or let it finish), then /clear." });
       return;
     }
-    clearing = clear();
-    return clearing;
+    clearing = new Promise((resolve) => (clearEnded = resolve));
+    return clear();
   }
   /** @type {import("./agent.mjs").PromptBlock[]} */
   const blocks = [];
