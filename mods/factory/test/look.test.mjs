@@ -59,7 +59,7 @@ async function trees(colors) {
   for (const r of RUNS) {
     s.view.dashboard.selected = r.id;
     s.view.dashboard.detail.stopper.failed = { id: r.id, text: "couldn't end t5" };
-    s.view.note = { page: null, text: "It couldn't be saved." };
+    s.view.setup.note = { page: null, text: "It couldn't be saved." };
     add(`dashboard, ${r.id} selected`, s);
   }
   s.view.dashboard.selected = null;
@@ -78,10 +78,10 @@ async function trees(colors) {
   s.view.dialog = null;
   await s.tap("tab-setup");
   add("setup", s);
-  s.view.choosing = { id: "app", error: "It isn't in a git repository." };
+  s.view.setup.choice = { id: "app", error: "It isn't in a git repository." };
   add("choices", s);
-  s.view.choosing = null;
-  s.view.removing = true;
+  s.view.setup.choice = null;
+  s.view.setup.removing = true;
   add("remove question", s);
   await s.tap("menu-connections");
   s.view.connections.list = [

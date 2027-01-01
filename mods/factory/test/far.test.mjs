@@ -133,7 +133,7 @@ test("a login that jarvis needs opens in a terminal there", async () => {
 const saved = (s) => JSON.parse(s.w.jarvis.files.get(J(FILE))).projects;
 const LIB = repo("/home/j/lib", { origin: "git@github.com:own/lib" });
 const MORE = { ...FAR, open: ["/home/j/lib"], folders: { "/code/app": repo("/code/app"), "/home/j/lib": LIB, "/home/j/lib/src": LIB, "/plain": null } };
-const type = (s, field, text) => (field === "folder" ? s.view.dialog.input : s.view.fields[field]).set_value(text);
+const type = (s, field, text) => (field === "folder" ? s.view.dialog.input : s.view.setup[field]).set_value(text);
 
 test("the chosen machine, project and search stay while another page is shown, and over a dialog", async () => {
   const s = await open({ jarvis: { ...FAR, runs: [run("a")] }, runs: [run("b")] });

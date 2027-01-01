@@ -11,13 +11,14 @@ const { Connections } = await import("../views/connections.ts");
 const { Dashboard, runsOf } = await import("../views/dashboard-tab.ts");
 const { StartWork } = await import("../views/start-work.ts");
 const { AddProject } = await import("../views/add-project.ts");
+const { Setup } = await import("../views/setup.ts");
 const { Machines } = await import("../data/machines.ts");
 const { join } = await import("../../../shared/runs/store.ts");
 const { Keyboard } = await import("../views/ui.ts");
 
 const VIEWS = new URL("../views/", import.meta.url);
 // The views that still take the screen; the list only gets shorter.
-const TO_MOVE = ["issue-tab.ts", "setup.ts"];
+const TO_MOVE = ["issue-tab.ts"];
 
 /** Whether a file imports main.ts, its type included, or takes the screen: as `view`, or typed `Factory`. */
 function takesScreen(name) {
@@ -237,4 +238,74 @@ test("Add a project without the screen: the machine, a typed folder, Enter, a di
   assert.deepEqual(did.splice(0), ["added", "jarvis/lib", "jarvis"]);
   page.escape(cx);
   assert.deepEqual(did, ["close"]);
+});
+
+test("the Setup page without the screen: rename, sources, a new root, a note, Remove, Escape, forget and renew", async () => {
+  const w = world({ files: { [FILE]: file(project("app")) }, folders: { "/code/app": repo("/code/app"), "/code/lib": repo("/code/lib"), "/plain": null } });
+  const cx = fakeCx(), keyboard = new Keyboard(cx.focus_handle()), machines = new Machines(), t = host.theme(), did = [];
+  await machines.at(null).store.read();
+  let shown = "app";
+  const page = new Setup({ keyboard, machines, page: () => shown, project: () => machines.projects().find((p) => p.id === "app") ?? null,
+    sync: () => did.push("sync"), issues: async () => { did.push("issues"); } });
+  const draw = () => page.draw(t, machines.projects()[0]);
+  const tap = async (id) => { click(draw(), id, cx); await settle(); };
+  page.sync();
+  assert.equal(page.name.value(), "app");
+  page.name.set_value("Shop");
+  await tap("rename");
+  assert.deepEqual([w.saved()[0].name, did.splice(0)], ["Shop", ["sync", "issues"]]);
+  page.github.set_value("own/lib");
+  page.github.tell("submit", {}, cx);
+  await settle();
+  assert.deepEqual([w.saved()[0].github, page.github.value()], [["own/lib"], ""]);
+
+  await tap("root-change");
+  page.root.set_value("/plain");
+  page.root.tell("submit", {}, cx);
+  await settle();
+  assert.match(page.choice.error, /isn't in a git repository/);
+  const asked = page.choice;
+  page.renew();
+  assert.notEqual(page.choice, asked);
+  await page.take(asked, "app", machines.at(null).store, async () => "/code/lib", null);
+  assert.equal(w.saved()[0].root, "/code/app", "a choice of the list before is dropped");
+  page.root.set_value("/code/lib");
+  page.root.tell("submit", {}, cx);
+  await settle();
+  assert.deepEqual([w.saved()[0].root, page.choice], ["/code/lib", null]);
+
+  page.apply((own) => () => ({ error: "no " + own }), cx);
+  shown = null; // the person went elsewhere meanwhile
+  await settle();
+  assert.deepEqual(page.note, { page: "app", text: "no app" });
+  shown = "app";
+
+  await tap("remove");
+  await tap("root-change");
+  assert.equal(page.removing, false);
+  page.removing = true;
+  page.name.set_value("typed");
+  page.name.focus();
+  const step = () => [page.escape(), page.name.value(), keyboard.typing === page.name, !!page.choice, page.removing];
+  assert.deepEqual(step(), [true, "Shop", false, true, true], "the field");
+  assert.deepEqual(step(), [true, "Shop", false, false, true], "the choice list");
+  assert.deepEqual(step(), [true, "Shop", false, false, false], "the remove question");
+  assert.equal(page.escape(), false);
+
+  page.jira.set_value("KEY");
+  page.removing = true;
+  page.forget();
+  assert.deepEqual([page.jira.value(), page.removing], ["", false]);
+  page.left();
+  page.name.set_value("typed");
+  page.sync();
+  assert.equal(page.name.value(), "Shop", "another project's name fills the field");
+  await tap("remove");
+  await tap("remove-yes");
+  assert.deepEqual(w.saved(), []);
+  page.choose(cx);
+  w.files.set(FILE, "{");
+  await machines.at(null).store.read();
+  page.sync();
+  assert.equal(page.choice, null, "a file that can't be read closes the choice list");
 });

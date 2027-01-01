@@ -12,8 +12,8 @@
 import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Context, Element, KeyEvent, Modifiers, NativeElement, Task } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
-import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
-import type { Project, Repo, Repository, Source } from "./logic/projects.ts";
+import { checking, closeOverlay, openOverlay, panes, props, spaces, theme, window } from "herdr";
+import type { Project } from "./logic/projects.ts";
 import { AddProject } from "./views/add-project.ts";
 import { Configuration, CONFIGURATION } from "./views/configuration.ts";
 import { CONNECTIONS, Connections } from "./views/connections.ts";
@@ -24,15 +24,13 @@ import { Dashboard, runsOf } from "./views/dashboard-tab.ts";
 import { issueKey, issueTab, readComments } from "./views/issue-tab.ts";
 import { counts } from "./logic/issues.ts";
 import { Machines, openFolders } from "./data/machines.ts";
-import type { Store } from "./data/store.ts";
-import { addSource, remove, removeSource, rename, setRoot } from "./logic/projects.ts";
 import { placeOf } from "../../shared/runs/state.ts";
 import { join, reached, refresh, runsNow } from "../../shared/runs/store.ts";
 import { errorLine, filled, heading, machineChip } from "../../shared/runs/ui.ts";
 import type { Theme } from "../../shared/runs/ui.ts";
-import { setup } from "./views/setup.ts";
+import { Setup } from "./views/setup.ts";
 import { StartWork } from "./views/start-work.ts";
-import { button, choiceList, Keyboard, square, stop, tilde } from "./views/ui.ts";
+import { button, Keyboard, square, stop } from "./views/ui.ts";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
 const TABS = [["issues", "Issues"], ["setup", "Setup"]];
@@ -44,11 +42,9 @@ type Dialog = {
   keyUp?(): void; // Start work's
   anyPage?: boolean; // it isn't the shown project's
 };
-/** The Change… list: why the last choice was refused. */
-type Choice = { error: string };
 type Loaded = ReturnType<Machines["at"]>;
 /** The screen's text fields (`fields`). */
-type FieldName = "name" | "github" | "jira" | "search" | "root";
+type FieldName = "search";
 
 /** The repositories the runs of a machine were made from. */
 const runRepos = (machine: string | null) => (runsNow() ?? []).filter((r) => (r.machine ?? null) === machine).map((r) => r.repo).filter(Boolean);
@@ -60,13 +56,9 @@ export default class Factory extends View {
   declare page: string | null;
   declare tab: string;
   declare landing: boolean;
-  declare choosing: Choice | null;
-  declare removing: boolean;
-  declare note: { page: string | null; text: string } | null;
-  declare picking: boolean;
-  declare named: string | null;
   declare fields: Record<FieldName, InputState>;
   declare dashboard: Dashboard;
+  declare setup: Setup;
   declare connections: Connections;
   declare configuration: Configuration;
   declare closed: boolean;
@@ -84,16 +76,12 @@ export default class Factory extends View {
     this.page = null; // a project's id, CONNECTIONS or CONFIGURATION; null: the Dashboard
     this.tab = "issues";
     this.landing = props()?.project === "here"; // the current space's project is still to be shown
-    this.choosing = null; // the open choice list of Change…: { error }
-    this.removing = false; // the remove question is open
-    this.note = null; // { page, text }: why the last action failed
-    this.picking = false; // a picked repository or folder is being looked at or saved
-    this.named = null; // the shown project's name as the name field last saw it
     this.fields = {
-      name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
-      search: this.textField("search", "Search title, reference, label, person, status…"),
-      root: this.textField("root", "/home/you/code/app"), // Change…: a folder of another machine
+      // Enter: nothing to store, the keys go to the list.
+      search: this.keyboard.input("Search title, reference, label, person, status…", (cx) => { this.leave(); cx.notify(); }),
     };
+    this.setup = new Setup({ keyboard: this.keyboard, machines: this.machines, page: () => this.page, project: () => this.project(),
+      sync: () => this.sync(), issues: (cx, m) => this.syncIssues(cx, m) });
     this.connections = new Connections({ keyboard: this.keyboard, closed: () => this.closed,
       showing: () => !this.closed && this.page === CONNECTIONS, dismiss: () => this.dismiss() });
     this.configuration = new Configuration({ closed: () => this.closed });
@@ -127,10 +115,6 @@ export default class Factory extends View {
       this.dashboard.keep(); // on every page: a chosen runbook that this list no longer has is let go
       this.dashboard.load(cx);
     });
-  }
-
-  textField(name: FieldName, placeholder: string) {
-    return this.keyboard.input(placeholder, (cx) => this.submit(name, cx));
   }
 
   // ---------- what there is ----------
@@ -218,19 +202,12 @@ export default class Factory extends View {
 
   /** After the projects changed: the shown one may be gone, or have another name. A typed name stays. */
   sync() {
-    if (this.store.error) this.choosing = null;
+    this.setup.sync(); // a file that can't be read closes the choice list; the name follows the project's
     this.dashboard.sync();
-    const project = this.project();
-    if (!project) {
-      if ([null, CONNECTIONS, CONFIGURATION].includes(this.page)) return;
-      const { dialog } = this;
-      this.go(null); // closes the dialog: Start work was for that project
-      if (dialog?.anyPage) this.dialog = dialog;
-      return;
-    }
-    if (project.name === this.named) return;
-    if (this.named === null || this.fields.name.value() === this.named) this.fields.name.set_value(project.name);
-    this.named = project.name;
+    if (this.project() || [null, CONNECTIONS, CONFIGURATION].includes(this.page)) return;
+    const { dialog } = this;
+    this.go(null); // closes the dialog: Start work was for that project
+    if (dialog?.anyPage) this.dialog = dialog;
   }
 
   // ---------- moving around ----------
@@ -242,7 +219,7 @@ export default class Factory extends View {
     this.landing = false;
     this.leave();
     if (page !== this.page) {
-      this.named = null; // another project: its own name fills the field
+      this.setup.left();
       this.fields.search.set_value("");
       this.filters.provider = null;
       this.selected = null;
@@ -256,11 +233,7 @@ export default class Factory extends View {
     this.tab = tab;
     if (tab !== "issues") this.comments.stop(); // nobody looks at the issue
     this.dialog = null;
-    this.choosing = null;
-    this.removing = false;
-    this.fields.github.set_value("");
-    this.fields.jira.set_value("");
-    this.fields.root.set_value("");
+    this.setup.forget();
     this.connections.forget();
     this.configuration.forget();
     this.sync();
@@ -292,29 +265,12 @@ export default class Factory extends View {
     this.comments.stop();
   }
 
-  /** Change…: the list of folders for the root. */
-  choose(cx: Context) {
-    this.landing = false;
-    this.leave();
-    this.removing = false;
-    this.note = null;
-    this.choosing = { error: "" };
-    cx.notify();
-  }
-
-  cancelChoice(cx: Context) { this.choosing = null; this.leave(); cx.notify(); }
-
-  askRemove(cx: Context) { this.leave(); this.choosing = null; this.removing = true; cx.notify(); }
-
-  keepProject(cx: Context) { this.removing = false; this.leave(); cx.notify(); }
-
   closeDialog(cx: Context) { this.dialog = null; this.leave(); cx.notify(); }
 
   addProject(cx: Context) {
     this.landing = false;
     this.leave();
-    // Change…'s list stays, as a new one: a pick that git is still looking at is dropped.
-    if (this.choosing) this.choosing = { ...this.choosing };
+    this.setup.renew();
     const dialog: AddProject = new AddProject({ keyboard: this.keyboard, machines: this.machines, machine: this.machine(), showing: () => this.dialog === dialog,
       close: (cx) => this.closeDialog(cx), sync: () => this.sync(),
       added: (id, machine, cx) => { this.go(id, "setup"); cx.notify(); return this.syncIssues(cx, this.machines.at(machine)); } }); // go() closes the dialog
@@ -336,11 +292,9 @@ export default class Factory extends View {
   escape(cx: Context): void {
     if (this.dialog) return this.dialog.escape(cx);
     this.connections.forgetToken();
-    const { typing } = this.keyboard, own = Object.values(this.fields).includes(typing); // else it is a page's own
     if (this.dashboard.escape()) {} // its choice, its field, its details and its search
-    else if (own) this.keyboard.reset(typing, typing === this.fields.name ? this.project()?.name ?? "" : "");
-    else if (this.choosing) return this.cancelChoice(cx);
-    else if (this.removing) return this.keepProject(cx);
+    else if (this.setup.escape()) {} // its fields, the choice list and the remove question
+    else if (this.keyboard.reset(this.fields.search)) {} // out of the search field
     else if (this.tab === "issues" && this.project() && this.fields.search.value()) this.fields.search.set_value("");
     else if (this.connections.escape()) {} // its fields
     else return this.dismiss();
@@ -353,119 +307,13 @@ export default class Factory extends View {
       if (!(m.control || m.alt || m.platform || m.shift)) this.dialog.key(e, cx);
       return;
     }
-    if (this.keyboard.typing || this.choosing || this.removing) return;
+    if (this.keyboard.typing) return;
     if (m.control || m.alt || m.platform || (m.shift && e.key !== "/")) return; // some layouts type / with shift
     if (project && this.tab === "issues") issueKey(this, project, e, cx);
     else if (this.page === null) this.dashboard.key(e, cx);
   }
 
-  // ---------- changes ----------
-
-  /** Writes a change to the shown project: `op(id)`. `done` runs when it worked; why it didn't is shown on this page. */
-  apply(op: (id: string) => Parameters<Store["change"]>[0], cx: Context, done?: () => void) {
-    const { page } = this, m = this.machines.at(this.machine());
-    this.note = null;
-    cx.spawn(async (cx) => {
-      const r = await m.store.change(op(m.store.idIn(page)));
-      if (r.error) this.note = { page, text: r.error };
-      this.sync();
-      if (!r.error) done?.();
-      cx.notify();
-      await this.syncIssues(cx, m); // other sources: another list
-    });
-  }
-
-  submit(name: FieldName, cx: Context): void {
-    if (name === "root") return this.useTyped(cx);
-    if (name === "search") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
-    const id = this.page, field = this.fields[name], text = field.value();
-    // A field is changed after saving only when it still shows what was submitted, in the same project.
-    const unchanged = () => this.page === id && field.value() === text;
-    if (name === "name") return this.apply((own) => rename(own, text), cx, () => { if (unchanged()) field.set_value(this.project().name); });
-    this.apply((own) => addSource(own, name, text), cx, () => { if (unchanged()) field.set_value(""); });
-  }
-
-  drop(kind: Source, name: string, cx: Context) { this.apply((own) => removeSource(own, kind, name), cx); }
-
-  removeProject(cx: Context) {
-    this.removing = false;
-    this.apply(remove, cx);
-  }
-
-  refuse(ask: Choice, page: string | null, text: string) {
-    if (this.choosing === ask) ask.error = text;
-    else this.note = { page, text };
-  }
-
-  pick(repo: Repository, cx: Context) { this.select(this.choosing, async () => repo.folder, cx, repo); }
-
-  browse(cx: Context) {
-    this.select(this.choosing, async () => {
-      const folder = await pickFolder({ prompt: "Use this folder" }).catch((): null => null);
-      this.leave();
-      return folder;
-    }, cx);
-  }
-
-  /** The folder that was typed in the choice list. */
-  useTyped(cx: Context) {
-    const typed = this.fields.root.value().trim();
-    if (this.choosing && typed) this.select(this.choosing, async () => typed, cx);
-  }
-
-  /**
-   * One choice at a time: another one is refused until this one is saved. `ask`: the choice list it was made
-   * in. `find` gives its folder, null for none. `picked`: its repository, for a listed one.
-   */
-  select(ask: Choice, find: () => Promise<string | null>, cx: Context, picked: Repo | null = null) {
-    if (this.picking) return;
-    this.picking = true;
-    this.landing = false;
-    ask.error = "";
-    this.note = null;
-    const { page } = this, m = this.machines.at(this.machine());
-    cx.spawn(async (cx) => {
-      try { await this.take(ask, page, m.store, find, picked); }
-      finally { this.picking = false; cx.notify(); }
-      await this.syncIssues(cx, m);
-    });
-    cx.notify();
-  }
-
-  /** Has git look at the choice now, then makes it the root. */
-  async take(ask: Choice, page: string | null, store: Store, find: () => Promise<string | null>, picked: Repo | null) {
-    const folder = await find();
-    if (!folder) return;
-    const cancelled = () => this.choosing !== ask;
-    if (cancelled()) return;
-    const { repo, why } = await store.chosen(folder);
-    if (cancelled()) return;
-    if (!repo) return this.refuse(ask, page, `${tilde(folder, store.machine)}: ${why}`);
-    // Without its own .git, a listed folder may answer with a repository around it.
-    if (picked && repo.key !== picked.key) return this.refuse(ask, page, `${tilde(folder, store.machine)}: It is no longer a repository of its own.`);
-    store.keep(repo);
-    const r = await store.change(setRoot(store.idIn(page), repo), { roots: true });
-    if (r.error) this.refuse(ask, page, r.error);
-    else if (this.choosing === ask) this.choosing = null;
-    this.sync();
-  }
-
   // ---------- drawing ----------
-
-  choices(t: Theme) {
-    const machine = this.machine();
-    return choiceList(t, {
-      title: "Change the root workspace",
-      machine, input: this.fields.root, typing: this.keyboard.typing === this.fields.root, name: "root",
-      repos: this.machines.repos(machine),
-      error: this.choosing.error,
-      busy: this.picking,
-      onPick: (repo, cx) => this.pick(repo, cx),
-      onFolder: (cx) => this.browse(cx),
-      onTyped: (cx) => this.useTyped(cx),
-      onCancel: (_e, cx) => this.cancelChoice(cx),
-    });
-  }
 
   row(t: Theme, id: string, on: boolean, onClick: (e: unknown, cx: Context) => void) {
     return h_flex().id(id).h(30).px(8).gap(9).flex_none().items_center().rounded(7).cursor_pointer()
@@ -524,7 +372,7 @@ export default class Factory extends View {
     if (this.page === CONNECTIONS) return this.connections.draw(t);
     if (this.page === CONFIGURATION) return this.configuration.draw(t);
     if (!project) return this.dashboard.draw(t, runs, this.noProjects() ? this.firstProject(t) : null);
-    if (this.tab === "setup") return setup(this, t, project);
+    if (this.tab === "setup") return this.setup.draw(t, project);
     return issueTab(this, t, project);
   }
 
@@ -534,7 +382,7 @@ export default class Factory extends View {
     const tab = ([id, label]: string[]) => div().id(`tab-${id}`).flex_none().px(10).py(4).rounded(6).cursor_pointer()
       .bg(this.tab === id ? t.selected : t.background).text_color(this.tab === id ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);
-    const note = this.store.error || (this.note?.page === this.page ? this.note.text : "");
+    const note = this.store.error || (this.setup.note?.page === this.page ? this.setup.note.text : "");
     const feet: Record<string, string> = { [CONNECTIONS]: "connections", [CONFIGURATION]: "configuration" };
     const foot = feet[this.page]; // a page of the menu's foot
     return h_flex().id("factory").relative().size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)

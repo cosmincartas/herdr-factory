@@ -198,7 +198,7 @@ test("no cache: it is fetched at once; a helper failure stays in the tab, and is
 test("new sources in Setup are fetched", async () => {
   const s = await open();
   await s.tap("tab-setup");
-  const state = s.view.fields.github;
+  const state = s.view.setup.github;
   state.set_value("me/more");
   state.tell("submit");
   await settle();
