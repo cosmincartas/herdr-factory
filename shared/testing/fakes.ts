@@ -105,13 +105,18 @@ export const EditorState = TextareaState;
 // A handler gets \`(event, cx)\`: \`host.inputCx\`, else a cx of its own. \`set_value\` tells "change" unless \`host.quietSet\`.
 export const InputState = { new: ({ value = "" } = {}) => {
   const on = {};
+  let spans = [];   // inline tokens, as { range, token }; set_value also empties them
   const state = {
     focused: false,
     value: () => value,
-    set_value(v) { value = v; if (!globalThis.fakeHost.quietSet) state.tell("change"); },
+    set_value(v) { value = v; spans = []; if (!globalThis.fakeHost.quietSet) state.tell("change"); },
     set_masked(masked) { this.masked = masked; },
     set_selected_range(range) { state.selected = range; },
     set_auto_grow() {}, set_marks() {}, release() {},
+    tokens: () => spans,
+    selected_range: () => state.selected ?? { start: value.length, end: value.length },
+    replace(text) { const r = state.selected_range(); spans = spans.filter((s) => s.range.end <= r.start || s.range.start >= r.end); value = value.slice(0, r.start) + text + value.slice(r.end); },
+    replace_range_with_token(range, token) { spans = [...spans, { range, token }]; },
     on: (event, f) => { (on[event] ??= []).push(f); },
     tell(event, e = {}, cx = globalThis.fakeHost.inputCx ?? globalThis.fakeInputCx) { for (const f of on[event] ?? []) f(e, cx); },
     focus() { state.focused = true; state.tell("focus"); },
