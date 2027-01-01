@@ -226,6 +226,9 @@ session title.
   your next message, or at once for one that still waited. After a start that failed, your message waits for the next
   try, and shows and goes when it succeeds; **Stop** drops a message sent from the pane. When a start or a restart fails,
   all that waited for it, also what you typed into the terminal, is shown above the error and not sent: send it again.
+- **Artifacts:** Claude can publish a page to claude.ai, as in the terminal. Claude Code leaves these tools out under the
+  SDK, so the bridge sets `CLAUDE_CODE_ARTIFACT=1`. It needs a claude.ai login on a paid plan. `"enableArtifact": false` in
+  Claude Code's `settings.json` turns them off. The approval is the general one: it doesn't show the page.
 
 What the SDK agent does is ported from `@agentclientprotocol/claude-agent-acp` 0.119.2 (Apache-2.0, Zed Industries), so a
 new adapter version does not reach it. Left out of that adapter's handling:

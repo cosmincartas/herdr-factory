@@ -125,6 +125,8 @@ export function queryOptions<Ask, Elicit, Dialog, Hook>({ cwd, sessionId, resume
       HERDR_ACP_VIEW_BRIDGE: "1",
       CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
       CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+      // Claude Code leaves the Artifact tools out under the SDK without it. What turns them off still wins.
+      CLAUDE_CODE_ARTIFACT: "1",
     },
     ...(thinking ? { thinking } : {}),
     hooks: { PostToolUse: hooks, PostModelSwitch: hooks, TaskCreated: hooks, TaskCompleted: hooks },
