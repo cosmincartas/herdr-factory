@@ -1,7 +1,7 @@
 // What the New space dialog offers and what Create does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { at, away, firstPick, groupProjects, placeOf, plan, repoFrom, typedPath, usable, whatChoices, whereChoices } from "../logic.js";
+import { agentsIn, at, away, firstPick, groupProjects, machinesIn, placeOf, plan, repoFrom, typedPath, usable, whatChoices, whereChoices } from "../logic/space.ts";
 
 const repo = (folder, name = folder.split("/").pop()) => ({ key: folder + "/.git", folder, name });
 const ODD = `/w/it's "ünï" $(x) \`y\``;
@@ -80,4 +80,12 @@ test("plan: what Create does", () => {
   assert.deepEqual(props("vps", "worktree", "agent:pi"), { folder: ODD, machine: "vps", action: "new", argv: ["pi", "--x y"] });
   assert.deepEqual(props(null, "worktree", "acp"), { folder: ODD, machine: null, action: "new", acp: true });
   assert.deepEqual(props(null, "branch", "terminal"), { folder: ODD, machine: null, action: "new", existing: true });
+});
+
+test("what hc and the shared list hold: entries without what the dialog names them by are left out", () => {
+  assert.deepEqual(machinesIn({ machines: [{ name: "vps", state: "connected", more: 1 }, { state: "connected" }, null] }), [{ name: "vps", state: "connected", more: 1 }]);
+  assert.deepEqual([machinesIn({}), machinesIn(null)], [[], null]);
+  const pi = { key: "pi", name: "Pi", run: ["pi"], installed: true };
+  assert.deepEqual(agentsIn({ "": [pi, { key: "x" }], vps: "no list" }, null), [pi]);
+  assert.deepEqual([agentsIn({ vps: "no list" }, "vps"), agentsIn(undefined, null)], [[], []]);
 });

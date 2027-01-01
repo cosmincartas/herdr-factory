@@ -60,7 +60,7 @@ test("watch: a save builds that mod and touches its link and no other; a save in
 
   // A save that changes nothing that runs reloads nothing: the next save, of the other mod, is the first line after it.
   await writeFile(at("mods/md-preview/README.md"), "notes\n");
-  await writeFile(at("mods/issues/plain.js"), (await readFile(at("mods/issues/plain.js"), "utf8")) + "\nglobalThis.plain = 1;\n");
+  await writeFile(at("mods/issues/views/plain.ts"), (await readFile(at("mods/issues/views/plain.ts"), "utf8")) + "\nglobalThis.plain = 1;\n");
   await until(() => reloaded("mods/issues") === 1, "reload of issues");
   assert.equal(reloaded("mods/md-preview"), 1);
   assert.equal(await touched("mods/md-preview"), reloadedAt);
@@ -75,11 +75,11 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   assert.match(await readFile(built, "utf8"), /globalThis\.saved = 2/);
 
   // A good save and a broken one in the same burst: the good one still arrives.
-  const plain = at("mods/issues/plain.js"), plainWas = await readFile(plain, "utf8"), errors = lines(err, /mods\/issues\/plain\.js/);
+  const plain = at("mods/issues/views/plain.ts"), plainWas = await readFile(plain, "utf8"), errors = lines(err, /mods\/issues\/views\/plain\.ts/);
   await Promise.all([writeFile(main, good + "\nglobalThis.saved = 3;\n"), writeFile(plain, plainWas + "\nconst = ;\n")]);
   await until(() => reloaded("mods/md-preview") === 3, "the good save of a burst with a broken one");
   assert.match(await readFile(built, "utf8"), /globalThis\.saved = 3/);
-  assert.ok(lines(err, /mods\/issues\/plain\.js/) > errors, "the broken one is reported");
+  assert.ok(lines(err, /mods\/issues\/views\/plain\.ts/) > errors, "the broken one is reported");
   assert.equal(reloaded("mods/issues"), 1);
 
   // Writes outside layouts/, mods/ and shared/ don't hold a save back: one every 50 ms, in the repository and in docs/.

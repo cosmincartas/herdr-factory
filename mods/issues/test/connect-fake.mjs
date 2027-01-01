@@ -1,9 +1,9 @@
 // The real helper as a process, with Atlassian and GitHub mapped to the test's server and its own
 // keyring, config and folders (CONNECT_FAKE). Never imported by the helper.
 import { join } from "node:path";
-import { createStore } from "../helper/auth/store.mjs";
-import { run } from "../helper/connections.mjs";
-import { CONNECTORS } from "../helper/issues.mjs";
+import { createStore } from "../helper/auth/store.ts";
+import { run } from "../helper/connections.ts";
+import { CONNECTORS } from "../helper/issues.ts";
 
 const { base, dir, secretTool, timeouts, noGh } = JSON.parse(process.env.CONNECT_FAKE);
 const ours = /(^|\.)atlassian\.(net|com)$|^(api\.)?github\.com$/;

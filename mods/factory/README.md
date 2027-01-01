@@ -188,7 +188,7 @@ for the logins Herdr factory stores.
 For Jira Cloud, enter the site (a pasted page address is fine), your Atlassian email and an
 [API token](https://id.atlassian.com/manage-profile/security/api-tokens), then **Connect**: it is
 checked with Atlassian before anything is saved. A rejected login fills in the form for a new token.
-The token reaches `../issues/helper/connections.mjs` over this computer's loopback, not as an argument
+The token reaches `../issues/helper/connections.ts` over this computer's loopback, not as an argument
 or in a file. **Use your own OAuth app instead** opens the terminal login. See `../issues/README.md`.
 
 ## Configuration
