@@ -4,7 +4,7 @@ import { div, svg } from "gpui-kit";
 import type { Color, Context, NativeElement } from "gpui-kit";
 import { h_flex, Input, InputState } from "gpui-base";
 import type { InputEvent } from "gpui-base";
-import type { Range } from "../logic/search.ts";
+import type { Match, Range } from "../logic/search.ts";
 
 /** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
 export type Theme = Record<string, Color>;
@@ -12,6 +12,8 @@ export type Theme = Record<string, Color>;
 export type Place = { root: string | null; on: string | null; gen: number };
 /** The input with the keyboard. */
 export type InputName = "find" | "search" | "include" | "exclude" | "edit";
+/** main.ts's openFile. */
+export type Open = (rel: string, focus: boolean, cx: Context, at?: Match) => void;
 
 export const ICON = (name: string) => `mods/herdr-explorer/${name}.svg`;
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");

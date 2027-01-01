@@ -24,8 +24,8 @@ export default class Search4000 extends Explorer {
       });
     }
     this.view = "search";
-    this.searchInput.set_value("file");
-    this.results = { files, total: FILES, truncated: false };
-    this.ssel = 0;
+    this.search.searchInput.set_value("file");
+    this.search.results = { files, total: FILES, truncated: false };
+    this.search.ssel = 0;
   }
 }

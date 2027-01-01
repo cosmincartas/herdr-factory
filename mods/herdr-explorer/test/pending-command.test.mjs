@@ -87,7 +87,7 @@ test("pending command: the CLI's wake applies a request written while the panel 
   await settle();
 
   assert.equal(explorer.view, "search");
-  assert.equal(explorer.searchInput.value(), "needle");
+  assert.equal(explorer.search.searchInput.value(), "needle");
 });
 
 test("pending command: a folder watch batch naming the request applies it once", async () => {
@@ -124,21 +124,21 @@ test("pending command: a request already applied is not applied again by a fresh
   const first = startup();
   await settle();
   assert.equal(first.explorer.view, "search");
-  assert.equal(first.explorer.searchInput.value(), "needle");
+  assert.equal(first.explorer.search.searchInput.value(), "needle");
 
   // A reload or another copy of the mod starts its own init against the same request on disk.
   const second = startup();
   await settle();
   assert.equal(second.explorer.runtime, RUNTIME);
   assert.equal(second.explorer.view, "tree", "the consumed request was applied twice");
-  assert.equal(second.explorer.searchInput.value(), "");
+  assert.equal(second.explorer.search.searchInput.value(), "");
 
   // A newer publication is a new wish, even in the fresh copy.
   files.set(COMMAND, request("search", "fresh"));
   assert.ok(resolveWatch(RUNTIME, [COMMAND]), "the fresh copy watches the runtime folder");
   await settle();
   assert.equal(second.explorer.view, "search");
-  assert.equal(second.explorer.searchInput.value(), "fresh");
+  assert.equal(second.explorer.search.searchInput.value(), "fresh");
 });
 
 test("pending command: a request older than 5 s is ignored", async () => {
@@ -158,7 +158,7 @@ test("pending command: a tab in the text survives the handoff", async () => {
   await settle();
 
   assert.equal(explorer.view, "search");
-  assert.equal(explorer.searchInput.value(), "left\tright", "the text after the framing keeps its tabs");
+  assert.equal(explorer.search.searchInput.value(), "left\tright", "the text after the framing keeps its tabs");
 });
 
 test("pending command: an explicit empty text clears the query and an omitted one leaves it", async () => {
@@ -219,5 +219,5 @@ test("command: find-files:TEXT and search:TEXT still start with that text", asyn
 
   explorer.command("search:body", cx);
   assert.equal(explorer.view, "search");
-  assert.equal(explorer.searchInput.value(), "body");
+  assert.equal(explorer.search.searchInput.value(), "body");
 });

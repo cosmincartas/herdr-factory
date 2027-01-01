@@ -15,7 +15,7 @@ import { scriptedHost } from "../../../shared/testing/scripted.ts";
 
 const { default: Explorer } = await import("../main.ts");
 const { VirtualListScrollHandle } = await import("gpui-base");
-const searchScroll = e => e.searchList.scroll;
+const searchScroll = e => e.search.list.scroll;
 
 beforeEach(() => {
   scriptedHost();
@@ -50,7 +50,7 @@ function seededExplorer(res) {
   explorer.place.gen = 1;
   explorer.entries = new Map([["", []]]);
   explorer.view = "search";
-  explorer.results = res;
+  explorer.search.results = res;
   return { explorer, cx };
 }
 
@@ -151,16 +151,16 @@ test("search: on_item_click folds a file row and opens a match at its line and c
   assert.equal(vlists[0].fake.args[1], 4, "two file rows and one match row each");
 
   clickRow(explorer, cx, 0);
-  assert.ok(explorer.collapsed.has("a/x.js"), "clicking a file row folds its matches away");
-  assert.equal(explorer.ssel, 0, "the folded file's row stays selected");
-  assert.equal(explorer.resultRows().length, 3, "the match row folded away");
+  assert.ok(explorer.search.collapsed.has("a/x.js"), "clicking a file row folds its matches away");
+  assert.equal(explorer.search.ssel, 0, "the folded file's row stays selected");
+  assert.equal(explorer.search.resultRows().length, 3, "the match row folded away");
   assert.deepEqual(opened, [], "folding a file opens nothing");
 
   clickRow(explorer, cx, 2);
   await settle();
   assert.deepEqual(opened, [{ path: "/repo/b/y.js:9:7", focus: true }],
     "clicking a match row opens the file at its line and column");
-  assert.equal(explorer.ssel, 2, "clicking a match row selects it");
+  assert.equal(explorer.search.ssel, 2, "clicking a match row selects it");
   assert.deepEqual(cx.errors(), [], "opening a file adopts no error");
 });
 
@@ -172,21 +172,21 @@ test("search: j, k, gg and ge scroll the selection into view", () => {
   assert.equal(scrolls(searchScroll(explorer)).length, 0, "rendering alone does not scroll");
 
   key(explorer, cx, "j");
-  assert.equal(explorer.ssel, 1, "j moves the selection down");
+  assert.equal(explorer.search.ssel, 1, "j moves the selection down");
   assert.equal(scrolls(searchScroll(explorer)).at(-1), 1, "j scrolls the selected row into view");
 
   key(explorer, cx, "k");
-  assert.equal(explorer.ssel, 0, "k moves back");
+  assert.equal(explorer.search.ssel, 0, "k moves back");
   assert.equal(scrolls(searchScroll(explorer)).at(-1), 0, "k scrolls the selected row into view");
 
   key(explorer, cx, "g");
   key(explorer, cx, "e");
-  assert.equal(explorer.ssel, 199, "ge goes to the last row");
+  assert.equal(explorer.search.ssel, 199, "ge goes to the last row");
   assert.equal(scrolls(searchScroll(explorer)).at(-1), 199, "ge scrolls the last row into view");
 
   key(explorer, cx, "g");
   key(explorer, cx, "g");
-  assert.equal(explorer.ssel, 0, "gg goes to the first row");
+  assert.equal(explorer.search.ssel, 0, "gg goes to the first row");
   assert.equal(scrolls(searchScroll(explorer)).at(-1), 0, "gg scrolls the first row into view");
 });
 
@@ -234,11 +234,11 @@ test("search: a click that lands after the results were replaced opens nothing, 
   // The query changed, and ripgrep settled between the press and the release: the same file's first
   // match now sits on line 19, at the same row index.
   onExec(/rg --no-config --json/, () => ({ code: 0, stderr: "", stdout: rgMatch("src/a.js", "const hit();", 19, "hit") }));
-  explorer.searchInput.set_value("other");
-  explorer.scheduleSearch(cx);
+  explorer.search.searchInput.set_value("other");
+  explorer.search.scheduleSearch(cx);
   cx.advance(300);
   await settle();
-  assert.deepEqual(explorer.resultRows().map(r => [r.kind, r.path, r.line, r.col]), [
+  assert.deepEqual(explorer.search.resultRows().map(r => [r.kind, r.path, r.line, r.col]), [
     ["file", "src/a.js", undefined, undefined],
     ["match", "src/a.js", 19, 7],
   ], "the replacement rows are drawn: the first match is now on line 19, column 7");
@@ -273,7 +273,7 @@ test("search: a fold keeps the other rows' keys, so a pending click still opens 
   const pressed = list.fake.args[3](3);  // b/y.js's match row, drawn before the fold
   const click = called(list, "on_item_click")[0];
   click(list.fake.args[3](0), cx);       // a press on a/x.js's file row folds it
-  assert.deepEqual(explorer.resultRows().map(r => r.path), ["a/x.js", "b/y.js", "b/y.js"],
+  assert.deepEqual(explorer.search.resultRows().map(r => r.path), ["a/x.js", "b/y.js", "b/y.js"],
     "the folded file's match row is gone, and b/y.js's rows shift up");
 
   click(pressed, cx);               // the release for b/y.js's row arrives after the fold

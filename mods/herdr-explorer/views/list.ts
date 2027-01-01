@@ -26,6 +26,8 @@ type Source = {
 const JUMP_ALPHABET = "abcdefghijklmnopqrstuvwxyz";
 const jumpLabels = (n: number) => n <= JUMP_ALPHABET.length ? [...JUMP_ALPHABET].slice(0, n)
   : [...JUMP_ALPHABET].flatMap(a => [...JUMP_ALPHABET].map(b => a + b)).slice(0, n);
+/** Padding around the tree and Find files rows, and under the search results. */
+export const LIST_PAD = 8;
 /** A press this close to a row list's right edge lands on a Markdown row's eye (its row's 8 px
  *  right padding, the 16 px eye, and the list's 4 px padding). */
 const EYE_ZONE = 30;

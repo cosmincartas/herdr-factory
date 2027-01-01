@@ -5,56 +5,42 @@
 // Files open in the paired editor pane (see router.js). The editor can ask the explorer to
 // reveal its current file with `herdr-explorer reveal` (see bin/herdr-explorer).
 import { View, div, svg } from "gpui-kit";
-import type { AsyncContext, Context, FocusHandle, KeyEvent, NativeElement, Task } from "gpui-kit";
+import type { AsyncContext, Context, FocusHandle, KeyEvent, NativeElement } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popover } from "gpui-base";
-import type { InputEvent } from "gpui-base";
 import { spaces, panes, focused, theme, nextCommand, notify, checking, exec, readTextFile, watchFolder, openOverlay, props } from "herdr";
 import type { FolderWatch } from "herdr";
 import { listFolder, gitTop, gitMarks, TOTAL } from "./data/listing.ts";
-import { listFiles, searchContent } from "./data/search.ts";
+import { listFiles } from "./data/search.ts";
 import { findFiles, columnOf, MAX_FILE_RESULTS, MAX_MATCHES } from "./logic/search.ts";
 import type { Entry, Mark } from "./data/listing.ts";
-import type { FileMatch, Match, Range, SearchResults } from "./logic/search.ts";
+import type { FileMatch, Match, Range } from "./logic/search.ts";
 import { Router } from "./data/router.ts";
 import { parseName, createEntry, renameEntry, trashTool, deleteEntry } from "./data/fileops.ts";
 import { isMarkdown, previewMarkdown } from "./data/preview.ts";
-import { RowList, nodeRow } from "./views/list.ts";
+import { LIST_PAD, RowList, nodeRow } from "./views/list.ts";
 import type { Keyboard, Row } from "./views/list.ts";
-import { ICON, ROW_H, alpha, clamp, clearButton, field, folderAt, iconButton, message, note, parentOf, placeKey, spans, spinner, textInput } from "./views/ui.ts";
-import type { Place, Theme } from "./views/ui.ts";
+import { Search } from "./views/search.ts";
+import { ICON, ROW_H, clamp, clearButton, field, folderAt, iconButton, message, note, parentOf, placeKey, spinner, textInput } from "./views/ui.ts";
+import type { Open, Place, Theme } from "./views/ui.ts";
 
-/** The lists a key can move in. */
-type List = "tree" | "find" | "search";
 /** The folder the tree should follow. */
 type Want = { cwd: string; on: string | null; key: string };
 /** Find files' list of a checkout. */
 type Files = { key: string | null; paths: string[]; stale: boolean; loading: boolean; error?: string };
-type FileRow = { kind: "file"; key: string; path: string; count: number };
-type MatchRow = { kind: "match"; key: string; path: string } & Match;
-type ResultRow = FileRow | MatchRow;
 type NewEntry = { kind: "new"; parent: string };
 type Rename = { kind: "rename"; path: string; dir: boolean };
 /** A name being typed in the tree. */
 type Edit = (NewEntry | Rename) & { error: string | null; busy: boolean };
 type PendingDelete = { rel: string; abs: string; on: string | null; tool: string; gen: number; at: number };
-type Options = { caseSensitive: boolean; wholeWord: boolean; regex: boolean; details: boolean };
 /** Find files matches by folder. */
 type Folder = { dirs: Map<string, Folder>; files: FileMatch[] };
 
-const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 /** How long the editor gets to take a queued file before the explorer says the binding is missing. */
 const TAKE_TIMEOUT = 5000;
 /** A Find files / Search request older than this (bin/herdr-explorer) is a leftover, not a wish. */
 const PENDING_MAX_AGE = 5000;
 /** localStorage key: the request this mod already applied, so a fresh copy does not apply it again. */
 const HANDLED_COMMAND = "herdr-explorer.command.handled";
-/** Content search waits this long after the last keystroke. */
-const SEARCH_DEBOUNCE = 200;
-/** Padding around the tree and Find files rows. */
-const LIST_PAD = 8;
-/** A search result's two fixed heights (Task 4's spike): a file row is 6 px above a 22 px row, a
- *  match row is an 18 px row with 1 px of padding each side. */
-const RESULT_FILE_H = 28, RESULT_MATCH_H = 20;
 /** The tree row key of the name being typed for a new entry (no path holds a NUL). */
 const NEW_ROW = "\0new";
 /** A delete confirmed later than this after its dialog opened is ignored. */
@@ -93,11 +79,8 @@ export default class Explorer extends View {
   declare handle: FocusHandle;
   declare treeList: RowList;
   declare findList: RowList;
-  declare searchList: RowList;
+  declare search: Search;
   declare _rows: Row[] | null;
-  declare _resultRows: ResultRow[] | null;
-  declare _resultSizes: number[] | null;
-  declare resultsRev: number;
   declare router: Router;
   declare place: Place;
   declare seen: string | null;
@@ -130,28 +113,14 @@ export default class Explorer extends View {
   declare fclosed: Set<string>;
   declare fqFor: string | null;
   declare menuOpen: boolean;
-  declare opts: Options;
-  declare results: SearchResults | null;
-  declare searching: boolean;
-  declare searchError: string | null;
-  declare ssel: number;
-  declare collapsed: Set<string>;
-  declare seq: number;
-  declare searchTimer: Task | null;
-  declare searchAgain: boolean;
   declare edit: Edit | null;
   declare pendingDelete: PendingDelete | null;
   declare findInput: InputState;
-  declare searchInput: InputState;
-  declare includeInput: InputState;
-  declare excludeInput: InputState;
   declare editInput: InputState;
 
   init(_props: unknown, cx: AsyncContext) {
     this.handle = cx.focus_handle();
     this._rows = null;                 // rows() built once per state change (P6)
-    this._resultRows = null; this._resultSizes = null;  // resultRows() likewise
-    this.resultsRev = 0;               // bumped when the result set is replaced (T6-01)
     this.router = new Router();
     this.place = { root: null, on: null, gen: 0 };
     // pending: "g" after a g, waiting for gg / ge / gw (Helix's goto mode). jump: the gw labels on screen.
@@ -167,8 +136,8 @@ export default class Explorer extends View {
     });
     this.findList = new RowList("find", this.keyboard,
       { count: () => this.frows.length, select: i => (this.fsel = clamp(i, this.frows.length - 1)) });
-    this.searchList = new RowList("search", this.keyboard,
-      { count: () => this.resultRows().length, select: i => (this.ssel = clamp(i, this.resultRows().length - 1)) });
+    const open: Open = (rel, focus, cx, at) => this.openFile(rel, focus, cx, at);
+    this.search = new Search({ place: this.place, keyboard: this.keyboard, open });
     this.seen = null;          // the focused terminal folder the root was last picked from
     this.entries = new Map();  // folder (relative, "" for the root) -> its entries
     this.open = new Set();     // expanded folders, relative
@@ -187,9 +156,6 @@ export default class Explorer extends View {
     this.findQuery = ""; this.found = []; this.fsel = 0;
     this.frows = []; this.fclosed = new Set(); this.fqFor = null;  // Find files matches, shown as a tree
     this.menuOpen = false;
-    this.opts = { caseSensitive: false, wholeWord: false, regex: false, details: false };
-    this.results = null; this.searching = false; this.searchError = null; this.ssel = 0; this.collapsed = new Set(); this.seq = 0;
-    this.searchTimer = null; this.searchAgain = false;  // one rg at a time: the latest query waits here
     // A name being typed in the tree: { kind: "new", parent } or { kind: "rename", path, dir },
     // plus error (shown below the tree) and busy (the operation runs).
     this.edit = null;
@@ -199,11 +165,7 @@ export default class Explorer extends View {
     this.findInput = textInput(kb, "find", "Find files", cx => {
       this.findQuery = this.findInput.value();
       this.ensureFiles(cx); this.filterFiles();
-    }, (e, cx) => this.activate("find", !e.shift, cx));
-    const research = (cx: Context) => this.scheduleSearch(cx), open = (e: InputEvent, cx: Context) => this.activate("search", !e.shift, cx);
-    this.searchInput = textInput(kb, "search", "Search", research, open);
-    this.includeInput = textInput(kb, "include", "files to include, e.g. *.ts, src/**", research, open);
-    this.excludeInput = textInput(kb, "exclude", "files to exclude, e.g. *.min.js, dist/**", research, open);
+    }, (e, cx) => this.activate(!e.shift, cx));
     this.editInput = textInput(kb, "edit", "Name", () => { if (this.edit) this.edit.error = null; }, (_e, cx) => this.commitEdit(cx));
     // Clicking away ends the edit without taking the keyboard back.
     this.editInput.on("blur", (_e, cx) => { if (this.edit && !this.edit.busy) this.cancelEdit(false); cx.notify(); });
@@ -234,9 +196,9 @@ export default class Explorer extends View {
       if (text !== null) { this.findInput.set_value(text); this.findQuery = text; this.filterFiles(); }
     } else if (name === "search") {
       this.keyboard.pending = this.keyboard.jump = null;
-      if (text !== null) { this.searchInput.set_value(text); this.replaceResults(null); }
+      if (text !== null) this.search.ask(text);
       this.startSearch(cx);
-      if (text !== null) this.scheduleSearch(cx);
+      if (text !== null) this.search.scheduleSearch(cx);
     } else if (name === "reveal") cx.spawn(async cx => this.reveal(cx));
     else if (name === "delete-confirmed") cx.spawn(async cx => this.deleteConfirmed(cx));
   }
@@ -274,12 +236,12 @@ export default class Explorer extends View {
     this.invalidateRows();
     this.marks = {}; this.dirty = new Set(); this.error = null; this.loading = false; this.again = false;
     this.againChanged = undefined;
-    this.found = []; this.frows = []; this.fsel = 0; this.replaceResults(null); this.ssel = 0;
+    this.found = []; this.frows = []; this.fsel = 0; this.search.reset();
     this.cancelEdit(false); this.pendingDelete = null;
     this.watchRoot(cx);
     this.refresh(cx);
     if (this.findQuery) this.ensureFiles(cx);
-    if (this.view === "search") this.scheduleSearch(cx);
+    if (this.view === "search") this.search.scheduleSearch(cx);
   }
 
   watchRoot(cx: Context) {
@@ -487,82 +449,6 @@ export default class Explorer extends View {
     this.fsel = clamp(this.frows.findIndex(r => r.path === path), this.frows.length - 1);
   }
 
-  // ---- Search ----
-
-  scheduleSearch(cx: Context) {
-    this.seq++;
-    this.searchTimer?.cancel();
-    this.searchTimer = null;
-    // exec has no cancel handle: while rg runs, keep only the latest query and start it when it settles.
-    if (this.searching) { this.searchAgain = true; return; }
-    this.searchTimer = cx.timer.after(SEARCH_DEBOUNCE, cx => { this.searchTimer = null; this.runSearch(cx); });
-  }
-
-  runSearch(cx: Context) {
-    const seq = this.seq;
-    const query = this.searchInput.value(), root = this.place.root, on = this.place.on;
-    if (!query || !root) { this.replaceResults(null); this.searching = false; this.searchError = null; this.searchAgain = false; cx.notify(); return; }
-    this.searching = true; this.searchError = null; this.searchAgain = false;
-    cx.notify();
-    const opts = { ...this.opts, include: this.includeInput.value(), exclude: this.excludeInput.value() };
-    cx.spawn(async cx => {
-      try {
-        const results = await searchContent(root, on, query, opts);
-        if (seq === this.seq) { this.replaceResults(results); this.ssel = 0; this.collapsed = new Set(); this.searchList.scroll.scroll_to_item(0); }
-      } catch (e) { if (seq === this.seq) { this.replaceResults(null); this.searchError = message(e); } }
-      finally {
-        if (this.searchAgain) { this.searchAgain = false; this.runSearch(cx); return; }
-        this.searching = false;
-        cx.notify();
-      }
-    });
-  }
-
-  /** Forgets the built result rows (P6): every change of the results or their folds calls this. */
-  invalidateResultRows() {
-    this._resultRows = null;
-    this._resultSizes = null;
-  }
-
-  /** Replaces the result set: new results, an error, a clear, or another root. The rows' keys carry
-   *  a new revision, so a click already pressed against the old rows resolves to nothing instead of
-   *  a different match that took the same position (T6-01). Folds keep the revision, since they do
-   *  not change which result a row shows. */
-  replaceResults(results: SearchResults | null) {
-    this.results = results;
-    this.resultsRev++;
-    this.invalidateResultRows();
-  }
-
-  /** The result rows, built once per change of the results or their folds (P6). Each row carries
-   *  the key its virtual list's `on_item_click` reports: a file row, then its match rows. */
-  resultRows() {
-    if (this._resultRows) return this._resultRows;
-    const out: ResultRow[] = [];
-    for (const f of this.results?.files ?? []) {
-      const matches = f.matches, open = !this.collapsed.has(f.path);
-      out.push({ kind: "file", key: `f:${this.resultsRev}:${f.path}`, path: f.path, count: matches.length });
-      for (let n = 0; open && n < matches.length; n++) {
-        out.push({ kind: "match", path: f.path, ...matches[n], key: `m:${this.resultsRev}:${f.path}:${n}` });
-      }
-    }
-    return (this._resultRows = out);
-  }
-
-  /** The result rows' heights for their virtual list, one per row and built with them: a match row
-   *  is shorter than a file row, so the list cannot take a single height. */
-  resultSizes() {
-    if (this._resultSizes) return this._resultSizes;
-    const rows = this.resultRows(), sizes = new Array(rows.length);
-    for (let i = 0; i < rows.length; i++) sizes[i] = rows[i].kind === "file" ? RESULT_FILE_H : RESULT_MATCH_H;
-    return (this._resultSizes = sizes);
-  }
-
-  toggleOpt(name: keyof Options, cx: Context) {
-    this.opts[name] = !this.opts[name];
-    if (name !== "details") this.scheduleSearch(cx);
-  }
-
   // ---- moving between the tree, Find files and Search ----
 
   /** Focuses an input that a key ("/" or "?") opened, dropping the key if it got typed. */
@@ -580,8 +466,8 @@ export default class Explorer extends View {
 
   startSearch(cx: Context, typed?: string) {
     this.view = "search";
-    this.focusInput(this.searchInput, typed, cx);
-    if (this.searchInput.value() && !this.results) this.scheduleSearch(cx);
+    this.focusInput(this.search.searchInput, typed, cx);
+    this.search.shown(cx);
   }
 
   /** Back from an input or a results list: Find files clears; Search goes back to the tree. */
@@ -595,25 +481,11 @@ export default class Explorer extends View {
     this.findInput.set_value(""); this.findQuery = ""; this.found = []; this.frows = []; this.fqFor = null;
   }
 
-  /** Enter on a Find files or Search row. */
-  activate(list: List, focus: boolean, cx: Context) {
-    if (list === "find") {
-      const r = this.frows[this.fsel];
-      if (r?.dir) this.toggleFiltered(r.path);
-      else if (r) this.openFile(r.path, focus, cx);
-      return;
-    }
-    const row = this.resultRows()[this.ssel];
-    if (!row) return;
-    if (row.kind === "file") this.collapse(row.path);
-    else this.openFile(row.path, focus, cx, row);
-  }
-
-  collapse(path: string) {
-    if (this.collapsed.has(path)) this.collapsed.delete(path); else this.collapsed.add(path);
-    this.invalidateResultRows();
-    const rows = this.resultRows();
-    this.ssel = clamp(rows.findIndex(r => r.kind === "file" && r.path === path), rows.length - 1);
+  /** Enter on a Find files row. */
+  activate(focus: boolean, cx: Context) {
+    const r = this.frows[this.fsel];
+    if (r?.dir) this.toggleFiltered(r.path);
+    else if (r) this.openFile(r.path, focus, cx);
   }
 
   // ---- file operations: a (new), r (rename), d (delete) ----
@@ -901,8 +773,8 @@ export default class Explorer extends View {
     if (kb.typing) return this.typingKey(k, cx);
     const list = this.view === "search" ? "search" : this.findQuery ? "find" : "tree";
     if (kb.jump) return (kb.jump.list === "find" ? this.findList : this.treeList).jumpKey(k);
-    if (kb.pending === "g") return (list === "tree" ? this.treeList : list === "find" ? this.findList : this.searchList).gotoKey(k);
-    if (list === "tree" ? this.treeKey(k, cx) : this.listKey(list, k, cx)) return true;
+    if (kb.pending === "g") return (list === "tree" ? this.treeList : list === "find" ? this.findList : this.search.list).gotoKey(k);
+    if (list === "tree" ? this.treeKey(k, cx) : list === "find" ? this.listKey(k, cx) : this.search.key(k, cx)) return true;
     switch (k) {
       case "/": this.startFind(cx, e.key_char); return true;
       case "?": case "shift-/": this.startSearch(cx, e.key_char); return true;
@@ -920,30 +792,22 @@ export default class Explorer extends View {
       return true;
     }
     if (k === "escape") { this.back(); return true; }
-    if (typing === "find") return this.findList.typingKey(k, this.fsel);
-    if (this.searchList.typingKey(k, this.ssel)) return true;
-    switch (k) {
-      case "alt-c": this.toggleOpt("caseSensitive", cx); break;
-      case "alt-w": this.toggleOpt("wholeWord", cx); break;
-      case "alt-r": this.toggleOpt("regex", cx); break;
-      default: return false;
-    }
-    return true;
+    return typing === "find" ? this.findList.typingKey(k, this.fsel) : this.search.typingKey(k, cx);
   }
 
-  // Keys on a Find files or Search list that has the keyboard (not its input).
-  listKey(list: "find" | "search", k: string, cx: Context) {
-    if (list === "find" ? this.findList.moveKey(k, this.fsel) : this.searchList.moveKey(k, this.ssel)) return true;
+  // Keys on the Find files list when it has the keyboard (not its input).
+  listKey(k: string, cx: Context) {
+    if (this.findList.moveKey(k, this.fsel)) return true;
     switch (k) {
-      case "enter": case "l": case "right": this.activate(list, true, cx); break;
-      case "o": this.activate(list, false, cx); break;
+      case "enter": case "l": case "right": this.activate(true, cx); break;
+      case "o": this.activate(false, cx); break;
       case "p": {
-        const r = list === "find" ? this.frows[this.fsel] : null;
+        const r = this.frows[this.fsel];
         if (r && !r.dir && isMarkdown(r.name)) this.preview(r.path); else return false;
         break;
       }
       case "h": case "left": {
-        const r = list === "find" ? this.frows[this.fsel] : null;
+        const r = this.frows[this.fsel];
         if (r?.dir && !this.fclosed.has(r.path)) this.toggleFiltered(r.path);
         else if (r && parentOf(r.path)) this.fsel = clamp(this.frows.findIndex(x => x.path === parentOf(r.path)), this.frows.length - 1);
         else return false;
@@ -1051,65 +915,6 @@ export default class Explorer extends View {
     });
   }
 
-  /** The search result rows as a virtual list of two heights: a file row, then its match rows. */
-  resultList(rows: ResultRow[], t: Theme, active: boolean) {
-    return this.searchList.draw(div().relative().flex_1().min_h(0).pb(LIST_PAD), {
-      rows, sizes: this.resultSizes(),
-      onClick: (key, cx) => this.clickResult(key, cx),
-      build: range => rows.slice(range.start, range.end)
-        .map((r, n) => this.resultRow(r, range.start + n, t, active)),
-    });
-  }
-
-  /** A search result row's click, from its virtual list's `on_item_click` (keyed by row). */
-  clickResult(key: string, cx: Context) {
-    this.keyboard.jump = this.keyboard.pending = null;
-    const rows = this.resultRows(), i = rows.findIndex(r => r.key === key);
-    if (i < 0) return;
-    this.ssel = i;
-    const row = rows[i];
-    if (row.kind === "file") this.collapse(row.path); else this.openFile(row.path, true, cx, row);
-    cx.notify();
-  }
-
-  resultRow(r: ResultRow, i: number, t: Theme, active: boolean) {
-    const selected = i === this.ssel;
-    const base = h_flex().id(`result-${i}`).w_full().flex_none().items_center().gap(4).cursor_pointer()
-      .when(selected, el => el.bg(active ? t.selected : t.hover)).when(!selected, el => el.hover(s => s.bg(t.hover)));
-    if (r.kind === "file") {
-      const open = !this.collapsed.has(r.path), dir = parentOf(r.path);
-      return div().w_full().flex_none().pt(6).child(base.h(22).px(8)
-        .drag_paths([`${this.place.root}/${r.path}`], { on: this.place.on })
-        .tooltip(r.path)
-        .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12).flex_none().text_color(t.muted))
-        .child(svg(ICON("file")).size(14).flex_none().text_color(t.muted))
-        .child(h_flex().flex_1().min_w(0).items_center().overflow_hidden().text_size(12)
-          .child(div().flex_none().text_color(t.foreground).child(baseOf(r.path)))
-          .when(Boolean(dir), el => el.child(div().ml(6).min_w(0).truncate().text_size(11).text_color(t.muted).child(dir))))
-        .child(div().flex_none().px(6).rounded(999).bg(alpha(t.hover, 0.8)).text_size(10).text_color(t.muted).child(String(r.count))));
-    }
-    // Like Orca: the indent goes, and at most 26 characters before the match stay.
-    const first = r.ranges[0]?.[0] ?? 0;
-    let before = r.text.slice(0, first).trimStart();
-    if (before.length > 26) before = "…" + before.slice(before.length - 26);
-    const shown = before + r.text.slice(first), shift = before.length - first;
-    const ranges = r.ranges.map(([s, e]): Range => [Math.max(0, s + shift), Math.max(0, e + shift)]);
-    return base.min_h(18).py(1).pl(28).pr(8)
-      .child(div().flex_none().text_size(10).text_color(t.muted).child(String(r.line)))
-      .child(div().flex_1().min_w(0).overflow_hidden().text_size(12).child(spans(shown, ranges, t, t.muted)));
-  }
-
-  /** Match case, whole word, regex: icons inside the search field. */
-  toggleButton(id: string, icon: string, on: boolean, about: string, fn: (cx: Context) => void) {
-    const t = theme() as Theme;
-    return h_flex().id(id).size(18).flex_none().items_center().justify_center().rounded(4).cursor_pointer()
-      .when(on, el => el.bg(t.selected).text_color(t.foreground))
-      .when(!on, el => el.text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)))
-      .tooltip(about)
-      .on_click((_e, cx) => { fn(cx); cx.notify(); })
-      .child(svg(ICON(icon)).size(14));
-  }
-
   toolbar(t: Theme, focusLine = false) {
     const target = this.router.target();
     const where = target ? `Opens in ${target.name || target.program?.key || "editor"} · ${target.terminal}` : "Opening a file starts Neovim";
@@ -1153,8 +958,8 @@ export default class Explorer extends View {
       }))
       .child(segment("view-contents", "Contents", this.view === "search", "Search file contents (?)", cx => {
         this.view = "search";
-        if (typing) this.searchInput.focus(); else this.handle.focus();
-        if (this.searchInput.value() && !this.results) this.scheduleSearch(cx);
+        if (typing) this.search.searchInput.focus(); else this.handle.focus();
+        this.search.shown(cx);
       }));
   }
 
@@ -1163,34 +968,6 @@ export default class Explorer extends View {
     if (this.findQuery && this.files.loading) extra.push(spinner(t));
     if (this.findQuery) extra.push(clearButton("find-clear", "Clear file filter", () => { this.clearFind(); this.handle.focus(); }, t));
     return field(this.findInput, this.keyboard.typing === "find", "list-filter", t, extra);
-  }
-
-  searchField(t: Theme) {
-    const o = this.opts, extra: NativeElement[] = [];
-    if (this.searching) extra.push(spinner(t));
-    if (this.searchInput.value()) extra.push(clearButton("search-clear", "Clear search", cx => {
-      this.searchInput.set_value(""); this.replaceResults(null); this.searchError = null; this.scheduleSearch(cx);
-    }, t));
-    extra.push(
-      this.toggleButton("opt-case", "case-sensitive", o.caseSensitive, "Match Case (alt-c)", cx => this.toggleOpt("caseSensitive", cx)),
-      this.toggleButton("opt-word", "whole-word", o.wholeWord, "Match Whole Word (alt-w)", cx => this.toggleOpt("wholeWord", cx)),
-      this.toggleButton("opt-regex", "regex", o.regex, "Use Regular Expression (alt-r)", cx => this.toggleOpt("regex", cx)),
-    );
-    return field(this.searchInput, this.keyboard.typing === "search", "search", t, extra);
-  }
-
-  /** Files to include / exclude, folded behind the ellipsis like Orca's search details. */
-  searchFilters(t: Theme) {
-    const active = +Boolean(this.includeInput.value().trim()) + +Boolean(this.excludeInput.value().trim());
-    const label = (text: string) => div().text_size(11).text_color(t.muted).child(text);
-    return v_flex().flex_none()
-      .child(h_flex().h(24).gap(4).items_center()
-        .child(div().flex_1().min_w(0).when(this.opts.details, el => el.child(label("files to include"))))
-        .when(active > 0, el => el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${active} active`)))
-        .child(iconButton("opt-details", "ellipsis", "Toggle search details", cx => this.toggleOpt("details", cx), t)))
-      .when(this.opts.details, el => el.child(v_flex().gap(8).pb(8).pt(4)
-        .child(field(this.includeInput, this.keyboard.typing === "include", null, t, null, 28))
-        .child(v_flex().gap(4).child(label("files to exclude")).child(field(this.excludeInput, this.keyboard.typing === "exclude", null, t, null, 28)))));
   }
 
   /** The note above the tree or Find files rows, or null. */
@@ -1220,18 +997,7 @@ export default class Explorer extends View {
       body.push(v_flex().id("herdr-explorer-found").flex_1().min_h(0)
         .when(Boolean(text), el => el.child(note(text, t, this.files.error ? t.ansi1 : null)))
         .child(this.rowList("find", this.frows, t, active, false)));
-    } else {
-      const res = this.results, rows = this.resultRows();
-      if (!this.searchError && res && (rows.length || res.truncated)) {
-        const n = (count: number, one: string) => `${count.toLocaleString()} ${one}${count === 1 ? "" : "s"}`;
-        body.push(div().flex_none().px(8).py(4).text_size(11).text_color(t.muted).border_b(1).border_color(t.border)
-          .child(`${n(res.total, "result")} in ${n(res.files.length, "file")}${res.truncated ? " (results truncated)" : ""}`));
-      }
-      body.push(v_flex().id("herdr-explorer-results").flex_1().min_h(0)
-        .when(Boolean(this.searchError), el => el.child(div().p(8).text_size(12).text_color(t.ansi1).child(this.searchError)))
-        .when(!this.searchError && res && !res.total, el => el.child(note("No results", t)))
-        .when(!this.searchError && rows.length > 0, el => el.child(this.resultList(rows, t, active))));
-    }
+    } else body.push(...this.search.draw(t, active));
     // bare (as for Herdr's Files and Changes): no card of its own, so the layout's surface shows
     // through; the toolbar's underline turns accent while it has the keyboard.
     const bare = props()?.bare === true;
@@ -1242,8 +1008,8 @@ export default class Explorer extends View {
       .child(this.toolbar(t, bare && active))
       .child(v_flex().flex_none().px(8).py(8).gap(8).border_b(1).border_color(t.border)
         .child(this.viewSwitch(t))
-        .child(mode === "search" ? this.searchField(t) : this.findField(t))
-        .when(mode === "search", el => el.child(this.searchFilters(t))))
+        .child(mode === "search" ? this.search.searchField(t) : this.findField(t))
+        .when(mode === "search", el => el.child(this.search.searchFilters(t))))
       .children(body)
       .when(Boolean(kb.pending || kb.jump), el => el.child(div().flex_none().px(8).py(4).border_t(1).border_color(t.border)
         .text_size(11).text_color(t.muted)
