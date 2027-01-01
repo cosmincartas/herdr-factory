@@ -29,14 +29,15 @@
 
 import { View, div, image } from "gpui-kit";
 import type { AsyncContext, ClickEvent, Color, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
-import type { EditorState as Code, ScrollHandle as Scroll, TextareaState as Textbox, TextViewElement } from "gpui-base";
+import type { EditorState as Code, ScrollHandle as Scroll, TextareaState as Textbox } from "gpui-base";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, ScrollHandle, Popover } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.ts";
+import { Copied, SPIN, PROSE_SIZES, newId, md, monoFont, prose, mono, diffText, wash, tinted, chip, meter, button, band, fmtK, shortPath } from "./views/ui.ts";
 import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import { Store } from "./data/store.ts";
 import { Transcript } from "./logic/transcript.ts";
-import { segments, hashKey, fence, diffRanges, editorLanguage } from "./logic/segments.ts";
+import { segments, hashKey, fence, editorLanguage } from "./logic/segments.ts";
 import { slashMatches, completion, commandRanges, kindLabel } from "./logic/slash.ts";
 import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "./logic/groups.ts";
 import { initialPicks, pick, formContent, missing, answerLines } from "./logic/questions.ts";
@@ -65,16 +66,11 @@ const SLASH_KEYS = [
   ["tab", "acp_slash_complete"], ["escape", "acp_slash_close"],
 ];
 const PLACEHOLDER = "Message Claude — Enter to send, Shift+Enter for a new line, paste or drop images to attach";
-const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KIND: Record<string, string> = { read: "≡", edit: "✎", delete: "⌫", move: "⇄", search: "⌕", execute: "❯", think: "◌", fetch: "⇣", switch_mode: "⇆", other: "◇" };
 const MAX_TOOL_TEXT = 6000;
-// Sizes the header's Aa chip goes through, for Claude's replies and your messages
-// (shared by every ACP pane). Interface text keeps its own sizes, 12 at least.
-const PROSE_SIZES = [14, 15, 16, 18];
 // What may be wider than the text column: diffs, diagrams, pictures.
 const WIDE = 960;
 const CLEAR = "#00000000";
-const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 export default class AcpView extends View {
   // declare: a field is a property only once it is assigned (init, mostly)
@@ -108,7 +104,7 @@ export default class AcpView extends View {
   declare link?: Link;
   declare terminal?: string | null;
   declare recorded?: string | null;
-  declare copied?: string | number | null;
+  declare copied: Copied;
 
   init(_props: unknown, cx: AsyncContext) {
     const p = props() ?? {};
@@ -149,6 +145,7 @@ export default class AcpView extends View {
     this.tab = st.get("tab") ?? shownTab(p.tab);
     this.cwd = st.get("cwd") ?? p.cwd ?? (this.machine() ? null : home());
     st.set("cwd", this.cwd);
+    this.copied = new Copied();
 
     // No placeholder of its own: the composer draws it, or Claude's suggested next message.
     this.input = TextareaState.new({});
@@ -434,13 +431,6 @@ export default class AcpView extends View {
     this.markCommands();
     this.input.focus();
     cx.notify();
-  }
-
-  copy(uid: string | number, text: string, cx: Context) {
-    cx.write_to_clipboard(text);
-    this.copied = uid;
-    cx.notify();
-    cx.timer.after(1500, (cx) => { if (this.copied === uid) { this.copied = null; cx.notify(); } });
   }
 
   // The commands the `/` panel offers for the composer's text, or null when it's closed.
@@ -858,13 +848,13 @@ export default class AcpView extends View {
       it.ms !== null ? duration(it.ms) : null,
       tok ? `↑ ${fmtK(tok.input)}${tok.cached ? ` (${tok.cached}% cached)` : ""}  ↓ ${fmtK(tok.output)}` : null,
     ].filter(Boolean);
-    const copied = this.copied === it.uid;
+    const copied = this.copied.is(it.uid);
     return h_flex().id(`turn-${it.uid}`).gap(8).items_center().text_size(12).text_color(t.dim)
       .when(parts.length > 0, (el) => el.child(div().child(parts.join(" · "))))
       .when(Boolean(it.reply), (el) => el.child(div().id(`turnc-${it.uid}`).px(6).py(1).rounded(4).cursor_pointer()
         .text_color(copied ? t.done : t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip("Copy Claude's last reply as Markdown")
-        .on_click((_e, cx) => this.copy(it.uid, it.reply, cx))
+        .on_click((_e, cx) => this.copied.copy(it.uid, it.reply, cx))
         .child(copied ? "✓ Copied" : "Copy")));
   }
 
@@ -912,7 +902,7 @@ export default class AcpView extends View {
   codeBlock(s: Fenced, id: string, t: Theme) {
     const uid = `code-${id}`;
     if (/^(diff|patch)$/.test(s.lang)) return div().w_full().pl(s.indent * 8).child(diffText(uid, s.src, t));
-    const copied = this.copied === uid;
+    const copied = this.copied.is(uid);
     const code = s.closed ? this.editor(uid, s, t) : null;
     const { size, line } = codeSize();
     const height = s.src.split("\n").length * line;
@@ -922,7 +912,7 @@ export default class AcpView extends View {
           .child(div().flex_1().child(s.lang || "text"))
           .when(s.closed, (el) => el.child(div().id(`${uid}-copy`).px(6).rounded(4).cursor_pointer()
             .text_color(copied ? t.done : t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => this.copy(uid, s.src, cx))
+            .on_click((_e, cx) => this.copied.copy(uid, s.src, cx))
             .child(copied ? "✓ Copied" : "Copy"))))
         // An editor scrolls past its last line, by half its height or three
         // lines, and would keep the wheel for that. Taller than it needs and
@@ -1312,10 +1302,6 @@ export default class AcpView extends View {
 
 // --- helpers ---------------------------------------------------------------------------
 
-function md(id: string, text: string) {
-  return TextView.markdown(id, text).selectable(true);
-}
-
 // What TextView.html can draw: the body's markup, without comments and the
 // elements that only mean something with CSS, scripts or a canvas.
 function htmlText(src: string) {
@@ -1342,16 +1328,6 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 // Takes the content for a list, which the agent need not send (a string would throw here).
 const hasDiff = (it: ToolItem) => ((it.content ?? []) as ToolContent[]).some((c) => c.type === "diff");
 
-const monoFont = () => (settings().font_family as string | undefined) ?? "monospace";
-
-// The conversation's text: its size (the Aa chip), line height, and a column of
-// about 100 characters.
-function prose() {
-  const s = shared("acp-view.prose") as number;
-  const size = PROSE_SIZES.includes(s) ? s : 15;
-  return { size, line: Math.round(size * 1.6), width: size * 48 };
-}
-
 function codeSize() {
   const size = prose().size - 2;
   return { size, line: Math.round(size * 1.55) };
@@ -1365,30 +1341,6 @@ function readable(el: Element, size = prose().size) {
   return el.text_size(size).line_height(`${Math.round(size * 1.6)}px`).font_family(!own || own === "Geist" ? "Geist Prose" : own);
 }
 
-// Code and output as Markdown. TextView draws code in a font of its own choice
-// (DejaVu Sans Mono on Linux), so fonts/ has that one for computers without it.
-function mono(id: string, text: string, view = md(id, text)) {
-  return div().w_full().min_w(0).text_size(12.5).line_height("19px").child(view);
-}
-
-// A diff, with its added and removed lines tinted.
-function diffText(id: string, src: string, t: Theme) {
-  const text = fence("diff", src);
-  const ranges = diffRanges(text);
-  const of = (sign: string) => ranges.filter((r) => r.sign === sign);
-  return mono(id, text, tinted(tinted(md(id, text), of("+"), t.ansi2), of("-"), t.ansi1));
-}
-
-// A theme color thinned out to go behind text, or null for one that isn't plain hex.
-const wash = (color: Color): Color | null => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}33` : null);
-
-// A Markdown view with a color behind ranges of its source.
-function tinted(view: TextViewElement, ranges: { start: number; end: number }[], color: Color) {
-  const bg = wash(color);
-  if (bg) for (const r of ranges) view = view.highlight_range(r.start, r.end, bg);
-  return view;
-}
-
 function mermaidAsset(s: Drawn, t: Theme): [string, Pick<Render, "kind" | "src" | "colors">] {
   const colors = mermaidColors(t);
   return [`m:${hashKey(s.src + JSON.stringify(colors))}`, { kind: "mermaid", src: s.src, colors }];
@@ -1400,20 +1352,6 @@ const isReport = (it: { kind: string; name?: unknown; rawInput?: ToolItem["rawIn
 function toggle(set: Set<string>, key: string) {
   if (set.has(key)) set.delete(key);
   else set.add(key);
-}
-
-// `color` makes a chip stand out (the mode chip in Bypass, say).
-function chip(id: string, text: string, t: Theme, onClick: (e: ClickEvent, cx: Context) => void, tip?: string, color?: Color) {
-  return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(color ?? t.border).bg(t.raised)
-    .text_size(12).text_color(color ?? t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
-    .when(Boolean(tip), (el) => el.tooltip(tip))
-    .on_click(onClick).child(text);
-}
-
-// A thin bar filled to `part` (0 to 1).
-function meter(width: number, part: number, color: Color, t: Theme) {
-  return div().flex_shrink_0().w(width).h(4).rounded(2).bg(t.border).overflow_hidden()
-    .child(div().h(4).rounded(2).bg(color).w(Math.round(width * Math.min(1, Math.max(0, part)))));
 }
 
 // How full the context window is; the numbers are in the tooltip.
@@ -1430,15 +1368,6 @@ function contextMeter(used: number, size: number, t: Theme) {
 function chipFace(id: string, text: string, t: Theme, active: boolean) {
   return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(t.border).bg(active ? t.hover : t.raised)
     .text_size(12).text_color(active ? t.foreground : t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
-    .child(text);
-}
-
-function button(id: string, text: string, t: Theme, primary: boolean, onClick: (e: ClickEvent, cx: Context) => void, disabled = false) {
-  return h_flex().id(`btn-${id}`).h(34).px(14).items_center().rounded(8).text_size(12.5).font_medium()
-    .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-    .border_1().border_color(primary ? t.solid : t.input)
-    .when(disabled, (el) => el.opacity(0.5))
-    .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick))
     .child(text);
 }
 
@@ -1463,9 +1392,6 @@ function shownTab(tab: string) {
   return tabs.includes(tab) ? tab : tabs.find((x) => bareOf(x) === bareOf(tab)) ?? tab;
 }
 
-// A warning below the header, in full.
-const band = (id: string, text: string, t: Theme) => div().id(id).flex_shrink_0().px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked).child(text);
-
 function ago(ms: number) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return "just now";
@@ -1473,14 +1399,4 @@ function ago(ms: number) {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   if (s < 86400 * 30) return `${Math.round(s / 86400)} d ago`;
   return new Date(ms).toISOString().slice(0, 10);
-}
-
-function fmtK(n: number) {
-  return n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
-}
-
-function shortPath(p: string, cwd: string) {
-  if (cwd && p?.startsWith(cwd + "/")) return p.slice(cwd.length + 1);
-  if (p?.startsWith(home())) return "~" + p.slice(home().length);
-  return p ?? "";
 }
