@@ -442,6 +442,20 @@ scene("/clear: a message that waits for it goes on also when what the new sessio
   assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "in the new one" }]]);
 });
 
+scene("/clear: a second one is judged after the first, by the new session's commands", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  const clear = await ctl.call("clear");
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  await asked(v, "k1"); // the bridge holds the message
+  // The new session has a /clear of the person's own, which runs instead of the bridge's.
+  await ctl.emit({ t: "update", update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "clear", description: "mine" }] } }, "s2");
+  await ctl.emit(session(w, "s2"));
+  await clear.ok();
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "/clear" }]]);
+  assert.equal((await ctl.names()).filter((n) => n === "clear").length, 1);
+});
+
 scene("/clear while a turn runs is refused with a notice", async (w, ctl) => {
   const { v } = await up(w, ctl);
   await turn(ctl, v, "busy");

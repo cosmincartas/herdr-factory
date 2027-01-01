@@ -878,3 +878,173 @@ test("a restart that fails fails what waits from hc with it, and starts no furth
   view.send({ t: "prompt", text: "again" });
   assert.equal(await sentText(w, 2), "again");
 });
+
+// --- hc's word and the queue while the agent still has work to tell --------------------------------------------------
+
+/** What hc was told after `from`, once the views have all: it ends in this, and was never idle before it. */
+async function lastWord(w, view, from, state) {
+  await read(view, "all said");
+  await new Promise((r) => setTimeout(r, 200)); // the terminal's output comes on another channel than the view's
+  await status(w, state);
+  assert.equal(states(w).slice(from, -1).includes("idle"), false, states(w).join());
+}
+
+/** A /clear whose new session is there while its mode is still being set. */
+async function settingMode(w, view, ...more) {
+  view.send({ t: "mode", modeId: "auto" });
+  await view.seen((m) => m.update?.currentModeId === "auto", "auto");
+  const sets = w.sdk.calls.filter((c) => c.called === "setPermissionMode").length;
+  await w.sdk.hold("setPermissionMode");
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  const [reset, begun, echoed, done] = [{ type: "conversation_reset", new_conversation_id: "not-the-id", session_id: push.session_id },
+    init(NEW, { permissionMode: "default" }), echo(push), result(push, { session_id: NEW })];
+  await w.sdk.frame(...(more.length ? [state("running"), reset, begun, echoed, done, state("idle")] : [reset, begun, echoed, done]));
+  await w.sdk.called("setPermissionMode", sets + 1);
+}
+
+test("hc ends in the error when claude dies during a /clear that has work events still to come", async (t) => {
+  const { w, view } = await start(t, terminal);
+  await status(w, "idle");
+  const from = states(w).length;
+  await settingMode(w, view, "with states");
+  await w.sdk.crash(KILL);
+  await view.seen((m) => m.t === "error", "the error");
+  await lastWord(w, view, from, "error");
+});
+
+test("hc ends in the error when the new conversation asked something and claude dies before the /clear's result", async (t) => {
+  const { w, view } = await start(t, terminal);
+  await status(w, "idle");
+  const from = states(w).length;
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(init(NEW), echo(push));
+  await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_child", agentID: "t1" });
+  await w.sdk.crash(KILL);
+  await view.seen((m) => m.t === "permit_done", "the withdrawal");
+  await lastWord(w, view, from, "error");
+});
+
+test("what was typed goes when claude dies while the mode is set after a /clear", async (t) => {
+  const { w, view } = await start(t, terminal);
+  await settingMode(w, view);
+  w.type("waiting");
+  await queued(w, 1);
+  await w.sdk.crash(KILL);
+  assert.equal(await sentText(w, 2), "waiting");
+});
+
+test("hc is not idle between a /reset and the typed text behind it, with Claude Code's states around it", async (t) => {
+  const { w, view } = await start(t, terminal);
+  await status(w, "idle");
+  const from = states(w).length;
+  view.send({ t: "prompt", text: "/reset" });
+  const reset = await w.sdk.pushed();
+  w.type("next");
+  await queued(w, 1);
+  await w.sdk.frame(state("running"), init(NEW), echo(reset), result(reset, { session_id: NEW }), state("idle"));
+  const push = await w.sdk.pushed(2);
+  await w.sdk.frame(echo(push), result(push, { session_id: NEW }));
+  await end(view);
+  await lastWord(w, view, from, "idle");
+});
+
+// --- what goes behind what -------------------------------------------------------------------------------------------
+
+test("a message of the view goes behind one of the view that still waits", async (t) => {
+  const { w, view } = await start(t, terminal);
+  view.send({ t: "prompt", text: "/reset" });
+  const reset = await w.sdk.pushed();
+  view.send({ t: "prompt", text: "first" });
+  await read(view, "first");
+  w.type("hc");
+  await queued(w, 2);
+  view.send({ t: "prompt", text: "second" });
+  await read(view, "second");
+  await cleared(w, reset);
+  let push = await w.sdk.pushed(2);
+  await view.seen((m) => m.t === "user" && m.text === "first", "first");
+  view.send({ t: "prompt", text: "third" });
+  await read(view, "third");
+  const sent = [push.message.content.at(-1).text];
+  for (const n of [3, 4, 5]) {
+    await w.sdk.frame(echo(push), result(push, { session_id: NEW }));
+    push = await w.sdk.pushed(n);
+    sent.push(push.message.content.at(-1).text);
+  }
+  assert.deepEqual(sent, ["first", "hc", "second", "third"]);
+  assert.deepEqual(users(view), ["first", "hc", "second", "third"]);
+});
+
+test("text typed behind a /clear that waits for a picture stays behind it", async (t) => {
+  const { w, view } = await start(t, { ...terminal, replace: await heldSave() });
+  view.send({ t: "prompt", text: "pic", images: [PNG] });
+  await read(view, "sent");
+  w.type("/clear");
+  await queued(w, 1);
+  w.type("after");
+  await queued(w, 2);
+  await save(w);
+  const pic = await w.sdk.pushed();
+  assert.equal(pic.message.content.at(-1).text, "pic");
+  await w.sdk.frame(echo(pic), result(pic));
+  const clear = await w.sdk.pushed(2);
+  assert.equal(clear.message.content.at(-1).text, "/clear");
+  await cleared(w, clear);
+  const after = await w.sdk.pushed(3);
+  assert.deepEqual([after.message.content.at(-1).text, after.session_id], ["after", NEW]);
+});
+
+for (const how of ["answered", "stopped"]) {
+  test("typed text that waits for a request outside a turn goes once it is " + how, async (t) => {
+    const { w, view } = await start(t, terminal);
+    await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_b" });
+    const request = await view.next("permission");
+    w.type("next");
+    await queued(w, 1);
+    view.send(how === "answered" ? { t: "permit", id: request.id, optionId: "allow-once" } : { t: "cancel" });
+    assert.equal(await sentText(w, 1), "next");
+  });
+}
+
+test("a message of which nothing is left to send still ends the handoff for hc", async (t) => {
+  const { w, view } = await start(t, terminal);
+  await status(w, "idle");
+  view.send({ t: "prompt", text: "/reset" });
+  const reset = await w.sdk.pushed();
+  view.send({ t: "prompt", text: "", images: ["/nowhere/gone.png"] });
+  await read(view, "sent");
+  await cleared(w, reset);
+  await view.seen((m) => m.t === "notice" && /Could not attach/.test(m.text), "the notice");
+  await status(w, "idle");
+});
+
+test("while a message of the view waits for a start that is tried again, something runs and no row is shown", async (t) => {
+  const { w, view } = await noStart(t, terminal);
+  view.send({ t: "prompt", text: "do this" });
+  await w.sdk.query(2);
+  await read(view, "sent");
+  assert.equal(workingNow(view), 1);
+  assert.equal((await fresh(w)).working, 1);
+  assert.deepEqual(users(view), []);
+  await status(w, "working");
+  await w.sdk.fail("initializationResult", "still no claude");
+  await view.seen((m) => m.t === "error" && /still no claude/.test(m.text), "the second failure");
+  await status(w, "error", /still no claude/);
+  await read(view, "failed");
+  assert.equal(workingNow(view), 0);
+});
+
+test("hc is not idle between a start that is tried again and the view's message that waited for it", async (t) => {
+  const { w, view } = await noStart(t, terminal);
+  await status(w, "error", /no claude/);
+  const from = states(w).length;
+  view.send({ t: "prompt", text: "do this" });
+  await w.sdk.query(2);
+  await w.sdk.answer("initializationResult", READY);
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(echo(push), result(push));
+  await end(view);
+  await lastWord(w, view, from, "idle");
+});

@@ -86,7 +86,8 @@ const term = HC_ID && process.stdin.isTTY && process.stdout.isTTY
 const queue = [];
 // What the agent does beyond the messages sent to it (its work event; see agent.mjs).
 let own = "none";
-const busy = () => working + (own === "none" ? 0 : 1);
+// A view's message that waits for a start that is tried again counts too, so that the pane has its Stop.
+const busy = () => working + (own === "none" ? 0 : 1) + (!sessionId && startAgain && queue.some((m) => m.pane) ? 1 : 0);
 // Typed text waits for a turn, not for what only runs in the background.
 const inTurn = () => working > 0 || own === "turn" || !!agent.workToCome?.();
 // A failure hc has yet to say: what still runs may only be Claude Code about to say that it is idle.
@@ -98,8 +99,8 @@ const asking = () => permissions.size + questions.size;
 function typed(text) {
   // It waits for the session, as all typed text does.
   if (!sessionId && startAgain) startSession();
-  // Behind a /clear that waits, nothing overtakes it.
-  if (!sessionId || inTurn() || asking() || (own !== "none" && queue.length) || (isClear(text) && (busy() || saving))) {
+  // Nothing overtakes what waits, whatever it waits for.
+  if (!sessionId || inTurn() || asking() || queue.length || (isClear(text) && (busy() || saving))) {
     queue.push({ text });
     term?.show({ t: "queued", count: queue.length });
     return;
@@ -119,7 +120,7 @@ function drain() {
     // Code's that the agent says must be a turn of its own.
     const at = first.pane ? 1 : queue.findIndex((m) => m.pane || isClear(m.text) || !!agent.ownTurn?.(m.text));
     const batch = queue.splice(0, at < 0 ? queue.length : Math.max(at, 1));
-    prompt(batch.length > 1 ? { text: batch.map((m) => m.text).join("\n\n") } : batch[0]);
+    prompt(batch.length > 1 ? { text: batch.map((m) => m.text).join("\n\n") } : batch[0], { queued: true });
     went = true;
     // Its pictures are being saved, so its turn does not count yet: typed text behind it would overtake it.
     if (first.images?.length && queue.length && !queue[0].pane) break;
@@ -127,7 +128,7 @@ function drain() {
   return went;
 }
 
-// The 7501 word for where the session is now.
+// hc's word for where the session is now.
 function report() {
   if (!term) return;
   if (permissions.size) {
@@ -138,17 +139,16 @@ function report() {
     const title = [...questions.values()].at(-1);
     return term.status("blocked", { kind: "question", msg: title ?? "Claude has a question" });
   }
-  term.status(busy() ? "working" : "idle");
-}
-
-// An answer can free what was typed while a background agent's request was open: no turn's end comes for it.
-function answeredRequest() {
-  if (own !== "background" || !drain()) report();
-}
-
-function reportFailure() {
-  term?.status("error", { msg: unsaid });
+  if (busy()) return term.status("working");
+  // A work event is still to come: where it ends is not known yet, and that event's turn here says it.
+  if (agent.workToCome?.()) return;
+  term.status(unsaid ? "error" : "idle", unsaid ? { msg: unsaid } : undefined);
   unsaid = null;
+}
+
+// Something ended: what can go from the queue goes, else hc gets its word.
+function settle() {
+  if (!drain()) report();
 }
 
 // Live hc terminals this one started (Claude's subagents).
@@ -222,7 +222,7 @@ async function onAgent(ev, from) {
       await p?.shown;
       if (permissions.delete(ev.id)) {
         emit(ev);
-        answeredRequest();
+        settle();
       }
       return;
     }
@@ -234,7 +234,7 @@ async function onAgent(ev, from) {
     case "question_done":
       if (questions.delete(ev.id)) {
         emit(ev);
-        answeredRequest();
+        settle();
       }
       return;
     case "session": {
@@ -258,9 +258,13 @@ async function onAgent(ev, from) {
         replaceSession(old, ev);
         emit({ t: "working", working: busy() });
       } else emit(ev);
-      // Until now hc counts it as working (it never reported): sends wait for this.
-      report();
-      drain();
+      // Until now hc counts it as working (it never reported): sends wait for this. A view's message that waited for
+      // the session goes now, with no idle before it.
+      if (queue.some((m) => m.pane)) settle();
+      else {
+        report();
+        drain();
+      }
       return;
     }
     case "work": {
@@ -270,11 +274,9 @@ async function onAgent(ev, from) {
         unsaid = ev.error;
         emit({ t: "error", text: ev.error });
       } else if (own === "turn") unsaid = null;
-      if (was === own && !ev.error) return;
-      emit({ t: "working", working: busy() });
-      if (!sessionId || (own !== "turn" && drain())) return;
-      if (unsaid && !busy()) reportFailure();
-      else report();
+      if (was !== own || ev.error) emit({ t: "working", working: busy() });
+      // Also after one that changes nothing: it can be the last that was to come.
+      if (sessionId) settle();
       return;
     }
     case "status":
@@ -392,7 +394,9 @@ function startSession() {
       log("start failed", e);
       startAgain = !!e.again;
       if (!startAgain) return emit({ t: "error", text: `Could not start Claude: ${e.message}` });
+      const waited = busy();
       unsent();
+      if (waited) emit({ t: "working", working: busy() });
       const text = `Could not start Claude: ${e.message.replace(/\.$/, "")}. Send a message to try again.`;
       emit({ t: "error", text });
       term?.status("error", { msg: text });
@@ -433,10 +437,7 @@ function endClear(old) {
     for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
     working--;
     emit({ t: "working", working: busy() });
-    if (!drain()) {
-      if (unsaid && !busy()) reportFailure();
-      else report();
-    }
+    settle();
   } finally {
     // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
     // Also after a throw, or it would wait for good.
@@ -447,19 +448,25 @@ function endClear(old) {
 const BUSY = "Claude is working. Stop the turn (or let it finish), then /clear.";
 const NOT_STARTED = "Claude has not started, so there is nothing to clear. Send a message to start it.";
 
-async function prompt(msg) {
-  const clears = isClear(msg.text) && !msg.images?.length;
+async function prompt(msg, { queued = false } = {}) {
+  // Asked anew after a wait, which can bring another session's commands.
+  const clears = () => isClear(msg.text) && !msg.images?.length;
   // A view's message that can't be shown yet: a start is to be tried again, or the agent is on its way to a new
-  // conversation and would take the message there. It waits in the queue, in its place.
-  if (msg.pane && (agent.switching?.() || (!sessionId && startAgain))) {
-    if (clears) return void emit({ t: "notice", text: sessionId ? BUSY : NOT_STARTED });
+  // conversation and would take the message there. It waits in the queue, in its place, and behind one that does.
+  // What the queue gives goes on: it would else go back behind the next.
+  if (msg.pane && !queued && (agent.switching?.() || (!sessionId && startAgain) || queue.some((m) => m.pane))) {
+    if (clears()) return void emit({ t: "notice", text: sessionId ? BUSY : NOT_STARTED });
     queue.push(msg);
-    if (!sessionId) startSession();
+    if (!sessionId) {
+      startSession();
+      emit({ t: "working", working: busy() });
+      report();
+    }
     return;
   }
   if (clearing) await clearing;
   if (!sessionId) return;
-  if (clears) {
+  if (clears()) {
     if (busy() || asking() || saving) return void emit({ t: "notice", text: BUSY });
     clearing = new Promise((resolve) => (clearEnded = resolve));
     return clear(msg.text);
@@ -485,7 +492,7 @@ async function prompt(msg) {
     saving--;
   }
   if (msg.text) blocks.push({ type: "text", text: msg.text });
-  if (!blocks.length) return void drain(); // a typed /clear may have waited for it
+  if (!blocks.length) return void settle(); // nothing to send, and what waited for it goes on
   emit({ t: "user", text: msg.text ?? "", images: shown });
   unsaid = null;
   working++;
@@ -512,10 +519,7 @@ async function prompt(msg) {
     emit({ t: "working", working: busy() });
     if (failed && !working) unsaid = failed;
     // Messages that came in during the turn go next, without an idle in between.
-    if (!drain()) {
-      if (unsaid && !busy()) reportFailure();
-      else report();
-    }
+    settle();
   }
 }
 
@@ -539,7 +543,7 @@ function cancel() {
     questions.delete(key);
     emit({ t: "question_done", id: key, action: "cancel" });
   }
-  report();
+  settle(); // typed text may have waited for a request that no turn's end follows
 }
 
 async function onClientMessage(ws, msg) {
@@ -554,7 +558,7 @@ async function onClientMessage(ws, msg) {
       permissions.delete(key);
       agent.permit(key, msg.optionId);
       emit({ t: "permit_done", id: key, optionId: msg.optionId ?? null });
-      answeredRequest();
+      settle();
       return;
     }
     // An answer to a question: accept with the form's content, decline (Skip) or cancel.
@@ -566,7 +570,7 @@ async function onClientMessage(ws, msg) {
       const content = action === "accept" && msg.content && typeof msg.content === "object" ? msg.content : undefined;
       agent.answer(key, action, content);
       emit({ t: "question_done", id: key, action, ...(content ? { content } : {}) });
-      answeredRequest();
+      settle();
       return;
     }
     case "mode":

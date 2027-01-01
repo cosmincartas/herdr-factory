@@ -133,8 +133,8 @@
  * @property {() => boolean} [switching]  (The SDK agent.) True while clear() runs. A message given meanwhile goes to the
  *   conversation that comes, so the bridge keeps a view's message in its queue until clear() has ended, and turns a
  *   view's /clear down.
- * @property {() => boolean} [workToCome]  (The SDK agent.) True while a work event is on its way to the bridge: typed text
- *   waits for what it says.
+ * @property {() => boolean} [workToCome]  (The SDK agent.) True while a work event is on its way to the bridge: typed text,
+ *   and hc's idle or error, wait for what it says.
  */
 
 export {};

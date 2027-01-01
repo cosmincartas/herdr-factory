@@ -952,6 +952,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
       // began it: that one is the session, and the end is said in it.
       const told = announce(death ?? (cli.gone ? failure?.message : undefined));
       for (const later of ahead) later();
+      // What was kept can ask something, which hc hears before the end: a work event behind it holds the end's word.
+      if (cli.gone) give({ t: "work", work: "none" });
       await told;
     },
 
