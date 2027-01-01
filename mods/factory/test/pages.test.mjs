@@ -18,8 +18,6 @@ const { join } = await import("../../../shared/runs/store.ts");
 const { Keyboard } = await import("../views/ui.ts");
 
 const VIEWS = new URL("../views/", import.meta.url);
-// The views that still take the screen; the list only gets shorter.
-const TO_MOVE = [];
 
 /** Whether a file imports main.ts, its type included, or takes the screen: as `view`, or typed `Factory`. */
 function takesScreen(name) {
@@ -28,7 +26,7 @@ function takesScreen(name) {
 }
 
 test("no view imports main.ts or takes the screen", () => {
-  assert.deepEqual(readdirSync(VIEWS).filter(takesScreen).sort(), TO_MOVE);
+  assert.deepEqual(readdirSync(VIEWS).filter(takesScreen), []);
 });
 
 test("the Configuration page without the screen: shown reads the gates, a switch saves one, forget drops the notes", async () => {

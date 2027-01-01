@@ -3,7 +3,7 @@
 
 import { div } from "gpui-kit";
 import type { Context, NativeElement } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { v_flex } from "gpui-base";
 import { checking } from "herdr";
 import { shown } from "../logic/issues.ts";
 import { record } from "../../../shared/runs/contract.ts";

@@ -2,8 +2,9 @@
 // factory run), the projects, and at its foot Connections (views/connections.ts)
 // and Configuration (views/configuration.ts); a project has the tabs Issues and Setup (views/setup.ts). The Factory button in the tab row (mods/factory-tabs)
 // opens it with mod.open, and From an issue… of New space (mods/issues) with { project: "here" }: on
-// the current space's project. The X and Escape close it; Escape first leaves a text field, the choice
-// list or the remove question, closes a run's details, or clears the search.
+// the current space's project. The X and Escape close it; Escape first closes a list above the Dashboard's
+// board, leaves a text field, the choice list or the remove question, closes a run's details, or clears the search.
+// Each page and dialog is a class of views/ with its own state, which gets from here only what it names.
 // The projects of other machines that have herdr-factory come after this computer's (data/machines.ts).
 // The Issues tab is in views/issue-tab.ts, and takes keys of its own. A dialog, Add a project (views/add-project.ts)
 // or Start work (views/start-work.ts), lies over the whole screen and takes the keys and Escape before

@@ -65,7 +65,9 @@ types/              Herdr's own types
 - A small mod stays flat: `main.ts`, `link.ts` if it handles links, and maybe one more file.
 - Herdr runs `main`, `views/`, `data/` and `logic/` in QuickJS, without Node. Only `helper/` runs in Node.
 - A page gets the callbacks and data it needs, never the whole screen. `RunDetail` in `shared/runs/detail.ts` is
-  the example.
+  the example. In `mods/factory` every page and dialog is a class in `views/`: `main.ts` builds it with one object
+  (`Deps`, typed in its file), and it owns its state, scroll positions, keys and text fields, which the screen's one
+  `Keyboard` (`views/ui.ts`) makes. `test/pages.test.mjs` fails when a view imports `main.ts` or takes the screen.
 - Code moves to `shared/` when a second mod uses it, not before.
 - `herdr` gets no wrapper: tests replace it at import.
 - A type lives in the file that owns it, and isn't exported when only that file uses it. What a helper and a view exchange,
