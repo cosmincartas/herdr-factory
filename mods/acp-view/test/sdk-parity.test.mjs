@@ -486,6 +486,32 @@ both("F25: after a stop, a request that serves no stopped prompt is shown and as
   assert.deepEqual(ends(view), ["cancelled"]);
 });
 
+// A Stop between a turn's result and the idle that trails it: that idle is owed, and the next run is new work.
+const run = system("session_state_changed", { state: "running" });
+const interrupts = (w) => w.sdk.calls.filter((c) => c.called === "interrupt").length;
+for (const [what, stops] of [["a turn that ended well", 1], ["a stopped turn's result, for a second Stop", 2]]) {
+  both(`F25: after a Stop that overtakes the idle of ${what}, Claude Code's next run is shown and asked for`, async (t, kind) => {
+    const { w, view } = await session(t, kind);
+    const push = await turn(w, view, "one");
+    await w.sdk.frame(marker, run);
+    if (stops === 2) {
+      view.send({ t: "cancel" });
+      await w.sdk.called("interrupt");
+    }
+    await w.sdk.frame(stops === 2 ? aborted(push) : result(push));
+    await ended(view, 1);
+    view.send({ t: "cancel" });
+    await until(() => interrupts(w) === stops, "the Stop");
+    await w.sdk.frame(idle, run, requesting(), own());
+    const call = await ask(w, "toolu_own", "ls");
+    await settle(view);
+    assert.deepEqual(said(view), ["done"]);
+    view.send({ t: "permit", id: (await view.next("permission")).id, optionId: "allow-once" });
+    assert.equal((await call.returned).behavior, "allow");
+    assert.deepEqual(ends(view), [stops === 2 ? "cancelled" : "end_turn"]);
+  });
+}
+
 for (const [what, first, served] of [["that serves the stopped prompt", marker, (push) => [push.uuid]], ["of a Claude Code without the marker", system("init", { capabilities: [] }), () => []]]) {
   both(`F25: after a stop, a request ${what} stays dropped and denied`, async (t, kind) => {
     const { w, view, push } = await stopped(t, kind, first);

@@ -60,7 +60,8 @@ export function createTurns() {
   // From a stop until a message sent since is taken up, or Claude Code's own new work: what comes is the stopped work's.
   let window = false;
   const stoppedPrompts = new Set(); // what the stops of this window cancelled
-  let busy = false; // a stop came while Claude Code worked, and neither a result nor an idle has come since
+  // A stop came while Claude Code worked, and no result, no idle and no run after an idle has come since.
+  let busy = false;
   let marked = false; // Claude Code says which prompts each model request serves
   let state = null;
 
@@ -204,6 +205,8 @@ export function createTurns() {
         state = msg.state;
         // A new run proves that every earlier idle has come.
         if (msg.state === "running" && before !== "running") owed = 0;
+        // After an idle it is a new run: what worked at the stop is over, though that idle was owed to a result before.
+        if (msg.state === "running" && before === "idle") busy = false;
         if (msg.state !== "idle") return [];
         if (owed > 0) {
           owed--;

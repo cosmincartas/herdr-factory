@@ -323,6 +323,45 @@ test("a request is not new work while the stopped work may still run", () => {
   assert.equal(own.dropping(), false);
 });
 
+test("a run that follows an idle seen after the Stop is new work, though that idle was owed to the result before", () => {
+  // A result, then a Stop ahead of the idle that trails it.
+  const overtaken = () => {
+    const turns = active("a");
+    turns.frame(marked);
+    turns.frame(running);
+    turns.frame(result("a"));
+    turns.stop();
+    return turns;
+  };
+  const silent = (turns) => {
+    turns.frame(requesting());
+    return turns.dropping();
+  };
+  const next = overtaken();
+  next.frame(idle);
+  assert.equal(silent(next), true); // the owed idle alone can trail into other work
+  next.frame(running);
+  assert.equal(silent(next), false);
+
+  // A Stop in that new run: what it stops stays silent, also after a wait for an answer, until it is over.
+  const again = overtaken();
+  again.frame(idle);
+  again.frame(running);
+  again.stop();
+  assert.equal(silent(again), true);
+  again.frame({ ...running, state: "requires_action" });
+  again.frame(running);
+  assert.equal(silent(again), true);
+  again.frame(idle);
+  assert.equal(silent(again), false);
+
+  // A wait for an answer is no new run.
+  const waited = overtaken();
+  waited.frame({ ...running, state: "requires_action" });
+  waited.frame(running);
+  assert.equal(silent(waited), true);
+});
+
 test("a request that serves a prompt sent since the stop is not work of Claude Code's own: its echo takes it up", () => {
   const turns = stoppedTurn();
   turns.add("b");
