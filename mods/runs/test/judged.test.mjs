@@ -9,7 +9,11 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { append } from "../helper/log.ts";
 import { loadRunbooks } from "../helper/runbooks.ts";
-import { answer, gate, listRuns, questionAnswer, report, runStages, stageWords, start, stop } from "../helper/runs.ts";
+import { answer, questionAnswer } from "../helper/answers.ts";
+import { gate } from "../helper/reviews.ts";
+import { listRuns, report, runStages } from "../helper/state.ts";
+import { start, stop } from "../helper/lifecycle.ts";
+import { stageWords } from "../helper/runs.ts";
 import { ISSUE, flowing, git, world } from "./flowing.mjs";
 
 const STAGES = ["prepare", "scope", "design", "build", "review", "verify", "deliver"];
@@ -212,7 +216,7 @@ test("start: run.json keeps the flow of the runbook as it was", async (t) => {
   const w = await world(t), copy = join(w.dir, "copy");
   await cp(new URL("../helper", import.meta.url), join(copy, "mods/runs/helper"), { recursive: true });
   for (const part of ["mods/runs/brief", "skills/runbooks"]) await cp(new URL(`../../../${part}`, import.meta.url), join(copy, part), { recursive: true });
-  const theirs = await import(pathToFileURL(join(copy, "mods/runs/helper/runs.ts")));
+  const theirs = Object.assign({}, ...await Promise.all(["lifecycle", "state"].map((name) => import(pathToFileURL(join(copy, `mods/runs/helper/${name}.ts`))))));
   const { id } = await theirs.start({ key: ISSUE.key, runbook: "feature", root: w.repo }, w.deps), book = join(copy, "skills/runbooks/feature.md");
   await writeFile(book, (await readFile(book, "utf8")).replace(/^(needs|optional|retry|evidence):.*\n/gm, ""));
   const feature = (await loadRunbooks()).find((r) => r.name === "feature");

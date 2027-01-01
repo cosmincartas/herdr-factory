@@ -1,7 +1,7 @@
 // node --test mods/runs/test/*.test.mjs   Real git in temp folders; no Herdr, hc or agents.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as helper from "../helper/runs.ts";
+import * as helper from "../helper/lifecycle.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
@@ -10,7 +10,11 @@ import { join } from "node:path";
 import { append } from "../helper/log.ts";
 import { addWorktree, exec } from "../helper/repos.ts";
 import { brief, loadRunbooks, parseRunbook, suggest } from "../helper/runbooks.ts";
-import { answer, finishWords, fold, gate, gateAnswer, launch, listRuns, paths, projectOptions, report, review, runReviews, runDiff, runStages, runTexts, slug, start, startWords, stop } from "../helper/runs.ts";
+import { fold, listRuns, paths, report, runReviews, runDiff, runStages, runTexts } from "../helper/state.ts";
+import { answer } from "../helper/answers.ts";
+import { gate, gateAnswer, review } from "../helper/reviews.ts";
+import { launch, projectOptions, slug, start, stop } from "../helper/lifecycle.ts";
+import { finishWords, startWords } from "../helper/runs.ts";
 import { condition, duration, word } from "../../../shared/runs/state.ts";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -932,7 +936,7 @@ test("show: a viewer in the run's open space, else in a space of its own; none f
 
 test("start --no-view: nothing is opened, and the answer says what opens a viewer", async (t) => {
   const w = await world(t), asked = [];
-  const run = await start({ ...w.on, ...helper.startWords(["--no-view"]) }, { ...w.deps, open: async (_run, _argv, where) => { asked.push(where); return { terminal: "t1", space: null, detached: true }; } });
+  const run = await start({ ...w.on, ...startWords(["--no-view"]) }, { ...w.deps, open: async (_run, _argv, where) => { asked.push(where); return { terminal: "t1", space: null, detached: true }; } });
   assert.deepEqual([asked, run.viewer.folder, run.viewer.argv.slice(0, 2), run.viewer.argv.slice(3)], [[{ space: null, shown: false }], run.worktree, ["sh", "-c"], ["sh", run.id, "t1"]]);
   const hc = (state) => async () => ({ ok: true, out: JSON.stringify({ terminals: [{ address: "t1", state }] }) });
   assert.deepEqual(await helper.viewer(run.id, w.at, hc("live")), run.viewer);

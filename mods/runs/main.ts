@@ -8,7 +8,7 @@
 //   { run: id }          one run, in a pane that a start used to open beside its orchestrator
 //   { part: "list" }, or none    Past runs: every run, in a dialog. The Run tab and the Factory
 //                        (mods/factory) open it (views/list.ts; what is selected stays here)
-// helper/runs.ts keeps the runs and shared/runs/store.ts shares them with the sidebar and the tab row;
+// helper/state.ts keeps the runs and shared/runs/store.ts shares them with the sidebar and the tab row;
 // agents' live status comes from Herdr itself. logic/ has the rules of the views that draw nothing.
 
 import { View } from "gpui-kit";

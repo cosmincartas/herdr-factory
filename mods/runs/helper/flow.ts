@@ -9,7 +9,7 @@
 //            returns: { stage: n }, question: { id, answered } | null, answers: Map(id → { text, via, delivered, at }),
 //            review: { id, gate } | null (the unanswered one, whatever the view shows), revs: Map(gate → reports),
 //            used: Map(id → stage), checks: [{ key, command, code, signal, commit, moved, at, output }], stopped }
-//   view   what `fold` of runs.ts gives; read here: status, review, reviews, gates (those that are on)
+//   view   what `fold` of state.ts gives; read here: status, review, reviews, gates (those that are on)
 //   facts  { head, headTime (seconds), since, changed, files, adopted, docs: { file: { size, mentions: [id] } | null },
 //            results: [{ file, role, mtime } | { file, error }], error }; only `done` reads them
 //   move   the event as it would be written: { type: "stage", stage, state, text, exception } | { type: "gate", gate }

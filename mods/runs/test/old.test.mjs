@@ -7,7 +7,8 @@ import { execFileSync } from "node:child_process";
 import { appendFile, cp, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { instructions, listRuns, paths, report, runReviews, runStages, runTexts, stop } from "../helper/runs.ts";
+import { instructions, listRuns, paths, report, runReviews, runStages, runTexts } from "../helper/state.ts";
+import { stop } from "../helper/lifecycle.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures/old-runs"), RUNS = ["going", "stopped", "first"];
 const KINDS = ["answer", "check", "finish", "gate", "launched", "note", "review", "stage", "stop"];
