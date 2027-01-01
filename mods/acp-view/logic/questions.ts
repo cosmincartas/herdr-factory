@@ -9,20 +9,37 @@
 // too. An option's `_meta["_claude/askUserQuestionOption"].preview` is Markdown
 // the tool attaches to that option.
 
+import type { FormChoices, FormField, FormSchema, QuestionDone } from "../../../shared/acp/contract.ts";
+
 const PREVIEW_KEY = "_claude/askUserQuestionOption";
 
-// [{ key, kind: "single"|"multi"|"text"|"number"|"integer"|"boolean", title,
-//    description, required, options: [{ value, label, description, preview }],
-//    other: { key, title, description } | null, default }]
-export function formFields(schema) {
+/** A choice of a select. */
+type Option = { value: unknown; label: string; description: string | null; preview: string | null };
+/** A field the view draws. */
+export type Field = {
+  key: string;
+  kind: "single" | "multi" | "text" | "number" | "integer" | "boolean";
+  title: string | null;
+  description: string | null | undefined;
+  required: boolean;
+  options: Option[];
+  other: { key: string; title: string; description: string | null | undefined } | null;
+  default: unknown;
+};
+/** The picks by field key: a value, or an array for multi. */
+export type Picks = Record<string, unknown>;
+/** How a question was answered. */
+export type FieldsAnswer = { action: QuestionDone["action"]; content?: Record<string, unknown> | null };
+
+export function formFields(schema: FormSchema | null | undefined) {
   const props = schema?.properties ?? {};
   const required = new Set(schema?.required ?? []);
-  const fields = [];
-  const companions = new Set();
+  const fields: Field[] = [];
+  const companions = new Set<string>();
   for (const [key, p] of Object.entries(props)) {
     if (!p || typeof p !== "object") continue;
     const options = selectOptions(p);
-    let kind;
+    let kind: Field["kind"];
     if (p.type === "array") kind = "multi";
     else if (options) kind = "single";
     else if (p.type === "boolean") kind = "boolean";
@@ -41,8 +58,8 @@ export function formFields(schema) {
   return fields.filter((f) => !companions.has(f.key));
 }
 
-function selectOptions(p) {
-  const src = p.type === "array" ? p.items ?? {} : p;
+function selectOptions(p: FormField): Option[] | null {
+  const src: FormChoices = p.type === "array" ? p.items ?? {} : p;
   const titled = src.oneOf ?? src.anyOf;
   if (Array.isArray(titled)) {
     return titled.filter((o) => o && o.const !== undefined).map((o) => ({
@@ -60,8 +77,8 @@ function selectOptions(p) {
 }
 
 // The starting answer state: picks by field key (a value, or an array for multi).
-export function initialPicks(fields) {
-  const picks = {};
+export function initialPicks(fields: Field[]) {
+  const picks: Picks = {};
   for (const f of fields) {
     if (f.kind === "multi") picks[f.key] = Array.isArray(f.default) ? [...f.default] : [];
     else if (f.kind === "boolean") picks[f.key] = typeof f.default === "boolean" ? f.default : false;
@@ -71,9 +88,9 @@ export function initialPicks(fields) {
 }
 
 // Picks a select option: single replaces, multi toggles.
-export function pick(picks, field, value) {
+export function pick(picks: Picks, field: Field, value: unknown) {
   if (field.kind === "multi") {
-    const cur = picks[field.key] ?? [];
+    const cur = (picks[field.key] ?? []) as unknown[];
     picks[field.key] = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value];
   } else if (field.kind === "single") {
     picks[field.key] = picks[field.key] === value ? undefined : value;
@@ -83,11 +100,11 @@ export function pick(picks, field, value) {
 }
 
 // The `content` of an accept: picks plus typed text (`texts[key]`), empty ones left out.
-export function formContent(fields, picks, texts) {
-  const out = {};
+export function formContent(fields: Field[], picks: Picks, texts: Record<string, string>) {
+  const out: Record<string, unknown> = {};
   for (const f of fields) {
     const v = picks[f.key];
-    if (f.kind === "multi") { if (v?.length) out[f.key] = v; }
+    if (f.kind === "multi") { if ((v as unknown[] | undefined)?.length) out[f.key] = v; }
     else if (f.kind === "single") { if (v !== undefined && v !== null) out[f.key] = v; }
     else if (f.kind === "boolean") out[f.key] = Boolean(v);
     else {
@@ -108,20 +125,20 @@ export function formContent(fields, picks, texts) {
 }
 
 // Required fields still without an answer (their titles), for a hint by Submit.
-export function missing(fields, content) {
+export function missing(fields: Field[], content: Record<string, unknown>) {
   return fields.filter((f) => f.required && content[f.key] === undefined && !(f.other && content[f.other.key])).map((f) => f.title ?? f.key);
 }
 
 // One line per answered field, for the transcript card once it's answered.
-export function answerLines(fields, answer) {
+export function answerLines(fields: Field[], answer: FieldsAnswer | null | undefined) {
   if (!answer) return [];
   if (answer.action !== "accept") return [{ title: null, text: answer.action === "decline" ? "Skipped" : "Cancelled" }];
-  const c = answer.content ?? {};
-  const lines = [];
+  const c: Record<string, unknown> = answer.content ?? {};
+  const lines: { title: string; text: string }[] = [];
   for (const f of fields) {
-    const label = (v) => f.options.find((o) => o.value === v)?.label ?? String(v);
+    const label = (v: unknown) => f.options.find((o) => o.value === v)?.label ?? String(v);
     const v = c[f.key];
-    const parts = [];
+    const parts: string[] = [];
     if (Array.isArray(v)) parts.push(v.map(label).join(", "));
     else if (v !== undefined) parts.push(f.kind === "boolean" ? (v ? "Yes" : "No") : label(v));
     if (f.other && c[f.other.key]) parts.push(`“${c[f.other.key]}”`);

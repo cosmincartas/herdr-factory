@@ -3,26 +3,66 @@
 // The bridge runs in an hc terminal (`hc run --bg`), labeled with this pane's
 // space and tab, so Herdr gives it a pane there and lists it in the Agents
 // sidebar. That terminal is the session's hc address: agents Claude starts
-// with `hc run` are its children and report to it (see bridge/terminal.mjs).
+// with `hc run` are its children and report to it (see bridge/terminal.ts).
 // Its info file holds { pid, port, token }; the mod keeps that file's path in
 // its store, so a reload or an app restart finds the running bridge again.
 //
 // The bridge, and so Claude, runs on the machine of the pane's space. Herdr draws
-// a mod where the window is, so for another machine a relay here (bridge/relay.mjs)
+// a mod where the window is, so for another machine a relay here (bridge/relay.ts)
 // passes the WebSocket on to the bridge over SSH. A machine that can't be reached
 // says nothing about its bridge: it is waited for, not replaced.
 
 import { WebSocket } from "websocket";
+import type { WebSocketSocket } from "websocket";
+import type { AsyncContext, Context } from "gpui-kit";
 import { exec, hc, appHome, home, readTextFile, spaces, terminals } from "herdr";
+import type { ExecResult } from "herdr";
 import { askPlace, bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
+import type { Place } from "../../shared/runs/machine.ts";
+import type { Store } from "./data/store.ts";
+import type { BridgeInfo, Closing, FromView, RelayInfo, ToView } from "../../shared/acp/contract.ts";
+
+/** Where a bridge or a relay listens, by its info file, or why a relay could not start. */
+type Info = { port?: number; token?: string; pid?: number; bridge?: string; error?: string; refused?: boolean };
+/** What runs a program, on the machine it is for. */
+type Run = (command: string, args: string[], options?: Parameters<typeof exec>[2]) => Promise<ExecResult>;
+/** Where things are on the bridge's machine; `path` for another one. */
+type Where = Pick<Place, "app" | "home"> & { path?: string };
+type State = "starting" | "live" | "error" | "ended";
+type LinkOptions = {
+  machine?: string | null; cwd?: string | null; pane?: string | null; tab?: string | null; detached?: boolean; store: Store;
+  resumeOf?: () => string | null; shouldStart?: () => boolean;
+  onEvent: (msg: ToView, cx: AsyncContext) => void; onState?: (state: State, cx: AsyncContext) => void;
+};
 
 const STATE = ".local/state/herdr-acp-view", BRIDGE = "mods/acp-view/bridge";
-const reason = (e) => String(e?.message ?? e ?? "failed").replace(/^Error: /, "");
+const reason = (e: unknown) => String((e as Error | null | undefined)?.message ?? e ?? "failed").replace(/^Error: /, "");
 
 export class Link {
+  declare store: Store;
+  declare machine: string | null;
+  declare cwd: string | null;
+  declare pane: string | null;
+  declare tab: string | null;
+  declare detached: boolean;
+  declare resumeOf: () => string | null;
+  declare shouldStart: () => boolean;
+  declare onEvent: LinkOptions["onEvent"];
+  declare onState: LinkOptions["onState"];
+  declare ws: WebSocketSocket | null;
+  declare addr: Info | null;
+  declare stopped: boolean;
+  declare state: State;
+  declare error: string | null;
+  declare refused: boolean;
+  declare info: string | null;
+  declare place: Where | null;
+  declare viewId: string | null;
+  declare leaving?: boolean;
+
   // onEvent(msg, cx) gets every message from the bridge.
   // resumeOf(): the ACP session id to load, or null; asked at each start.
-  // store: where the bridge's info file path is kept (see store.js).
+  // store: where the bridge's info file path is kept (see data/store.ts).
   // shouldStart(): false to stop instead of starting a new bridge when the
   // running one is gone.
   // machine: where the bridge runs; null is this computer.
@@ -32,7 +72,7 @@ export class Link {
   // detached: no pane. The terminal gets acp-view.space/acp-view.tab labels
   // instead of Herdr's, so Herdr leaves it alone and the herdr-factory
   // layout's agents list (factory-side) shows it under that tab.
-  constructor({ machine, cwd, pane, tab, detached, store, resumeOf, shouldStart, onEvent, onState }) {
+  constructor({ machine, cwd, pane, tab, detached, store, resumeOf, shouldStart, onEvent, onState }: LinkOptions) {
     this.store = store;
     this.machine = machine ?? null;
     this.cwd = cwd ?? null;
@@ -61,19 +101,19 @@ export class Link {
     }
   }
 
-  start(cx) {
+  start(cx: Context) {
     cx.spawn(async (cx) => this.loop(cx));
     return this;
   }
 
-  set(state, cx, error = null) {
+  set(state: State, cx: AsyncContext, error: string | null = null) {
     this.state = state;
     this.error = error;
     this.onState?.(state, cx);
     cx.notify();
   }
 
-  async loop(cx) {
+  async loop(cx: AsyncContext) {
     let backoff = 500;
     let fresh = 0;
     while (!this.stopped) {
@@ -102,7 +142,7 @@ export class Link {
           backoff = 500; // only now: a relay takes the connection before it has reached the bridge
           fresh = 0;
           let msg;
-          try { msg = JSON.parse(text); } catch { continue; }
+          try { msg = JSON.parse(text) as ToView; } catch { continue; }
           this.onEvent(msg, cx);
           cx.notify();
         }
@@ -111,7 +151,7 @@ export class Link {
         this.ws = null;
         // A dead bridge leaves its info file behind only after a crash.
         if (this.info && (await this.read(this.info).catch(() => "unknown")) === null) this.info = null;
-        this.refused = Boolean(e?.refused);
+        this.refused = Boolean((e as { refused?: boolean } | null | undefined)?.refused);
         this.set("error", cx, reason(e));
         // Trying on would fail the same way, and an SSH server may block a computer that keeps failing.
         if (this.refused) {
@@ -126,36 +166,36 @@ export class Link {
   }
 
   // Tries again after a refused login.
-  retry(cx) {
+  retry(cx: AsyncContext) {
     this.refused = false;
     this.set("starting", cx);
   }
 
-  dial(addr) {
-    return WebSocket.connect(`ws://127.0.0.1:${addr.port}/?token=${addr.token}&view=${encodeURIComponent(this.viewId)}`);
+  dial(addr: Info) {
+    return WebSocket.connect(`ws://127.0.0.1:${addr.port}/?token=${addr.token}&view=${encodeURIComponent(this.viewId as string)}`);
   }
 
   // --- the bridge's machine ---
 
   // Where things are there: { app, home }, and for another machine also { path }.
-  async where() {
+  async where(): Promise<Where> {
     return (this.place ??= this.machine ? await askPlace(exec, this.machine) : { app: appHome(), home: home() });
   }
 
   // Runs a program there. What starts it on another machine may lack its login shell's PATH.
-  async exec(command, args, options = {}) {
+  async exec(command: string, args: string[], options: Parameters<typeof exec>[2] = {}) {
     if (!this.machine) return exec(command, args, options);
     const { path } = await this.where();
     return exec("env", [`PATH=${path}`, command, ...args], { ...options, on: this.machine });
   }
 
   // Runs a script of bridge/ there.
-  async script(name, args) {
+  async script(name: string, args: string[]) {
     return this.exec("node", [`${(await this.where()).app}/${BRIDGE}/${name}`, ...args]);
   }
 
   // What an info file says, or null when its process is gone. Rejects when the machine doesn't answer.
-  async read(info, machine = this.machine) {
+  async read(info: string, machine: string | null = this.machine) {
     return readInfo(info, machine);
   }
 
@@ -173,7 +213,7 @@ export class Link {
     const { app, home, path } = await this.where();
     const id = newId();
     const info = `${home}/${STATE}/${id}.json`, log = `${home}/${STATE}/${id}.log`, dir = `${app}/${BRIDGE}`;
-    const node = await prepare((...a) => this.exec(...a), `${home}/${STATE}`, dir, this.machine);
+    const node = await prepare((...a: Parameters<Run>) => this.exec(...a), `${home}/${STATE}`, dir, this.machine);
 
     const cwd = this.cwd ?? home;
     const argv = [node, `${dir}/bridge.mjs`, "--cwd", cwd, "--app-home", app, "--info", info, "--log", log];
@@ -187,7 +227,7 @@ export class Link {
     const space = this.tab ? spaces().find((s) => s.tabs.some((t) => t.id === this.tab)) : null;
     const ns = this.detached ? "acp-view" : "herdr";
     if (space && (space.machine ?? null) === this.machine) {
-      const own = (x) => (this.machine ? bareOf(x) : x);
+      const own = (x: string | null) => (this.machine ? bareOf(x) : x);
       labels.push("--label", `${ns}.space=${own(space.id)}`, "--label", `${ns}.tab=${own(this.tab)}`);
     }
     const run = ["run", "--bg", "--json", "--no-parent", "--cwd", cwd, ...labels, "--"];
@@ -198,15 +238,15 @@ export class Link {
   }
 
   // The relay to the bridge of `info`: the one that runs, else a new one.
-  async relay(cx) {
+  async relay(cx: AsyncContext) {
     const kept = this.store.get("relay-info");
     const live = kept ? await this.read(kept, null) : null;
     if (live && live.bridge === this.info) return live;
     const state = `${home()}/${STATE}`, dir = `${appHome()}/${BRIDGE}`, id = newId();
-    const info = `${state}/relay-${id}.json`, log = `${state}/relay-${this.machine.replace(/[^\w.-]/g, "_")}.log`;
+    const info = `${state}/relay-${id}.json`, log = `${state}/relay-${(this.machine as string).replace(/[^\w.-]/g, "_")}.log`;
     const node = await prepare(exec, state, dir);
     const r = await hc(["run", "--bg", "--json", "--no-parent", "--label", `acp-view.relay=${this.machine}`, "--",
-      node, `${dir}/relay.mjs`, "--machine", this.machine, "--bridge", this.info, "--app-home", appHome(), "--info", info, "--log", log]);
+      node, `${dir}/relay.mjs`, "--machine", this.machine as string, "--bridge", this.info as string, "--app-home", appHome(), "--info", info, "--log", log]);
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "the relay did not start");
     let addr;
     try { addr = await this.waitFor(info, cx, null); }
@@ -215,7 +255,7 @@ export class Link {
     return addr;
   }
 
-  async waitFor(info, cx, machine = this.machine) {
+  async waitFor(info: string, cx: AsyncContext, machine: string | null = this.machine) {
     for (let i = 0; i < 150; i++) {
       const a = await this.read(info, machine);
       if (a?.error) throw Object.assign(new Error(a.error), { refused: a.refused });
@@ -225,7 +265,7 @@ export class Link {
     throw new Error(`the ${machine === this.machine ? "bridge" : "relay"} did not start in 30 s`);
   }
 
-  send(msg) {
+  send(msg: FromView) {
     if (!this.ws) return false;
     this.ws.write(JSON.stringify(msg)).catch(() => {});
     return true;
@@ -269,8 +309,8 @@ export class Link {
   }
 }
 
-async function sayClosing(ws) {
-  await ws.write(JSON.stringify({ t: "closing" }));
+async function sayClosing(ws: WebSocketSocket) {
+  await ws.write(JSON.stringify({ t: "closing" } satisfies Closing));
   await ws.close();
 }
 
@@ -278,7 +318,7 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 
 // Makes the state folder and the bridge's packages ready (bridge/packages.sh). `run`: exec, on the machine it is for.
 // → node's absolute path, for the detached start.
-async function prepare(run, state, dir, machine) {
+async function prepare(run: Run, state: string, dir: string, machine?: string | null) {
   const r = await run("sh", ["-c", [
     'mkdir -p "$1" || exit 1',
     'cd "$2" 2>/dev/null || exit 3',
@@ -293,17 +333,17 @@ async function prepare(run, state, dir, machine) {
   return node;
 }
 
-async function readInfo(info, machine) {
+async function readInfo(info: string, machine: string | null): Promise<Info | null> {
   const text = await readTextFile(info, { on: machine }).catch((e) => { if (machine) throw e; return null; });
-  let a = null;
-  try { a = JSON.parse(text); } catch {}
+  let a: Info | null = null;
+  try { a = JSON.parse(text as string) as BridgeInfo | RelayInfo; } catch {}
   if (!a || a.error) return a;
   const r = await exec("kill", ["-0", String(a.pid)], { on: machine }).catch((e) => { if (machine) throw e; return { code: 1 }; });
   return r.code === 0 ? a : null;
 }
 
 // Stops the bridge behind an info file, by pid, and waits up to 5 s for it to go.
-export async function stopBridge(info, machine = null) {
+export async function stopBridge(info: string, machine: string | null = null) {
   const gone = async () => !(await readInfo(info, machine).catch(() => null));
   const a = await readInfo(info, machine).catch(() => null);
   if (!a?.pid) return;

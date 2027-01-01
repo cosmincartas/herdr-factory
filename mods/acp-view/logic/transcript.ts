@@ -2,8 +2,52 @@
 // bridge events) into a list of transcript items the view draws.
 
 import { formFields } from "./questions.ts";
+import type { Field, FieldsAnswer } from "./questions.ts";
+import type {
+  Block, ChunkUpdate, Command, ConfigOption, PermissionOption, Session, SessionUpdate, ToolCall, ToolCallUpdate, ToolContent, ToView, TurnEnd, UsageUpdate, User,
+} from "../../../shared/acp/contract.ts";
+
+/** A choice of a select setting, and what stands in its options: a choice or a group of them. */
+type Choice = Partial<Extract<NonNullable<ConfigOption["options"]>[number], { value: unknown }>>;
+type ChoiceOrGroup = Choice & { options?: Choice[] };
+/** A picture that is a file below the app home. */
+type Picture = User["images"][number];
+// `uid`: set by push.
+/** A message of the person, of Claude, or its thoughts. */
+export type ChunkItem = { kind: "user" | "agent" | "thought"; uid?: number; messageId?: string | null; text: string; images: Picture[] };
+/** A tool call. It copies every key of its updates; ACP's `kind` is `toolKind` here. */
+export type ToolItem = Omit<ToolCall, "kind" | "content"> & {
+  kind: "tool"; uid?: number; toolKind?: string; content: ToolContent[];
+  /** A subagent's steps. */
+  children?: Item[];
+  [more: string]: unknown;
+};
+export type PermissionItem = { kind: "permission"; uid?: number; id: string; toolCall: ToolCall; options: PermissionOption[]; answer: string | null | undefined };
+export type QuestionItem = { kind: "question"; uid?: number; id: string; toolCallId: string | null; message: string; fields: Field[]; answer: FieldsAnswer | undefined };
+export type TurnItem = { kind: "turn"; uid?: number; ms: number | null; usage: TurnEnd["usage"]; reply: string; note: string | null };
+/** A notice from Claude Code. */
+export type BannerItem = { kind: "banner"; uid?: number; severity: string; title: string; description: string };
+export type TextItem = { kind: "notice" | "error"; uid?: number; text: string };
+export type Item = ChunkItem | ToolItem | PermissionItem | QuestionItem | TurnItem | BannerItem | TextItem;
 
 export class Transcript {
+  declare items: Item[];
+  declare uid: number;
+  declare tools: Map<string | undefined, ToolItem>;
+  declare perms: Map<string, PermissionItem>;
+  declare questions: Map<string, QuestionItem>;
+  declare session: Session | null;
+  declare mode: string | null;
+  declare config: ConfigOption[];
+  declare title: string | null;
+  declare usage: UsageUpdate | null;
+  declare cost: UsageUpdate["cost"] | null;
+  declare status: string | null;
+  declare commands: Command[];
+  declare plan: Extract<SessionUpdate, { sessionUpdate: "plan" }>["entries"] | null;
+  declare suggestion: string | null;
+  declare exited: boolean;
+
   constructor() {
     this.reset();
   }
@@ -29,14 +73,14 @@ export class Transcript {
 
   // Adds an item (to a subagent's list, or the transcript) with an id that stays
   // the same while it is shown, however the view groups the items.
-  push(item, list = this.items) {
+  push<T extends Item>(item: T, list: Item[] = this.items): T {
     item.uid = ++this.uid;
     list.push(item);
     return item;
   }
 
   // Where an update goes: the steps of the subagent that made it, else the transcript.
-  listOf(u) {
+  listOf(u: ChunkUpdate | ToolCallUpdate) {
     const parent = this.tools.get(u._meta?.claudeCode?.parentToolUseId);
     return parent ? (parent.children ??= []) : this.items;
   }
@@ -50,17 +94,17 @@ export class Transcript {
   // Claude's last reply since the person's last message, for the footer's Copy.
   lastReply() {
     for (let i = this.items.length - 1; i >= 0 && this.items[i].kind !== "user"; i--) {
-      if (this.items[i].kind === "agent" && this.items[i].text.trim()) return this.items[i].text.trim();
+      if (this.items[i].kind === "agent" && (this.items[i] as ChunkItem).text.trim()) return (this.items[i] as ChunkItem).text.trim();
     }
     return "";
   }
 
   // A select config option by category ("model", "thought_level"), with its
   // choices flattened (ACP lets an agent group them).
-  option(category) {
+  option(category: string) {
     const o = this.config.find((c) => c.category === category && c.type === "select");
     if (!o) return null;
-    const choices = (o.options ?? []).flatMap((x) => (Array.isArray(x.options) ? x.options : [x]));
+    const choices = (o.options ?? []).flatMap((x: ChoiceOrGroup): Choice[] => (Array.isArray(x.options) ? x.options : [x]));
     return { ...o, choices, current: choices.find((c) => c.value === o.currentValue) ?? null };
   }
 
@@ -75,7 +119,7 @@ export class Transcript {
     return null;
   }
 
-  apply(ev) {
+  apply(ev: ToView) {
     switch (ev.t) {
       case "status": this.status = ev.text; break;
       // /clear: the bridge goes on with a new session; its events follow.
@@ -93,7 +137,7 @@ export class Transcript {
         if (ev.update?.cost) this.cost = ev.update.cost;
         break;
       case "permission": {
-        const item = { kind: "permission", id: ev.id, toolCall: ev.toolCall ?? {}, options: ev.options ?? [], answer: undefined };
+        const item: PermissionItem = { kind: "permission", id: ev.id, toolCall: ev.toolCall ?? {}, options: ev.options ?? [], answer: undefined };
         this.perms.set(ev.id, item);
         this.push(item);
         break;
@@ -104,7 +148,7 @@ export class Transcript {
         break;
       }
       case "question": {
-        const item = { kind: "question", id: ev.id, toolCallId: ev.toolCallId ?? null, message: ev.message ?? "", fields: formFields(ev.schema), answer: undefined };
+        const item: QuestionItem = { kind: "question", id: ev.id, toolCallId: ev.toolCallId ?? null, message: ev.message ?? "", fields: formFields(ev.schema), answer: undefined };
         this.questions.set(ev.id, item);
         this.push(item);
         break;
@@ -129,7 +173,7 @@ export class Transcript {
     }
   }
 
-  update(u) {
+  update(u: SessionUpdate) {
     switch (u?.sessionUpdate) {
       case "user_message_chunk": return this.chunk("user", u);
       case "agent_message_chunk": return this.chunk("agent", u);
@@ -164,8 +208,8 @@ export class Transcript {
     }
   }
 
-  chunk(kind, u) {
-    const c = u.content ?? {};
+  chunk(kind: ChunkItem["kind"], u: ChunkUpdate) {
+    const c: Block | Record<string, never> = u.content ?? {};
     const id = u.messageId ?? null;
     const list = this.listOf(u);
     let last = list.at(-1);
@@ -180,11 +224,11 @@ export class Transcript {
   }
 }
 
-function stopText(reason) {
-  return {
+function stopText(reason: string) {
+  return ({
     cancelled: "Stopped.",
     max_tokens: "Stopped: the reply hit the token limit.",
     max_turn_requests: "Stopped: too many steps in one turn.",
     refusal: "Claude declined to continue.",
-  }[reason] ?? `Stopped (${reason}).`;
+  } as Record<string, string>)[reason] ?? `Stopped (${reason}).`;
 }

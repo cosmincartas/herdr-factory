@@ -21,13 +21,15 @@
 // Claude and its bridge run on the machine of the pane's space, in `cwd` there
 // (null: its home folder); this code always runs in the window that shows the pane.
 //
-// The bridge runs in an hc terminal with a pane in this tab (link.js), so the
+// The bridge runs in an hc terminal with a pane in this tab (link.ts), so the
 // session is an hc agent: it is in the Agents sidebar, and agents Claude starts
 // with `hc run` are its sub-agents and report to it. The header shows its address.
 //
 // Key:  keys.json  "ctrl-shift-a": "mod.open:acp-view"
 
 import { View, div, image } from "gpui-kit";
+import type { AsyncContext, ClickEvent, Color, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
+import type { EditorState as Code, ScrollHandle as Scroll, TextareaState as Textbox, TextViewElement } from "gpui-base";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, ScrollHandle, Popover } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.ts";
@@ -38,6 +40,24 @@ import { segments, hashKey, fence, diffRanges, editorLanguage } from "./logic/se
 import { slashMatches, completion, commandRanges, kindLabel } from "./logic/slash.ts";
 import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "./logic/groups.ts";
 import { initialPicks, pick, formContent, missing, answerLines } from "./logic/questions.ts";
+import type { Theme } from "../../shared/runs/ui.ts";
+import type { Segment } from "./logic/segments.ts";
+import type { Group, Row } from "./logic/groups.ts";
+import type { Field, Picks } from "./logic/questions.ts";
+import type { BannerItem, ChunkItem, PermissionItem, QuestionItem, ToolItem, TurnItem } from "./logic/transcript.ts";
+import type { Answer, Block, Command, ListedSession, Render, ToView } from "../../shared/acp/contract.ts";
+
+/** A picture asked for with `render`, and its `asset` once it is there. */
+type Asset = { state: "pending" | "ok" | "error"; path?: string; width?: number; height?: number; error?: string };
+/** What a code block's editor is made from. */
+type Wanted = { src: string; lang: string; look: string };
+/** The Sessions list while it is open. */
+type Picker = { state: "loading" | "ok" | "error"; list?: ListedSession[]; error?: string };
+/** The open question's answers in progress. */
+type Ask = { id: string; picks: Picks; inputs: Map<string, Textbox>; active: number; error: string | null };
+/** A segment of HTML or Mermaid, and one of code. */
+type Drawn = Extract<Segment, { kind: "mermaid" | "html" }>;
+type Fenced = Extract<Segment, { kind: "code" }>;
 
 const SLASH_KEYS = [
   ["up", "acp_slash_up"], ["ctrl-p", "acp_slash_up"],
@@ -46,7 +66,7 @@ const SLASH_KEYS = [
 ];
 const PLACEHOLDER = "Message Claude — Enter to send, Shift+Enter for a new line, paste or drop images to attach";
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-const KIND = { read: "≡", edit: "✎", delete: "⌫", move: "⇄", search: "⌕", execute: "❯", think: "◌", fetch: "⇣", switch_mode: "⇆", other: "◇" };
+const KIND: Record<string, string> = { read: "≡", edit: "✎", delete: "⌫", move: "⇄", search: "⌕", execute: "❯", think: "◌", fetch: "⇣", switch_mode: "⇆", other: "◇" };
 const MAX_TOOL_TEXT = 6000;
 // Sizes the header's Aa chip goes through, for Claude's replies and your messages
 // (shared by every ACP pane). Interface text keeps its own sizes, 12 at least.
@@ -57,7 +77,40 @@ const CLEAR = "#00000000";
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 export default class AcpView extends View {
-  init(_props, cx) {
+  // declare: a field is a property only once it is assigned (init, mostly)
+  declare launcher: boolean;
+  declare store: Store;
+  declare transcript: Transcript;
+  declare assets: Map<string, Asset>;
+  declare codes: Map<string, Wanted & { state: Code }>;
+  declare codesSeen: Set<string>;
+  declare codesWanted: Map<string, Wanted>;
+  declare toggled: Set<string>;
+  declare attachments: string[];
+  declare pasting: Promise<void> | null;
+  declare follow: boolean;
+  declare working: number;
+  declare size: { width: number; height: number } | null;
+  declare busy: boolean;
+  declare picker: Picker | null;
+  declare menu: string | null;
+  declare scroll: Scroll;
+  declare focus: FocusHandle;
+  declare slashIndex: number;
+  declare slashClosed: string | null;
+  declare slashScroll: Scroll;
+  declare marked: string;
+  declare ask: Ask | null;
+  declare askFocus: FocusHandle;
+  declare tab: string | null;
+  declare cwd: string | null;
+  declare input: Textbox;
+  declare link?: Link;
+  declare terminal?: string | null;
+  declare recorded?: string | null;
+  declare copied?: string | number | null;
+
+  init(_props: unknown, cx: AsyncContext) {
     const p = props() ?? {};
     if (p.overlay && !p.id) {
       this.launcher = true;
@@ -138,7 +191,8 @@ export default class AcpView extends View {
 
     cx.spawn(async (cx) => {
       for (;;) {
-        const c = await nextCommand();
+        // Herdr's types have a command as a string only.
+        const c = await nextCommand() as string & { name?: string };
         if (c === "focus" || c?.name === "focus") this.input.focus();
         if (c?.name === "stop" || c === "stop") this.cancel();
         cx.notify();
@@ -155,8 +209,8 @@ export default class AcpView extends View {
   // pane is an acp-view pane (a started one also has its bridge's pane there)
   // and that no other ACP pane has claimed. Prefer the focused one; with several
   // and none focused, wait for them to settle. After 5 s, start without labels.
-  adoptTab(cx, tries = 50) {
-    const claimed = shared("acp-view.tabs") ?? {};
+  adoptTab(cx: AsyncContext, tries = 50) {
+    const claimed = (shared("acp-view.tabs") ?? {}) as Record<string, unknown>;
     const byTab = new Map();
     for (const x of panes()) byTab.set(x.tab, [...(byTab.get(x.tab) ?? []), x]);
     const free = [...byTab].filter(([tab, ps]) => ps.length === 1 && ps[0].mod === "acp-view" && !(tab in claimed)).map(([tab]) => tab);
@@ -175,10 +229,10 @@ export default class AcpView extends View {
   // Which tab each ACP pane uses, so a new pane doesn't take one already in use.
   claimTab() {
     if (!this.tab) return;
-    setShared("acp-view.tabs", { ...(shared("acp-view.tabs") ?? {}), [this.tab]: props()?.id ?? true });
+    setShared("acp-view.tabs", { ...((shared("acp-view.tabs") ?? {}) as Record<string, unknown>), [this.tab]: props()?.id ?? true });
   }
 
-  connect(cx) {
+  connect(cx: Context) {
     this.claimTab();
     const st = this.store;
     this.link = new Link({
@@ -203,7 +257,7 @@ export default class AcpView extends View {
   }
 
   // The launcher: a new ACP pane to the right of the focused pane, in its folder.
-  async openPane(own) {
+  async openPane(own: string) {
     try {
       // State from the old one-window-per-terminal version.
       if (shared("acp-view.state")) setShared("acp-view.state", null);
@@ -223,7 +277,7 @@ export default class AcpView extends View {
   // --- sessions --------------------------------------------------------------------
 
   // A new session (null) or an earlier one, in place of the current one.
-  switchTo(id, cx) {
+  switchTo(id: string | null, cx: Context) {
     if (this.busy) return;
     if (this.working) {
       notify({ title: "Claude is working", body: "Stop the turn first (or let it finish).", level: "warning" });
@@ -245,19 +299,19 @@ export default class AcpView extends View {
     });
   }
 
-  togglePicker(cx) {
+  togglePicker(cx: Context) {
     if (!this.link) return; // the tab isn't known yet, nor the machine
     if (this.picker) { this.picker = null; cx.notify(); return; }
     this.picker = { state: "loading", list: [] };
     cx.notify();
     cx.spawn(async (cx) => {
-      const r = await this.link.script("sessions.mjs", [this.cwd ?? "", "40"]).catch((e) => ({ code: 1, stderr: String(e) }));
+      const r: { code: number; stdout?: string; stderr: string } = await this.link.script("sessions.mjs", [this.cwd ?? "", "40"]).catch((e) => ({ code: 1, stderr: String(e) }));
       if (!this.picker) return;
       try {
         if (r.code !== 0) throw new Error((r.stderr || "could not list sessions").trim());
-        this.picker = { state: "ok", list: JSON.parse(r.stdout) };
+        this.picker = { state: "ok", list: JSON.parse(r.stdout) as ListedSession[] };
       } catch (e) {
-        this.picker = { state: "error", error: String(e.message ?? e) };
+        this.picker = { state: "error", error: String((e as Error).message ?? e) };
       }
       cx.notify();
     });
@@ -266,7 +320,7 @@ export default class AcpView extends View {
   // A live Claude terminal of the session's machine that last ran it, or null.
   // `recorded`: its address there.
   // Turns taken there and here at once would split the session.
-  terminalOf(session, recorded) {
+  terminalOf(session: string | null | undefined, recorded: string | null | undefined) {
     if (!session || !recorded) return null;
     recorded = idOn(this.machine(), recorded);
     const live = terminals().some((t) => t.address === recorded && t.state === "live");
@@ -274,14 +328,14 @@ export default class AcpView extends View {
     return live && claude ? recorded : null;
   }
 
-  lookUpTerminal(session, cx) {
+  lookUpTerminal(session: string | null | undefined, cx: Context) {
     this.recorded = null;
     if (session) cx.spawn(async (cx) => { this.recorded = await recordedTerminal(session, this.machine()); cx.notify(); });
   }
 
   // --- events from the bridge ---------------------------------------------------
 
-  onEvent(msg, cx) {
+  onEvent(msg: ToView, cx: Context) {
     switch (msg.t) {
       case "hello":
         this.transcript.reset();
@@ -328,7 +382,7 @@ export default class AcpView extends View {
 
   // Herdr only alerts for agents it lists. When the bridge's terminal is one,
   // Herdr does it; else say it here when the person is looking at another tab.
-  attention(msg) {
+  attention(msg: ToView) {
     if (focused()?.tab === this.tab) return;
     if (this.terminal && agents().some((a) => a.address === this.terminal)) return;
     const title = this.transcript.title ?? "Claude (ACP)";
@@ -344,7 +398,7 @@ export default class AcpView extends View {
 
   // --- actions --------------------------------------------------------------------
 
-  submit(cx) {
+  submit(cx: Context) {
     // An image still being pasted belongs to this message.
     if (this.pasting) {
       cx.spawn(async (cx) => { await this.pasting; this.submit(cx); });
@@ -372,7 +426,7 @@ export default class AcpView extends View {
     return tr.suggestion;
   }
 
-  takeSuggestion(cx) {
+  takeSuggestion(cx: Context) {
     const text = this.suggested();
     if (!text) return;
     this.input.set_value(text);
@@ -382,7 +436,7 @@ export default class AcpView extends View {
     cx.notify();
   }
 
-  copy(uid, text, cx) {
+  copy(uid: string | number, text: string, cx: Context) {
     cx.write_to_clipboard(text);
     this.copied = uid;
     cx.notify();
@@ -399,7 +453,7 @@ export default class AcpView extends View {
   // Enter (run) sends a command that takes no input, or one whose whole name
   // is typed already; otherwise, and on Tab or a click, the name goes in the
   // composer for its arguments to follow.
-  chooseSlash(c, run, cx) {
+  chooseSlash(c: Command, run: boolean, cx: Context) {
     if (run && (!c.input || this.input.value() === `/${c.name}`)) {
       this.input.set_value(`/${c.name}`);
       this.submit(cx);
@@ -422,7 +476,7 @@ export default class AcpView extends View {
     this.marked = text;
     const want = commandRanges(this.transcript.commands, text).filter((r) => /\s/.test(text[r.end] ?? ""));
     const have = this.input.tokens();
-    const same = (a, b) => a.start === b.start && a.end === b.end;
+    const same = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start === b.start && a.end === b.end;
     const stale = have.filter((h) => !want.some((r) => same(r, h.range)));
     const fresh = want.filter((r) => !have.some((h) => same(r, h.range)));
     if (!stale.length && !fresh.length) return;
@@ -439,7 +493,7 @@ export default class AcpView extends View {
   // These come in as actions (SLASH_KEYS), not key events: the textarea's own
   // bindings (move the cursor, indent, unselect) run before any on_key_down
   // above it, so a key handler on the composer never sees these keys.
-  slashAction(what, cx) {
+  slashAction(what: "up" | "down" | "complete" | "close", cx: Context) {
     const list = this.slashList();
     if (!list?.length) return;
     const sel = Math.min(this.slashIndex, list.length - 1);
@@ -452,7 +506,7 @@ export default class AcpView extends View {
     cx.notify();
   }
 
-  permit(id, optionId) {
+  permit(id: string, optionId: string) {
     this.link?.send({ t: "permit", id, optionId });
   }
 
@@ -460,7 +514,7 @@ export default class AcpView extends View {
 
   // Keeps this.ask on the question that is open (q, or null): a new one gets
   // fresh picks and text boxes and the keyboard; an answered one lets them go.
-  syncAsk(q) {
+  syncAsk(q: QuestionItem | null) {
     if (this.ask && this.ask.id === q?.id) return;
     const hadOne = Boolean(this.ask);
     for (const s of this.ask?.inputs.values() ?? []) s.release();
@@ -469,8 +523,8 @@ export default class AcpView extends View {
       if (hadOne) this.input.focus();
       return;
     }
-    const inputs = new Map();
-    const box = (key, placeholder) => {
+    const inputs = new Map<string, Textbox>();
+    const box = (key: string, placeholder: string) => {
       const s = TextareaState.new({ placeholder });
       s.set_auto_grow(1, 4);
       s.on("submit", (e, cx) => { if (!e?.shift) this.askEnter(cx); });
@@ -484,12 +538,12 @@ export default class AcpView extends View {
     this.askFocus.focus();
   }
 
-  answerAsk(action, cx) {
+  answerAsk(action: Answer["action"], cx: Context) {
     const q = this.transcript.pendingQuestion;
     const a = this.ask;
     if (!q || !a || a.id !== q.id) return;
     if (action === "accept") {
-      const texts = {};
+      const texts: Record<string, string> = {};
       for (const [k, s] of a.inputs) texts[k] = s.value();
       const content = formContent(q.fields, a.picks, texts);
       const miss = missing(q.fields, content);
@@ -506,7 +560,7 @@ export default class AcpView extends View {
   }
 
   // One question per tab. Switching tabs gives the keyboard back to the form.
-  askTab(i, cx) {
+  askTab(i: number, cx: Context) {
     const q = this.transcript.pendingQuestion;
     if (!this.ask || !q) return;
     this.ask.active = Math.max(0, Math.min(i, q.fields.length - 1));
@@ -515,7 +569,7 @@ export default class AcpView extends View {
   }
 
   // Enter: the next question's tab, or Submit on the last one.
-  askEnter(cx) {
+  askEnter(cx: Context) {
     const q = this.transcript.pendingQuestion;
     const a = this.ask;
     if (!q || !a) return;
@@ -524,12 +578,12 @@ export default class AcpView extends View {
   }
 
   // Whether a question has an answer yet (a ✓ on its tab).
-  askAnswered(f) {
+  askAnswered(f: Field) {
     const a = this.ask;
     const v = a.picks[f.key];
-    const typed = (key) => Boolean(a.inputs.get(key)?.value().trim());
+    const typed = (key: string) => Boolean(a.inputs.get(key)?.value().trim());
     if (f.other && typed(f.other.key)) return true;
-    if (f.kind === "multi") return Boolean(v?.length);
+    if (f.kind === "multi") return Boolean((v as unknown[] | undefined)?.length);
     if (f.kind === "single") return v !== undefined && v !== null;
     if (f.kind === "boolean") return true;
     return typed(f.key);
@@ -538,7 +592,7 @@ export default class AcpView extends View {
   // Keys while the form itself (not one of its text boxes) has the keyboard:
   // 1–9 pick in the shown question (one choice moves on to the next tab),
   // ←/→ switch tabs, Enter goes to the next tab or submits, Esc skips.
-  askKey(e, q, cx) {
+  askKey(e: KeyEvent, q: QuestionItem, cx: Context) {
     const a = this.ask;
     if (!a || !this.askFocus.is_focused()) return;
     const k = e.keystroke;
@@ -566,7 +620,7 @@ export default class AcpView extends View {
 
   // Model and effort picks. The pane keeps them, so a new session (+ New, a
   // resumed one, a restarted bridge) runs with them too.
-  setConfig(configId, value) {
+  setConfig(configId: string, value: unknown) {
     if (!this.link?.send({ t: "config", configId, value })) return;
     this.store.set("config", { ...(this.store.get("config") ?? {}), [configId]: value });
   }
@@ -583,12 +637,12 @@ export default class AcpView extends View {
     }
   }
 
-  attach(paths) {
+  attach(paths: string[]) {
     for (const p of paths) if (/\.(png|jpe?g|gif|webp)$/i.test(p) && !this.attachments.includes(p)) this.attachments.push(p);
   }
 
   // The mod API reads only text from the clipboard, so a script saves the image to a file.
-  pasteImage(cx) {
+  pasteImage(cx: Context) {
     if (this.pasting) return;
     this.pasting = exec("sh", [`${appHome()}/mods/acp-view/clipboard-image.sh`], { timeout: 10000 })
       .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }))
@@ -600,7 +654,7 @@ export default class AcpView extends View {
     cx.spawn(async (cx) => { await this.pasting; cx.notify(); });
   }
 
-  asset(key, request) {
+  asset(key: string, request: Pick<Render, "kind" | "src" | "colors">) {
     let a = this.assets.get(key);
     if (!a) {
       a = { state: "pending" };
@@ -611,9 +665,10 @@ export default class AcpView extends View {
 
   // --- drawing ----------------------------------------------------------------------
 
-  render(cx) {
+  render(cx: Context) {
     if (this.launcher) return div();
-    const t = theme();
+    // Herdr's types have theme() as strings, gpui-kit's want a Color.
+    const t = theme() as Theme;
     const items = this.transcript.items;
     const clash = this.clash(t);
     this.codesSeen.clear();
@@ -648,7 +703,7 @@ export default class AcpView extends View {
   }
 
   // One row of the transcript, in a centered column of a readable width.
-  row(it, gap, t) {
+  row(it: Row, gap: number, t: Theme) {
     const wide = it.kind === "agent" // its segments pick their own width
       || (it.kind === "tool" && this.isOpen(it) && (it.children?.length || hasDiff(it)));
     return h_flex().id(`r-${it.uid}`).w_full().flex_shrink_0().justify_center().pt(gap)
@@ -661,7 +716,7 @@ export default class AcpView extends View {
     return machine ? `${machine}:${this.cwd ?? "~"}` : shortPath(this.cwd, null);
   }
 
-  header(t) {
+  header(t: Theme) {
     const tr = this.transcript;
     const state = this.busy ? "starting" : this.link?.state ?? "starting";
     const status = state === "error" ? this.link?.refused ? "Not connected" : "Reconnecting…"
@@ -686,19 +741,19 @@ export default class AcpView extends View {
   }
 
   // Under the message box: mode (colored by how much it lets Claude do), model, effort.
-  controls(t) {
+  controls(t: Theme) {
     const tr = this.transcript;
     const mode = (tr.session?.modes?.availableModes ?? []).find((m) => m.id === tr.mode);
     const menus = ["model", "thought_level"].map((cat) => this.configMenu(tr.option(cat), t)).filter(Boolean);
     if (!mode && !menus.length) return null;
     const color = mode && { acceptEdits: t.done, plan: t.accent, auto: t.working, bypassPermissions: t.blocked }[mode.id];
     return h_flex().id("controls").gap(6).flex_wrap().items_center()
-      .when(Boolean(mode), (el) => el.child(chip("mode", mode.name, t, () => this.cycleMode(), [mode.description, "Click for the next mode"].filter(Boolean).join(" · "), color)))
+      .when(Boolean(mode), (el) => el.child(chip("mode", mode.name, t, () => this.cycleMode(), [mode.description, "Click for the next mode"].filter(Boolean).join(" · "), color as Color)))
       .children(menus);
   }
 
   // A chip that opens a list of a config option's choices, upwards.
-  configMenu(o, t) {
+  configMenu(o: ReturnType<Transcript["option"]>, t: Theme) {
     if (!o || !o.choices.length) return null;
     const label = o.current?.name ?? o.currentValue;
     const open = this.menu === o.id;
@@ -714,13 +769,13 @@ export default class AcpView extends View {
             .on_click((_e, cx) => { this.menu = null; if (!on) this.setConfig(o.id, c.value); cx.notify(); })
             .child(h_flex().gap(8).items_center()
               .child(div().w(12).text_color(t.accent).child(on ? "✓" : ""))
-              .child(div().text_color(on ? t.accent : t.foreground).child(c.name ?? c.value)))
+              .child(div().text_color(on ? t.accent : t.foreground).child(c.name ?? c.value as string)))
             .when(Boolean(c.description), (el) => el.child(div().pl(20).text_size(12).text_color(t.muted).child(c.description)));
         })));
   }
 
   // Earlier Claude Code sessions in this folder, newest first.
-  sessions(t) {
+  sessions(t: Theme) {
     const pk = this.picker;
     const current = this.store.get("session") ?? this.transcript.session?.sessionId;
     const box = v_flex().id("sessions").w_full().gap(2)
@@ -740,13 +795,13 @@ export default class AcpView extends View {
   }
 
   // Shown when this pane's session is also open in a live Claude terminal.
-  clash(t) {
+  clash(t: Theme) {
     const rec = this.terminalOf(this.transcript.session?.sessionId, this.recorded);
     if (!rec) return null;
     return band("clash", `This session is also open in ${rec}: don't take turns in both, the conversation would split.`, t);
   }
 
-  empty(t) {
+  empty(t: Theme) {
     return v_flex().pt(40).gap(6).items_center().text_color(t.dim)
       .child(div().text_size(28).text_color(t.accent).child("✻"))
       .child(div().text_size(14).text_color(t.muted).child("Claude Code, rendered"))
@@ -754,7 +809,7 @@ export default class AcpView extends View {
   }
 
   // `nested`: a step inside a subagent's card, not a row of the transcript.
-  item(it, t, nested = false) {
+  item(it: Row, t: Theme, nested = false): Element {
     switch (it.kind) {
       case "user": return this.user(it, t);
       case "agent": return this.agent(it, t, nested);
@@ -771,7 +826,7 @@ export default class AcpView extends View {
     }
   }
 
-  user(it, t) {
+  user(it: ChunkItem, t: Theme) {
     const i = it.uid;
     return h_flex().id(`u-${i}`).justify_end().child(
       readable(v_flex()).max_w(this.columnWidth() * 0.85).px(12).py(8).gap(6).rounded(10).bg(t.raised).border_1().border_color(t.border)
@@ -779,24 +834,24 @@ export default class AcpView extends View {
         .children(it.images.map((a, j) => this.picture(`ui-${i}-${j}`, a, t, 240))));
   }
 
-  agent(it, t, nested) {
+  agent(it: ChunkItem, t: Theme, nested: boolean) {
     const i = it.uid;
     const col = prose().width;
-    const box = (el, w) => div().w_full().min_w(0).max_w(w > col ? WIDE : col).child(el);
+    const box = (el: Element, w: number) => div().w_full().min_w(0).max_w(w > col ? WIDE : col).child(el);
     return readable(v_flex()).id(`a-${i}`).gap(12).w_full().when(!nested, (el) => el.items_center())
       .children(segments(it.text).map((s, j) => box(this.segment(s, `${i}-${j}`, t), this.naturalWidth(s, t))))
       .children(it.images.map((a, j) => box(this.picture(`ai-${i}-${j}`, a, t), a.width ?? 0)));
   }
 
   // How wide a segment would like to be: a diagram's or a picture's own width, once known.
-  naturalWidth(s, t) {
+  naturalWidth(s: Segment, t: Theme) {
     if (s.kind === "mermaid" && s.closed) return (this.asset(...mermaidAsset(s, t)).width ?? 0) + 18;
     if (s.kind === "img") return this.asset(`f:${s.src}`, { kind: "file", src: s.src }).width ?? 0;
     return 0;
   }
 
   // Under each finished turn: how long it took, its tokens, and Copy for the reply.
-  turn(it, t) {
+  turn(it: TurnItem, t: Theme) {
     const tok = turnTokens(it.usage);
     const parts = [
       it.note,
@@ -814,8 +869,8 @@ export default class AcpView extends View {
   }
 
   // A notice from Claude Code: a hook's message, an MCP server that failed, a model fallback.
-  banner(it, t) {
-    const [mark, color] = { warning: ["!", t.working], error: ["✕", t.blocked], success: ["✓", t.done] }[it.severity] ?? ["i", t.accent];
+  banner(it: BannerItem, t: Theme) {
+    const [mark, color]: [string, Color] = ({ warning: ["!", t.working], error: ["✕", t.blocked], success: ["✓", t.done] } as Record<string, [string, Color]>)[it.severity] ?? ["i", t.accent];
     return h_flex().id(`b-${it.uid}`).w_full().px(10).py(6).gap(8).items_start().rounded(6).bg(t.surface).border_1().border_color(color).text_size(12)
       .child(div().w(10).flex_shrink_0().font_semibold().text_color(color).child(mark))
       .child(v_flex().flex_1().min_w(0).gap(2)
@@ -824,7 +879,7 @@ export default class AcpView extends View {
   }
 
   // `commands`: the ones to highlight where the text names them.
-  segment(s, id, t, commands = null) {
+  segment(s: Segment, id: string, t: Theme, commands: Command[] = null): Element {
     if (s.kind === "md") {
       const view = tinted(md(`md-${id}`, s.text), commandRanges(commands, s.text), t.accent);
       return s.indent ? div().w_full().pl(s.indent * 8).child(view) : view;
@@ -838,7 +893,7 @@ export default class AcpView extends View {
     if (s.kind === "html") return this.htmlBlock(s, id, t);
     if (s.kind === "code") return this.codeBlock(s, id, t);
     // mermaid
-    const box = (inner) => v_flex().id(`mm-${id}`).w_full().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).gap(4)
+    const box = (inner: Element) => v_flex().id(`mm-${id}`).w_full().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).gap(4)
       .child(div().text_size(12).text_color(t.dim).child("mermaid"))
       .child(inner);
     if (!s.closed) return box(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Drawing diagram…"));
@@ -854,7 +909,7 @@ export default class AcpView extends View {
   // so a finished block is a read-only editor; until makeCodes has made that
   // (one frame), and while the block is being written, it's plain text in the
   // same place. A diff is TextView's, with tinted lines.
-  codeBlock(s, id, t) {
+  codeBlock(s: Fenced, id: string, t: Theme) {
     const uid = `code-${id}`;
     if (/^(diff|patch)$/.test(s.lang)) return div().w_full().pl(s.indent * 8).child(diffText(uid, s.src, t));
     const copied = this.copied === uid;
@@ -881,7 +936,7 @@ export default class AcpView extends View {
 
   // The editor for a block, or null until there is one. States can't be made
   // while drawing, so a new block (or a new theme or size) asks for one here.
-  editor(uid, s, t) {
+  editor(uid: string, s: Fenced, t: Theme) {
     const look = [monoFont(), codeSize().size, t.foreground, t.muted, t.ansi1, t.ansi2, t.ansi3, t.ansi4, t.ansi5, t.ansi6].join();
     const have = this.codes.get(uid);
     this.codesSeen.add(uid);
@@ -890,7 +945,7 @@ export default class AcpView extends View {
   }
 
   // Makes the editors the last frame asked for, and lets go of those it didn't draw.
-  makeCodes(cx) {
+  makeCodes(cx: Context) {
     if (!this.codesWanted.size) return;
     const t = theme();
     for (const [uid, w] of this.codesWanted) {
@@ -914,10 +969,10 @@ export default class AcpView extends View {
   // ```html: drawn as native HTML text (structure, no CSS or scripts). Source
   // shows the code; Open shows the page with its CSS in the browser. While the
   // block is still being written it shows as code.
-  htmlBlock(s, id, t) {
+  htmlBlock(s: Drawn, id: string, t: Theme) {
     const key = `hs-${id}`;
     const source = !s.closed || this.toggled.has(key);
-    const btn = (bid, label, fn) => div().id(bid).px(6).h(18).rounded(4).flex().items_center()
+    const btn = (bid: string, label: string, fn: (e: ClickEvent, cx: Context) => void) => div().id(bid).px(6).h(18).rounded(4).flex().items_center()
       .text_size(12).text_color(t.dim).cursor_pointer().hover((e) => e.bg(t.hover).text_color(t.foreground))
       .on_click(fn).child(label);
     return v_flex().id(`ht-${id}`).w_full().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).gap(4)
@@ -932,7 +987,7 @@ export default class AcpView extends View {
   }
 
   // The block as a page in the browser: a content-named file next to the pictures.
-  async openHtml(src) {
+  async openHtml(src: string) {
     const page = /<html[\s>]/i.test(src) ? src : `<!doctype html>\n<meta charset="utf-8">\n${src}\n`;
     const path = `${appHome()}/mods/acp-view-assets/${hashKey(page)}.html`;
     await writeTextFile(path, page, null).catch(() => {}); // already there: same content
@@ -940,7 +995,7 @@ export default class AcpView extends View {
   }
 
   // A picture at its natural size (rendered at 2x for diagrams), shrunk to fit.
-  picture(id, a, t, maxW = this.maxWidth(), retina = false) {
+  picture(id: string, a: { path?: string; width?: number; height?: number }, t: Theme, maxW = this.maxWidth(), retina = false) {
     let w = a.width || 320, h = a.height || 240;
     if (retina) { w = w / 1; h = h / 1; }
     const scale = Math.min(1, maxW / w);
@@ -951,7 +1006,7 @@ export default class AcpView extends View {
       .child(image(a.path).size_full());
   }
 
-  thought(it, t) {
+  thought(it: ChunkItem, t: Theme) {
     const i = it.uid;
     const open = this.toggled.has(`th-${i}`);
     const first = it.text.trim().split("\n")[0] ?? "";
@@ -965,7 +1020,7 @@ export default class AcpView extends View {
   }
 
   // Reads and searches in a row, as one quiet line that opens to their cards.
-  group(g, t) {
+  group(g: Group, t: Theme) {
     const open = this.toggled.has(g.uid);
     const now = g.items.findLast(running);
     return v_flex().id(`g-${g.uid}`).w_full().gap(4)
@@ -980,7 +1035,7 @@ export default class AcpView extends View {
   }
 
   // A subagent's card: its steps nested inside, and what it is doing now while closed.
-  subagent(it, t) {
+  subagent(it: ToolItem, t: Theme) {
     const key = it.toolCallId;
     const open = this.toggled.has(key);
     // Its report, when it has one, is the card's body: the call's own result only points to it.
@@ -994,14 +1049,14 @@ export default class AcpView extends View {
         .child(div().flex_1().min_w(0).truncate().child(oneLine(now.title || "Working…")))))
       .when(open, (el) => el.child(v_flex().px(10).pb(10).pt(8).gap(8).border_t_1().border_color(t.border)
         .child(v_flex().pl(10).gap(6).border_l_2().border_color(t.accent).children(rows(inside).map((c) => this.item(c, t, true))))
-        .children(this.toolBody(report ?? it, it.uid, t))));
+        .children(this.toolBody((report ?? it) as ToolItem, it.uid, t))));
   }
 
   // A tool card's top line; a click opens or closes it. `extra` sits before the status mark.
-  toolHead(it, open, t, extra = null) {
+  toolHead(it: ToolItem, open: boolean, t: Theme, extra: Element = null) {
     const key = it.toolCallId;
     // Quiet unless it needs a look: running, or failed.
-    const color = { completed: t.dim, failed: t.blocked, in_progress: t.working, pending: t.dim }[it.status] ?? t.dim;
+    const color = ({ completed: t.dim, failed: t.blocked, in_progress: t.working, pending: t.dim } as Record<string, Color>)[it.status] ?? t.dim;
     const mark = it.status === "completed" ? "✓" : it.status === "failed" ? "✕" : null;
     return h_flex().id(`th-${key}`).h(open ? 30 : 26).px(10).gap(8).items_center().text_size(12.5).cursor_pointer()
       .text_color(open ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -1014,12 +1069,12 @@ export default class AcpView extends View {
   }
 
   // Cards start closed, except the ones with a diff.
-  isOpen(it) {
+  isOpen(it: ToolItem) {
     return (hasDiff(it) && !it.children?.length) !== this.toggled.has(it.toolCallId);
   }
 
   // Closed, it's one plain line; only an open one gets a card's frame.
-  tool(it, t) {
+  tool(it: ToolItem, t: Theme) {
     const open = this.isOpen(it);
     const stat = diffStat(it);
     const counts = stat && h_flex().flex_shrink_0().gap(5).text_size(12)
@@ -1030,9 +1085,9 @@ export default class AcpView extends View {
       .when(open, (el) => el.child(v_flex().px(10).pb(10).pt(8).gap(8).border_t_1().border_color(t.border).children(this.toolBody(it, it.uid, t))));
   }
 
-  toolBody(it, i, t) {
+  toolBody(it: ToolItem, i: number, t: Theme): Element[] {
     if (isReport(it)) return [readable(div()).child(md(`tr-${i}`, it.rawInput.message))];
-    const out = [];
+    const out: Element[] = [];
     const cmd = it.rawInput?.command;
     if (cmd) out.push(mono(`tc-${i}`, fence("sh", "$ " + cmd)));
     (it.content ?? []).forEach((c, j) => {
@@ -1040,7 +1095,7 @@ export default class AcpView extends View {
         out.push(div().text_size(12).text_color(t.muted).child(`${c.isNew ? "new file " : ""}${shortPath(c.path, this.cwd)}`));
         out.push(diffText(`td-${i}-${j}`, c.unified.replace(/^(---|\+\+\+) .*\n?/gm, ""), t));
       } else if (c.type === "content") {
-        const b = c.content ?? {};
+        const b: Block | Record<string, never> = c.content ?? {};
         if (b.type === "image" && b.path) out.push(this.picture(`tim-${i}-${j}`, b, t));
         else if (b.type === "text" && b.text?.trim()) out.push(mono(`tt-${i}-${j}`, fenced(b.text)));
       } else if (c.type === "terminal") {
@@ -1055,7 +1110,7 @@ export default class AcpView extends View {
     return out;
   }
 
-  permission(it, t) {
+  permission(it: PermissionItem, t: Theme) {
     const i = it.uid;
     const answered = it.answer !== undefined;
     const chosen = it.options.find((o) => o.optionId === it.answer);
@@ -1078,7 +1133,7 @@ export default class AcpView extends View {
   }
 
   // The transcript's record of a question: where to answer it, then what was answered.
-  question(it, t) {
+  question(it: QuestionItem, t: Theme) {
     const i = it.uid;
     const answered = it.answer !== undefined;
     const card = v_flex().id(`q-${i}`).w_full().p(12).gap(6).rounded(8).border_1().border_color(answered ? t.border : t.blocked).bg(t.surface)
@@ -1096,7 +1151,7 @@ export default class AcpView extends View {
   // questions get one tab each (✓ once answered); the shown one has its
   // options as rows (● one, ☑ several), an "Other" box, then Skip and
   // Back/Next or Submit.
-  askPanel(q, t) {
+  askPanel(q: QuestionItem, t: Theme) {
     const a = this.ask;
     const n = q.fields.length;
     const several = n > 1;
@@ -1134,15 +1189,15 @@ export default class AcpView extends View {
   }
 
   // One question: its header and text, then options, preview and text boxes.
-  askField(q, f, j, t) {
+  askField(q: QuestionItem, f: Field, j: number, t: Theme) {
     const a = this.ask;
     const several = q.fields.length > 1;
     const v = a.picks[f.key];
-    const on = (o) => (f.kind === "multi" ? (v ?? []).includes(o.value) : v === o.value);
-    const choose = (fn) => (_e, cx) => { a.error = null; fn(); this.askFocus.focus(); cx.notify(); };
+    const on = (o: Field["options"][number]) => (f.kind === "multi" ? ((v ?? []) as unknown[]).includes(o.value) : v === o.value);
+    const choose = (fn: () => void) => (_e: ClickEvent, cx: Context) => { a.error = null; fn(); this.askFocus.focus(); cx.notify(); };
     const picked = f.options.filter(on);
     const preview = picked.find((o) => o.preview)?.preview;
-    const textBox = (key) => div().id(`askx-${j}-${key}`).w_full().rounded(6).border_1().border_color(t.input).bg(t.background).px(8).py(4)
+    const textBox = (key: string) => div().id(`askx-${j}-${key}`).w_full().rounded(6).border_1().border_color(t.input).bg(t.background).px(8).py(4)
       .child(Textarea.new(a.inputs.get(key)).w_full().text_size(12.5).text_color(t.foreground));
     const question = several ? f.description : !f.options.length && f.kind !== "boolean" ? f.description : null;
     return v_flex().id(`askf-${q.id}-${j}`).gap(6)
@@ -1169,8 +1224,8 @@ export default class AcpView extends View {
 
   // The current plan, pinned above the message box: progress and the current
   // step on one line, every step when opened.
-  plan(entries, t) {
-    const mark = { completed: "✓", in_progress: "◐", pending: "○" };
+  plan(entries: Transcript["plan"], t: Theme) {
+    const mark: Record<string, string> = { completed: "✓", in_progress: "◐", pending: "○" };
     const open = this.toggled.has("plan");
     const done = entries.filter((e) => e.status === "completed").length;
     const all = done === entries.length;
@@ -1188,7 +1243,7 @@ export default class AcpView extends View {
           .child(div().flex_1().min_w(0).text_color(e.status === "completed" ? t.dim : t.foreground).child(e.content))))));
   }
 
-  composer(t) {
+  composer(t: Theme) {
     const live = this.link?.state === "live" && !this.transcript.exited;
     const pendingPerm = this.transcript.pendingPermission;
     const pendingQ = this.ask ? this.transcript.pendingQuestion : null;
@@ -1229,7 +1284,7 @@ export default class AcpView extends View {
   }
 
   // The session's slash commands that fit what is typed, above the composer.
-  slashPanel(list, t) {
+  slashPanel(list: Command[], t: Theme) {
     const sel = Math.min(this.slashIndex, list.length - 1);
     return v_flex().gap(4)
       .child(v_flex().id("slash").max_h(264).overflow_y_scrollbar().track_scroll(this.slashScroll)
@@ -1256,13 +1311,13 @@ export default class AcpView extends View {
 
 // --- helpers ---------------------------------------------------------------------------
 
-function md(id, text) {
+function md(id: string, text: string) {
   return TextView.markdown(id, text).selectable(true);
 }
 
 // What TextView.html can draw: the body's markup, without comments and the
 // elements that only mean something with CSS, scripts or a canvas.
-function htmlText(src) {
+function htmlText(src: string) {
   let s = src.replace(/<!--[\s\S]*?-->/g, "");
   const body = /<body[^>]*>([\s\S]*?)(?:<\/body>|$)/i.exec(s);
   if (body) s = body[1];
@@ -1275,22 +1330,22 @@ function htmlText(src) {
   return s.trim() || "<p><em>Nothing to show without CSS or scripts: use Open.</em></p>";
 }
 
-function fenced(text) {
+function fenced(text: string) {
   const s = text.length > MAX_TOOL_TEXT ? text.slice(0, MAX_TOOL_TEXT) + "\n…" : text;
   return fence("", s.replace(/\n+$/, ""));
 }
 
 // A title of several lines (a script, say) on the one line there is for it.
-const oneLine = (s) => s.replace(/\s+/g, " ").trim();
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-const hasDiff = (it) => (it.content ?? []).some((c) => c.type === "diff");
+const hasDiff = (it: ToolItem) => (it.content ?? []).some((c) => c.type === "diff");
 
-const monoFont = () => settings().font_family ?? "monospace";
+const monoFont = () => (settings().font_family as string | undefined) ?? "monospace";
 
 // The conversation's text: its size (the Aa chip), line height, and a column of
 // about 100 characters.
 function prose() {
-  const s = shared("acp-view.prose");
+  const s = shared("acp-view.prose") as number;
   const size = PROSE_SIZES.includes(s) ? s : 15;
   return { size, line: Math.round(size * 1.6), width: size * 48 };
 }
@@ -1303,50 +1358,50 @@ function codeSize() {
 // Sets an element's text up for reading. Herdr's own Geist has one weight, so
 // bold and italic look like the rest in it; fonts/ has the same face with both.
 // A layout's or the person's own ui_font is used as it is.
-function readable(el, size = prose().size) {
-  const own = settings().ui_font_family;
+function readable(el: Element, size = prose().size) {
+  const own = settings().ui_font_family as string | undefined;
   return el.text_size(size).line_height(`${Math.round(size * 1.6)}px`).font_family(!own || own === "Geist" ? "Geist Prose" : own);
 }
 
 // Code and output as Markdown. TextView draws code in a font of its own choice
 // (DejaVu Sans Mono on Linux), so fonts/ has that one for computers without it.
-function mono(id, text, view = md(id, text)) {
+function mono(id: string, text: string, view = md(id, text)) {
   return div().w_full().min_w(0).text_size(12.5).line_height("19px").child(view);
 }
 
 // A diff, with its added and removed lines tinted.
-function diffText(id, src, t) {
+function diffText(id: string, src: string, t: Theme) {
   const text = fence("diff", src);
   const ranges = diffRanges(text);
-  const of = (sign) => ranges.filter((r) => r.sign === sign);
+  const of = (sign: string) => ranges.filter((r) => r.sign === sign);
   return mono(id, text, tinted(tinted(md(id, text), of("+"), t.ansi2), of("-"), t.ansi1));
 }
 
 // A theme color thinned out to go behind text, or null for one that isn't plain hex.
-const wash = (color) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}33` : null);
+const wash = (color: Color): Color | null => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}33` : null);
 
 // A Markdown view with a color behind ranges of its source.
-function tinted(view, ranges, color) {
+function tinted(view: TextViewElement, ranges: { start: number; end: number }[], color: Color) {
   const bg = wash(color);
   if (bg) for (const r of ranges) view = view.highlight_range(r.start, r.end, bg);
   return view;
 }
 
-function mermaidAsset(s, t) {
+function mermaidAsset(s: Drawn, t: Theme): [string, Pick<Render, "kind" | "src" | "colors">] {
   const colors = mermaidColors(t);
   return [`m:${hashKey(s.src + JSON.stringify(colors))}`, { kind: "mermaid", src: s.src, colors }];
 }
 
 // A subagent's last step: what it reports back, as Markdown.
-const isReport = (it) => it.name === "SubagentHandback" && typeof it.rawInput?.message === "string";
+const isReport = (it: { kind: string; name?: unknown; rawInput?: ToolItem["rawInput"] }) => it.name === "SubagentHandback" && typeof it.rawInput?.message === "string";
 
-function toggle(set, key) {
+function toggle(set: Set<string>, key: string) {
   if (set.has(key)) set.delete(key);
   else set.add(key);
 }
 
 // `color` makes a chip stand out (the mode chip in Bypass, say).
-function chip(id, text, t, onClick, tip, color) {
+function chip(id: string, text: string, t: Theme, onClick: (e: ClickEvent, cx: Context) => void, tip?: string, color?: Color) {
   return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(color ?? t.border).bg(t.raised)
     .text_size(12).text_color(color ?? t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
     .when(Boolean(tip), (el) => el.tooltip(tip))
@@ -1354,13 +1409,13 @@ function chip(id, text, t, onClick, tip, color) {
 }
 
 // A thin bar filled to `part` (0 to 1).
-function meter(width, part, color, t) {
+function meter(width: number, part: number, color: Color, t: Theme) {
   return div().flex_shrink_0().w(width).h(4).rounded(2).bg(t.border).overflow_hidden()
     .child(div().h(4).rounded(2).bg(color).w(Math.round(width * Math.min(1, Math.max(0, part)))));
 }
 
 // How full the context window is; the numbers are in the tooltip.
-function contextMeter(used, size, t) {
+function contextMeter(used: number, size: number, t: Theme) {
   const part = used / size;
   const color = part >= 0.9 ? t.blocked : part >= 0.7 ? t.working : t.accent;
   return h_flex().id("context").gap(6).items_center().text_color(part >= 0.7 ? color : t.dim)
@@ -1370,13 +1425,13 @@ function contextMeter(used, size, t) {
 }
 
 // A chip's look without a click handler, for a Popover trigger (it owns the press).
-function chipFace(id, text, t, active) {
+function chipFace(id: string, text: string, t: Theme, active: boolean) {
   return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(t.border).bg(active ? t.hover : t.raised)
     .text_size(12).text_color(active ? t.foreground : t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
     .child(text);
 }
 
-function button(id, text, t, primary, onClick, disabled = false) {
+function button(id: string, text: string, t: Theme, primary: boolean, onClick: (e: ClickEvent, cx: Context) => void, disabled = false) {
   return h_flex().id(`btn-${id}`).h(34).px(14).items_center().rounded(8).text_size(12.5).font_medium()
     .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
     .border_1().border_color(primary ? t.solid : t.input)
@@ -1385,31 +1440,31 @@ function button(id, text, t, primary, onClick, disabled = false) {
     .child(text);
 }
 
-function mermaidColors(t) {
-  const c = (x) => (typeof x === "string" ? x.slice(0, 7) : undefined);
+function mermaidColors(t: Theme) {
+  const c = (x: string) => (typeof x === "string" ? x.slice(0, 7) : undefined);
   return { bg: c(t.surface), fg: c(t.foreground), line: c(t.muted), accent: c(t.accent), muted: c(t.dim), surface: c(t.raised), border: c(t.border) };
 }
 
 // The hc terminal whose `claude` last recorded this session (hooks/session-start.sh), or null.
-async function recordedTerminal(session, machine) {
+async function recordedTerminal(session: string, machine: string | null) {
   const find = 'cd "$HOME/.local/state/herdr-acp-view/terminals" 2>/dev/null && grep -l -F -- "$1" $(ls -t -- *.json 2>/dev/null) 2>/dev/null | head -n 1';
-  const r = await exec("sh", ["-c", find, "sh", session], { on: machine }).catch(() => null);
+  const r = await exec("sh", ["-c", find, "sh", session], { on: machine }).catch((): null => null);
   const name = r?.stdout.trim();
   return name ? name.replace(/\.json$/, "") : null;
 }
 
 // The tab of the props as this window names it. Another window that shows the same tab
 // (Herdr on that machine itself, say) made the pane, and has other names for machines.
-function shownTab(tab) {
+function shownTab(tab: string) {
   if (!tab) return null;
   const tabs = panes().filter((x) => x.mod === "acp-view").map((x) => x.tab);
   return tabs.includes(tab) ? tab : tabs.find((x) => bareOf(x) === bareOf(tab)) ?? tab;
 }
 
 // A warning below the header, in full.
-const band = (id, text, t) => div().id(id).flex_shrink_0().px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked).child(text);
+const band = (id: string, text: string, t: Theme) => div().id(id).flex_shrink_0().px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked).child(text);
 
-function ago(ms) {
+function ago(ms: number) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
@@ -1418,11 +1473,11 @@ function ago(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-function fmtK(n) {
+function fmtK(n: number) {
   return n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
 
-function shortPath(p, cwd) {
+function shortPath(p: string, cwd: string) {
   if (cwd && p?.startsWith(cwd + "/")) return p.slice(cwd.length + 1);
   if (p?.startsWith(home())) return "~" + p.slice(home().length);
   return p ?? "";

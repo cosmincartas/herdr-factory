@@ -110,6 +110,8 @@ export type ChunkUpdate = {
   content: Block;
   /** Chunks of one message share it. */
   messageId?: string | null;
+  /** The view reads `parentToolUseId` here: the call of the subagent that made the chunk. */
+  _meta?: ToolCall["_meta"];
 };
 
 export type ToolCallUpdate = { sessionUpdate: "tool_call" | "tool_call_update" } & ToolCall;
