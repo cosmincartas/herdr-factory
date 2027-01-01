@@ -209,8 +209,8 @@ new adapter version does not reach it. Left out of that adapter's handling:
 
 - **Sessions:** resume and replay of a transcript, `/clear`, rewind, fork, session titles, Remote Control.
 - **Subagents and background work:** a subagent's inner calls and text, cards nested under an Agent or Task card, task
-  and progress messages, background tasks, turns held open for them, steering. A permission of a background subagent that
-  the person cancels is withdrawn, not denied.
+  and progress messages, background tasks (what Claude says on its own when one ends is shown, as after any turn), turns
+  held open for them, steering. A permission of a background subagent that the person cancels is withdrawn, not denied.
 - **Compaction:** its status and card.
 - **Cards:** refinements while a tool's input still streams (the title is the general one until the input is whole),
   terminal output, git-patch diffs, memory recall and advisor cards, the clean-up of an Agent result's trailer, `_meta`.
@@ -228,8 +228,12 @@ new adapter version does not reach it. Left out of that adapter's handling:
 Where it differs on purpose, it asks or allows less than the adapter:
 
 - After **Stop**, the stopped work's output is dropped from the moment of the stop (the adapter still shows it until it
-  has said that the turn ended). Until your next prompt is taken up, a permission request is denied, also one of a
-  background subagent.
+  has said that the turn ended), and permission requests are denied, also those of a background subagent. This lasts until
+  your next prompt is taken up, or until the stopped work has ended and Claude Code starts a model request that serves no
+  stopped prompt, such as its follow-up when a background command ends: that shows and asks as usual. A call that the
+  stopped work made stays denied. A Claude Code that doesn't say which prompts a request serves stays silent until your
+  next prompt. After a Stop of work Claude started on its own, the SDK agent also waits for that work to end (the adapter
+  doesn't).
 - A permission answered after its turn ended, or asked for a call whose card has ended, allows nothing.
 - A result that names only a prompt that was already answered ends no other prompt.
 - A card that will get no result ends as failed more often; the adapter leaves some of them running.

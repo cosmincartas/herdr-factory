@@ -441,3 +441,59 @@ both("a late result of an ended turn leaves the calls made since to their result
   await w.sdk.frame(assistant("bg", [use("toolu_bg", "Bash", { command: "ls" })]), result(first), toolResult("toolu_bg", "ok"));
   await until(() => card(view, "toolu_bg").at(-1)?.status === "completed", "the result of the call");
 });
+
+// Claude Code's follow-up after a stop, such as when a background command of an earlier turn ends (F25).
+const marker = system("init", { capabilities: ["request_marker_lists_v1"] });
+const requesting = (...user_message_uuids) => system("status", { status: "requesting", user_message_uuids });
+const own = () => {
+  const msg = assistant("own", [{ type: "text", text: "done" }, use("toolu_own", "Bash", { command: "ls" })]);
+  return { ...msg, message: { ...msg.message, role: "assistant" } }; // the adapter shows text without a role as the person's
+};
+const said = (view) => updates(view, "agent_message_chunk").map((u) => u.content.text);
+async function stopped(t, kind, first = marker) {
+  const { w, view } = await session(t, kind);
+  const push = await turn(w, view, "one");
+  await w.sdk.frame(first);
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  await w.sdk.frame(aborted(push), idle);
+  await ended(view, 1);
+  await w.sdk.frame(assistant("tail", [use("toolu_tail", "Bash", { command: "rm tail" })]));
+  return { w, view, push };
+}
+const ask = (w, id, command) => w.sdk.canUseTool("Bash", { command }, { toolUseID: id });
+async function settle(view) {
+  view.send({ t: "render", key: "now", src: "" });
+  await view.seen((m) => m.t === "asset" && m.key === "now", "what was read");
+}
+
+both("F25: after a stop, a request that serves no stopped prompt is shown and asked for", async (t, kind) => {
+  const { w, view, push } = await stopped(t, kind);
+  await w.sdk.frame(requesting(), own());
+  const call = await ask(w, "toolu_own", "ls");
+  view.send({ t: "permit", id: (await view.next("permission")).id, optionId: "allow-once" });
+  assert.equal((await call.returned).behavior, "allow");
+  await settle(view);
+  assert.deepEqual(said(view), ["done"]);
+
+  // What is still the stopped work's stays out.
+  await w.sdk.frame(toolResult("toolu_tail", "late"), result(push));
+  const late = await ask(w, "toolu_tail", "rm tail");
+  assert.equal((await late.returned).behavior, "deny");
+  await settle(view);
+  assert.deepEqual(card(view, "toolu_tail"), []);
+  assert.equal(messages(view).filter((m) => m.t === "permission").length, 1);
+  assert.deepEqual(ends(view), ["cancelled"]);
+});
+
+for (const [what, first, served] of [["that serves the stopped prompt", marker, (push) => [push.uuid]], ["of a Claude Code without the marker", system("init", { capabilities: [] }), () => []]]) {
+  both(`F25: after a stop, a request ${what} stays dropped and denied`, async (t, kind) => {
+    const { w, view, push } = await stopped(t, kind, first);
+    await w.sdk.frame(requesting(...served(push)), own());
+    const call = await ask(w, "toolu_own", "ls");
+    assert.equal((await call.returned).behavior, "deny");
+    await settle(view);
+    assert.deepEqual(said(view), []);
+    assert.deepEqual(card(view, "toolu_own"), []);
+  });
+}

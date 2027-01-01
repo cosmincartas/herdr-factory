@@ -260,3 +260,87 @@ test("a cancelled message that an idle has passed takes no later result", () => 
   // Should it run after all, it is still interrupted.
   assert.deepEqual(turns.frame(echo("a")), [{ do: "interrupt", queued: false }]);
 });
+
+const init = (...capabilities) => ({ type: "system", subtype: "init", capabilities });
+const marked = init("request_marker_lists_v1");
+const requesting = (...user_message_uuids) => ({ type: "system", subtype: "status", status: "requesting", user_message_uuids });
+// A stopped prompt "a" whose result and idle have come.
+const stoppedTurn = (first = marked) => {
+  const turns = active("a");
+  turns.frame(first);
+  turns.frame(running);
+  turns.stop();
+  turns.frame(result("a"));
+  turns.frame(idle);
+  return turns;
+};
+
+test("after a stop, a request that serves no stopped prompt is new work", () => {
+  const turns = stoppedTurn();
+  assert.equal(turns.dropping(), true);
+  turns.frame(requesting("a"));
+  assert.equal(turns.dropping(), true);
+  turns.frame(requesting());
+  assert.equal(turns.dropping(), false);
+});
+
+test("without the request marker, only the next prompt ends the silence", () => {
+  const turns = stoppedTurn(init());
+  turns.frame(requesting());
+  assert.equal(turns.dropping(), true);
+});
+
+test("a request is not new work while the stopped work may still run", () => {
+  const unended = active("a");
+  unended.frame(marked);
+  unended.stop();
+  unended.frame(requesting());
+  assert.equal(unended.dropping(), true);
+
+  unended.overdue("a"); // given up on, and nothing says that it ended
+  unended.frame(requesting());
+  assert.equal(unended.dropping(), true);
+
+  const waiting = createTurns();
+  waiting.frame(marked);
+  waiting.add("a");
+  waiting.stop(); // Claude Code has not said that it dropped "a"
+  waiting.frame(requesting());
+  assert.equal(waiting.dropping(), true);
+  waiting.frame(life("a", "cancelled"));
+  waiting.frame(requesting());
+  assert.equal(waiting.dropping(), false);
+
+  // Claude Code's own work, which no prompt stands for.
+  const own = createTurns();
+  own.frame(marked);
+  own.frame(running);
+  own.stop();
+  own.frame(requesting());
+  assert.equal(own.dropping(), true);
+  own.frame(idle);
+  own.frame(requesting());
+  assert.equal(own.dropping(), false);
+});
+
+test("a request that serves a prompt sent since the stop is not work of Claude Code's own: its echo takes it up", () => {
+  const turns = stoppedTurn();
+  turns.add("b");
+  turns.frame(requesting("b"));
+  assert.equal(turns.dropping(), true);
+  turns.frame(requesting()); // Claude Code's own, ahead of "b"
+  assert.equal(turns.dropping(), false);
+});
+
+test("a cancelled message that an earlier window left silent does not hold up a later one", () => {
+  const turns = createTurns();
+  turns.frame(marked);
+  turns.add("a");
+  turns.stop(); // Claude Code drops "a", and says nothing about it
+  turns.add("b");
+  turns.frame(echo("b"));
+  turns.stop();
+  turns.frame(result("b"));
+  turns.frame(requesting());
+  assert.equal(turns.dropping(), false);
+});

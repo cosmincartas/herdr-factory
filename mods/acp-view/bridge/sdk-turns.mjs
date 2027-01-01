@@ -57,7 +57,11 @@ export function createTurns() {
   let running = null; // stopped work that may still run: a doomed message, or a turn whose result was given up on
   let ended = null;
   let owed = 0; // idles that belong to results already seen
-  let window = false; // from a stop until a message sent since is taken up: what comes meanwhile is the stopped work's
+  // From a stop until a message sent since is taken up, or Claude Code's own new work: what comes is the stopped work's.
+  let window = false;
+  const stoppedPrompts = new Set(); // what the stops of this window cancelled
+  let busy = false; // a stop came while Claude Code worked, and neither a result nor an idle has come since
+  let marked = false; // Claude Code says which prompts each model request serves
   let state = null;
 
   const active = () => [...turns].filter(([, t]) => t.state === "active");
@@ -109,12 +113,25 @@ export function createTurns() {
     return out;
   }
 
+  function resume() {
+    window = false;
+    stoppedPrompts.clear();
+  }
+
+  // A model request that serves no stopped prompt is new work, such as Claude Code's follow-up after a background
+  // command ended, once the stopped work is over. One that serves a waiting prompt is that prompt's: its echo follows.
+  function requested(msg) {
+    if (!marked || busy || running !== null || active().some(([, t]) => t.stopped)) return;
+    if ([...stoppedPrompts].some((u) => doomed.has(u))) return; // Claude Code may still run it
+    if (!namedBy(msg).some((u) => stoppedPrompts.has(u) || turns.has(u))) resume();
+  }
+
   // The echo of a message: Claude Code is at it now, so what ran before is over, stopped work too.
   function echoed(uuid, unfinished) {
     const turn = turns.get(uuid);
     if (!turn) return starts(uuid);
     running = null;
-    window = false;
+    resume();
     const out = handOff(uuid, unfinished);
     turn.state = "active";
     return out;
@@ -122,6 +139,7 @@ export function createTurns() {
 
   function result(msg, unfinished) {
     const named = namedBy(msg);
+    busy = false;
     const ours = [...turns.keys()].filter((u) => named.includes(u));
     if (!ours.length && AUTONOMOUS.has(msg.origin?.kind)) return [];
     owed++;
@@ -136,7 +154,7 @@ export function createTurns() {
       else uuids = [...turns.keys()].slice(0, 1);
     }
     // A turn that a result ends without an echo before it is taken up here.
-    if (uuids.some((u) => !turns.get(u).stopped)) window = false;
+    if (uuids.some((u) => !turns.get(u).stopped)) resume();
     const out = uuids.length ? handOff(uuids[0], unfinished) : [];
     const usage = usageOf(msg.usage);
     const end = ending(msg);
@@ -179,6 +197,8 @@ export function createTurns() {
         return turn && turn.state === "queued" && msg.state !== "completed" ? cancelled(msg.command_uuid) : [];
       }
       if (msg.type === "result") return result(msg, unfinished);
+      if (msg.type === "system" && msg.subtype === "init") marked ||= !!msg.capabilities?.includes("request_marker_lists_v1");
+      if (msg.type === "system" && msg.subtype === "status" && msg.status === "requesting") requested(msg);
       if (msg.type === "system" && msg.subtype === "session_state_changed") {
         const before = state;
         state = msg.state;
@@ -190,6 +210,7 @@ export function createTurns() {
           return [];
         }
         running = null; // nothing runs
+        busy = false;
         for (const u of doomed) passed.add(u);
         return active().flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid)
           : settle(uuid, { do: "reject", uuid, error: new Error("Claude ended the turn without a result.") })));
@@ -200,6 +221,8 @@ export function createTurns() {
     /** The person stops: what waits ends now, what runs at its result. @returns {Effect[]} */
     stop() {
       window = true;
+      busy = state !== null && state !== "idle";
+      for (const uuid of turns.keys()) stoppedPrompts.add(uuid);
       const out = [];
       for (const [uuid, turn] of [...turns]) {
         if (turn.state === "queued") {
@@ -239,5 +262,6 @@ export function createTurns() {
     stopping: () => running !== null || active().some(([, t]) => t.stopped),
 
     /** True while what comes is from stopped work: its text is not shown and it may not start a tool. */
-    dropping: () => window || running !== null || active().some(([, t]) => t.stopped),  };
+    dropping: () => window || running !== null || active().some(([, t]) => t.stopped),
+  };
 }
