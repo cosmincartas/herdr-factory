@@ -26,8 +26,6 @@ import type { Provider } from "../../../shared/issues/contract.ts";
 
 /** Jira has no default: its site is asked. */
 const HOSTS: Partial<Record<Provider, string>> = { github: "https://github.com", gitlab: "https://gitlab.com" };
-const isProvider = (x: unknown): x is Provider => x === "github" || x === "gitlab" || x === "jira";
-
 const STEPS: Record<Provider, (host: string) => string[]> = {
   github: (host) => [
     `1. Create a GitHub App: ${host}/settings/apps/new (for an organization: its Settings, Developer settings)`,
@@ -49,6 +47,7 @@ const STEPS: Record<Provider, (host: string) => string[]> = {
     "2. In Settings, copy its Client ID and Secret.",
   ],
 };
+const isProvider = (x: unknown): x is Provider => typeof x === "string" && Object.hasOwn(STEPS, x); // each has its steps
 
 /**
  * Adds a source for this provider and address unless one is there. Returns whether it did. Logins that

@@ -4,7 +4,7 @@
 /** A choice of Where or Open with. `off`: why it can't be used. */
 export type Option = { id: string; label: string; about?: string; off: string | null; argv?: unknown };
 /** An agent of `knownAgents`: what the dialog only hands on, or tests for truth, stays unknown. */
-export type Agent = { key: string; name: string; run?: unknown; installed?: unknown };
+type Agent = { key: string; name: string; run?: unknown; installed?: unknown };
 /** A machine of `hc machine ls`. */
 export type MachineEntry = { name: string; state?: unknown; why?: unknown; temporary?: unknown };
 export type Repo = { key: string; folder: string; name: string };
@@ -14,7 +14,7 @@ export type Group = { machine: string | null; away: string | null; projects: { f
 type SpacePlace = { tabs?: { id: string }[]; folder?: string | null };
 type PanePlace = { tab: string; cwd?: string | null };
 type Overlay = { mod: string; kind: "dialog"; width: number; height: number; props: Record<string, unknown> };
-export type Plan =
+type Plan =
   | { overlay: Overlay; acp?: never; command?: never; args?: never }
   | { acp: [folder: string, machine: string | null]; overlay?: never; command?: never; args?: never }
   | { command: string; args: Record<string, unknown>; overlay?: never; acp?: never };

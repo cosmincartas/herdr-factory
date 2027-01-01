@@ -26,7 +26,7 @@ import { baseUrl, fields, message, required, spread, text } from "./connectors/s
 import type { Login } from "./connectors/shared.ts";
 import { CONFIG, CONNECTORS, connectionKey, parseConfig, readConfig, valid } from "./issues.ts";
 import type { Connectors, Valid } from "./issues.ts";
-import type { Connected, Connection, ConnectionsAnswer, ErrorKind, Removed, Status, Where } from "../../../shared/issues/contract.ts";
+import type { Connected, Connection, ConnectionsAnswer, ErrorKind, Removed, Status, Where, Rendezvous } from "../../../shared/issues/contract.ts";
 
 /** A source of a connection the page lists. */
 type Listable = Valid & { provider: Connection["provider"] };
@@ -131,7 +131,7 @@ async function handoff(id: string, dir: string, ms: number): Promise<Handed> {
         const at = server?.address();
         if (typeof at === "object" && at) port = at.port;
         try {
-          await writeFile(file + ".tmp", JSON.stringify({ port, ask, proof }), { mode: 0o600, flag: "wx" });
+          await writeFile(file + ".tmp", JSON.stringify({ port, ask, proof } satisfies Rendezvous), { mode: 0o600, flag: "wx" });
           await rename(file + ".tmp", file);
         } catch (e) { reject(e); }
       });

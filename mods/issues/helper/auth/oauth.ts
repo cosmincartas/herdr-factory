@@ -27,16 +27,21 @@ const EXPIRED = new Set(["invalid_grant", "bad_refresh_token", "unauthorized_cli
 const ATLASSIAN = { auth: "https://auth.atlassian.com", api: "https://api.atlassian.com" };
 export type Atlassian = typeof ATLASSIAN;
 /** The registered app. */
-export type App = { host: string; clientId: string; clientSecret?: string };
-export type Tokens = { accessToken: string; refreshToken: string | null; expiresAt: number | null };
+type App = { host: string; clientId: string; clientSecret?: string };
+type Tokens = { accessToken: string; refreshToken: string | null; expiresAt: number | null };
 type Ui = { say(text: string): void; open(url: string): unknown };
 type CallbackOptions = { port?: number; timeout?: number };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class OAuthError extends Error {
-  declare code: string;
+  declare code: string | null;
   declare interval?: number;
-  constructor(code: string, description?: string | null, interval?: number) { super(description || code); this.code = code; this.interval = interval; }
+  /** A description that is something is the message, whatever it is. Only a text is a code to act on. */
+  constructor(code: unknown, description?: unknown, interval?: number) {
+    super(String(description || code));
+    this.code = typeof code === "string" ? code : null;
+    this.interval = interval;
+  }
 }
 
 /** POST to an OAuth endpoint. Never follows a redirect: the body holds secrets. */
@@ -50,7 +55,7 @@ async function post(url: string, params: Fields, json = false): Promise<Fields> 
   try { answer = JSON.parse(await r.text()); } catch { throw new Error(`the login server answered HTTP ${r.status} without JSON`); }
   const body = required(answer);
   // GitHub reports errors with status 200.
-  if (body.error) throw new OAuthError(String(body.error), text(body.error_description), body.interval == null ? undefined : Number(body.interval));
+  if (body.error) throw new OAuthError(body.error, body.error_description, body.interval == null ? undefined : Number(body.interval));
   if (!r.ok) throw new Error(`the login server answered HTTP ${r.status}`);
   return body;
 }
@@ -163,7 +168,7 @@ export async function connection(store: Store, key: string, at: Atlassian = ATLA
       const refresh = REFRESH[String(now.provider)];
       if (!refresh) throw new Error("the stored login names no provider to refresh it with");
       body = await refresh(now, at);
-    } catch (e) { throw e instanceof OAuthError && EXPIRED.has(e.code) ? expired() : e; }
+    } catch (e) { throw e instanceof OAuthError && EXPIRED.has(e.code ?? "") ? expired() : e; }
     const next = { ...fields(stored), ...tokens(body, now) }; // what else is stored stays as it was
     await store.save(key, next);
     return readLogin(next);

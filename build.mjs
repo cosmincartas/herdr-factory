@@ -57,6 +57,7 @@ const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
  * stay as they are. (Rolldown's transform writes the code anew and loses comments.)
  */
 function stripped(path, helpers) {
+  const refused = (what) => new Error(shown + " imports " + what + ": at runtime a helper may import only the .ts files of its own helper/ folder, by a relative path (import type is fine)");
   const shown = relative(root, path);
   let code;
   // It throws plain objects, without the file's name.
@@ -69,13 +70,14 @@ function stripped(path, helpers) {
   const places = [...new Map(requests.map((r) => [r.start, r])).values()].sort((a, b) => b.start - a.start);
   let out = code;
   for (const { start, end } of places) {
-    const [, , from] = /^(["'`])([./].*\.ts)\1$/.exec(code.slice(start, end)) ?? [];
+    const spec = code.slice(start, end);
+    // What is put together at runtime can lead anywhere, and no check of its text would see that.
+    if (spec.startsWith("`") && spec.includes("${")) throw refused(spec.slice(1, -1));
+    const [, quote, from] = /^(["'`])([./].*\.ts)\1$/.exec(spec) ?? [];
     if (!from) continue;
     // From the file's own folder, so the path means the same in dist/. An absolute one wouldn't.
     const to = /^\.\.?\//.test(from) && join(dirname(path), from);
-    if (!to || !to.startsWith(helpers + "/") || !present(to)) {
-      throw new Error(shown + " imports " + from + ": at runtime a helper may import only the .ts files of its own helper/ folder, by a relative path (import type is fine)");
-    }
+    if (!to || from.includes(quote) || !helpers.has(to)) throw refused(from); // a quote inside: strings added together
     out = out.slice(0, start + 1) + from.slice(0, -3) + ".mjs" + out.slice(end - 1);
   }
   return Buffer.from(out);
@@ -110,13 +112,16 @@ async function plan(name) {
       bundled = new Set(await bundle.watchFiles);
     } finally { await bundle.close(); }
   }
-  for (const rel of walk(dir)) {
+  const found = [...walk(dir)];
+  // The .ts files that are written as helpers: a helper may import these, and no other.
+  const helpers = new Set(found.filter((rel) => TYPED_HELPER.test(rel) && !SKIP.test(rel)).map((rel) => join(dir, rel)));
+  for (const rel of found) {
     const path = join(dir, rel);
     if (SKIP.test(rel) || bundled.has(path)) continue;
     if (rel.endsWith(".ts") && !RUNS_AS_IS.test(rel)) continue; // also one that is only imported for its types
     const typed = TYPED_HELPER.test(rel), to = typed ? rel.slice(0, -3) + ".mjs" : rel;
     if (files.has(to)) throw new Error(name + ": " + to + " is both built and copied");
-    files.set(to, { data: typed ? stripped(path, join(dir, "helper")) : readFileSync(path), mode: statSync(path).mode & 0o777 });
+    files.set(to, { data: typed ? stripped(path, helpers) : readFileSync(path), mode: statSync(path).mode & 0o777 });
   }
   return files;
 }

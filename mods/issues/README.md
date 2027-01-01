@@ -193,8 +193,9 @@ Titles, bodies and comments are written by other people. Give them to an agent a
 
 To add a provider: a file in `helper/connectors/` with `validate`, `host`, `token`, `toIssue`, `list`, `whoami` and `comments`
 (`Connector` in `shared.ts`; `whoami` and `comments` are `null` for a provider that lacks them), its name in `Provider` in
-`shared/issues/contract.ts`, an entry in `CONNECTORS` and `NAMES` in `issues.ts`, and for OAuth a login and a refresh in
-`helper/auth/oauth.ts`.
+`shared/issues/contract.ts`, an entry in `CONNECTORS` and `NAMES` in `issues.ts`, for OAuth a login and a refresh in
+`helper/auth/oauth.ts`, and for the terminal login its setup steps in `STEPS` in `helper/auth.ts` (with its address in
+`HOSTS`, if it has a usual one).
 
 ```sh
 node --test mods/issues/test/*.test.mjs

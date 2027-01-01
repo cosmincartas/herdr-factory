@@ -405,6 +405,21 @@ test("build: a helper in a subfolder of helper/ is written as .mjs too, its impo
   }
 });
 
+test("build: a helper's import put together at runtime, or of a .ts file that is not written as a helper, fails the build", async (t) => {
+  const c = await built(t), file = "mods/runs/helper/log.ts", was = await read(c, file), at = (path) => join(c.repo, "mods/runs/helper", path);
+  await mkdir(at(".private"));
+  await writeFile(at(".private/x.ts"), "export const x = 1;\n");
+  const before = await tree(join(c.repo, "dist"));
+  // The first two lead out of helper/ when `dir` is "..", though their text, read as a path, names gates.ts.
+  for (const spec of ["`./${dir}/../gates.ts`", '"./" + dir + "/../gates.ts"', "`./${dir}`", '"./.private/x.ts"']) {
+    await writeFile(join(c.repo, file), was + `export const later = (dir: string) => import(${spec});\n`);
+    const failed = build(c);
+    assert.notEqual(failed.status, 0, spec);
+    assert.match(failed.stderr, /log\.ts imports .*its own helper\/ folder/, spec);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, spec);
+  }
+});
+
 test("build: the issues helpers are one .mjs each; importing them runs no main, started through a link each runs its own", async (t) => {
   const c = await built(t), dist = join(c.repo, "dist/mods/issues"), home = join(c.repo, "..", "home");
   const files = (await readdir(dist, { recursive: true })).filter((f) => f.startsWith("helper/") && f.includes("."));

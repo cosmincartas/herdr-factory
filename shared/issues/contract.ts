@@ -34,6 +34,9 @@ export type ProjectIssues = {
   units: Unit[];
 };
 
+/** The file `connections.mjs connect` writes to say where it waits for the login; mods/factory reads it. */
+export type Rendezvous = { port: number; ask: string; proof: string };
+
 // connections.mjs prints one of these on one line.
 
 export type Connection = {
