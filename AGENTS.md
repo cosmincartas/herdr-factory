@@ -71,6 +71,8 @@ types/              Herdr's own types
   the example. In `mods/factory` every page and dialog is a class in `views/`: `main.ts` builds it with one object
   (`Deps`, typed in its file), and it owns its state, scroll positions, keys and text fields, which the screen's one
   `Keyboard` (`views/ui.ts`) makes. `test/pages.test.mjs` fails when a view imports `main.ts` or takes the screen.
+  In `mods/acp-view` the parts of the pane are classes in `views/` made the same way; `test/views.test.mjs` fails when
+  one imports `main.ts`, names its class, or is handed the pane.
 - Code moves to `shared/` when a second mod uses it, not before.
 - `herdr` gets no wrapper: tests replace it at import.
 - A type lives in the file that owns it, and isn't exported when only that file uses it. What a helper and a view exchange,
@@ -101,8 +103,10 @@ the messages between bridge and view, as types only: one union per direction, `T
 `data/`: listing, search, file operations, preview, the router;
 `logic/`: Find files and Search's pure rules) and `mods/factory` (`main.ts`, `views/`, `data/`, `logic/`) are TypeScript in the target layout. So are `agent-observatory` and
 `agent-usage` (`main.ts`, `helper/`), and the flat `port-forward` (`main.ts`, `link.ts`, `forward.ts`), `md-preview` and
-`herdr-tui-prefix` (`main.ts`). So is `acp-view` (`main.ts`, `link.ts`; `logic/`: the transcript, the tool
-rows, questions, segments and slash commands; `data/`: what the pane keeps; `bridge/`: the Node programs). The four clones
+`herdr-tui-prefix` (`main.ts`). So is `acp-view` (`main.ts`, `link.ts`; `views/`: the composer, the question form, the
+code blocks, the transcript, the Sessions list, the controls under the message box, and what they share; `logic/`: the
+transcript, the tool rows, questions, segments and slash commands; `data/`: what the pane keeps; `bridge/`: the Node
+programs). The four clones
 are flat JavaScript with a `main.js`. `shared/` is TypeScript:
 `shared/runs/` (`contract.ts`: what `runs.ts` prints; `condition.ts`: what a run looks like now, without Herdr for `logic/` and exported by `state.ts` too; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/observatory/contract.ts` and `shared/usage/contract.ts` (what the helpers of

@@ -6,6 +6,11 @@
 // The pane isn't tied to a terminal. It owns one session at a time, in its
 // folder: a new one, or any earlier Claude Code session there (Sessions).
 //
+// Each part of the pane is a class of views/ with its own state, which gets from here only what it names: the composer
+// and its / list (composer.ts), the question form (question.ts), the code blocks' editors (code-blocks.ts), the
+// transcript (transcript.ts), the Sessions list (sessions.ts) and the controls under the message box (controls.ts).
+// This file keeps the session, its connection, the header and the layout.
+//
 // Two ways this mod runs:
 //   launcher  `mod.open:acp-view` (a key): splits the focused pane with a new
 //             ACP pane in its folder, then closes itself.
