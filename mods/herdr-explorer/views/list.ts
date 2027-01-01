@@ -14,7 +14,7 @@ export type Row = { path: string; name: string; depth: number; dir: boolean; edi
 type Jump = { list: "tree" | "find"; at: Map<string, number>; byIndex: Map<number, string>; typed: string };
 /** Where the next key goes before a list sees it. One for the panel. */
 export type Keyboard = { typing: InputName | null; pending: "g" | null; jump: Jump | null };
-type Git = { marks: Record<string, Mark>; dirty: Set<string> };
+export type Git = { marks: Record<string, Mark>; dirty: Set<string> };
 /** What a list gives: how many rows it has now, and how to select one. */
 type Source = {
   count: () => number;
