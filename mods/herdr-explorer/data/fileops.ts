@@ -1,6 +1,7 @@
 // File operations for the explorer: create, rename and delete, through `exec` so remote spaces
 // work too. Every path is absolute; the explorer checks a typed name with parseName first.
 import { exec } from "herdr";
+import { baseOf } from "../../../shared/ui/text.ts";
 
 /** Exit codes the scripts below use: something already has that name; the source is gone. */
 const EXISTS = 3, MISSING = 4;
@@ -22,7 +23,6 @@ const TRASH = 'if [ "$(uname -s)" = Darwin ]; then '
   + '[ -x /usr/bin/trash ] && { echo /usr/bin/trash; exit 0; }; command -v trash >/dev/null 2>&1 && { echo trash; exit 0; }; '
   + 'else for t in gio trash-put trash; do command -v "$t" >/dev/null 2>&1 && { echo "$t"; exit 0; }; done; fi; echo rm';
 
-const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** A name typed for a new or renamed entry: { rel, dir } (rel is relative to the folder it goes
  *  in, and "a/b" makes folder a on the way; dir: it ended with "/"), or { error }. */

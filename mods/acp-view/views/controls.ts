@@ -6,7 +6,7 @@ import type { Color } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { chip } from "./ui.ts";
 import type { Transcript } from "../logic/transcript.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 type Deps = {
   transcript: Transcript;                                  // the session's mode and its options

@@ -4,6 +4,8 @@
 // A repository here is { key, folder, name, remotes }: the git common dir (one repository, whatever
 // the worktree), its main checkout, that folder's name, and [{ name, url }].
 
+import { messageOf, folderName } from "../../../shared/ui/text.ts";
+
 export type Remote = { name: string; url: string };
 export type Repo = { key: string; folder: string; name: string };
 export type Repository = Repo & { remotes: Remote[] };
@@ -32,7 +34,7 @@ const isList = (x: unknown): x is string[] | undefined => x === undefined || (Ar
 export function parse(text: string | null): { data: Data; error?: undefined } | { error: string; data?: undefined } {
   if (text === null) return { data: NONE };
   let data: unknown;
-  try { data = JSON.parse(text); } catch (e) { return { error: `it isn't JSON (${e instanceof Error ? e.message : e})` }; }
+  try { data = JSON.parse(text); } catch (e) { return { error: `it isn't JSON (${messageOf(e)})` }; }
   if (!isObject(data)) return { error: "it doesn't hold a list of projects" };
   if (data.version !== 1) return { error: "its version isn't 1: a newer version of the Factory may have written it" };
   if (!Array.isArray(data.projects)) return { error: "it doesn't hold a list of projects" };
@@ -55,7 +57,6 @@ export const serialize = (data: Data) => JSON.stringify(data, null, 2) + "\n";
 
 // ---------- git's answers ----------
 
-const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 
 /**
  * `git rev-parse --path-format=absolute --show-toplevel --git-common-dir` → { key, folder, name }.
@@ -64,9 +65,9 @@ const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() 
 export function repoFrom(stdout: string): Repo | null {
   const [top, common] = stdout.trim().split(/\r?\n/);
   if (!top || !common) return null;
-  if (common.endsWith("/.git")) return { key: common, folder: common.slice(0, -5), name: base(common.slice(0, -5)) };
+  if (common.endsWith("/.git")) return { key: common, folder: common.slice(0, -5), name: folderName(common.slice(0, -5)) };
   const bare = common.endsWith("/.bare");
-  return { key: common, folder: top, name: bare ? base(common.slice(0, -6)) : base(top) };
+  return { key: common, folder: top, name: bare ? folderName(common.slice(0, -6)) : folderName(top) };
 }
 
 /** `git remote -v` → [{ name, url }]. A login in a URL is left out: the page shows it. */

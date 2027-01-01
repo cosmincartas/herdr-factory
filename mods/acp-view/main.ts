@@ -37,7 +37,7 @@ import type { AsyncContext, Context, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, props, focused, home, checking, nextCommand, spaces, agents, panes, notify, playSound, closeOverlay, run, shared, setShared } from "herdr";
 import { Link } from "./link.ts";
-import { Copied, SPIN, PROSE_SIZES, newId, prose, chip, meter, band, fmtK, shortPath } from "./views/ui.ts";
+import { Copied, SPIN, PROSE_SIZES, newId, prose, chip, meter, band, shortPath } from "./views/ui.ts";
 import { CodeBlocks } from "./views/code-blocks.ts";
 import { Sessions } from "./views/sessions.ts";
 import { Controls } from "./views/controls.ts";
@@ -47,8 +47,9 @@ import { TranscriptView } from "./views/transcript.ts";
 import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import { Store } from "./data/store.ts";
 import { Transcript } from "./logic/transcript.ts";
-import type { Theme } from "../../shared/runs/ui.ts";
 import type { FromView, ToView } from "../../shared/acp/contract.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
+import { tokens } from "../../shared/ui/text.ts";
 
 export default class AcpView extends View {
   // declare: a field is a property only once it is assigned (init, mostly)
@@ -368,7 +369,7 @@ function contextMeter(used: number, size: number, t: Theme) {
   const part = used / size;
   const color = part >= 0.9 ? t.blocked : part >= 0.7 ? t.working : t.accent;
   return h_flex().id("context").gap(6).items_center().text_color(part >= 0.7 ? color : t.dim)
-    .tooltip(`Context: ${fmtK(used)} of ${fmtK(size)} tokens used`)
+    .tooltip(`Context: ${tokens(used)} of ${tokens(size)} tokens used`)
     .child(meter(48, part, color, t))
     .child(div().child(`${Math.round(part * 100)}%`));
 }

@@ -20,7 +20,7 @@ node types/refresh.mjs    # after a Herdr update: writes types/ from the install
 - **Test**: `./test.sh` runs every test and the type check in groups at the same time, without Herdr (CI runs it on Node 22.18). It installs
   the root packages when they are missing or older than the lockfile, and the build and the install and watch scripts are among the tests. One file:
   `node --test mods/runs/test/install.test.mjs`. The tests of what `shared/` does are in the mods that use it, apart from
-  `tests/shared/` (no duplicate code files) and `tests/build/shared.test.mjs` (two built mods share the runs). The explorer's run like any other, with no preload:
+  `tests/shared/` (no duplicate code files; `ui-text` and `ui-elements` for `shared/ui/`) and `tests/build/shared.test.mjs` (two built mods share the runs). The explorer's run like any other, with no preload:
   `node --test mods/herdr-explorer/test/<file>`.
   `mods/acp-view` and the type check need the bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
 - `mods/acp-view`'s bridge tests (`test/world.mjs`) run the real bridge as a process in a temporary copy of `bridge/`, with the
@@ -52,6 +52,8 @@ What we are moving to (the target), and what holds today, which is below it.
 
 ```
 shared/<topic>/     what two mods use, and contracts, by topic (runs, issues, acp, observatory, usage, ui, testing)
+  ui/text.ts        pure, for logic/ too: ages, durations, counts, error texts, shell quoting, paths
+  ui/elements.ts    draws with Herdr: buttons, choices, error lines, headings, a text field, Markdown; also tilde and browse
 mods/<name>/
   mod.json, README.md, icons
   main.ts           opens, wires the parts together, handles keys
@@ -111,7 +113,9 @@ are flat JavaScript with a `main.js`. `shared/` is TypeScript:
 `shared/runs/` (`contract.ts`: what `runs.ts` prints; `condition.ts`: what a run looks like now, without Herdr for `logic/` and exported by `state.ts` too; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/observatory/contract.ts` and `shared/usage/contract.ts` (what the helpers of
 `agent-observatory` and `agent-usage` write), `shared/issues/contract.ts` (what `issues.mjs` and `connections.mjs` of `mods/issues` print and write),
-`shared/acp/` (`contract.ts`: the messages of `acp-view`'s bridge and view; `space.ts`), `shared/ui/sidebar.ts` and `shared/testing/` (the
+`shared/acp/` (`contract.ts`: the messages of `acp-view`'s bridge and view; `space.ts`), `shared/ui/` (`sidebar.ts`:
+the sidebar's widths; `text.ts` and `elements.ts`: the small helpers of the views, which a mod takes from there instead of
+writing its own; `text.ts` imports neither Herdr nor Node, and `tsconfig.pure.json` checks that) and `shared/testing/` (the
 fakes of the tests). A file two mods use goes to `shared/`, and a mod imports it from there
 (`../../shared/runs/store.ts`); never a copy in each mod: `tests/shared/duplicates.test.mjs` fails when two code files
 under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/` at runtime: they

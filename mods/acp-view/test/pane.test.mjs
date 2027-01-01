@@ -36,6 +36,17 @@ test("a new tab in a space of jarvis: the session is there, in the folder there"
   assert.deepEqual(w.scripts, [["sessions.mjs", ["/code/app", "40"]]]);
 });
 
+test("a list of sessions that can't be had says what was thrown, never \"undefined\"", async () => {
+  const w = await open({ id: "p", cwd: "/code/app", adoptTab: true }, [pane("t1")]);
+  await hello(w);
+  for (const [thrown, said] of [[new Error("boom"), "Error: boom"], ["no node", "no node"], [undefined, "failed"], [null, "failed"], [Object.create(null), "failed"]]) {
+    w.link.script = () => Promise.reject(thrown);
+    w.view.sessions.togglePicker(w.cx); await settle();
+    assert.equal(says(byId(w.draw(), "sessions")).split("\n").at(-1), said);
+    w.view.sessions.togglePicker(w.cx);
+  }
+});
+
 test("without a folder it is the home folder there, once the bridge says which", async () => {
   const w = await open({ id: "p", cwd: null, machine: "jarvis", adoptTab: true }, [pane("jarvis/t1")]);
   assert.equal(w.link.o.cwd, null);
@@ -81,4 +92,11 @@ test("a session that started late, with its message behind it, is the one the ne
   await hello(w, { history: [{ t: "error", text: "Could not start Claude" }] });
   for (const ev of [{ t: "session", sessionId: "s-1", cwd: "/code/app", agent: {}, modes: null, models: null, configOptions: [] }, { t: "user", text: "first", images: [] }]) w.view.onEvent(ev, w.cx);
   assert.equal(w.view.store.get("session"), "s-1");
+});
+
+test("a path in the session's folder is relative, one below the home folder starts with ~, any other stays whole", async () => {
+  const { shortPath } = await import("../views/ui.ts");
+  resetHost();
+  assert.deepEqual(["/code/app/a.js", "/home/me/a.js", "/home/me", "/home/me2/a.js", undefined].map((p) => shortPath(p, "/code/app")),
+    ["a.js", "~/a.js", "~", "/home/me2/a.js", ""]);
 });

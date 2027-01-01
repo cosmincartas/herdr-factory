@@ -5,8 +5,8 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { openOverlay, spaces } from "herdr";
 import { handOverWindow } from "../../../shared/runs/state.ts";
-import { button } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { button } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 export class HandView {
   render(t: Theme) {

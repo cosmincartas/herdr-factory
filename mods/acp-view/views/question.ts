@@ -5,12 +5,14 @@ import { div } from "gpui-kit";
 import type { ClickEvent, Context, FocusHandle, KeyEvent } from "gpui-kit";
 import type { TextareaState as Textbox } from "gpui-base";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { md, button } from "./ui.ts";
+import { md, LARGE } from "./ui.ts";
+import { button, errorText, quiet } from "../../../shared/ui/elements.ts";
+import { clamp } from "../../../shared/ui/text.ts";
 import { initialPicks, pick, formContent, missing } from "../logic/questions.ts";
 import type { Field, Picks } from "../logic/questions.ts";
 import type { QuestionItem, Transcript } from "../logic/transcript.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import type { Answer, FromView } from "../../../shared/acp/contract.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** The open question's answers in progress. */
 type Ask = { id: string; picks: Picks; inputs: Map<string, Textbox>; active: number; error: string | null };
@@ -86,7 +88,7 @@ export class QuestionForm {
   askTab(i: number, cx: Context) {
     const q = this.d.transcript.pendingQuestion;
     if (!this.ask || !q) return;
-    this.ask.active = Math.max(0, Math.min(i, q.fields.length - 1));
+    this.ask.active = clamp(i, q.fields.length - 1);
     this.d.focus.focus();
     cx.notify();
   }
@@ -169,15 +171,15 @@ export class QuestionForm {
         }))))
       .when(Boolean(q.message) && !several, (el) => el.child(md(`askm-${q.id}`, q.message)))
       .child(this.askField(q, f, a.active, t))
-      .when(Boolean(a.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(a.error)))
+      .when(Boolean(a.error), (el) => el.child(errorText(t, a.error).text_size(12)))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted)
           .child(several ? "1–9 pick · ←→ question · Enter next · Esc skip" : "1–9 pick · Enter submit · Esc skip"))
-        .child(button("ask-skip", "Skip", t, false, (_e, cx) => this.answerAsk("decline", cx)))
-        .when(several && a.active > 0, (el) => el.child(button("ask-back", "Back", t, false, (_e, cx) => this.askTab(a.active - 1, cx))))
+        .child(button("btn-ask-skip", "Skip", (_e, cx) => this.answerAsk("decline", cx), t, LARGE))
+        .when(several && a.active > 0, (el) => el.child(button("btn-ask-back", "Back", (_e, cx) => this.askTab(a.active - 1, cx), t, LARGE)))
         .child(last
-          ? button("ask-submit", "Submit", t, true, (_e, cx) => this.answerAsk("accept", cx))
-          : button("ask-next", "Next", t, true, (_e, cx) => this.askTab(a.active + 1, cx))));
+          ? button("btn-ask-submit", "Submit", (_e, cx) => this.answerAsk("accept", cx), t, { ...LARGE, primary: true })
+          : button("btn-ask-next", "Next", (_e, cx) => this.askTab(a.active + 1, cx), t, { ...LARGE, primary: true })));
   }
 
   // One question: its header and text, then options, preview and text boxes.
@@ -195,7 +197,7 @@ export class QuestionForm {
     return v_flex().id(`askf-${q.id}-${j}`).gap(6)
       .when(Boolean(f.title) && !several, (el) => el.child(h_flex().child(div().px(6).py(1).rounded(4).bg(t.raised).text_size(12).text_color(t.muted).child(f.title + (f.required ? " *" : "")))))
       .when(Boolean(question), (el) => el.child(div().font_medium().child(question + (several && f.required ? " *" : ""))))
-      .when(f.kind === "multi", (el) => el.child(div().text_size(12).text_color(t.muted).child("Pick any that apply.")))
+      .when(f.kind === "multi", (el) => el.child(quiet(t, "Pick any that apply.").text_size(12)))
       .children(f.options.map((o, k) => h_flex().id(`asko-${j}-${k}`).px(8).py(5).gap(8).rounded(6).items_start().cursor_pointer()
         .when(on(o), (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))

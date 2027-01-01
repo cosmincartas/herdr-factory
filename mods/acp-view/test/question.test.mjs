@@ -160,3 +160,8 @@ test("an answered tab has a ✓, and the form takes at most 60% of the pane as i
   w.size = { width: 800, height: 1000 };
   assert.equal(height(), 600);
 });
+
+test("a press on the form's buttons goes on to the pane", () => {
+  const w = world().open();
+  for (const id of ["btn-ask-skip", "btn-ask-next"]) assert.equal(called(byId(w.draw(), id), "on_mouse_down"), undefined, id);
+});

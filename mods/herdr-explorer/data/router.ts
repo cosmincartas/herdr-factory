@@ -4,6 +4,7 @@
 // herdr-core holds `hc keys` until about 3 s after a person last typed or clicked in that
 // terminal, so a press can wait seconds after you touch the editor. Opens made meanwhile don't press
 // again: they replace the queued path, and the press already waiting opens the newest file, once.
+import { baseOf } from "../../../shared/ui/text.ts";
 import { panes, focused, exec, hc, run, readTextFile, writeTextFile } from "herdr";
 import type { PaneInfo } from "herdr";
 
@@ -45,7 +46,7 @@ const STORE = "router";
 const sending = new Map<string, Promise<void>>();
 
 const machineOf = (address: string) => (address?.includes("/") ? address.split("/")[0] : null);
-const idOf = (address: string) => address.split("/").pop()!;
+const idOf = (address: string) => baseOf(address);
 export const isEditor = (p: PaneInfo | null | undefined): p is TerminalPane => Boolean(p?.terminal) && EDITORS.has(p!.program?.key);
 
 export class Router {

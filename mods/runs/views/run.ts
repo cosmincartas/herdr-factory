@@ -11,10 +11,12 @@ import { doing, finishedStages, ownRow } from "../logic/run.ts";
 import type { Run, RunStages } from "../../../shared/runs/contract.ts";
 import { agentsOf, condition, currentStage, duration, label, orchestratorOf, refOf, titleOf } from "../../../shared/runs/state.ts";
 import type { ShownState, Terminal } from "../../../shared/runs/state.ts";
-import { command, listTerminals, messageOf, runsError, runsKnown, runsNow, selectedStage } from "../../../shared/runs/store.ts";
+import { command, listTerminals, runsError, runsKnown, runsNow, selectedStage } from "../../../shared/runs/store.ts";
 import { stageButton } from "./strip.ts";
-import { FullTexts, Stopper, activeMachine, activeRun, answerButton, button, errorLine, heading, mark, markdown, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { FullTexts, Stopper, activeMachine, activeRun, answerButton, mark, openTerminal, pickStage, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "../../../shared/runs/ui.ts";
+import { button, errorLine, heading, quiet, markdown } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { messageOf } from "../../../shared/ui/text.ts";
 
 // A plain button's hover is see-through: over the filled panel it needs the page behind it.
 const backed = (b: NativeElement, t: Theme) => div().flex_none().rounded(6).bg(t.background).child(b);
@@ -78,7 +80,7 @@ export class RunView {
     const text = this.read.stages?.[s.id], { stages, problem } = this.read;
     if (text) return markdown(`runbook-${r.id}-${s.id}`, text);
     return problem ? errorLine(t, problem).text_size(12)
-      : div().text_size(12).text_color(t.muted).child(stages === undefined ? "Loading…" : "The runbook's text wasn't kept for this run.");
+      : quiet(t, stages === undefined ? "Loading…" : "The runbook's text wasn't kept for this run.").text_size(12);
   }
 
   agent(t: Theme, x: Terminal, name: string) {
@@ -93,7 +95,7 @@ export class RunView {
     const root = div().id("run-tab").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).overflow_y_scrollbar();
     const failure = errorLine(t, error).text_size(12);
     if (!shown) return root.child(v_flex().p(12).gap(10).when(!!error, (el) => el.child(failure))
-      .child(div().text_color(t.muted).child(!runsNow() || (!this.id && !runsKnown(activeMachine())) ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
+      .child(quiet(t, !runsNow() || (!this.id && !runsKnown(activeMachine())) ? "Loading…" : this.id ? "This run isn't in the list any more." : "This space has no factory run."))
       .child(pastRuns(t)));
     this.load(shown, cx);
     const r = this.texts.apply(shown);
@@ -135,7 +137,7 @@ export class RunView {
       .when(c.kind === "done" && !!report, (el) => el.child(reportView))
       .when(live.length > 0, (el) => el.child(v_flex().gap(7).child(heading(t, "Agents")).children(live.map(([x, name]) => this.agent(t, x, name)))))
       .when(finished.length > 0, (el) => el.child(v_flex().gap(1).child(heading(t, "Finished").mb(4)).children(finished.map((s) => row(s)))))
-      .when(next.length > 0, (el) => el.child(div().text_color(t.muted).child("Next: " + next.map((s) => s.id).join(", "))))
+      .when(next.length > 0, (el) => el.child(quiet(t, "Next: " + next.map((s) => s.id).join(", "))))
       .when(!!own, (el) => el.child(row(selected, selected.state === "waiting" ? { ...selected, text: "not started" } : selected)))
       .when(!!selected, (el) => el.child(v_flex().gap(8).pt(10).border_t(1).border_color(t.border)
         .child(this.fold(t, r, "told", "What the agent was told for " + selected.id, this.told(t, r, selected)))

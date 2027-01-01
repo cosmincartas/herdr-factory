@@ -1,7 +1,9 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, focused, hc, nextCommand, props, run, theme } from "herdr";
-import type { AsyncContext, Color, Context, FocusHandle, KeyEvent, Modifiers } from "gpui-kit";
+import type { AsyncContext, Context, FocusHandle, KeyEvent, Modifiers } from "gpui-kit";
+import { quiet } from "../../shared/ui/elements.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
 
 /** What a key does: one command, or several in order. */
 type Action = { key: string; label: string } & (
@@ -52,9 +54,6 @@ function normalizeKey(event: KeyEvent) {
   if (typeof event.key_char === "string" && event.key_char.length === 1) return event.key_char;
   return event.key;
 }
-
-/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
-type Theme = Record<string, Color>;
 
 export default class HerdrTuiPrefix extends View {
   // declare: a field is a property only once it is assigned (init, mostly)
@@ -117,7 +116,7 @@ export default class HerdrTuiPrefix extends View {
       .w_full().min_h(0).p(14).gap(7).bg(t.popover).text_color(t.foreground).text_size(12)
       .child(h_flex().items_center().justify_between()
         .child(div().font_semibold().text_size(14).child("Ctrl+B · choose one action"))
-        .child(div().text_color(t.muted).child("Esc cancels · Ctrl+B sends ^B")))
+        .child(quiet(t, "Esc cancels · Ctrl+B sends ^B")))
       .child(v_flex().gap(2).children(ACTIONS.map((action) =>
         h_flex().h(21).flex_none().items_center().gap(12)
           .child(div().w(76).text_color(t.accent).font_semibold().child(action.key))

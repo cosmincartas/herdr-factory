@@ -14,11 +14,13 @@ import { bars, goTo, machineOf, refOf, titleOf } from "../../../shared/runs/stat
 import { RunDetail } from "../../../shared/runs/detail.ts";
 import { farErrors, listTerminals, runsError, runsNow } from "../../../shared/runs/store.ts";
 import type { Run } from "../../../shared/runs/contract.ts";
-import { errorLine, filled, heading, machineChip, mark, openTerminal, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { filled, machineChip, mark, openTerminal, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
 import { goThere } from "./start-work.ts";
-import { button, choice, field, square, stop } from "./ui.ts";
+import { field, square } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
+import { button, choice, errorLine, heading, quiet, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { clamp } from "../../../shared/ui/text.ts";
 
 // A column's least width: under four of them the board scrolls sideways. It is also the board's least
 // beside the details. LEAST: the height the board keeps, for the headings and part of a card, while
@@ -222,7 +224,7 @@ export class Dashboard {
     }
     const { cards } = board[c];
     // A selected run that fell below the shown ones moves to the last of those.
-    return cards[Math.max(0, Math.min(cards.length - 1, at + down))];
+    return cards[clamp(at + down, cards.length - 1)];
   }
 
   /** To the terminal that waits for the person: the screen covers it. */
@@ -269,7 +271,7 @@ export class Dashboard {
 
   filterBar(t: Theme, all: Entry[]) {
     const chosen = this.runbookChosen();
-    const runbook = (id: string | null, name: string, key: string) => choice(t, key, name, chosen === id, (_e, cx) => this.filter({ runbook: id }, cx));
+    const runbook = (id: string | null, name: string, key: string) => choice(key, name, chosen === id, (_e, cx) => this.filter({ runbook: id }, cx), t);
     return h_flex().id("run-filters").flex_none().flex_wrap().gap(6).items_center().pb(8)
       .child(h_flex().id("run-runbooks").flex_1().min_w(200).flex_wrap().gap(6)
         .child(runbook(null, "All runbooks", "runbook-all"))
@@ -287,7 +289,7 @@ export class Dashboard {
 
   goButton(t: Theme, run: Run, open: SpaceInfo[]) {
     const to = goTo(run, open);
-    return to ? button(t, "go-" + run.id, "Go to its space", () => goThere(to, () => this.d.dismiss())) : null;
+    return to ? button("go-" + run.id, "Go to its space", () => goThere(to, () => this.d.dismiss()), t) : null;
   }
 
   /** One run. One that needs the person stands out, with its question in full and Review at an approval gate, else Answer when a terminal waits. */
@@ -316,7 +318,7 @@ export class Dashboard {
       .when(!!failed, (el) => el.child(failed))
       .when(!!review || !!c.terminal || !!go, (el) => el.child(h_flex().flex_wrap().gap(8)
         .when(!!review, (row) => row.child(review)) // opens over the screen, which stays
-        .when(!review && !!c.terminal, (row) => row.child(button(t, "answer-" + r.id, "Answer", () => this.answerRun(c.terminal), true)))
+        .when(!review && !!c.terminal, (row) => row.child(button("answer-" + r.id, "Answer", () => this.answerRun(c.terminal), t, { primary: true })))
         .when(!!go, (row) => row.child(go))));
   }
 
@@ -326,9 +328,9 @@ export class Dashboard {
       .child(heading(t, `${name} ${runs.length}`).id("head-" + id).flex_none().pt(4).pb(6))
       .child(holdWheel(v_flex().id("cards-" + id).flex_1().min_h(0).gap(8).pb(12).overflow_y_scrollbar().track_scroll(this.scrolls[id])
         .children(cards.map((e) => this.card(t, e, open, now)))
-        .when(!runs.length, (el) => el.child(div().id("none-" + id).flex_none().text_size(12).text_color(t.muted).child(filtered ? "Nothing matches." : none)))
+        .when(!runs.length, (el) => el.child(quiet(t, filtered ? "Nothing matches." : none).id("none-" + id).flex_none().text_size(12)))
         .when(runs.length > cards.length, (el) => el.child(h_flex().flex_none().justify_center()
-          .child(button(t, "show-all", `Show all ${runs.length}`, (_e, cx) => { this.all = true; cx.notify(); })))), upOrDown));
+          .child(button("show-all", `Show all ${runs.length}`, (_e, cx) => { this.all = true; cx.notify(); }, t)))), upOrDown));
   }
 
   /** The four columns side by side; sideways it scrolls when they don't fit. */
@@ -346,7 +348,7 @@ export class Dashboard {
     return v_flex().id("run-side").w(400).min_w(320).flex_shrink_1().min_h(0).border_l(1).border_color(t.border)
       .child(h_flex().flex_none().gap(8).items_center().justify_end().px(16).pt(8)
         .child(div().flex_1().min_w(0).when(!!failed, (el) => el.child(failed)))
-        .child(button(t, "run-detail-close", "Close", (_e, cx) => { this.selected = null; cx.notify(); })))
+        .child(button("run-detail-close", "Close", (_e, cx) => { this.selected = null; cx.notify(); }, t)))
       .child(holdWheel(div().id("run-detail").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.detailScroll)
         .child(this.detail.draw(t, r, listTerminals())), upOrDown));
   }
@@ -362,7 +364,7 @@ export class Dashboard {
       project: project === null ? null : this.d.machines.projects().find((p) => p.id === project)?.name ?? "other folders",
       runbook: runbook === null ? null : runbooksOf(all).find(([id]) => id === runbook)[1],
     });
-    const why = empty ? div().id("run-empty").flex_none().py(8).text_color(t.muted).child(empty) : null;
+    const why = empty ? quiet(t, empty).id("run-empty").flex_none().py(8) : null;
     const filtered = machine !== null || project !== null || runbook !== null || !!words.trim();
     // Without any run there is no board: the offer and the line that says why fill its place and scroll.
     const notes = [offer, why].filter(Boolean);

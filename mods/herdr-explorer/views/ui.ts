@@ -4,10 +4,10 @@ import { div, svg } from "gpui-kit";
 import type { Color, Context, NativeElement } from "gpui-kit";
 import { h_flex, Input, InputState } from "gpui-base";
 import type { InputEvent } from "gpui-base";
+import { wash } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 import type { Match, Range } from "../logic/search.ts";
 
-/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
-export type Theme = Record<string, Color>;
 /** The folder the panel shows. Only main.ts changes it (setRoot); gen goes up with every change. */
 export type Place = { root: string | null; on: string | null; gen: number };
 /** The input with the keyboard. */
@@ -18,11 +18,6 @@ export type Open = (rel: string, focus: boolean, cx: Context, at?: Match) => voi
 export const ICON = (name: string) => `mods/herdr-explorer/${name}.svg`;
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 export const placeKey = (root: string, on: string | null) => JSON.stringify([root, on]);
-export const message = (e: any) => String(e?.message ?? e);  // whatever was thrown
-export const clamp = (n: number, max: number) => Math.max(0, Math.min(max, n));
-/** A theme color at some opacity (theme colors are #rrggbb). */
-export const alpha = (c: Color, a: number) => (/^#[0-9a-f]{6}$/i.test(c) ? c + Math.round(a * 255).toString(16).padStart(2, "0") as Color : c);  // + loses the type
-export const CLEAR = "#00000000";
 /** Tree and Find files rows are this tall: how `gw` knows which rows are on screen. */
 export const ROW_H = 24;
 /** The absolute path of folder `rel` under `root` ("" is the root itself), without a doubled slash. */
@@ -45,7 +40,7 @@ export function spans(text: string, ranges: Range[], t: Theme, color: Color) {
   let at = 0;
   for (const [s, e] of ranges) {
     if (s > at) out.push(div().flex_none().child(text.slice(at, s)));
-    if (e > s) out.push(div().flex_none().text_color(t.foreground).bg(alpha(t.ansi3, 0.3)).rounded(2).child(text.slice(s, e)));
+    if (e > s) out.push(div().flex_none().text_color(t.foreground).bg(wash(t.ansi3, 0.3) ?? t.ansi3).rounded(2).child(text.slice(s, e)));
     at = Math.max(at, e);
   }
   if (at < text.length) out.push(div().flex_none().child(text.slice(at)));
@@ -65,7 +60,7 @@ export function iconButton(id: string, icon: string, about: string, fn: (cx: Con
 /** An input with its icon and what sits inside the field; `focused`: it has the keyboard. */
 export function field(input: InputState, focused: boolean, icon: string | null, t: Theme, extra: NativeElement[] | null, height = 32) {
   return h_flex().h(height).flex_none().px(8).gap(4).items_center().rounded(6).border_1()
-    .border_color(focused ? t.dim : t.border).bg(alpha(t.input, 0.5))
+    .border_color(focused ? t.dim : t.border).bg(wash(t.input, 0.5) ?? t.input)
     .when(Boolean(icon), el => el.child(svg(ICON(icon)).size(14).flex_none().text_color(t.muted)))
     .child(Input.new(input).flex_1().min_w(0).h_full().text_size(12).text_color(t.foreground))
     .when(Boolean(extra), el => el.children(extra));

@@ -4,6 +4,7 @@
 
 import type { Item, ToolItem } from "./transcript.ts";
 import type { ToolContent, TurnEnd } from "../../../shared/acp/contract.ts";
+import { plural } from "../../../shared/ui/text.ts";
 
 /** Reads and searches in a row, drawn as one line. */
 export type Group = { kind: "group"; uid: string; items: ToolItem[] };
@@ -45,15 +46,13 @@ export function gapBefore(prev: Row | null | undefined, it: Row, isOpen: (it: Ro
   return 16;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 // "Read 6 files, 3 searches". The same file read twice counts once.
 export function groupTitle(items: ToolItem[]) {
   const reads = items.filter((it) => it.toolKind === "read");
   const files = new Set(reads.map((it) => it.locations?.[0]?.path ?? it.rawInput?.file_path ?? it.toolCallId));
   const searches = items.length - reads.length;
   const parts = [];
-  if (files.size) parts.push(`Read ${plural(files.size, "file", "files")}`);
+  if (files.size) parts.push(`Read ${plural(files.size, "file")}`);
   if (searches) parts.push(plural(searches, "search", "searches"));
   return parts.join(", ");
 }
@@ -66,14 +65,6 @@ export function diffStat(it: ToolItem) {
   const diffs = ((it.content ?? []) as ToolContent[]).filter((c): c is Extract<ToolContent, { type: "diff" }> => c.type === "diff" && c.added !== undefined);
   if (!diffs.length) return null;
   return diffs.reduce((s, c) => ({ added: s.added + c.added, removed: s.removed + c.removed }), { added: 0, removed: 0 });
-}
-
-// 48 s, 1m 24s, 1h 03m
-export function duration(ms: number) {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return s < 1 ? "<1s" : `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m`;
 }
 
 // What went in (cached or not) and what came out, or null when nothing did.

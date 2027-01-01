@@ -8,8 +8,11 @@ import { notify, openOverlay } from "herdr";
 import { parseName, createEntry, renameEntry, trashTool, deleteEntry } from "../data/fileops.ts";
 import { NEW_ROW } from "./list.ts";
 import type { Keyboard, Row } from "./list.ts";
-import { ICON, ROW_H, folderAt, message, parentOf, textInput } from "./ui.ts";
-import type { Open, Place, Theme } from "./ui.ts";
+import { errorText, quiet } from "../../../shared/ui/elements.ts";
+import { messageOf } from "../../../shared/ui/text.ts";
+import { ICON, ROW_H, folderAt, parentOf, textInput } from "./ui.ts";
+import type { Open, Place } from "./ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 type NewEntry = { kind: "new"; parent: string };
 type Rename = { kind: "rename"; path: string; dir: boolean };
@@ -119,7 +122,7 @@ export class EditRow {
         if (edit.kind === "new") await createEntry(to, name.dir, on);
         else await renameEntry(folderAt(root, edit.path), to, on);
       } catch (e) {
-        if (this.edit === edit) { edit.busy = false; edit.error = message(e); }
+        if (this.edit === edit) { edit.busy = false; edit.error = messageOf(e); }
         cx.notify();
         return;
       }
@@ -144,7 +147,7 @@ export class EditRow {
     cx.spawn(async cx => {
       let tool;
       try { tool = await trashTool(on); }
-      catch (e) { notify({ level: "error", title: "Explorer", body: message(e) }); return; }
+      catch (e) { notify({ level: "error", title: "Explorer", body: messageOf(e) }); return; }
       if (this.d.place.gen !== gen) return;
       this.pendingDelete = { rel: row.path, abs, on, tool, gen, at: Date.now() };
       const forGood = tool === "rm", what = row.dir ? "The folder and everything in it" : "The file";
@@ -169,7 +172,7 @@ export class EditRow {
     const next = at < 0 ? null
       : rows.slice(at + 1).find(r => !inside(r) && !r.edit) ?? rows.slice(0, at).reverse().find(r => !r.edit);
     try { await deleteEntry(p.abs, p.tool, p.on); }
-    catch (e) { notify({ level: "error", title: "Couldn't delete", body: message(e) }); cx.notify(); return; }
+    catch (e) { notify({ level: "error", title: "Couldn't delete", body: messageOf(e) }); cx.notify(); return; }
     if (this.d.place.gen !== p.gen) return;
     this.d.tree.removed(p.rel, next?.path ?? null);
     await this.d.tree.showChanged({ list: [parentOf(p.rel)], changed: [p.abs] }, cx);
@@ -193,9 +196,8 @@ export class EditRow {
 
   /** The line below the list while a name is typed: what Enter does, or why it failed. */
   status(t: Theme) {
-    return div().flex_none().px(8).py(4).border_t(1).border_color(t.border)
-      .text_size(11).text_color(this.edit.error ? t.ansi1 : t.muted)
-      .child(this.edit.error || (this.edit.busy ? "Working…"
-        : this.edit.kind === "new" ? "Enter creates · end with / for a folder · Esc cancels" : "Enter renames · Esc cancels"));
+    const line = this.edit.error ? errorText(t, this.edit.error) : quiet(t, this.edit.busy ? "Working…"
+      : this.edit.kind === "new" ? "Enter creates · end with / for a folder · Esc cancels" : "Enter renames · Esc cancels");
+    return line.flex_none().px(8).py(4).border_t(1).border_color(t.border).text_size(11);
   }
 }

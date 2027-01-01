@@ -3,8 +3,8 @@
 // holds the form and shows the result.
 
 import { View, div } from "gpui-kit";
-import type { AsyncContext, Color, Context, FocusHandle } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import type { AsyncContext, Context, FocusHandle } from "gpui-kit";
+import { v_flex, h_flex, InputState } from "gpui-base";
 import { checking, exec, hc, notify, spaces, theme } from "herdr";
 import {
   ensureForward,
@@ -14,6 +14,9 @@ import {
   stopForward,
 } from "./forward.ts";
 import type { Deps, Forward, Machine } from "./forward.ts";
+import { button, choice, errorText, quiet, textField } from "../../shared/ui/elements.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
+import { messageOf } from "../../shared/ui/text.ts";
 
 /**
  * The effects forward.ts performs, from herdr and the system (spec Deps).
@@ -28,9 +31,6 @@ const deps: Deps = {
   },
   now: () => Date.now(),
 };
-
-/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
-type Theme = Record<string, Color>;
 
 /** What a first load gave: its value, or what it threw. */
 type Settled<T> = { v?: T; e?: unknown };
@@ -186,23 +186,15 @@ export default class PortForwards extends View {
     }
   }
 
-  chip(machine: Machine, t: Theme) {
-    const selected = machine.name === this.machine;
-    return div()
-      .id(`pf-machine-${machine.name}`)
-      .px(10)
-      .py(4)
-      .rounded(6)
-      .text_size(12.5)
-      .when(selected, (el) => el.bg(t.selected).text_color(t.foreground))
-      .when(!selected, (el) => el.bg(t.raised).text_color(t.muted).hover((s) => s.bg(t.hover)))
-      .cursor_pointer()
-      .on_click((_e, cx) => {
-        this.machine = machine.name;
-        this.error = "";
-        cx.notify();
-      })
-      .child(machine.name);
+  machineChoice(machine: Machine, t: Theme) {
+    const choose = (_e: unknown, cx: Context) => {
+      this.machine = machine.name;
+      this.error = "";
+      cx.notify();
+    };
+    // Many machines share the dialog's one row, so a choice may shrink. The press goes on, so it leaves the port fields.
+    return choice(`pf-machine-${machine.name}`, machine.name, machine.name === this.machine, choose, t, { passPress: true })
+      .flex_initial();
   }
 
   field(t: Theme, label: string, input: InputState, focused: boolean) {
@@ -210,18 +202,7 @@ export default class PortForwards extends View {
       .gap(6)
       .items_center()
       .child(div().flex_none().text_size(12).text_color(t.muted).child(label))
-      .child(
-        Input.new(input)
-          .w(92)
-          .h(30)
-          .px(8)
-          .items_center()
-          .rounded(6)
-          .border(1)
-          .border_color(focused ? t.accent : t.input)
-          .bg(t.background)
-          .text_color(t.foreground),
-      );
+      .child(textField(t, input, focused).w(92));
   }
 
   form(t: Theme, cx: Context) {
@@ -233,22 +214,11 @@ export default class PortForwards extends View {
       .child(this.field(t, "Local port", this.local, this.localFocused))
       .child(div().flex_1())
       .child(
-        div()
-          .id("pf-add")
-          .h(30)
-          .px(14)
-          .flex()
-          .items_center()
-          .rounded(6)
-          .bg(t.solid)
-          .text_color(t.solid_foreground)
-          .text_size(12.5)
-          .font_medium()
-          .when(disabled, (el) => el.opacity(0.4))
-          .when(!disabled, (el) =>
-            el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.add(cx)),
-          )
-          .child(this.adding ? "Adding…" : "Add"),
+        button("pf-add", this.adding ? "Adding…" : "Add", (_e, cx) => this.add(cx), t, {
+          primary: true,
+          off: disabled,
+          passPress: true,
+        }),
       );
   }
 
@@ -273,33 +243,19 @@ export default class PortForwards extends View {
           .child(`localhost:${forward.localPort} \u2192 ${forward.remoteHost}:${forward.remotePort}`),
       )
       .child(
-        div()
-          .id(`pf-stop-${forward.address}`)
-          .flex_none()
-          .h(24)
-          .px(10)
-          .flex()
-          .items_center()
-          .rounded(6)
-          .border(1)
-          .border_color(t.input)
-          .bg(t.raised)
-          .text_size(12)
-          .text_color(t.foreground)
-          .when(stopping, (el) => el.opacity(0.5))
-          .when(!stopping, (el) =>
-            el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.stop(forward, cx)),
-          )
-          .child(stopping ? "Stopping…" : "Stop"),
+        button(`pf-stop-${forward.address}`, stopping ? "Stopping…" : "Stop", (_e, cx) => this.stop(forward, cx), t, {
+          off: stopping,
+          passPress: true,
+        }),
       );
   }
 
   list(t: Theme, cx: Context, loaded: boolean, forwards: Forward[]) {
     if (!loaded) {
-      return v_flex().flex_1().min_h(0).child(div().text_color(t.muted).child("Loading…"));
+      return v_flex().flex_1().min_h(0).child(quiet(t, "Loading…"));
     }
     if (forwards.length === 0) {
-      return v_flex().flex_1().min_h(0).child(div().text_color(t.muted).child("No port forwards"));
+      return v_flex().flex_1().min_h(0).child(quiet(t, "No port forwards"));
     }
     return v_flex()
       .id("pf-list")
@@ -330,17 +286,15 @@ export default class PortForwards extends View {
           .gap(8)
           .items_center()
           .child(div().flex_none().w(64).text_color(t.muted).child("Machine"))
-          .when(this.loading, (el) => el.child(div().text_color(t.muted).child("Loading…")))
+          .when(this.loading, (el) => el.child(quiet(t, "Loading…")))
           .when(noMachines, (el) =>
-            el.child(div().text_color(t.muted).child("No SSH machines. Add one with hc machine add.")),
+            el.child(quiet(t, "No SSH machines. Add one with hc machine add.")),
           )
-          .when(loaded && !noMachines, (el) => el.children(machines.map((machine) => this.chip(machine, t)))),
+          .when(loaded && !noMachines, (el) => el.children(machines.map((machine) => this.machineChoice(machine, t)))),
       )
       .child(this.form(t, cx))
-      .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
+      .when(Boolean(this.error), (el) => el.child(errorText(t, this.error)))
       .child(div().h(1).flex_none().bg(t.border))
       .child(this.list(t, cx, loaded, this.forwards ?? []));
   }
 }
-
-const messageOf = (e: unknown) => String((e as Error)?.message ?? e ?? "failed"); // whatever was thrown

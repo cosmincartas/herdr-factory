@@ -6,11 +6,13 @@ import type { Context, Element } from "gpui-kit";
 import type { ScrollHandle as Scroll, TextareaState as Textbox } from "gpui-base";
 import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { exec, appHome, notify } from "herdr";
-import { newId, wash, button } from "./ui.ts";
+import { newId, LARGE } from "./ui.ts";
+import { button, quiet, wash } from "../../../shared/ui/elements.ts";
+import { baseOf, messageOf, oneLine } from "../../../shared/ui/text.ts";
 import { slashMatches, completion, commandRanges, kindLabel } from "../logic/slash.ts";
 import type { Transcript } from "../logic/transcript.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import type { Command, FromView } from "../../../shared/acp/contract.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 const SLASH_KEYS = [
   ["up", "acp_slash_up"], ["ctrl-p", "acp_slash_up"],
@@ -198,7 +200,7 @@ export class Composer {
   pasteImage(cx: Context) {
     if (this.pasting) return;
     this.pasting = exec("sh", [`${appHome()}/mods/acp-view/clipboard-image.sh`], { timeout: 10000 })
-      .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }))
+      .catch((e) => ({ code: 1, stdout: "", stderr: messageOf(e) }))
       .then((r) => {
         this.pasting = null;
         if (r.code === 0) this.attach([r.stdout.trim()]);
@@ -215,7 +217,7 @@ export class Composer {
     return v_flex().px(14).pt(8).pb(12).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.attachments.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(this.attachments.map((p, j) =>
         h_flex().id(`att-${j}`).gap(6).px(8).py(2).rounded(6).bg(t.raised).text_size(12).items_center()
-          .child(div().child(p.split("/").pop()))
+          .child(div().child(baseOf(p)))
           .child(div().id(`attx-${j}`).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { this.attachments.splice(j, 1); cx.notify(); }).child("✕"))))))
       .when(Boolean(pendingPerm), (el) => el.child(div().text_size(12).text_color(t.blocked).child("Claude is waiting for a permission answer above.")))
@@ -233,15 +235,15 @@ export class Composer {
           .on_action("acp_slash_close", (_e, cx) => this.slashAction("close", cx))
           .relative().flex_1().min_w(0).rounded(8).border_1().border_color(t.input).bg(t.background).px(10).py(6)
           .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)
-            .token((s) => div().rounded(3).bg(s.selected ? t.selected : wash(t.accent) ?? t.raised).text_color(t.accent).child(s.token.text)))
+            .token((s) => div().rounded(3).bg(s.selected ? t.selected : wash(t.accent, 0.2) ?? t.raised).text_color(t.accent).child(s.token.text)))
           .when(!this.input.value(), (el) => el.child(h_flex().absolute().left(10).right(10).top(0).bottom(0).gap(8).items_center().text_size(13.5).text_color(t.dim)
-            .child(div().flex_1().min_w(0).truncate().child(suggestion?.replace(/\s+/g, " ") ?? PLACEHOLDER))
+            .child(div().flex_1().min_w(0).truncate().child(suggestion ? oneLine(suggestion) : PLACEHOLDER))
             .when(Boolean(suggestion), (e) => e.child(div().id("suggest").flex_shrink_0().px(6).rounded(4).border_1().border_color(t.border).bg(t.raised)
               .text_size(12).text_color(t.muted).cursor_pointer().hover((h) => h.text_color(t.foreground))
               .tooltip("Use Claude's suggested message").on_click((_e, cx) => this.takeSuggestion(cx)).child("Tab"))))))
         .child(this.d.working()
-          ? button("stop", "Stop", t, false, () => this.d.stop())
-          : button("send", "Send", t, true, (_e, cx) => this.submit(cx), !live)))
+          ? button("btn-stop", "Stop", () => this.d.stop(), t, LARGE)
+          : button("btn-send", "Send", (_e, cx) => this.submit(cx), t, { ...LARGE, primary: true, off: !live })))
       .when(Boolean(controls), (el) => el.child(controls));
   }
 
@@ -259,6 +261,6 @@ export class Composer {
           .when(Boolean(c.input?.hint), (el) => el.child(div().flex_shrink_0().max_w(200).truncate().text_color(t.dim).child(c.input.hint)))
           .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(c.description ?? ""))
           .when(Boolean(kindLabel(c)), (el) => el.child(div().flex_shrink_0().text_size(11).text_color(c.kind === "claude" ? t.dim : t.accent).child(kindLabel(c)))))))
-      .child(div().px(4).text_size(12).text_color(t.muted).child("↑↓ choose · Tab complete · Enter run · Esc close"));
+      .child(quiet(t, "↑↓ choose · Tab complete · Enter run · Esc close").px(4).text_size(12));
   }
 }

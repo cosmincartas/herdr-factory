@@ -10,11 +10,12 @@ import { appHome, checking, exec, home, readTextFile, run, spaces } from "herdr"
 import { shown } from "../logic/issues.ts";
 import type { Connected, Connection, ConnectionsAnswer, Failed, Rendezvous, Status } from "../../../shared/issues/contract.ts";
 import { record } from "../../../shared/runs/contract.ts";
-import { messageOf, nodePath } from "../../../shared/runs/store.ts";
-import { errorLine, heading } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
-import { button, field, stop } from "./ui.ts";
+import { nodePath } from "../../../shared/runs/store.ts";
+import { field } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
+import { button, errorLine, heading, quiet, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { messageOf, quote } from "../../../shared/ui/text.ts";
 
 // QuickJS has it; Herdr's types don't name it.
 declare const crypto: { getRandomValues(bytes: Uint8Array): Uint8Array };
@@ -221,7 +222,7 @@ export class Connections {
         else await run("space.new", { name: "Connect " + name, folder: home(), machine: "", argv });
         this.d.dismiss(); // the screen would cover the terminal
       } catch (e) {
-        this.terminalError = "Couldn't open a terminal: " + ((e as Error)?.message ?? e); // also when it isn't an Error
+        this.terminalError = "Couldn't open a terminal: " + messageOf(e);
         cx.notify();
       } finally { this.opening = false; }
     });
@@ -240,7 +241,7 @@ export class Connections {
       .child(h_flex().flex_none().child(div().id("token-page").text_size(12).text_color(t.accent).cursor_pointer()
         .on_mouse_down("left", stop).on_click((_e, cx) => cx.open_url(TOKEN_PAGE)).child("Create an API token at Atlassian")))
       .when(!!replaced.length, (el) => el.child(line(t, `Connecting ${replaced.join(", ")} with a token replaces its OAuth login.`)))
-      .child(h_flex().flex_none().child(button(t, "connect", this.connecting ? "Connecting…" : "Connect", (_e, cx) => this.connect(cx), true)))
+      .child(h_flex().flex_none().child(button("connect", this.connecting ? "Connecting…" : "Connect", (_e, cx) => this.connect(cx), t, { primary: true })))
       .when(!!note, (el) => el.child((note.ok ? line(t, note.text, t.foreground) : failed(t, note.text)).id("connect-note")))
       .child(oauthButton(this, t, "oauth-jira", "jira", "Jira", null));
   }
@@ -252,7 +253,7 @@ export class Connections {
     return v_flex().id("connections").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
       .child(h_flex().flex_none().gap(8).items_center()
         .child(div().flex_1().min_w(0).text_color(t.muted).child("Logins are shared by all projects."))
-        .child(button(t, "check-again", this.looking ? "Checking…" : "Check again", (_e, cx) => this.check(cx))))
+        .child(button("check-again", this.looking ? "Checking…" : "Check again", (_e, cx) => this.check(cx), t)))
       .when(!!this.checkError, (el) => el.child(errorLine(t, this.checkError).id("check-error").flex_none()))
       .when(!!this.terminalError, (el) => el.child(errorLine(t, this.terminalError).flex_none()))
       .child(section("GitHub", "github")
@@ -265,7 +266,7 @@ export class Connections {
 
 // ---------- drawing ----------
 
-const line = (t: Theme, text: string, color: Color = t.muted) => div().flex_none().text_size(12).text_color(color).child(text);
+const line = (t: Theme, text: string, color?: Color) => quiet(t, text).flex_none().text_size(12).when(!!color, (el) => el.text_color(color));
 const failed = (t: Theme, text: string) => errorLine(t, text).flex_none().text_size(12);
 
 function source(c: Connection) {
@@ -274,17 +275,17 @@ function source(c: Connection) {
 }
 
 const oauthButton = (logins: Connections, t: Theme, id: string, provider: Connection["provider"], name: string, host: string | null) => h_flex().flex_none()
-  .child(button(t, id, "Use your own OAuth app instead", (_e, cx) => logins.terminal(provider, name, host, cx)));
+  .child(button(id, "Use your own OAuth app instead", (_e, cx) => logins.terminal(provider, name, host, cx), t));
 
 function card(logins: Connections, t: Theme, c: Connection) {
   const bad = c.state === "rejected" || c.state === "unchecked";
   const gh = c.provider === "github" && (c.state === "none" || (c.state === "rejected" && (c.source === "gh" || c.source === "oauth")));
-  const host = c.site === "https://github.com" ? "" : " --hostname " + c.site.replace(/^https:\/\//, "");
+  const host = c.site === "https://github.com" ? "" : " --hostname " + quote(c.site.replace(/^https:\/\//, ""));
   const from = source(c);
   return v_flex().id(`login-${c.key}`).flex_none().gap(4).p(10).rounded(8).border(1).border_color(t.border)
     .child(h_flex().flex_none().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().child(c.site))
-      .when(c.removable, (el) => el.child(button(t, `logout-${c.key}`, "Remove", (_e, cx) => logins.remove(c.key, cx)))))
+      .when(c.removable, (el) => el.child(button(`logout-${c.key}`, "Remove", (_e, cx) => logins.remove(c.key, cx), t))))
     .child(bad ? failed(t, STATES[c.state]) : line(t, c.state === "works" && c.account ? `Connected as ${c.account}.` : STATES[c.state] ?? c.state, t.foreground))
     .when(!!c.email, (el) => el.child(line(t, c.email)))
     .when(!!from, (el) => el.child(line(t, from)))

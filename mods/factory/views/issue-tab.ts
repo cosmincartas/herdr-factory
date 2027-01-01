@@ -3,17 +3,18 @@
 
 import { div, svg } from "gpui-kit";
 import type { ClickEvent, Context, KeyEvent, NativeElement } from "gpui-kit";
-import { h_flex, v_flex, TextView, ScrollHandle } from "gpui-base";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import type { InputState } from "gpui-base";
 import type { Machines } from "../data/machines.ts";
 import type { Project } from "../logic/projects.ts";
-import { PROVIDERS, age, commentsTitle, emptyText, isWeb, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "../logic/issues.ts";
+import { PROVIDERS, commentsTitle, emptyText, issuesOf, known, leftOut, matches, ordered, problems, sourced, statusOf, unitsOf, unknownMe } from "../logic/issues.ts";
 import { reached, refresh } from "../../../shared/runs/store.ts";
 import type { Issue, Provider, Unit } from "../../../shared/issues/contract.ts";
-import { errorLine, heading, warnLine } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
-import { button, choice, field, stop } from "./ui.ts";
+import { field } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
+import { button, choice, errorLine, heading, quiet, markdown, stop, warnLine } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { ago, clamp, isWeb } from "../../../shared/ui/text.ts";
 
 const MAX_ROWS = 200; // a plain scroll area: past this, narrow the filters
 const SORTS = [["recent", "Recently updated"], ["status", "By status"]];
@@ -128,7 +129,7 @@ export class Issues {
     const { rows } = this.listed(project), at = rows.findIndex((x) => x.key === this.selected);
     const go = (i: number) => {
       if (!rows.length) return;
-      const next = Math.max(0, Math.min(rows.length - 1, i));
+      const next = clamp(i, rows.length - 1);
       this.select(rows[next].key, cx);
       this.listScroll.scroll_to_item(next);
     };
@@ -144,16 +145,16 @@ export class Issues {
     const { provider, sort, mine } = this.filters;
     const of = (id: string) => all.filter((x) => x.provider === id).length;
     return h_flex().id("issue-filters").flex_none().flex_wrap().gap(6).items_center().pb(8)
-      .child(choice(t, "provider-all", `All ${all.length}`, !provider, (_e, cx) => this.filter({ provider: null }, cx)))
+      .child(choice("provider-all", `All ${all.length}`, !provider, (_e, cx) => this.filter({ provider: null }, cx), t))
       // Object.entries loses the keys' type: they are PROVIDERS' own.
-      .children((Object.entries(PROVIDERS) as [Unit["provider"], string][]).map(([id, name]) => choice(t, "provider-" + id, `${name} ${of(id)}`, provider === id, (_e, cx) => this.filter({ provider: id }, cx))))
+      .children((Object.entries(PROVIDERS) as [Unit["provider"], string][]).map(([id, name]) => choice("provider-" + id, `${name} ${of(id)}`, provider === id, (_e, cx) => this.filter({ provider: id }, cx), t)))
       .child(div().w(8).flex_none())
-      .children(SORTS.map(([id, name]) => choice(t, "sort-" + id, name, sort === id, (_e, cx) => this.filter({ sort: id }, cx))))
+      .children(SORTS.map(([id, name]) => choice("sort-" + id, name, sort === id, (_e, cx) => this.filter({ sort: id }, cx), t)))
       .child(div().w(8).flex_none())
-      .child(choice(t, "mine", "Assigned to me", mine, (_e, cx) => this.filter({ mine: !mine }, cx)))
+      .child(choice("mine", "Assigned to me", mine, (_e, cx) => this.filter({ mine: !mine }, cx), t))
       .child(h_flex().flex_1().min_w(160).child(field(t, "search-field", this.search, this.d.keyboard.typing === this.search)))
-      .child(div().flex_none().text_size(12).text_color(t.muted).child(this.at().issues.data?.generated ? "updated " + age(this.at().issues.data.generated) : ""))
-      .child(button(t, "issues-refresh", this.at().issues.refreshing ? "Refreshing…" : "Refresh", (_e, cx) => this.fetchIssues(cx)));
+      .child(div().flex_none().text_size(12).text_color(t.muted).child(this.at().issues.data?.generated ? "updated " + ago(this.at().issues.data.generated) : ""))
+      .child(button("issues-refresh", this.at().issues.refreshing ? "Refreshing…" : "Refresh", (_e, cx) => this.fetchIssues(cx), t));
   }
 
   /** What went wrong, and what is missing from the list. */
@@ -163,12 +164,12 @@ export class Issues {
     const { machine } = project, made = this.at().issues.data?.generated;
     const again = (_e: ClickEvent, cx: Context) => { refresh(); cx.spawn(async (cx) => this.d.refresh(cx)); };
     return [
-      ...(reached(machine) ? [] : [line("issues-away", errorLine(t, `Can't reach ${machine}. ${made ? `The issues are from ${age(made)}, and ` : ""}Start work is off until it is back.`))
-        .child(button(t, "issues-again", "Try again", again))]),
+      ...(reached(machine) ? [] : [line("issues-away", errorLine(t, `Can't reach ${machine}. ${made ? `The issues are from ${ago(made)}, and ` : ""}Start work is off until it is back.`))
+        .child(button("issues-again", "Try again", again, t))]),
       ...[this.at().issues.unreadable, this.at().issues.error].filter(Boolean).map((text, i) => line("issues-error-" + i, errorLine(t, text))),
       ...problems(units).map((p, i) => line("problem-" + i, (p.cut ? warnLine : errorLine)(t, p.text))
-        .when(p.reconnect, (el) => el.child(button(t, "reconnect-" + i, "Reconnect", (_e, cx) => this.reconnect(p.unit, cx))))),
-      ...(left.length ? [line("unknown-me", div().text_color(t.muted).child(`Can't tell who you are in ${left.join(" and ")}: those issues are left out.`))] : []),
+        .when(p.reconnect, (el) => el.child(button("reconnect-" + i, "Reconnect", (_e, cx) => this.reconnect(p.unit, cx), t)))),
+      ...(left.length ? [line("unknown-me", quiet(t, `Can't tell who you are in ${left.join(" and ")}: those issues are left out.`))] : []),
     ];
   }
 
@@ -183,16 +184,14 @@ export class Issues {
         .child(div().flex_1().min_w(0).truncate().child(x.ref))
         .when(!!x.priority, (el) => el.child(div().flex_none().child(x.priority)))
         .when(!!status, (el) => el.child(div().flex_none().child(status)))
-        .when(!!x.updated, (el) => el.child(div().flex_none().child(age(x.updated)))));
+        .when(!!x.updated, (el) => el.child(div().flex_none().child(ago(x.updated)))));
   }
 
-  // Other people wrote it: no raw HTML, and a link only opens a web page.
-  markdown(id: string, text: string) { return TextView.markdown(id, text).raw_html(false).selectable(true).on_link_click((url, cx) => this.open(url, cx)); }
 
   /** The issue's comments below its description: what is kept, and whether more is on the way or failed. */
   comments(t: Theme, x: Issue) {
     const kept = this.at().comments.of(x.key), shown = kept?.comments ?? [], busy = this.at().comments.busy(x.key);
-    const line = (id: string, text: string) => div().id(id).text_color(t.muted).child(text);
+    const line = (id: string, text: string) => quiet(t, text).id(id);
     const earlier = kept?.comments ? leftOut(kept.total, shown.length) : "";
     const retry = (_e: ClickEvent, cx: Context) => cx.spawn(async (cx) => this.at().comments.fetch(x, this.unitOf(x), this.redrawn(), cx));
     return v_flex().id("issue-comments").gap(12).pt(12).border_t(1).border_color(t.border)
@@ -204,37 +203,37 @@ export class Issues {
         return v_flex().id("comment-" + n).gap(4)
           .child(h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
             .child(div().min_w(0).truncate().child(c.author))
-            .when(!!c.created, (el) => el.child(div().flex_none().child(age(c.created)))))
-          .child(this.markdown(`comment-body-${x.key}-${n}`, c.body));
+            .when(!!c.created, (el) => el.child(div().flex_none().child(ago(c.created)))))
+          .child(markdown(`comment-body-${x.key}-${n}`, c.body, (url, cx) => this.open(url, cx)));
       }))
       .when(!!kept?.error && !busy, (el) => el.child(h_flex().id("comments-error").gap(8).items_center()
         .child(errorLine(t, kept.error).flex_1())
-        .child(button(t, "comments-retry", "Try again", retry))))
+        .child(button("comments-retry", "Try again", retry, t))))
       .when(busy || (!kept?.comments && !kept?.error), (el) => el.child(line("comments-loading", "Loading comments…")));
   }
 
   details(t: Theme, project: Project, x: Issue | undefined) {
-    if (!x) return div().p(16).text_color(t.muted).child("Select an issue to read it.");
+    if (!x) return quiet(t, "Select an issue to read it.").p(16);
     const facts = [["Status", statusOf(x)], ["Type", x.type], ["Priority", x.priority], ["Assignee", x.assignees?.join(", ")],
-      ["Labels", x.labels?.join(", ")], ["Updated", x.updated && age(x.updated)]].filter(([, value]) => value);
+      ["Labels", x.labels?.join(", ")], ["Updated", x.updated && ago(x.updated)]].filter(([, value]) => value);
     return v_flex().p(16).gap(12)
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(x.ref))
-        .when(isWeb(x.url), (el) => el.child(button(t, "issue-open", "Open in " + PROVIDERS[x.provider], (_e, cx) => this.open(x.url, cx))))
-        .child(button(t, "issue-start", "Start work…", (_e, cx) => this.d.start(project, x, cx), true, !reached(project.machine))))
+        .when(isWeb(x.url), (el) => el.child(button("issue-open", "Open in " + PROVIDERS[x.provider], (_e, cx) => this.open(x.url, cx), t)))
+        .child(button("issue-start", "Start work…", (_e, cx) => this.d.start(project, x, cx), t, { primary: true, off: !reached(project.machine) })))
       .child(div().text_size(20).font_semibold().child(x.title))
       .child(v_flex().gap(2).text_size(12).children(facts.map(([name, value]) => h_flex().gap(8)
         .child(div().w(70).flex_none().text_color(t.muted).child(name))
         .child(div().flex_1().min_w(0).child(value)))))
-      .child(x.body?.trim() ? this.markdown("issue-body-" + x.key, x.body) : div().text_color(t.muted).child("No description."))
+      .child(x.body?.trim() ? markdown("issue-body-" + x.key, x.body, (url, cx) => this.open(url, cx)) : quiet(t, "No description."))
       .child(this.comments(t, x));
   }
 
   draw(t: Theme, project: Project): NativeElement {
     const tab = v_flex().id("issues").flex_1().min_h(0).pt(14);
     if (!sourced(project)) return tab.gap(10)
-      .child(div().id("no-source").flex_none().text_color(t.muted).child("This project has no issue source yet. Add a GitHub repository or a Jira project in Setup."))
-      .child(h_flex().flex_none().child(button(t, "issues-setup", "Open Setup", (_e, cx) => this.d.setup(cx), true)));
+      .child(quiet(t, "This project has no issue source yet. Add a GitHub repository or a Jira project in Setup.").id("no-source").flex_none())
+      .child(h_flex().flex_none().child(button("issues-setup", "Open Setup", (_e, cx) => this.d.setup(cx), t, { primary: true })));
     const { data, loaded, refreshing } = this.at().issues;
     const { units, all, found, rows, left } = this.listed(project);
     const empty = emptyText({ loaded, refreshing, fetched: known(data, project), failed: units.some((u) => u.error), total: all.length });
@@ -245,7 +244,7 @@ export class Issues {
       .child(h_flex().flex_1().min_h(0).items_stretch().border_t(1).border_color(t.border)
         .child(v_flex().w(380).flex_none().min_h(0).border_r(1).border_color(t.border)
           .child(v_flex().id("issue-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.listScroll)
-            .children(rows.length ? rows.map((x) => this.row(t, x)) : [div().id("issue-empty").p(16).text_color(t.muted).child(empty)]))
+            .children(rows.length ? rows.map((x) => this.row(t, x)) : [quiet(t, empty).id("issue-empty").p(16)]))
           .when(found.length > rows.length, (el) => el.child(div().id("issue-cap").flex_none().px(10).py(6).text_size(12).text_color(t.muted)
             .child(`Showing ${rows.length} of ${found.length}: narrow the search or the filters.`))))
         .child(div().id("issue-detail").flex_1().min_w(0).min_h(0).overflow_y_scrollbar().track_scroll(this.detailScroll)

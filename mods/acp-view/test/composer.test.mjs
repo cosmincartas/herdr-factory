@@ -230,3 +230,10 @@ test("Enter while a picture is being pasted sends one message, with the picture"
   await settle();
   assert.deepEqual(w.sent, [prompt("look", ["/tmp/p.png"])]);
 });
+
+test("a press on Send or Stop goes on to the pane, which takes the keyboard", () => {
+  const w = world();
+  assert.equal(called(byId(w.draw(), "btn-send"), "on_mouse_down"), undefined);
+  w.working = 1;
+  assert.equal(called(byId(w.draw(), "btn-stop"), "on_mouse_down"), undefined);
+});

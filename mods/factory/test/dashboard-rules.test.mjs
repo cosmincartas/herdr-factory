@@ -37,6 +37,11 @@ test("runs of no project are chosen as other folders, and searched by their fold
   assert.equal(matching(list, { project: OTHER, words: "goal TOOL do" }).length, 1);
 });
 
+test("a repository of no project is named by what follows the last slash, a backslash with it", () => {
+  const repos = ["/code/client\\api/.bare", "/code/client\\api", "/code/tool/.git/", "/code/tool//", "/", "/.git", undefined];
+  assert.deepEqual(of(repos.map((repo, i) => run("r" + i, { repo }))).map((e) => e.place), ["client\\api", "client\\api", "tool", "tool", "", "", ""]);
+});
+
 const of = (runs) => entries(runs, { terminals: [lead], now: 1e9, projects: [], keyOf: () => null });
 
 test("a column per state: Ready to push is done with a deliver stage and a worktree, else Ended", () => {

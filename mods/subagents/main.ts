@@ -3,13 +3,15 @@
 // `hc templates` is the source; the window follows the templates folder while open.
 
 import { View, div, image, svg } from "gpui-kit";
-import type { AsyncContext, ClickEvent, Color, Context, FocusHandle } from "gpui-kit";
+import type { AsyncContext, Context, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, closeOverlay, hc, home, knownAgents, nextCommand, props, readTextFile, terminals, theme, watchFolder } from "herdr";
 import { parseCommand } from "./logic/command.ts";
 import type { ParsedCommand } from "./logic/command.ts";
 import { TemplateForm } from "./views/form.ts";
-import type { Theme } from "./views/form.ts";
+import { badge, button, errorText, quiet, stop } from "../../shared/ui/elements.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
+import { messageOf, outputOf } from "../../shared/ui/text.ts";
 import { parseTemplate } from "./logic/template.ts";
 import type { Model } from "./data/models.ts";
 
@@ -19,7 +21,6 @@ type Listed = Template & ParsedCommand;
 type Known = Awaited<ReturnType<typeof knownAgents>>[number];
 
 const RETRY_MS = 15e3; // look again for a templates folder that can't be watched
-const stop = (_e: unknown, cx: Context) => cx.stop_propagation();
 
 export default class Subagents extends View {
   // declare: a field is a property only once it is assigned (init, mostly)
@@ -78,10 +79,10 @@ export default class Subagents extends View {
   async load(cx: Context) {
     try {
       const r = await hc(["templates", "--json"]);
-      if (r.code) throw new Error((r.stderr || r.stdout).trim().slice(0, 300));
+      if (r.code) throw new Error(outputOf(r, { max: 300 }));
       this.list = JSON.parse(r.stdout).templates.map((x: Template) => ({ ...x, ...parseCommand(x.command) }));
       this.error = "";
-    } catch (e) { this.error = "hc templates failed: " + ((e as Error)?.message ?? e); }
+    } catch (e) { this.error = "hc templates failed: " + messageOf(e); }
     cx.notify();
   }
 
@@ -112,16 +113,6 @@ export default class Subagents extends View {
 
   close() { const id = props()?.overlay; if (id) closeOverlay(id); }
 
-  button(id: string, label: string, onClick: (e: ClickEvent, cx: Context) => void, t: Theme, primary = false) {
-    return div().id(id).flex_none().px(10).py(4).rounded(6).text_size(12).cursor_pointer()
-      .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-      .hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))).on_mouse_down("left", stop).on_click(onClick).child(label);
-  }
-
-  badge(t: Theme, text: string, color: Color = t.muted) {
-    return div().flex_none().px(7).py(1).rounded(8).bg(t.raised).text_size(11).text_color(color).child(text);
-  }
-
   icon(t: Theme, program: Known | undefined) {
     const path = program?.icon ?? "icons/agent.svg";
     return program?.icon && !program.tint ? image(path).size(16) : svg(path).size(16).text_color(t.foreground);
@@ -135,13 +126,13 @@ export default class Subagents extends View {
         .child(div().flex_none().child(this.icon(t, program)))
         .child(div().flex_none().font_semibold().text_size(14).child(a.name))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(a.model ?? program?.name ?? a.program))
-        .when(!!a.effort, (el) => el.child(this.badge(t, a.effort)))
-        .when(program?.installed === false, (el) => el.child(this.badge(t, "not installed", t.blocked)))
-        .when(running > 0, (el) => el.child(this.badge(t, running + " running", t.working)))
+        .when(!!a.effort, (el) => el.child(badge(t, a.effort)))
+        .when(program?.installed === false, (el) => el.child(badge(t, "not installed", t.blocked)))
+        .when(running > 0, (el) => el.child(badge(t, running + " running", t.working)))
         .when(!a.error, (el) => el
-          .child(this.button("edit-" + a.name, "Edit", (_e, cx) => cx.spawn(async (cx) => this.openTemplate(a, false, cx)), t))
-          .child(this.button("copy-" + a.name, "Duplicate", (_e, cx) => cx.spawn(async (cx) => this.openTemplate(a, true, cx)), t))))
-      .when(!!a.error, (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(a.error)))
+          .child(button("edit-" + a.name, "Edit", (_e, cx) => cx.spawn(async (cx) => this.openTemplate(a, false, cx)), t))
+          .child(button("copy-" + a.name, "Duplicate", (_e, cx) => cx.spawn(async (cx) => this.openTemplate(a, true, cx)), t))))
+      .when(!!a.error, (el) => el.child(errorText(t, a.error).text_size(12.5)))
       .when(!!a.description, (el) => el.child(div().text_size(12.5).text_color(t.muted).child(a.description)));
   }
 
@@ -157,12 +148,12 @@ export default class Subagents extends View {
       .child(div().text_size(12).text_color(t.muted).child(this.list && !form ? this.list.length + " available" : ""))
       .child(div().flex_1())
       .when(!form, (el) => el
-        .child(this.button("new", "New", (_e, cx) => this.openForm(null, false, cx), t))
-        .child(this.button("refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.load(cx)), t))
-        .child(this.button("close", "Close", () => this.close(), t)));
+        .child(button("new", "New", (_e, cx) => this.openForm(null, false, cx), t))
+        .child(button("refresh", "Refresh", (_e, cx) => cx.spawn(async (cx) => this.load(cx)), t))
+        .child(button("close", "Close", () => this.close(), t)));
     const content = this.list?.length
       ? this.list.map((a) => this.row(t, a, running.get(a.name) ?? 0))
-      : [div().p(8).text_color(t.muted).child(this.list ? "No subagents yet. Add a template to " + this.dir + "." : this.error ? "" : "Loading…")];
+      : [quiet(t, this.list ? "No subagents yet. Add a template to " + this.dir + "." : this.error ? "" : "Loading…").p(8)];
     return v_flex().id("root").size_full().bg(t.surface).text_color(t.foreground).text_size(13)
       .track_focus(this.focus)
       .on_key_down((e, cx) => {
@@ -174,7 +165,7 @@ export default class Subagents extends View {
       })
       .child(header)
       .when(!!this.error, (el) => el.child(div().px(16).py(6).text_size(12).bg(t.raised).child(this.error)))
-      .when(!!form, (el) => el.child(form.render(t, this.button)))
+      .when(!!form, (el) => el.child(form.render(t)))
       .when(!form, (el) => el.child(div().id("body").flex_1().min_h(0).overflow_y_scrollbar().on_mouse_down("left", stop)
         .child(v_flex().p(16).gap(8).children(content))));
   }

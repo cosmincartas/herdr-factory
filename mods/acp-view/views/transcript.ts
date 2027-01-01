@@ -6,18 +6,20 @@ import type { ClickEvent, Color, Context, Element } from "gpui-kit";
 import type { ScrollHandle as Scroll } from "gpui-base";
 import { v_flex, h_flex, TextView, ScrollHandle } from "gpui-base";
 import { settings, exec, appHome, writeTextFile } from "herdr";
-import { SPIN, md, monoFont, prose, mono, diffText, tinted, meter, fmtK, shortPath } from "./ui.ts";
+import { SPIN, md, monoFont, prose, mono, diffText, tinted, meter, shortPath } from "./ui.ts";
 import type { Copied } from "./ui.ts";
 import type { CodeBlocks } from "./code-blocks.ts";
 import { segments, hashKey, fence } from "../logic/segments.ts";
 import { commandRanges } from "../logic/slash.ts";
-import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "../logic/groups.ts";
+import { rows, gapBefore, groupTitle, running, diffStat, turnTokens } from "../logic/groups.ts";
 import { answerLines } from "../logic/questions.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import type { Segment } from "../logic/segments.ts";
 import type { Group, Row } from "../logic/groups.ts";
 import type { BannerItem, ChunkItem, PermissionItem, QuestionItem, ToolItem, Transcript, TurnItem } from "../logic/transcript.ts";
 import type { Block, Command, FromView, Render, ToolContent, ToView } from "../../../shared/acp/contract.ts";
+import { CLEAR, errorText, quiet } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { elapsed, firstLine, oneLine, plural, tokens } from "../../../shared/ui/text.ts";
 
 /** A picture asked for with `render`, and its `asset` once it is there. */
 type Asset = { state: "pending" | "ok" | "error"; path?: string; width?: number; height?: number; error?: string };
@@ -28,7 +30,6 @@ const KIND: Record<string, string> = { read: "≡", edit: "✎", delete: "⌫", 
 const MAX_TOOL_TEXT = 6000;
 // What may be wider than the text column: diffs, diagrams, pictures.
 const WIDE = 960;
-const CLEAR = "#00000000";
 
 type Deps = {
   transcript: Transcript;                                 // the messages: one object for the pane's life, emptied in place
@@ -131,7 +132,7 @@ export class TranscriptView {
       case "turn": return this.turn(it, t);
       case "banner": return this.banner(it, t);
       case "notice": return div().id(`n-${it.uid}`).text_size(12).text_color(t.dim).child(it.text);
-      case "error": return div().id(`e-${it.uid}`).px(10).py(6).rounded(6).bg(t.raised).text_size(12).text_color(t.blocked).child(it.text);
+      case "error": return errorText(t, it.text).id(`e-${it.uid}`).px(10).py(6).rounded(6).bg(t.raised).text_size(12);
       default: return div();
     }
   }
@@ -165,8 +166,8 @@ export class TranscriptView {
     const tok = turnTokens(it.usage);
     const parts = [
       it.note,
-      it.ms !== null ? duration(it.ms) : null,
-      tok ? `↑ ${fmtK(tok.input)}${tok.cached ? ` (${tok.cached}% cached)` : ""}  ↓ ${fmtK(tok.output)}` : null,
+      it.ms !== null ? elapsed(it.ms) : null,
+      tok ? `↑ ${tokens(tok.input)}${tok.cached ? ` (${tok.cached}% cached)` : ""}  ↓ ${tokens(tok.output)}` : null,
     ].filter(Boolean);
     const copied = this.d.copied.is(it.uid);
     return h_flex().id(`turn-${it.uid}`).gap(8).items_center().text_size(12).text_color(t.dim)
@@ -185,7 +186,7 @@ export class TranscriptView {
       .child(div().w(10).flex_shrink_0().font_semibold().text_color(color).child(mark))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().font_medium().child(it.title))
-        .when(Boolean(it.description), (el) => el.child(div().text_color(t.muted).child(it.description))));
+        .when(Boolean(it.description), (el) => el.child(quiet(t, it.description))));
   }
 
   // `commands`: the ones to highlight where the text names them.
@@ -210,7 +211,7 @@ export class TranscriptView {
     const a = this.asset(...mermaidAsset(s, t));
     if (a.state === "ok") return box(this.picture(`mmi-${id}`, a, t, this.maxWidth() - 18, true));
     if (a.state === "error") return box(v_flex().gap(4)
-      .child(div().text_size(12).text_color(t.blocked).child(`Could not draw this diagram: ${a.error}`))
+      .child(errorText(t, `Could not draw this diagram: ${a.error}`).text_size(12))
       .child(mono(`mms-${id}`, fence("", s.src))));
     return box(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Drawing diagram…"));
   }
@@ -258,7 +259,7 @@ export class TranscriptView {
   thought(it: ChunkItem, t: Theme) {
     const i = it.uid;
     const open = this.toggled.has(`th-${i}`);
-    const first = it.text.trim().split("\n")[0] ?? "";
+    const first = firstLine(it.text);
     return v_flex().id(`th-${i}`).gap(4).px(10).text_color(t.muted)
       .child(h_flex().id(`thh-${i}`).min_h(26).items_center().gap(8).text_size(12.5).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => { toggle(this.toggled, `th-${i}`); cx.notify(); })
@@ -293,7 +294,7 @@ export class TranscriptView {
     const steps = inside.filter((c) => c.kind === "tool");
     const now = running(it) ? steps.at(-1) : null;
     return v_flex().id(`t-${it.uid}`).w_full().rounded(8).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
-      .child(this.toolHead(it, open, t, div().flex_shrink_0().text_color(t.dim).text_size(12).child(`${steps.length} ${steps.length === 1 ? "step" : "steps"}`)))
+      .child(this.toolHead(it, open, t, div().flex_shrink_0().text_color(t.dim).text_size(12).child(plural(steps.length, "step"))))
       .when(Boolean(now) && !open, (el) => el.child(h_flex().px(10).pb(6).pl(32).text_size(12).text_color(t.muted)
         .child(div().flex_1().min_w(0).truncate().child(oneLine(now.title || "Working…")))))
       .when(open, (el) => el.child(v_flex().px(10).pb(10).pt(8).gap(8).border_t_1().border_color(t.border)
@@ -391,7 +392,7 @@ export class TranscriptView {
         .child(div().text_color(answered ? t.accent : t.blocked).font_semibold().child("?"))
         .child(div().font_semibold().child(answered ? "Claude asked" : "Claude asks"))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(it.fields.length > 1 ? `${it.fields.length} questions` : it.message)));
-    if (!answered) return card.child(div().text_size(12).text_color(t.muted).child("Answer it below, above the message box."));
+    if (!answered) return card.child(quiet(t, "Answer it below, above the message box.").text_size(12));
     return card.children(answerLines(it.fields, it.answer).map((l, j) => h_flex().id(`qa-${i}-${j}`).gap(8).text_size(12)
       .when(Boolean(l.title), (el) => el.child(div().flex_shrink_0().max_w(320).truncate().text_color(t.muted).child(l.title)))
       .child(div().flex_1().min_w(0).text_color(it.answer.action === "accept" ? t.foreground : t.dim).child(l.text))));
@@ -448,9 +449,6 @@ function fenced(text: string) {
   const s = text.length > MAX_TOOL_TEXT ? text.slice(0, MAX_TOOL_TEXT) + "\n…" : text;
   return fence("", s.replace(/\n+$/, ""));
 }
-
-// A title of several lines (a script, say) on the one line there is for it.
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 // Takes the content for a list, which the agent need not send (a string would throw here).
 const hasDiff = (it: ToolItem) => ((it.content ?? []) as ToolContent[]).some((c) => c.type === "diff");

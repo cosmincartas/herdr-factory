@@ -1,11 +1,11 @@
 // The rules of the Dashboard: which column a run is in, which project it belongs to, what the filters
 // keep and in which order, and what the screen says. Pure, tested by node.
 
-import { age } from "./issues.ts";
 import type { Project } from "./projects.ts";
 import { condition, currentStage, duration, refOf, titleOf } from "../../../shared/runs/condition.ts";
 import type { Condition, Terminal } from "../../../shared/runs/condition.ts";
 import type { Run } from "../../../shared/runs/contract.ts";
+import { ago, baseOf, hasWords } from "../../../shared/ui/text.ts";
 
 /** A column of the board. */
 type Group = "needs" | "working" | "ready" | "ended";
@@ -37,7 +37,7 @@ export function projectOf(run: Run, all: Project[], keyOf: KeyOf) {
 }
 
 /** The name of a repository that is no project's. A bare one's folder is .bare inside it. */
-const folderName = (path: string | undefined) => path?.replace(/\/\.(bare|git)\/?$/, "").split("/").filter(Boolean).at(-1) ?? "";
+const repoName = (path: string | undefined) => baseOf(path?.replace(/\/\.(bare|git)\/?$/, "").replace(/\/+$/, "") ?? "");
 
 /** Done with commits to push, which only a runbook with a "deliver" stage makes, and still there to push from. */
 const ready = (run: Run, c: Condition) => c.kind === "done" && !run.gone && run.stages.some((s) => s.id === "deliver");
@@ -46,7 +46,7 @@ const ready = (run: Run, c: Condition) => c.kind === "done" && !run.gone && run.
 export const entries = (runs: Run[], { terminals, now, projects, keyOf }: { terminals: Terminal[]; now: number; projects: Project[]; keyOf: KeyOf }) => runs.map((run): Entry => {
   const c = condition(run, terminals, now), project = projectOf(run, projects, keyOf);
   const group = c.kind === "needs" || c.kind === "working" ? c.kind : c.kind === "away" ? "working" : ready(run, c) ? "ready" : "ended";
-  return { run, c, group, project, place: project?.name ?? folderName(run.repo) };
+  return { run, c, group, project, place: project?.name ?? repoName(run.repo) };
 });
 
 export const needing = (list: Entry[]) => list.filter((e) => e.group === "needs").length;
@@ -55,13 +55,11 @@ export const needing = (list: Entry[]) => list.filter((e) => e.group === "needs"
 /** What is chosen above the board; null: all. */
 export type Chosen = { machine?: string | null; project?: string | null; runbook?: string | null; words?: string };
 export function matching(list: Entry[], { machine = null, project = null, runbook = null, words = "" }: Chosen) {
-  const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
   return list.filter((e) => {
     if (machine !== null && (e.run.machine ?? HERE) !== machine) return false;
     if (project !== null && (e.project?.id ?? OTHER) !== project) return false;
     if (runbook !== null && e.run.runbook !== runbook) return false;
-    const text = [titleOf(e.run), refOf(e.run), e.place, e.run.machine].join(" ").toLowerCase();
-    return wanted.every((w) => text.includes(w));
+    return hasWords([titleOf(e.run), refOf(e.run), e.place, e.run.machine].join(" "), words);
   });
 }
 
@@ -92,7 +90,7 @@ export function stateOf({ run, c, group }: Pick<Entry, "run" | "c" | "group">) {
 }
 
 /** A run that goes: how long it has been doing so. One that is over: how long ago it ended. */
-export const timeOf = (e: Pick<Entry, "run" | "group">, now: number) => (e.group === "needs" || e.group === "working" ? duration(now - e.run.created) : age(endOf(e.run), now));
+export const timeOf = (e: Pick<Entry, "run" | "group">, now: number) => (e.group === "needs" || e.group === "working" ? duration(now - e.run.created) : ago(endOf(e.run), { now }));
 
 /** Why the board has no card. `total`: all runs, null before the first list; `machine`, `project`, `runbook`: the chosen ones' names. */
 export function emptyText({ total, error, machine = null, project = null, runbook = null, words = "" }: Chosen & { total: number | null; error?: string | null }) {

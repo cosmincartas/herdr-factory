@@ -6,13 +6,14 @@
 import { exec, run, spaces } from "herdr";
 import type { Context, Task } from "gpui-kit";
 import { homeOf } from "./files.ts";
-import { PROVIDERS, isComments, isProjectIssues, isWeb, signature, stale, wantsComments } from "../logic/issues.ts";
+import { PROVIDERS, isComments, isProjectIssues, signature, stale, wantsComments } from "../logic/issues.ts";
 import type { Kept } from "../logic/issues.ts";
 import type { Project } from "../logic/projects.ts";
 import type { Issue, ProjectIssues, Unit } from "../../../shared/issues/contract.ts";
-import { record } from "../../../shared/runs/contract.ts";
 import { idOn } from "../../../shared/runs/state.ts";
 import { argvOf, script } from "../../../shared/runs/store.ts";
+import { browse } from "../../../shared/ui/elements.ts";
+import { messageOf, outputOf, isWeb } from "../../../shared/ui/text.ts";
 
 const RUN_MS = 180000;
 const COMMENTS_MS = 60000;
@@ -21,7 +22,7 @@ const KEPT = 50; // issues whose comments stay in memory
 const ISSUES = "mods/issues/helper/issues.mjs", AUTH = "mods/issues/helper/auth.mjs";
 const issuesFile = (home: string) => home + "/.local/state/herdr-factory/project-issues.json";
 const projectsFile = (home: string) => home + "/.config/herdr-factory/projects.json";
-const why = (e: unknown) => String((record(e) ? e.message : undefined) ?? e).trim().slice(0, 300);
+const why = (e: unknown) => messageOf(e).trim().slice(0, 300);
 
 /** A file's text, or null when there is none. With cat: readTextFile stops at 1 MiB, and every project's issues pass that. */
 async function read(path: string, on: string | null) {
@@ -102,18 +103,15 @@ export class IssueStore {
     redraw();
     const r = await homeOf(this.machine)
       .then((home) => script(this.machine, ISSUES, ["--projects", projectsFile(home), "--out", issuesFile(home)], RUN_MS))
-      .catch((e) => ({ code: -1, stdout: "", stderr: why(e) }));
-    if (r.code) this.error = "Refresh failed: " + why(r.stderr || r.stdout || "exit " + r.code);
+      .catch((e) => ({ code: -1, stdout: "", stderr: messageOf(e) }));
+    if (r.code) this.error = "Refresh failed: " + outputOf(r, { fallback: "exit " + r.code, max: 300 });
     await this.load();
     this.refreshing = false;
     redraw();
   }
 
   async browse(url: string | null) {
-    if (url === null || !isWeb(url)) return;
-    let r = await exec("xdg-open", [url]).catch(() => null);
-    if (!r) r = await exec("open", [url]).catch(() => null); // macOS
-    if (r?.code !== 0) this.error = "Couldn't open " + url;
+    if (isWeb(url) && !(await browse(url))) this.error = "Couldn't open " + url;
   }
 
   /** The login asks questions: a terminal on the store's machine does that. → whether it is open. */
@@ -188,7 +186,7 @@ export class CommentStore {
     redraw(cx);
     try {
       const r = await script(this.machine, ISSUES, ["--comments", ref, "--unit", unit, "--projects", projectsFile(await homeOf(this.machine))], COMMENTS_MS);
-      if (r.code) throw new Error(r.stderr || r.stdout || "exit " + r.code);
+      if (r.code) throw new Error(outputOf(r, { fallback: "exit " + r.code }));
       const answer: unknown = JSON.parse(r.stdout);
       if (!isComments(answer)) throw new Error("the helper didn't answer with comments");
       const { total, comments } = answer;

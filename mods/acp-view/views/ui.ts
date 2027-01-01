@@ -5,9 +5,11 @@ import { div } from "gpui-kit";
 import type { ClickEvent, Color, Context } from "gpui-kit";
 import { h_flex, TextView } from "gpui-base";
 import type { TextViewElement } from "gpui-base";
-import { home, settings, shared } from "herdr";
+import { settings, shared } from "herdr";
 import { fence, diffRanges } from "../logic/segments.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { clamp } from "../../../shared/ui/text.ts";
+import { tilde, wash } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 export const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 // Sizes the header's Aa chip goes through, for Claude's replies and your messages
@@ -57,12 +59,9 @@ export function diffText(id: string, src: string, t: Theme) {
   return mono(id, text, tinted(tinted(md(id, text), of("+"), t.ansi2), of("-"), t.ansi1));
 }
 
-// A theme color thinned out to go behind text, or null for one that isn't plain hex.
-export const wash = (color: Color): Color | null => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}33` : null);
-
 // A Markdown view with a color behind ranges of its source.
 export function tinted(view: TextViewElement, ranges: { start: number; end: number }[], color: Color) {
-  const bg = wash(color);
+  const bg = wash(color, 0.2);
   if (bg) for (const r of ranges) view = view.highlight_range(r.start, r.end, bg);
   return view;
 }
@@ -78,27 +77,16 @@ export function chip(id: string, text: string, t: Theme, onClick: (e: ClickEvent
 // A thin bar filled to `part` (0 to 1).
 export function meter(width: number, part: number, color: Color, t: Theme) {
   return div().flex_shrink_0().w(width).h(4).rounded(2).bg(t.border).overflow_hidden()
-    .child(div().h(4).rounded(2).bg(color).w(Math.round(width * Math.min(1, Math.max(0, part)))));
+    .child(div().h(4).rounded(2).bg(color).w(Math.round(width * clamp(part, 1))));
 }
 
-export function button(id: string, text: string, t: Theme, primary: boolean, onClick: (e: ClickEvent, cx: Context) => void, disabled = false) {
-  return h_flex().id(`btn-${id}`).h(34).px(14).items_center().rounded(8).text_size(12.5).font_medium()
-    .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-    .border_1().border_color(primary ? t.solid : t.input)
-    .when(disabled, (el) => el.opacity(0.5))
-    .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick))
-    .child(text);
-}
+// How the buttons of the conversation look. Their press goes on to the pane, which takes the keyboard.
+export const LARGE = { large: true, passPress: true };
 
 // A warning below the header, in full.
 export const band = (id: string, text: string, t: Theme) => div().id(id).flex_shrink_0().px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked).child(text);
 
-export function fmtK(n: number) {
-  return n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
-}
-
 export function shortPath(p: string, cwd: string) {
   if (cwd && p?.startsWith(cwd + "/")) return p.slice(cwd.length + 1);
-  if (p?.startsWith(home())) return "~" + p.slice(home().length);
-  return p ?? "";
+  return tilde(p ?? "");
 }

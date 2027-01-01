@@ -1,6 +1,8 @@
 // A template's command line: the harness (program) it starts, its model and its
 // effort, read and rewritten in place so every other flag stays as written.
 
+import { baseOf, quote } from "../../../shared/ui/text.ts";
+
 type Harness = { label: string; base: string; model: (v: string) => string; effort: (v: string) => string; efforts: string[] };
 type Kind = "model" | "effort";
 type Word = { text: string; raw: string };
@@ -27,7 +29,6 @@ export const HARNESSES: Record<string, Harness> = {
   },
 };
 
-const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replace(/'/g, () => "'\\''") + "'");
 const setting = (key: string, v: string) => (/^[\w@%+=:,./-]+$/.test(v) ? key + '="' + v + '"' : quote(key + "=" + JSON.stringify(v)));
 
 // Splits like a shell does for plain words and quotes; no expansion.
@@ -85,7 +86,7 @@ function scan(line: string | null | undefined) {
     } else places.push({ ...place, kind: FLAGS[flag], value, write: (next) => lead + quote(next) });
     i += place.count - 1;
   }
-  return { list, places, program: (list[first]?.text ?? "").split("/").pop()! };
+  return { list, places, program: baseOf(list[first]?.text ?? "") };
 }
 
 export function parseCommand(line: string | null | undefined): ParsedCommand {
