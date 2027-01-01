@@ -62,6 +62,7 @@ test("Claude Code runs like in the terminal", () => {
   assert.equal(options.pathToClaudeCodeExecutable, "/usr/bin/claude");
   assert.equal(options.env.HC_TERMINAL_ID, "t1");
   assert.equal(options.env.HERDR_ACP_VIEW_BRIDGE, "1");
+  assert.equal(options.env.CLAUDE_CODE_ARTIFACT, "1");
   assert.equal(options.permissionMode, "auto");
   assert.deepEqual(Object.keys(options.hooks).sort(), ["PostModelSwitch", "PostToolUse", "TaskCompleted", "TaskCreated"]);
   // Nothing allows a tool by itself.
