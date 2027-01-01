@@ -37,7 +37,7 @@ export const startsAtSummary = (messages: StoredMessage[]) => messages[0]?.type 
 
 /** The records with each compaction boundary linked to the message before it, so that reading them gives all. */
 export function relinked(records: StoredRecord[]): StoredRecord[] {
-  const positions = new Map(records.flatMap((r, i): [string, number][] => (typeof r.uuid === "string" ? [[r.uuid, i]] : [])));
+  const positions = new Map(records.flatMap((r, i): [string | undefined, number][] => (typeof r.uuid === "string" ? [[r.uuid, i]] : [])));
   return records.map((record) => {
     const { logicalParentUuid: logical, compactMetadata = {} } = record;
     if (record.type !== "system" || record.subtype !== "compact_boundary" || typeof logical !== "string") return record;
@@ -45,7 +45,8 @@ export function relinked(records: StoredRecord[]): StoredRecord[] {
     const { preservedSegment, preservedMessages, ...metadata } = compactMetadata;
     // The message it names is not always written; the last one it kept is then what it follows.
     const tail = preservedSegment?.tailUuid;
-    const written = positions.has(logical) || !(positions.get(tail!)! < positions.get(record.uuid!)!);
+    // @ts-expect-error: there may be no preservedSegment, and no record at a tail: the comparison is then false.
+    const written = positions.has(logical) || !(positions.get(tail) < positions.get(record.uuid));
     return { ...record, parentUuid: written ? logical : tail, compactMetadata: metadata };
   });
 }

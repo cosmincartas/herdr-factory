@@ -191,7 +191,8 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   const update = (u: AgentSessionUpdate) => give({ t: "update", update: u }, sessionId);
   const updates = (list: AgentSessionUpdate[]) => list.forEach(update);
   const modelRow = () => state!.models.find((m) => m.value === state!.model);
-  const offered = (mode: string) => state!.modes.availableModes.some((m) => m.id === mode);
+  // @ts-expect-error: null until the start has built it. A mode asked for before that throws here, and the bridge says so.
+  const offered = (mode: string) => state.modes.availableModes.some((m) => m.id === mode);
   const options = () => configOptions(state!);
   // Between the new session and clear()'s session event, which says how the new one is.
   const arriving = () => switching !== null && sessionId !== switching;

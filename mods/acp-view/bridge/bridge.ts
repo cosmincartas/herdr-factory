@@ -634,6 +634,8 @@ async function onClientMessage(ws: ViewSocket, msg: FromView) {
 
 const token = randomBytes(18).toString("base64url");
 const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, maxPayload: 32 * 1024 * 1024 });
+// Node takes a timer that was never set (null), which its types leave out.
+declare function clearTimeout(timer: NodeJS.Timeout | null): void;
 let idleTimer: NodeJS.Timeout | null = null;
 let closeTimer: NodeJS.Timeout | null = null;
 const armIdle = (): void => {

@@ -140,6 +140,8 @@ function inOrder() {
 let target: string[], bridge: BridgeInfo, idle: NodeJS.Timeout | null = null;
 const token = randomBytes(18).toString("base64url");
 const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, maxPayload: FRAME, verifyClient: ({ req }: { req: IncomingMessage }) => new URL(req.url!, "http://x").searchParams.get("token") === token });
+// Node takes a timer that was never set (null), which its types leave out.
+declare function clearTimeout(timer: NodeJS.Timeout | null): void;
 const armIdle = () => { clearTimeout(idle); if (!wss.clients.size) idle = setTimeout(() => end(0), IDLE_MS); };
 
 wss.on("connection", (view, req) => {

@@ -9,11 +9,6 @@ import type {
   ConfigOption, Exit, FormSchema, Notice, OtherUpdate, PermissionOption, PermitDone, QuestionDone, Session, Status, ToolCall,
 } from "../../../shared/acp/contract.ts";
 
-// Node takes a timer that was never set (null), which its types leave out. Here for all of bridge/.
-declare global {
-  function clearTimeout(timer: NodeJS.Timeout | null): void;
-}
-
 /**
  * What the agent hands over differs from the contract's messages in what the bridge changes: a picture is a base64 block
  * (the bridge saves it as a file), a diff has the old and new text (the bridge makes the patch), a tool call's raw output

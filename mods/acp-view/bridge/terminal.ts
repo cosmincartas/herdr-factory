@@ -14,6 +14,9 @@
 
 import type { Numbered } from "../../../shared/acp/contract.ts";
 
+// Node takes a timer that was never set (null), which its types leave out.
+declare function clearTimeout(timer: NodeJS.Timeout | null): void;
+
 /** What is shown: the bridge's events, and its own word for a message that waits. */
 type Shown = Numbered | { t: "queued"; count: number };
 

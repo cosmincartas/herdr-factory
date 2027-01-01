@@ -702,10 +702,11 @@ export function createTranslator({ cwd, currentTurn = () => null }: { cwd?: stri
     if (used !== null) {
       // Each window is kept under the id it is of. A foreign result can be of another model than the one in use.
       for (const [key, u] of Object.entries(msg.modelUsage ?? {})) if (u.contextWindow! > 0) windows.set(key, u.contextWindow!);
-      const window = (!foreign && model && windowOf(msg.modelUsage, model)) as number | undefined;
-      if (window! > 0) {
-        size = window!;
-        windows.set(model, window!);
+      const window = (!foreign && model && windowOf(msg.modelUsage, model));
+      // @ts-expect-error: false for a foreign result, and with no model it is the model itself: neither is above 0.
+      if (window > 0) {
+        size = window as number;
+        windows.set(model, window as number);
       }
       out.push({ sessionUpdate: "usage_update", used, size, cost: { amount: msg.total_cost_usd, currency: "USD" } });
     }
