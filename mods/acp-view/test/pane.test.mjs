@@ -1,31 +1,19 @@
-// The pane in main.js: on which machine its session runs, and what it says about it. Its Link is replaced.
+// The pane in main.ts: on which machine its session runs, and what it says about it. Its Link is replaced.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { byId, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
-const js = (source) => ({ url: "data:text/javascript," + encodeURIComponent(source), shortCircuit: true });
-// What acp-view uses beyond the other views.
-const HERDR = ["theme", "props", "focused", "home", "checking", "exec", "appHome", "nextCommand", "settings", "spaces", "agents", "terminals", "panes", "notify", "playSound", "closeOverlay", "run", "shared", "setShared", "writeTextFile"];
-registerHooks({ resolve(name, context, next) {
-  if (!context.parentURL?.includes("/acp-view/")) return next(name, context);
-  if (name === "herdr") return js(HERDR.map((n) => `export const ${n} = (...a) => globalThis.fakeHost.${n}?.(...a) ?? null;`).join("\n"));
-  if (name === "gpui-base") return js(`export const v_flex = (...a) => globalThis.fakeElement("v_flex", ...a), h_flex = (...a) => globalThis.fakeElement("h_flex", ...a);
-    export const TextView = { markdown: (...a) => globalThis.fakeElement("markdown", ...a), html: (...a) => globalThis.fakeElement("html", ...a) };
-    export const Popover = { new: (id) => globalThis.fakeElement("popover").id(id) }, Textarea = { new: (s) => globalThis.fakeElement("input", s) }, Editor = Textarea;
-    export const TextareaState = { new: () => ({ value: () => "", set_value() {}, set_auto_grow() {}, on() {}, focus() {}, set_marks() {} }) }, EditorState = TextareaState;
-    export const ScrollHandle = { new: () => ({ scroll_to_item() {}, on() {}, scroll_to_bottom() {} }) };`);
-  if (name === "./link.js") return js(`export class Link { constructor(o) { this.o = o; this.state = "live"; globalThis.fakeHost.links.push(this); } start() { return this; }
-    script(...a) { globalThis.fakeHost.scripts.push(a); return Promise.resolve({ code: 0, stdout: "[]" }); } }`);
-  return next(name, context);
-} });
-const { default: Pane } = await import("../main.js");
+// The pane gets the fake Link (fake-link.mjs) in place of link.ts.
+registerHooks({ resolve: (name, context, next) => (name === "./link.ts" && context.parentURL?.endsWith("/acp-view/main.ts")
+  ? { url: new URL("./fake-link.mjs", import.meta.url).href, shortCircuit: true } : next(name, context)) });
+const { default: Pane } = await import("../main.ts");
 
 const pane = (tab, more) => ({ pane: "x" + tab, tab, mod: "acp-view", ...more });
 /** A pane with these props, in a window with these panes. → its Link's options, and what the window did. */
 async function open(props, panes, more = {}) {
   const w = { links: [], scripts: [], ran: [], shared: {}, execs: [] };
-  resetHost({ ...w, props: () => props, panes: () => panes, focused: () => panes[0], agents: () => [], shared: (k) => w.shared[k], setShared: (k, v) => { w.shared[k] = v; },
+  resetHost({ ...w, quietSet: true, props: () => props, panes: () => panes, focused: () => panes[0], agents: () => [], shared: (k) => w.shared[k], setShared: (k, v) => { w.shared[k] = v; },
     run: (...a) => { w.ran.push(a); }, exec: async (...a) => { w.execs.push(a); return { code: 0, stdout: "t3.json\n", stderr: "" }; }, ...more });
   const cx = fakeCx(), view = new Pane();
   cx.bind_keys = () => {};

@@ -1,4 +1,4 @@
-// The other direction of the wire: the real pane (main.js, as pane.test.mjs loads it, with a fake host and a fake Link)
+// The other direction of the wire: the real pane (main.ts, as pane.test.mjs loads it, with a fake host and a fake Link)
 // gets the frames that the bridge sent in the main flow of wire.golden.json and does what a person does, and what it sends
 // to the bridge is what the wire flows sent to the bridge (their "sent" lists). The recording then holds both directions.
 import { test } from "node:test";
@@ -8,42 +8,27 @@ import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { fakeCx, host, resetHost, settle } from "../../../shared/testing/fakes.ts";
 
-const js = (source) => ({ url: "data:text/javascript," + encodeURIComponent(source), shortCircuit: true });
-// What acp-view uses beyond the other views.
-const HERDR = ["theme", "props", "focused", "home", "checking", "exec", "appHome", "nextCommand", "settings", "spaces", "agents", "terminals", "panes", "notify", "playSound", "closeOverlay", "run", "shared", "setShared", "writeTextFile"];
-registerHooks({ resolve(name, context, next) {
-  if (!context.parentURL?.includes("/acp-view/")) return next(name, context);
-  if (name === "herdr") return js(HERDR.map((n) => "export const " + n + " = (...a) => globalThis.fakeHost." + n + "?.(...a) ?? null;").join("\n"));
-  if (name === "gpui-base") return js(`export const v_flex = (...a) => globalThis.fakeElement("v_flex", ...a), h_flex = (...a) => globalThis.fakeElement("h_flex", ...a);
-    export const TextView = { markdown: (...a) => globalThis.fakeElement("markdown", ...a), html: (...a) => globalThis.fakeElement("html", ...a) };
-    export const Popover = { new: (id) => globalThis.fakeElement("popover").id(id) }, Textarea = { new: (s) => globalThis.fakeElement("input", s) }, Editor = Textarea;
-    export const TextareaState = { new: () => { let v = ""; return { value: () => v, set_value(x) { v = x; }, set_auto_grow() {}, on() {}, focus() {}, set_marks() {}, release() {} }; } }, EditorState = TextareaState;
-    export const ScrollHandle = { new: () => ({ scroll_to_item() {}, on() {}, scroll_to_bottom() {} }) };`);
-  // A Link that writes down what the pane sends, as the bridge would read it.
-  if (name === "./link.js") return js(`export class Link { constructor(o) { this.o = o; this.state = "live"; globalThis.fakeHost.links.push(this); } start() { return this; }
-    send(msg) { globalThis.fakeHost.sent.push(JSON.stringify(msg)); return true; }
-    script() { return Promise.resolve({ code: 0, stdout: "[]" }); } }`);
-  return next(name, context);
-} });
-const { default: Pane } = await import("../main.js");
-const { pick } = await import("../questions.js");
+// The pane gets the fake Link (fake-link.mjs) in place of link.ts.
+registerHooks({ resolve: (name, context, next) => (name === "./link.ts" && context.parentURL?.endsWith("/acp-view/main.ts")
+  ? { url: new URL("./fake-link.mjs", import.meta.url).href, shortCircuit: true } : next(name, context)) });
+const { default: Pane } = await import("../main.ts");
+const { pick } = await import("../logic/questions.ts");
 
 const golden = JSON.parse(await readFile(fileURLToPath(new URL("./wire.golden.json", import.meta.url)), "utf8"));
 
 /** A pane on this computer, with its Link replaced. → the pane, its cx and what it sends. */
 async function open() {
   const panes = [{ pane: "xt1", tab: "t1", mod: "acp-view" }], w = { links: [], sent: [], shared: {} };
-  resetHost({ ...w, props: () => ({ id: "p", cwd: "/code/app", adoptTab: true }), panes: () => panes, focused: () => panes[0], agents: () => [], shared: (k) => w.shared[k], setShared: (k, v) => { w.shared[k] = v; },
+  resetHost({ ...w, quietSet: true, props: () => ({ id: "p", cwd: "/code/app", adoptTab: true }), panes: () => panes, focused: () => panes[0], agents: () => [], shared: (k) => w.shared[k], setShared: (k, v) => { w.shared[k] = v; },
     run: () => {}, exec: async () => ({ code: 0, stdout: "", stderr: "" }) });
-  // The pane keeps its session id in localStorage; the shared fake has no removeItem, which a clear needs.
-  const saved = new Map();
-  globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => { saved.set(k, String(v)); }, removeItem: (k) => { saved.delete(k); } };
+  // The pane keeps its session id in localStorage; this one is the pane's own, from resetHost.
+  const saved = globalThis.localStorage;
   const cx = fakeCx(), view = new Pane();
   cx.bind_keys = () => {};
   view.init({}, cx);
   await settle();
-  const stored = (key) => (saved.has("acp-view:" + key) ? JSON.parse(saved.get("acp-view:" + key)) : null);
-  return Object.assign(w, { view, cx, stored, store: (key, value) => saved.set("acp-view:" + key, JSON.stringify(value)), feed: async (frame) => { view.onEvent(frame, cx); await settle(); } });
+  const stored = (key) => JSON.parse(saved.getItem("acp-view:" + key));
+  return Object.assign(w, { view, cx, stored, store: (key, value) => saved.setItem("acp-view:" + key, JSON.stringify(value)), feed: async (frame) => { view.onEvent(frame, cx); await settle(); } });
 }
 
 const KINDS = ["prompt", "permit", "answer", "cancel", "mode", "config"];
