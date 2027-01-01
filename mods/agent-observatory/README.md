@@ -17,14 +17,14 @@ Keys inside the window: `1`–`5` switch views, `r` refreshes, `Esc` closes. Com
 
 ## How it works
 
-`helper/snapshot.mjs` (Node, no dependencies) reads the session files of the chosen period (7 days by default)
+`helper/snapshot.ts`, built to `helper/snapshot.mjs` (Node, no dependencies), reads the session files of the chosen period (7 days by default)
 (`~/.claude/projects`, `~/.codex/sessions`, `~/.pi/agent/sessions`), `hc ls/get`, and the acp-view
 SessionStart map, then writes `~/.local/state/herdr-observatory/summary.json`. The view runs it when the
 snapshot is older than 5 minutes or on Refresh, and redraws when the file changes.
-`helper/analyze.mjs` is the session parser from the exploration POC.
+`helper/analyze.ts` is the session parser from the exploration POC.
 
 ```sh
-node helper/snapshot.mjs [--days 7] [--max 60] [--out <file>]
+node ~/.config/herdr-app/mods/agent-observatory/helper/snapshot.mjs [--days 7] [--max 60] [--out <file>]
 ```
 
 ## Known gaps

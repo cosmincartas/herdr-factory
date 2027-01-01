@@ -1,0 +1,20 @@
+{
+  "id": "first",
+  "created": 1798272000000,
+  "runbook": "bug",
+  "runbookTitle": "Fix a bug",
+  "stages": [
+    "reproduce",
+    "fix"
+  ],
+  "issue": {
+    "key": "gh:Acme/Shop#7",
+    "ref": "Acme/Shop#7",
+    "title": "Checkout fails",
+    "url": "https://github.com/Acme/Shop/issues/7"
+  },
+  "repo": "/nowhere/Shop",
+  "worktree": "/nowhere/trees/7",
+  "branch": "factory/7-checkout-fails",
+  "base": "0000000000000000000000000000000000000000"
+}

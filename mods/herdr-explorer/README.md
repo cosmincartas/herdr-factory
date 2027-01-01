@@ -105,7 +105,7 @@ Herdr keys can start them too, while the panel is shown (`keys.json` actions onl
 
 ## Ctrl+click a path in a terminal
 
-`link.js` takes Herdr's Ctrl+clicks on file paths in terminals (compiler errors, `rg` output, an
+`link.ts` takes Herdr's Ctrl+clicks on file paths in terminals (compiler errors, `rg` output, an
 agent's `src/foo.rs:42:7`) and opens them in that tab's editor the same way the explorer does, at
 the line and column when the path has them. With no editor in the tab, a new Neovim pane opens beside
 the clicked terminal. Folders, pictures, PDFs, media, archives and binaries, and remote paths, go
@@ -151,7 +151,7 @@ and `gw` labels the Find files rows (not Search results, whose rows vary in heig
 
 ## File operations
 
-`a`, `r` and `d` work on the tree (not on Find files or Search results), through `fileops.js`, which
+`a`, `r` and `d` work on the tree (not on Find files or Search results), through `data/fileops.ts`, which
 runs `sh` through `exec`, so they work on remote spaces too.
 
 - **New** (`a`): a name row opens at the top of the selected folder (opening it), or of the selected
@@ -171,7 +171,7 @@ Helix keeps a renamed or deleted file's buffer under the old path.
 
 ## Settings
 
-At the top of `router.js`:
+At the top of `data/router.ts`:
 
 - `EDITORS`: program keys for existing editor panes (`hx` and `nvim`).
 - `OPEN_KEY`: the key pressed to open (`f12`). Change it here and in the editor if F12 is taken.
@@ -181,19 +181,24 @@ At the top of `router.js`:
 
 ## Development
 
-The tests are Node's test runner, with `herdr`, `gpui-kit` and `gpui-base` mapped to the stubs in
-`test/stubs/`, so the real `Explorer` runs in Node (render included). Node 22.18 or later is
-needed, and `herdr-app` must be on `PATH` for the budget runs.
+`main.ts` is the view, `views/` its parts (the tree, Find files, Search, the edit row) and `link.ts` the link
+handler; `data/` reads and writes through Herdr, and `logic/` holds the pure rules of Find files and Search. The
+build makes `main.js`, `link.js` and `data/router.js`, which both import.
+
+The tests are Node's test runner, with `herdr`, `gpui-kit` and `gpui-base` mapped to the fakes in
+`shared/testing/`, so the real `Explorer` runs in Node (render included). Node 22.18 or later is
+needed, with the repository's packages (`npm ci --ignore-scripts --include=dev`), and `herdr-app`
+must be on `PATH` for the budget runs. From the repository root:
 
 ```sh
-node --import ./test/hooks.mjs --test test/   # unit tests
-sh test/budget.sh tree-50                     # render budget, on a copy of the mod
+node --test 'mods/herdr-explorer/test/*.test.mjs'    # unit tests; or one file
+npm run typecheck                                    # the type check
+sh mods/herdr-explorer/test/budget.sh tree-50        # render budget
 ```
 
-`test/budget.sh SCENARIO` copies the mod (without `test/`) to a temp folder, renames `main.js` to
-`explorer.js` and installs `test/budget/SCENARIO.js` as `main.js`; the scenario subclasses
-`Explorer`, seeds state, and `herdr-app check` loads it. Exit 1 with `interrupted` means the
-seeded work is over the host's budget.
+`test/budget.sh SCENARIO` bundles `test/budget/SCENARIO.js` with the mod into a temp folder; the
+scenario subclasses `Explorer`, seeds state, and `herdr-app check` loads it. Exit 1 with
+`interrupted` means the seeded work is over the host's budget.
 
 ## Limits
 

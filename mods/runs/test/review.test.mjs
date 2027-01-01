@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, host, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
-const { default: Runs } = await import("../main.js");
+const { default: Runs } = await import("../main.ts");
 const STORE = Symbol.for("herdr-factory.runs.v1");
 
 const specs = (rev, more) => ({ id: "specs-" + rev, gate: "specs", rev, title: "Specs", file: "criteria.md", doc: `reviews/specs-${rev}.md`, sha256: "x", at: 1, note: "note " + rev, ...more });

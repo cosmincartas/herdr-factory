@@ -10,17 +10,17 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { calls, onExec, realExec, reset, state } from "herdr";
-import { findFiles, searchContent } from "../search.js";
-import { gitMarks, listFolder } from "../listing.js";
-import Explorer from "../main.js";
-import { createCx } from "./stubs/cx.mjs";
-import { resetUi } from "./stubs/ui.mjs";
+import { calls, host, onExec } from "../../../shared/testing/fakes.ts";
+import { clockCx } from "../../../shared/testing/clock.ts";
+import { realExec, scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { findFiles } = await import("../logic/search.ts");
+const { searchContent } = await import("../data/search.ts");
+const { gitMarks, listFolder } = await import("../data/listing.ts");
+const { default: Explorer } = await import("../main.ts");
 
 beforeEach(() => {
-  reset();
-  resetUi();
-  localStorage.clear();
+  scriptedHost();
 });
 
 // ---- findFiles ----
@@ -214,12 +214,12 @@ test("gitMarks: a failed git status means no marks and no dirty folders", async 
 function seededExplorer() {
   // checking() is true in herdr-app check, so init returns before the timers and the watch; it
   // also keeps init out of the TODO loop's way here. Seed after it, as the budget scenarios do.
-  state.checking = () => true;
-  const cx = createCx();
+  host.checking = () => true;
+  const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = "/repo";
-  explorer.entries = new Map([
+  explorer.place.root = "/repo";
+  explorer.tree.entries = new Map([
     ["", [
       { name: "src", dir: true },
       { name: "README.md", dir: false },
@@ -232,13 +232,13 @@ function seededExplorer() {
     ]],
     ["src/lib", [{ name: "util.js", dir: false }]],
   ]);
-  explorer.open = new Set(["src", "src/lib"]);
+  explorer.tree.open = new Set(["src", "src/lib"]);
   return { explorer, cx };
 }
 
 test("Explorer.rows(): open folders walk depth-first, in listing order", () => {
   const { explorer, cx } = seededExplorer();
-  assert.deepEqual(explorer.rows(), [
+  assert.deepEqual(explorer.tree.rows(), [
     { path: "src", depth: 0, dir: true, name: "src" },
     { path: "src/main.js", depth: 1, dir: false, name: "main.js" },
     { path: "src/lib", depth: 1, dir: true, name: "lib" },
@@ -252,8 +252,8 @@ test("Explorer.rows(): open folders walk depth-first, in listing order", () => {
 
 test("Explorer.rows(): hiding dotfiles drops them at every depth", () => {
   const { explorer } = seededExplorer();
-  explorer.showHidden = false;
-  assert.deepEqual(explorer.rows().map(r => r.path), [
+  explorer.tree.showHidden = false;
+  assert.deepEqual(explorer.tree.rows().map(r => r.path), [
     "src", "src/main.js", "src/lib", "src/lib/util.js", "README.md",
   ]);
 });

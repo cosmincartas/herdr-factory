@@ -6,8 +6,8 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gather, resultFile } from "../helper/facts.mjs";
-import { commitFacts } from "../helper/repos.mjs";
+import { gather, resultFile } from "../helper/facts.ts";
+import { commitFacts } from "../helper/repos.ts";
 
 const AT = 1700000000; // the time of every commit, in seconds
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],

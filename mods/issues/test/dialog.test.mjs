@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, fakeCx, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
-const { default: NewSpace } = await import("../main.js");
+const { default: NewSpace } = await import("../main.ts");
 const { default: Worktree } = await import("../../factory-worktree/main.js");
 const { madeSpace } = await import("../../../shared/acp/space.ts");
 

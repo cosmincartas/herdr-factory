@@ -9,10 +9,10 @@ import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createStore } from "../helper/auth/store.mjs";
-import { run } from "../helper/connections.mjs";
-import { getJson } from "../helper/connectors/shared.mjs";
-import { CONNECTORS, collect, parseConfig } from "../helper/issues.mjs";
+import { createStore } from "../helper/auth/store.ts";
+import { run } from "../helper/connections.ts";
+import { getJson } from "../helper/connectors/shared.ts";
+import { CONNECTORS, collect, parseConfig } from "../helper/issues.ts";
 
 const FAKE = fileURLToPath(new URL("./connect-fake.mjs", import.meta.url));
 const SITE = "https://acme.atlassian.net", KEY = "jira:acme.atlassian.net";

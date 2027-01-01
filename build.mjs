@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Builds mods/<name>/ into dist/mods/<name>/: main.js and link.js bundled by Rolldown, everything else a mod needs copied.
+// Builds mods/<name>/ into dist/mods/<name>/: main and link (.js or .ts) bundled by Rolldown into main.js and link.js,
+// each helper/*.ts written as .mjs without its types, everything else a mod needs copied.
 //   node build.mjs [name…]   every mod, or the named ones. Prints "built <name>" for each mod whose files changed.
 // Everything is planned in memory first, so an error in one mod changes nothing. Then each changed file is written
 // beside its place and renamed over it, so what runs never sees half a file. dist/manifest.json lists what the last
 // build wrote: only that is ever removed, whatever else lives in dist (the bridge's node_modules, Herdr's types).
 // Callers take the lock (install.sh, watch.sh, npm run build): two builds at once would race on the same files.
+import { transformSync } from "amaro";
 import { rolldown } from "rolldown";
+import { parseSync } from "rolldown/utils";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync }
   from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
@@ -17,6 +20,9 @@ const EXTERNAL = ["herdr", "gpui-kit", "gpui-base", "websocket"];
 // Not copied: tests, notes, and what Herdr writes into a mod's folder. node_modules is never entered (see walk).
 const SKIP = /^test\/|(^|\/)(\.[^/]*|README\.md|jsconfig\.json|gpui-kit\.d\.ts|[^/]*\.error)$/;
 const STAGED = /^\..*\.tmp$/;
+// A .ts file is only copied from these folders, which other programs run. Anywhere else it is source of the bundle.
+const RUNS_AS_IS = /^(bin|bridge|helper|hooks)\//;
+const TYPED_HELPER = /^helper\/.+\.ts$/;
 
 // Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
 const missing = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
@@ -44,10 +50,46 @@ const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
   return { id: source, external: true };
 } };
 
+/**
+ * A helper as any Node runs it: without its types, its imports of the .ts files of its mod's helper/ by their .mjs names. One file
+ * stays one file, never bundled: each runs its main when it is the file that was started.
+ * amaro is what Node strips types with, which Node 22.12 can't yet: each type becomes blanks, so comments and lines
+ * stay as they are. (Rolldown's transform writes the code anew and loses comments.)
+ */
+function stripped(path, helpers) {
+  const refused = (what) => new Error(shown + " imports " + what + ": at runtime a helper may import only the .ts files of its own helper/ folder, by a relative path (import type is fine)");
+  const shown = relative(root, path);
+  let code;
+  // It throws plain objects, without the file's name.
+  try { ({ code } = transformSync(readFileSync(path, "utf8"), { mode: "strip-only" })); }
+  catch (e) { throw new Error(shown + (e.startLine ? ":" + e.startLine : "") + ": " + e.message); }
+  const { module } = parseSync(path.slice(0, -3) + ".mjs", code);
+  const requests = [...module.staticImports, ...module.staticExports.flatMap((x) => x.entries), ...module.dynamicImports]
+    .flatMap((x) => x.moduleRequest ?? []);
+  // Each place once, from the last one, so that the places before it stay.
+  const places = [...new Map(requests.map((r) => [r.start, r])).values()].sort((a, b) => b.start - a.start);
+  let out = code;
+  for (const { start, end } of places) {
+    const spec = code.slice(start, end);
+    const [, quote, from] = /^(["'`])([./].*\.ts)\1$/.exec(spec) ?? [];
+    if (!from) continue;
+    // From the file's own folder, so the path means the same in dist/. An absolute one wouldn't.
+    const to = /^\.\.?\//.test(from) && join(dirname(path), from);
+    // Put together at runtime, by a quote inside (strings added together) or an interpolation, it can lead anywhere.
+    if (!to || from.includes(quote) || (quote === "`" && from.includes("${")) || !helpers.has(to)) throw refused(from);
+    out = out.slice(0, start + 1) + from.slice(0, -3) + ".mjs" + out.slice(end - 1);
+  }
+  return Buffer.from(out);
+}
+
 /** What dist/mods/<name>/ must hold: a Map of path → { data, mode }. */
 async function plan(name) {
   const dir = join(SRC, name), files = new Map(), input = {};
-  for (const entry of ["main", "link"]) if (present(join(dir, entry + ".js"))) input[entry] = join(dir, entry + ".js");
+  for (const entry of ["main", "link"]) {
+    const found = [entry + ".js", entry + ".ts"].filter((file) => present(join(dir, file)));
+    if (found.length > 1) throw new Error(name + " has both " + found.join(" and ") + ": keep one");
+    if (found.length) input[entry] = join(dir, found[0]);
+  }
   let bundled = new Set();
   if (Object.keys(input).length) { // a mod of assets only has nothing to bundle
     const entries = new Set(Object.values(input)), warnings = [];
@@ -57,7 +99,7 @@ async function plan(name) {
     try {
       const { output } = await bundle.generate({ format: "es", minify: false, minifyInternalExports: false,
         entryFileNames: "[name].js", chunkFileNames: "[name].js", // a name that doesn't change with the content
-        // What main.js and link.js both import is one file named as its source: a router keeps state, two copies split it.
+        // What main and link both import is one file named as its source: a router keeps state, two copies split it.
         codeSplitting: { groups: [{ debugName: "shared", minShareCount: 2, name: (id) => entries.has(id) ? null
           : relative(id.startsWith(dir + "/") ? dir : root, id).replace(/\.[jt]s$/, "") }] } });
       // An unknown bare import is only a warning to Rolldown, and Herdr would refuse the mod at load.
@@ -69,11 +111,16 @@ async function plan(name) {
       bundled = new Set(await bundle.watchFiles);
     } finally { await bundle.close(); }
   }
-  for (const rel of walk(dir)) {
+  const found = [...walk(dir)];
+  // The .ts files that are written as helpers: a helper may import these, and no other.
+  const helpers = new Set(found.filter((rel) => TYPED_HELPER.test(rel) && !SKIP.test(rel)).map((rel) => join(dir, rel)).filter((path) => !bundled.has(path)));
+  for (const rel of found) {
     const path = join(dir, rel);
     if (SKIP.test(rel) || bundled.has(path)) continue;
-    if (files.has(rel)) throw new Error(name + ": " + rel + " is both built and copied");
-    files.set(rel, { data: readFileSync(path), mode: statSync(path).mode & 0o777 });
+    if (rel.endsWith(".ts") && !RUNS_AS_IS.test(rel)) continue; // also one that is only imported for its types
+    const typed = TYPED_HELPER.test(rel), to = typed ? rel.slice(0, -3) + ".mjs" : rel;
+    if (files.has(to)) throw new Error(name + ": " + to + " is both built and copied");
+    files.set(to, { data: typed ? stripped(path, helpers) : readFileSync(path), mode: statSync(path).mode & 0o777 });
   }
   return files;
 }

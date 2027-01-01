@@ -2,12 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { adfToMarkdown } from "../helper/connectors/adf.mjs";
-import * as github from "../helper/connectors/github.mjs";
-import * as gitlab from "../helper/connectors/gitlab.mjs";
-import * as jira from "../helper/connectors/jira.mjs";
-import { getJson, sourceToken } from "../helper/connectors/shared.mjs";
-import { collect, parseConfig } from "../helper/issues.mjs";
+import { adfToMarkdown } from "../helper/connectors/adf.ts";
+import * as github from "../helper/connectors/github.ts";
+import * as gitlab from "../helper/connectors/gitlab.ts";
+import * as jira from "../helper/connectors/jira.ts";
+import { getJson, sourceToken } from "../helper/connectors/shared.ts";
+import { collect, parseConfig } from "../helper/issues.ts";
 
 const one = (s) => parseConfig({ sources: [s] })[0];
 /** A fake `get` that answers from a list of pages and records each call. */

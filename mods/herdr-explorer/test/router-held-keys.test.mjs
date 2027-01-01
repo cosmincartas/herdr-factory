@@ -5,8 +5,10 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { calls, reset, state } from "herdr";
-import { Router, OPEN_KEY } from "../router.js";
+import { calls, host } from "../../../shared/testing/fakes.ts";
+import { scriptedHost } from "../../../shared/testing/scripted.ts";
+
+const { Router, OPEN_KEY } = await import("../data/router.ts");
 
 const TAB = "tab1", HX = "t1", RUNTIME = "/run/herdr-explorer", QUEUED = `${RUNTIME}/${HX}`;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -16,10 +18,10 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 function helix() {
   const files = new Map(), opened = [], held = [];
   let holding = true;
-  state.focused = () => ({ space: "s", tab: TAB, pane: "p0", terminal: null, shown: null, agent: null, cwd: null });
-  state.panes = () => [{ pane: "p1", terminal: HX, tab: TAB, program: { key: "hx" } }];
-  state.readTextFile = path => files.get(path) ?? null;
-  state.writeTextFile = (path, text, expected) => {
+  host.focused = () => ({ space: "s", tab: TAB, pane: "p0", terminal: null, shown: null, agent: null, cwd: null });
+  host.panes = () => [{ pane: "p1", terminal: HX, tab: TAB, program: { key: "hx" } }];
+  host.readTextFile = path => files.get(path) ?? null;
+  host.writeTextFile = (path, text, expected) => {
     if ((files.get(path) ?? null) !== expected) throw new Error("stale");
     files.set(path, text);
     return null;
@@ -29,7 +31,7 @@ function helix() {
     files.delete(QUEUED);
     opened.push(path ?? "nothing queued");
   } };
-  state.hc = args => {
+  host.hc = args => {
     const keys = args.slice(2);
     if (!holding) { deliver(keys); return { code: 0, stdout: "", stderr: "" }; }
     return new Promise(resolve => held.push(() => { deliver(keys); resolve({ code: 0, stdout: "", stderr: "" }); }));
@@ -40,7 +42,7 @@ function helix() {
 
 const router = () => { const r = new Router(); r.runtime = RUNTIME; return r; };
 
-beforeEach(() => { reset(); localStorage.clear(); });
+beforeEach(() => { scriptedHost(); });
 
 test("opens made while the press is held press once, and Helix opens the newest file", async () => {
   const h = helix(), r = router();
@@ -85,7 +87,7 @@ test("a Ctrl+click Router (no sleep) still presses Esc and F12 itself", async ()
 
 test("Neovim consumes the same F12 queue, with positions and spaces intact", async () => {
   const h = helix();
-  state.panes = () => [{ pane: "p1", terminal: HX, tab: TAB, program: { key: "nvim" } }];
+  host.panes = () => [{ pane: "p1", terminal: HX, tab: TAB, program: { key: "nvim" } }];
   h.release();
   await router().open("/repo/my file.tsx:9:4", { sleep });
   assert.deepEqual(h.opened, ["/repo/my file.tsx:9:4"]);
@@ -94,7 +96,7 @@ test("Neovim consumes the same F12 queue, with positions and spaces intact", asy
 
 test("pairing can switch between Helix and Neovim without crossing tabs", () => {
   const r = router();
-  state.panes = () => [
+  host.panes = () => [
     { terminal: "remote", tab: "elsewhere", program: { key: "nvim" } },
     { terminal: HX, tab: TAB, program: { key: "hx" } },
     { terminal: "n", tab: TAB, program: { key: "nvim" } },

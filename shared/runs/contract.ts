@@ -1,4 +1,4 @@
-// What mods/runs/helper/runs.mjs prints and the views read. The helper of another machine can be older or newer than
+// What mods/runs/helper/runs.ts prints and the views read. The helper of another machine can be older or newer than
 // these views, so its JSON is `unknown` until listedRuns has looked at it.
 
 // A newer version can write a value that isn't in these unions. It is kept and shown as it is: never take a union
@@ -36,7 +36,7 @@ export type RunEvent =
     }>
   | Event<"stop">;
 
-/** A run as `list` has it. Optional: what an older version doesn't print (DEFAULTS in runs.mjs), or only some runs have. */
+/** A run as `list` has it. Optional: what an older version doesn't print (DEFAULTS in state.ts), or only some runs have. */
 export type Run = {
   id: string; created: number; runbook: string; runbookTitle: string;
   status: RunStatus; text: string | null; ended: number | null;
@@ -66,6 +66,24 @@ export type RunDiff = { diff: string | null };
 export type RunViewer = { folder: string; argv: string[] };
 /** `texts <run>`: each stage's whole text, by stage id. */
 export type RunTexts = { texts: Record<string, string>; textHash: string };
+/** `stages <run>`: what the runbook told the agent, by stage id; null: it wasn't kept for this run. */
+export type RunStages = { stages: Record<string, string> | null };
+
+/** A runbook as `options` offers it. One that failed to load has `error`, why, and no title, description or stages. */
+export type OfferedRunbook = {
+  name: string;
+  gates: { id: string; title: string; on: boolean | null }[]; gatesError?: string | null; // `on` null: the gate settings can't be used
+} & (
+  | { title: string; description: string; stages: string[]; error?: undefined }
+  | { title?: undefined; description?: undefined; stages?: undefined; error: string }
+);
+/** A folder as git has it. `files`: the first of the `changed` ones. */
+type Tree = {
+  top: string; repo: string; branch: string | null; head: string | null; isDefault: boolean; from: string | null; busy: string | null;
+  changed: number; files: string[]; conflicted: number;
+};
+/** `options --worktree …`: what a hand-over of a space's folder would find. */
+export type HandOptions = { runbooks: OfferedRunbook[]; suggested: string | null; missing: string[]; tree: Tree | null; problem?: string | null };
 
 /**
  * Whether a list entry is a run: an object with an id. The rest is taken as the helper wrote it, also a status or a

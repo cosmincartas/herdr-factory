@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, resetHost, says, settle } from "../../../shared/testing/fakes.ts";
 
-const { default: Runs } = await import("../main.js");
-const { showing } = await import("../strip.js");
+const { default: Runs } = await import("../main.ts");
+const { showing } = await import("../logic/layout.ts");
 const STORE = Symbol.for("herdr-factory.runs.v1");
 
 const STAGES = [

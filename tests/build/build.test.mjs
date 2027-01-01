@@ -45,9 +45,33 @@ test("build: a mod's built files import only its own folder and Herdr's modules;
     }
   }
   assert.ok(checked > 40, "found the imports (" + checked + ")");
-  for (const [name, shared] of [["acp-view", "shared/runs/machine.js"], ["herdr-explorer", "router.js"], ["port-forward", "forward.js"]]) {
+  for (const [name, shared] of [["acp-view", "shared/runs/machine.js"], ["herdr-explorer", "data/router.js"], ["port-forward", "forward.js"]]) {
     assert.equal(manifest[name].filter((f) => f.split("/").pop() === shared.split("/").pop()).length, 1, name + " has " + shared + " once");
     for (const entry of ["main.js", "link.js"]) assert.ok(imports(await read(c, "dist/mods/" + name + "/" + entry)).includes("./" + shared), name + "/" + entry);
+  }
+});
+
+test("build: main.ts and link.ts are entries, built as main.js and link.js without their types; no .ts file reaches dist/", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, "mods/typed", path);
+  await mkdir(at("data"), { recursive: true });
+  await writeFile(at("mod.json"), "{}\n");
+  await writeFile(at("data/say.ts"), "export const say = (what: string): string => what;\n");
+  for (const entry of ["main", "link"]) await writeFile(at(entry + ".ts"), 'import { say } from "./data/say.ts";\nexport const ' + entry + ": string = say(\"" + entry + '");\n');
+  const r = build(c);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual((await readdir(join(c.repo, "dist/mods/typed"), { recursive: true })).sort(), ["data", "data/say.js", "link.js", "main.js", "mod.json"]);
+  assert.doesNotMatch(await read(c, "dist/mods/typed/main.js"), /: string/);
+  for (const name of ["typed", "herdr-explorer"]) {
+    assert.deepEqual((await readdir(join(c.repo, "dist/mods", name), { recursive: true })).filter((f) => f.endsWith(".ts")), [], name);
+  }
+  const before = await tree(join(c.repo, "dist"));
+  for (const entry of ["main", "link"]) {
+    await writeFile(at(entry + ".js"), "export {};\n");
+    const both = build(c);
+    assert.notEqual(both.status, 0, entry);
+    assert.match(both.stderr, new RegExp("typed has both " + entry + "\\.js and " + entry + "\\.ts"));
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, "dist is as before");
+    await rm(at(entry + ".js"));
   }
 });
 
@@ -56,20 +80,20 @@ test("build: an unknown import, a syntax error or a missing file fails it, names
   // A change that would build, in a mod that sorts before the broken one: a failed build writes none of it.
   await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n");
   const breaks = [
-    ["an unknown bare import", "mods/issues/main.js", 'import pad from "left-pad";\nglobalThis.pad = pad;\n', /left-pad/],
-    ["a Node module", "mods/issues/main.js", 'import fs from "node:fs";\nglobalThis.fs = fs;\n', /node:fs/],
-    ["a syntax error", "mods/issues/plain.js", "\nconst = ;\n", /mods\/issues\/plain\.js:\d+/],
-    ["a missing file", "mods/issues/main.js", 'import "./nope.js";\n', /nope\.js/],
+    ["an unknown bare import", "mods/issues/main.ts", 'import pad from "left-pad";\nglobalThis.pad = pad;\n', /left-pad/],
+    ["a Node module", "mods/issues/main.ts", 'import fs from "node:fs";\nglobalThis.fs = fs;\n', /node:fs/],
+    ["a syntax error", "mods/issues/views/plain.ts", "\nconst = ;\n", /mods\/issues\/views\/plain\.ts:\d+/],
+    ["a missing file", "mods/issues/main.ts", 'import "./nope.js";\n', /nope\.js/],
     // Rolldown would find it in node_modules and bundle it, with no warning.
-    ["a package that resolves", "mods/issues/main.js", 'import { exactRegex } from "@rolldown/pluginutils";\nglobalThis.re = exactRegex;\n', /@rolldown\/pluginutils/],
+    ["a package that resolves", "mods/issues/main.ts", 'import { exactRegex } from "@rolldown/pluginutils";\nglobalThis.re = exactRegex;\n', /@rolldown\/pluginutils/],
   ];
   for (const [what, file, add, said] of breaks) {
     const was = await read(c, file);
-    await writeFile(join(c.repo, file), file.endsWith("plain.js") ? was + add : add + was);
+    await writeFile(join(c.repo, file), file.endsWith("plain.ts") ? was + add : add + was);
     const r = build(c);
     assert.notEqual(r.status, 0, what);
     assert.match(r.stderr, said, what);
-    assert.match(r.stderr, /mods\/issues\/(main|plain)\.js/, what + " names the file");
+    assert.match(r.stderr, /mods\/issues\/(main|views\/plain)\.ts/, what + " names the file");
     assert.deepEqual(await tree(join(c.repo, "dist")), before, what + ": dist is as before");
     await writeFile(join(c.repo, file), was);
   }
@@ -86,7 +110,7 @@ test("build: a second build changes nothing; a rebuild replaces only what change
   }
   const old = Object.fromEntries(await Promise.all(["md-preview/main.js", "md-preview/mod.json", "runs/main.js", "factory/main.js"].map(async (p) => [p, (await stat(at(p))).ino])));
   await rm(join(c.repo, "mods/factory/jira.svg"));
-  await edit(c, "mods/md-preview/main.js", (s) => s + "\nglobalThis.other = 1;\n");
+  await edit(c, "mods/md-preview/main.ts", (s) => s + "\nglobalThis.other = 1;\n");
   await chmod(join(c.repo, "mods/herdr-explorer/bin/herdr-explorer"), 0o644); // a mode alone is a change
   const r = build(c);
   assert.deepEqual([r.status, r.stdout.split("\n").sort()], [0, ["", "built factory", "built herdr-explorer", "built md-preview"]]);
@@ -128,7 +152,7 @@ test("build: a mod gone from mods/ loses its built files; one of assets only bui
 test("build: a failure while writing removes the staged files and changes no file", async (t) => {
   const c = await built(t), dist = join(c.repo, "dist"), before = await tree(dist), locked = join(dist, "mods/runs/helper");
   await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n"); // staged before the one that fails
-  await edit(c, "mods/runs/helper/log.mjs", (s) => s + "\n// changed\n");
+  await edit(c, "mods/runs/helper/log.ts", (s) => s + "\n// changed\n");
   await chmod(locked, 0o555);
   try {
     const r = build(c);
@@ -195,6 +219,34 @@ test("build: with any umask, a build that changes nothing changes nothing", asyn
   assert.deepEqual([again.status, again.stdout, await tree(dist)], [0, "", before]);
 });
 
+test("build: main.ts is built to main.js, and no .ts file of a mod is copied, apart from what other programs run", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, path);
+  for (const dir of ["mods/typed/logic", "mods/typed/hooks"]) await mkdir(at(dir), { recursive: true });
+  await writeFile(at("mods/typed/main.ts"), 'import type { Name } from "./logic/types.ts";\nimport { greet } from "./logic/greet.ts";\nconst name: Name = "typed";\nglobalThis.greeting = greet(name);\n');
+  await writeFile(at("mods/typed/logic/greet.ts"), "export const greet = (name: string): string => `hello ${name}`;\n");
+  await writeFile(at("mods/typed/logic/types.ts"), "export type Name = string;\n");
+  await writeFile(at("mods/typed/hooks/register.ts"), "export const hook: number = 1;\n");
+  const r = build(c, "typed");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual((await readdir(at("dist/mods/typed"), { recursive: true })).sort(), ["hooks", "hooks/register.ts", "main.js"]);
+  delete globalThis.greeting;
+  await import(pathToFileURL(at("dist/mods/typed/main.js")));
+  assert.equal(globalThis.greeting, "hello typed");
+});
+
+test("build: a mod with a .js and a .ts of one entry fails and changes nothing", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist");
+  for (const [mod, entry] of [["runs", "main"], ["acp-view", "link"]]) {
+    const other = join(c.repo, "mods", mod, entry + (mod === "runs" ? ".js" : ".ts"));
+    await writeFile(other, "export {};\n");
+    const before = await tree(dist), r = build(c);
+    assert.notEqual(r.status, 0, entry);
+    assert.ok(r.stderr.includes(`${mod} has both ${entry}.js and ${entry}.ts: keep one`), r.stderr);
+    assert.deepEqual(await tree(dist), before, entry);
+    await rm(other);
+  }
+});
+
 test("build: nothing is copied from a hidden folder", async (t) => {
   const c = await checkout(t);
   for (const path of ["mods/issues/.cache/state.json", "mods/issues/helper/.git/config"]) {
@@ -236,13 +288,178 @@ test("build: a name with no files changes nothing, not even the manifest", async
 test("build: a folder in dist that it can't read doesn't stop a build", async (t) => {
   const c = await built(t), private_ = join(c.repo, "dist/mods/runs/private");
   await mkdir(private_);
-  await edit(c, "mods/runs/helper/log.mjs", (s) => s + "\n// changed\n");
+  await edit(c, "mods/runs/helper/log.ts", (s) => s + "\n// changed\n");
   await chmod(private_, 0);
   try {
     const r = build(c);
     assert.deepEqual([r.status, r.stdout], [0, "built runs\n"], r.stderr);
     assert.match(await readFile(join(c.repo, "dist/mods/runs/helper/log.mjs"), "utf8"), /changed/);
   } finally { await chmod(private_, 0o755); }
+});
+
+const HELPERS = ["answers", "check", "claims", "facts", "flow", "gates", "lifecycle", "log", "repos", "reviews", "runbooks", "runs", "state", "terminals"];
+
+test("build: a .ts helper is written as .mjs without its types, its comments and lines kept, and importing one starts nothing", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist/mods/runs/helper");
+  assert.deepEqual((await readdir(dist)).sort(), HELPERS.map((name) => name + ".mjs"));
+  for (const name of HELPERS) {
+    const source = await read(c, "mods/runs/helper/" + name + ".ts"), code = await readFile(join(dist, name + ".mjs"), "utf8");
+    assert.equal(code.split("\n").length, source.split("\n").length, name);
+    const comments = (text) => text.match(/^[ \t]*(\/\/|\/\*|\*).*/gm);
+    assert.deepEqual(comments(code), comments(source), name);
+    assert.deepEqual(imports(code).filter((spec) => spec.startsWith(".") && !/^\.\/[a-z]+\.mjs$/.test(spec)), [], name);
+    assert.doesNotMatch(code, /contract/, name);
+  }
+  // check.mjs runs its main when imported, as it did: it is an entry that nothing imports.
+  const all = HELPERS.filter((name) => name !== "check").map((name) => `await import(${JSON.stringify(pathToFileURL(join(dist, name + ".mjs")).href)});`).join("");
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", all], { env: c.env, encoding: "utf8" });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""]);
+});
+
+test("build: a run started from the build or from the source has scripts that work, with that helper", async (t) => {
+  const c = await built(t), root = join(c.repo, "..");
+  const git = (cwd, ...args) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd }).status, 0);
+  for (const [folder, ext] of [["dist/mods/runs/helper", ".mjs"], ["mods/runs/helper", ".ts"]]) {
+    const repo = join(root, "repo" + ext), state = join(root, "state" + ext);
+    await mkdir(repo);
+    git(repo, "init", "-q", "-b", "trunk");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "one");
+    const [{ paths }, { start }] = await Promise.all(["state", "lifecycle"].map((name) => import(pathToFileURL(join(c.repo, folder, name + ext)))));
+    const run = await start({ goal: "Try", runbook: "feature", worktree: repo, space: "sp", existing: "keep", onDefault: true },
+      { at: paths(state), config: join(root, "no.json"), gates: join(root, "no-gates.json"), check: async () => [], alive: async () => true, open: async () => ({ terminal: "t1", space: "sp", detached: true }) });
+    const dir = join(state, "runs", run.id);
+    for (const [script, helper] of [["progress", "runs"], ["check", "check"]]) assert.ok((await readFile(join(dir, script), "utf8")).includes(join(c.repo, folder, helper + ext) + "'"), script + ext);
+    const sh = (script, ...args) => { const r = spawnSync(join(dir, script), args, { env: c.env, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+    assert.match(sh("progress", "stage", "prepare", "done", "ok"), /^prepare done/);
+    assert.match(sh("check", "git", "--version"), /check passed: git --version/);
+    assert.deepEqual((await readFile(join(dir, "events.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l).type), ["launched", "stage", "check"]);
+  }
+});
+
+test("build: a .ts helper that can't be built fails the build and changes nothing in dist", async (t) => {
+  const c = await built(t), before = await tree(join(c.repo, "dist"));
+  const file = "mods/runs/helper/log.ts", was = await read(c, file);
+  const breaks = [
+    ["a syntax error", was + "\nconst = ;\n", /mods\/runs\/helper\/log\.ts:\d+/],
+    ["a .ts file outside its folder", 'import { record } from "../../../shared/runs/contract.ts";\n' + was, /log\.ts imports \.\.\/\.\.\/\.\.\/shared\/runs\/contract\.ts: .*its own helper\/ folder/],
+    ["a type import that stays at runtime", 'import { type Run } from "../../../shared/runs/contract.ts";\n' + was, /its own helper\/ folder/],
+  ];
+  for (const [what, code, said] of breaks) {
+    await writeFile(join(c.repo, file), code);
+    const r = build(c);
+    assert.notEqual(r.status, 0, what);
+    assert.match(r.stderr, said, what);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, what + ": dist is as before");
+  }
+  await writeFile(join(c.repo, file), was);
+  await writeFile(join(c.repo, "mods/runs/helper/log.mjs"), "");
+  const r = build(c);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /runs: helper\/log\.mjs is both built and copied/);
+  assert.deepEqual(await tree(join(c.repo, "dist")), before);
+});
+
+test("build: a helper's import() with a template literal is renamed like any other, or fails the build", async (t) => {
+  const c = await built(t), file = "mods/runs/helper/log.ts", was = await read(c, file);
+  await writeFile(join(c.repo, file), was + "export const later = () => import(`./gates.ts`);\n");
+  const r = build(c);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok((await read(c, "dist/mods/runs/helper/log.mjs")).endsWith("import(`./gates.mjs`);\n"));
+  const before = await tree(join(c.repo, "dist"));
+  for (const spec of ["`../../../shared/runs/contract.ts`", "`./${name}.ts`"]) {
+    await writeFile(join(c.repo, file), was + `export const later = (name: string) => import(${spec});\n`);
+    const failed = build(c);
+    assert.notEqual(failed.status, 0, spec);
+    assert.match(failed.stderr, /log\.ts imports .*its own helper\/ folder/, spec);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, spec);
+  }
+});
+
+test("build: a helper in a subfolder of helper/ is written as .mjs too, its imports resolved from its own folder; no .ts reaches dist/", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, "mods/deep/helper", path);
+  await mkdir(at("a/b"), { recursive: true });
+  await writeFile(join(c.repo, "mods/deep/mod.json"), "{}\n");
+  await writeFile(at("top.ts"), 'import { low } from "./a/b/low.ts";\nexport const top: string = low + "top";\n');
+  await writeFile(at("a/mid.ts"), 'import { top } from "../top.ts";\nexport const mid: string = top;\nexport const later = () => import("./b/low.ts");\n');
+  await writeFile(at("a/b/low.ts"), 'export * from "../../a/b/base.ts";\n');
+  await writeFile(at("a/b/base.ts"), 'export const low: string = "low ";\n');
+  const r = build(c, "deep");
+  assert.equal(r.status, 0, r.stderr);
+  const dist = join(c.repo, "dist/mods/deep");
+  assert.deepEqual((await readdir(dist, { recursive: true })).filter((f) => f.includes(".")).sort(),
+    ["helper/a/b/base.mjs", "helper/a/b/low.mjs", "helper/a/mid.mjs", "helper/top.mjs", "mod.json"]);
+  assert.ok((await read(c, "dist/mods/deep/helper/a/b/low.mjs")).includes('from "../../a/b/base.mjs"'));
+  assert.equal((await import(pathToFileURL(join(dist, "helper/a/mid.mjs")))).mid, "low top");
+
+  const before = await tree(join(c.repo, "dist")), was = await read(c, "mods/deep/helper/a/mid.ts");
+  // Outside helper/: a folder of the mod, the repository's shared/, another mod's helper, an absolute path, and no such file.
+  await mkdir(join(c.repo, "mods/deep/logic"));
+  await writeFile(join(c.repo, "mods/deep/logic/x.ts"), "export const x = 1;\n");
+  for (const spec of ["../../logic/x.ts", "../../../../shared/issues/contract.ts", "../../../runs/helper/log.ts", at("top.ts"), "./nope.ts", "../nope/top.ts"]) {
+    await writeFile(at("a/mid.ts"), was + `import ${JSON.stringify(spec)};\n`);
+    const failed = build(c, "deep");
+    assert.notEqual(failed.status, 0, spec);
+    assert.ok(failed.stderr.includes("mods/deep/helper/a/mid.ts imports " + spec + ":"), failed.stderr);
+    assert.match(failed.stderr, /its own helper\/ folder/, spec);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, spec + ": dist is as before");
+  }
+});
+
+test("build: a helper's import put together at runtime, or of a .ts file that is not written as a helper, fails the build", async (t) => {
+  const c = await built(t), file = "mods/runs/helper/log.ts", was = await read(c, file), at = (path) => join(c.repo, "mods/runs/helper", path);
+  await mkdir(at(".private"));
+  await writeFile(at(".private/x.ts"), "export const x = 1;\n");
+  const before = await tree(join(c.repo, "dist"));
+  // The first two lead out of helper/ when `dir` is "..", though their text, read as a path, names gates.ts.
+  for (const spec of ["`./${dir}/../gates.ts`", '"./" + dir + "/../gates.ts"', '"./.private/x.ts"']) {
+    await writeFile(join(c.repo, file), was + `export const later = (dir: string) => import(${spec});\n`);
+    const failed = build(c);
+    assert.notEqual(failed.status, 0, spec);
+    assert.match(failed.stderr, /log\.ts imports .*its own helper\/ folder/, spec);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, spec);
+  }
+});
+
+test("build: a helper may not import a .ts file that an entry bundles, as that one is not written", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, "mods/deep", path);
+  await mkdir(at("helper"), { recursive: true });
+  await writeFile(at("mod.json"), "{}\n");
+  await writeFile(at("helper/value.ts"), "export const value = 1;\n");
+  await writeFile(at("main.ts"), 'export { value } from "./helper/value.ts";\n');
+  await writeFile(at("helper/run.ts"), 'export { value } from "./value.ts";\n');
+  const failed = build(c, "deep");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /run\.ts imports \.\/value\.ts: .*its own helper\/ folder/);
+});
+
+test("build: a helper's import() that can't be a .ts path is left as it is, also with an interpolation", async (t) => {
+  const c = await built(t), file = "mods/runs/helper/log.ts", was = await read(c, file);
+  const line = "export const later = (name: string) => import(`node:${name}`);\n";
+  await writeFile(join(c.repo, file), was + line);
+  const r = build(c);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok((await read(c, "dist/mods/runs/helper/log.mjs")).endsWith("import(`node:${name}`);\n"));
+});
+
+test("build: the issues helpers are one .mjs each; importing them runs no main, started through a link each runs its own", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist/mods/issues"), home = join(c.repo, "..", "home");
+  const files = (await readdir(dist, { recursive: true })).filter((f) => f.startsWith("helper/") && f.includes("."));
+  assert.deepEqual(files.sort(), ["auth.mjs", "auth/oauth.mjs", "auth/store.mjs", "connections.mjs", "connectors/adf.mjs", "connectors/github.mjs",
+    "connectors/gitlab.mjs", "connectors/jira.mjs", "connectors/shared.mjs", "issues.mjs", "projects.mjs"].map((f) => "helper/" + f));
+  assert.deepEqual((await readdir(dist, { recursive: true })).filter((f) => f.endsWith(".ts")), []);
+  const env = { HOME: home, PATH: home }; // no gh and no keyring of whoever runs the tests
+  // connections.mjs imports auth.mjs and issues.mjs: a main that ran would print here.
+  const imported = spawnSync(process.execPath, ["--input-type=module", "-e",
+    `await import(${JSON.stringify(String(pathToFileURL(join(dist, "helper/connections.mjs"))))});`], { env, encoding: "utf8" });
+  assert.deepEqual([imported.status, imported.stdout, imported.stderr], [0, "", ""]);
+  await symlink(dist, join(c.repo, "..", "linked"));
+  const started = (name, ...args) => {
+    const r = spawnSync(process.execPath, [join(c.repo, "..", "linked/helper", name + ".mjs"), ...args], { env, encoding: "utf8" });
+    return [r.status, r.stdout, r.stderr];
+  };
+  assert.deepEqual(started("issues"), [1, "", "--projects needs the path of projects.json\n"]);
+  assert.deepEqual(started("auth"), [1, "", "\nError: usage: auth.mjs login <github|gitlab|jira> [--host <address>] | status | logout <source id>\n"]);
+  assert.deepEqual(started("connections", "remove", "nothing"), [1, '{"ok":false,"error":"input","message":"That isn\'t a connection."}\n', ""]);
 });
 
 test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {
@@ -252,9 +469,9 @@ test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from 
   }
   const { FOLDER } = await import(pathToFileURL(join(c.repo, "dist/mods/runs/helper/runbooks.mjs")));
   assert.equal(FOLDER, skills + "/");
-  assert.equal((await import(pathToFileURL(join(c.repo, "mods/runs/helper/runbooks.mjs")))).FOLDER, skills + "/");
+  assert.equal((await import(pathToFileURL(join(c.repo, "mods/runs/helper/runbooks.ts")))).FOLDER, skills + "/");
   const gates = (helper) => { // the helper, run as a program: it starts only its own main
-    const r = spawnSync(process.execPath, [join(c.repo, helper, "runs.mjs"), "gates"], { cwd: c.repo, encoding: "utf8", env: { ...c.env, HOME: home } });
+    const r = spawnSync(process.execPath, [join(c.repo, helper, helper.startsWith("dist/") ? "runs.mjs" : "runs.ts"), "gates"], { cwd: c.repo, encoding: "utf8", env: { ...c.env, HOME: home } });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };

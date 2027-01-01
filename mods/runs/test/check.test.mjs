@@ -6,7 +6,8 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { listRuns, start } from "../helper/runs.mjs";
+import { listRuns } from "../helper/state.ts";
+import { start } from "../helper/lifecycle.ts";
 import { ISSUE, flowing, git, world } from "./flowing.mjs";
 
 /** flowing, with the run's check script: → { code, out, err, event: the one it wrote or null }. */
@@ -200,7 +201,7 @@ test("progress can't run a check, and the orchestrator is allowed nothing but pr
   const dir = join(w.at.runs, id), argv = opened[0], ran = join(w.dir, "ran");
   assert.deepEqual(argv.slice(argv.indexOf("--allowedTools")), ["--allowedTools", `Bash(${join(dir, "progress")}:*)`]);
   assert.throws(() => execFileSync(join(dir, "progress"), ["check", "touch", ran], { stdio: "pipe" }), /usage: progress/);
-  const helper = join(import.meta.dirname, "../helper/runs.mjs");
+  const helper = join(import.meta.dirname, "../helper/runs.ts");
   assert.throws(() => execFileSync(process.execPath, [helper, "check", id, "touch", ran], { env: { ...process.env, HERDR_FACTORY_STATE: w.at.state }, stdio: "pipe" }), /usage: runs\.mjs/);
   assert.equal(existsSync(ran), false);
   assert.doesNotMatch(await readFile(helper, "utf8"), /from "\.\/check\.mjs"|import\([^)]*check\.mjs/);

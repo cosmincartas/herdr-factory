@@ -7,12 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { connection } from "../helper/auth/oauth.mjs";
-import { createStore } from "../helper/auth/store.mjs";
-import * as github from "../helper/connectors/github.mjs";
-import * as jira from "../helper/connectors/jira.mjs";
-import { HttpError } from "../helper/connectors/shared.mjs";
-import { refreshProjects } from "../helper/projects.mjs";
+import { connection } from "../helper/auth/oauth.ts";
+import { createStore } from "../helper/auth/store.ts";
+import * as github from "../helper/connectors/github.ts";
+import * as jira from "../helper/connectors/jira.ts";
+import { HttpError } from "../helper/connectors/shared.ts";
+import { refreshProjects } from "../helper/projects.ts";
 
 delete process.env.JIRA_API_TOKEN;
 const SITE = "https://acme.atlassian.net", OTHER = "https://other.atlassian.net";
@@ -246,7 +246,7 @@ test("overlap: a record another run fetched since this one started wins whole", 
 
 test("CLI: --projects writes its own file; invalid projects.json changes nothing", async (t) => {
   const { file, config, out, dir } = await setup(t, [{ github: ["no"] }]);
-  const node = (...args) => promisify(execFile)(process.execPath, [fileURLToPath(new URL("../helper/issues.mjs", import.meta.url)), ...args], { env: { ...process.env, HOME: dir } });
+  const node = (...args) => promisify(execFile)(process.execPath, [fileURLToPath(new URL("../helper/issues.ts", import.meta.url)), ...args], { env: { ...process.env, HOME: dir } });
   const printed = JSON.parse((await node("--projects", file, "--config", config, "--print")).stdout);
   assert.equal(printed.units[0].error.kind, "invalid");
   await node("--projects", file, "--config", config);

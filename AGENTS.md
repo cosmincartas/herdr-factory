@@ -9,7 +9,7 @@ Needs Node.js 22.12 or later with npm (22.18 for the tests and the type check), 
 and `inotify-tools`, and the `mods/acp-view` tests that run the bridge on a terminal need util-linux `script`.
 
 ```sh
-npm ci --ignore-scripts --include=dev   # root packages: Rolldown, tsrs and Node's types, pinned exactly
+npm ci --ignore-scripts --include=dev   # root packages: Rolldown, amaro, tsrs and Node's types, pinned exactly
 npm run build             # node build.mjs [name…]: mods/<name>/ to dist/mods/<name>/, all mods without a name
 ./watch.sh                # builds, then rebuilds the mod you save in (all mods for a save in shared/) and touches the links of those that changed, so Herdr reloads them
 ./install.sh              # packages when node_modules differs from the lockfile, build, then links dist/mods/<name>
@@ -20,8 +20,8 @@ node types/refresh.mjs    # after a Herdr update: writes types/ from the install
 - **Test**: `./test.sh` runs every test and the type check in groups at the same time, without Herdr (CI runs it on Node 22.18). It installs
   the root packages when they are missing or older than the lockfile, and the build and the install and watch scripts are among the tests. One file:
   `node --test mods/runs/test/install.test.mjs`. The tests of what `shared/` does are in the mods that use it, apart from
-  `tests/shared/` (no duplicate code files) and `tests/build/shared.test.mjs` (two built mods share the runs). In `mods/herdr-explorer`:
-  `node --import ./test/hooks.mjs --test test/<file>`.
+  `tests/shared/` (no duplicate code files) and `tests/build/shared.test.mjs` (two built mods share the runs). The explorer's run like any other, with no preload:
+  `node --test mods/herdr-explorer/test/<file>`.
   `mods/acp-view` needs its bridge's packages: `sh mods/acp-view/bridge/packages.sh`.
 - `mods/acp-view`'s bridge tests (`test/world.mjs`) run the real bridge as a process in a temporary copy of `bridge/`, with the
   copy's own `node_modules` (links to safe packages, fakes of the adapter and the SDK): what stands in for the agent is a
@@ -49,7 +49,7 @@ node types/refresh.mjs    # after a Herdr update: writes types/ from the install
 What we are moving to (the target), and what holds today, which is below it.
 
 ```
-shared/<topic>/     what two mods use, by topic (runs, issues, acp, ui, testing)
+shared/<topic>/     what two mods use, and contracts, by topic (runs, issues, acp, observatory, usage, ui, testing)
 mods/<name>/
   mod.json, README.md, icons
   main.ts           opens, wires the parts together, handles keys
@@ -62,7 +62,7 @@ dist/mods/<name>/   built, never edited
 types/              Herdr's own types
 ```
 
-- A small mod stays flat: `main.ts` and maybe one more file.
+- A small mod stays flat: `main.ts`, `link.ts` if it handles links, and maybe one more file.
 - Herdr runs `main`, `views/`, `data/` and `logic/` in QuickJS, without Node. Only `helper/` runs in Node.
 - A page gets the callbacks and data it needs, never the whole screen. `RunDetail` in `shared/runs/detail.ts` is
   the example.
@@ -85,39 +85,54 @@ from a real, paid session (by hand only). `bridge/acp-agent.mjs` and `bridge/com
 files of `bridge/`; it leaves out the manifests `package.json` and `package-lock.json`, installed packages and hidden files).
 `mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
-**Today**: the mods are flat JavaScript with a `main.js` (and `link.js` in three), as the build expects. `shared/`
-is TypeScript: `shared/runs/` (`contract.ts`: what `runs.mjs` prints; `machine.ts`, `state.ts`, `store.ts`,
-`ui.ts`, `detail.ts`: the runs), `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/fakes.ts` (the
-fake `herdr` of the tests). A file two mods use goes to `shared/`, and a mod imports it from there
+**Today**: `mods/runs` (`main.ts`, `views/`, `logic/`), `mods/subagents` (`main.ts`, `views/`, `data/`, `logic/`),
+`mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins) and
+`mods/herdr-explorer` (`main.ts`, `link.ts`; `views/`: the tree, Find files, Search and the edit row, and what they share;
+`data/`: listing, search, file operations, preview, the router;
+`logic/`: Find files and Search's pure rules) are TypeScript in the target layout. So are `agent-observatory` and
+`agent-usage` (`main.ts`, `helper/`), and the flat `port-forward` (`main.ts`, `link.ts`, `forward.ts`), `md-preview` and
+`herdr-tui-prefix` (`main.ts`). `acp-view`, `factory` and the four clones are flat JavaScript with a `main.js`
+(and `link.js` in `acp-view`). `shared/` is TypeScript:
+`shared/runs/` (`contract.ts`: what `runs.ts` prints; `machine.ts`, `state.ts`, `store.ts`,
+`ui.ts`, `detail.ts`: the runs), `shared/observatory/contract.ts` and `shared/usage/contract.ts` (what the helpers of
+`agent-observatory` and `agent-usage` write), `shared/issues/contract.ts` (what `issues.mjs` and `connections.mjs` of `mods/issues` print and write),
+`shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/` (the
+fakes of the tests). A file two mods use goes to `shared/`, and a mod imports it from there
 (`../../shared/runs/store.ts`); never a copy in each mod: `tests/shared/duplicates.test.mjs` fails when two code files
-under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/`: they run
-unbundled, and their depth differs between `mods/` and `dist/mods/`. Later changes move the mods to the target; until then
-add to the flat layout and don't half-move a mod. `dist/mods/<name>/` and the build below are real already.
+under `mods/` or `shared/` have the same content. Files in `helper/` and `bridge/` don't import `shared/` at runtime: they
+run unbundled, and their depth differs between `mods/` and `dist/mods/` (`import type` of a contract is fine, as it is
+erased). All of `helper/` is TypeScript. Later changes move the other mods to the target; until then add to their flat layout and don't half-move a
+mod. `dist/mods/<name>/` and the build below are real already.
 
 ## The build
 
-`build.mjs` bundles `main.js` and `link.js` of each mod with Rolldown (JavaScript API) and copies the rest to the same
-path in `dist/mods/<name>/`. Herdr loads only JavaScript and refuses an import from outside a mod's folder, also through a
-symlink; the bundle removes both limits. It also strips the types of a `.ts` file, which keeps its `.js` name in `dist/`.
+`build.mjs` bundles the entries of each mod, `main` and `link` (`.js` or `.ts`, not both of one), with Rolldown (JavaScript
+API) into `main.js` and `link.js`, writes each `.ts` under `helper/` as `.mjs` without its types, and copies the rest to the same path in `dist/mods/<name>/`. Herdr loads only JavaScript and refuses an import from outside a mod's folder, also through a
+symlink; the bundle removes both limits. It also strips the types of a `.ts` file: an entry, or a chunk named after one, is `.js` in `dist/`.
 `dist/` is ignored by git and never edited by hand.
 
 - **Herdr provides** `herdr`, `gpui-kit`, `gpui-base` and `websocket`: they stay imports. Any other bare import (or a
   Node one such as `fs`) fails the build, and a test checks every built entry imports only these and its own folder.
 - **Helpers are never bundled.** `auth.mjs`, `issues.mjs`, `connections.mjs`, `usage.mjs` and `runs.mjs` each run their
   `main` when `import.meta.url` is the started file; merged into one file, all of them would think they were started.
-- **Helper paths stay** the same below `mods/<name>/`: other machines, maybe on an older version, call
-  `mods/runs/helper/runs.mjs` by that path. `runbooks.mjs` finds `skills/runbooks/` from `mods/` and from `dist/mods/`.
+- **A TypeScript helper** (a `.ts` under `helper/`, also in its subfolders) becomes one `.mjs` file of the same name. `amaro`, which Node itself strips
+  types with, turns each type into blanks, so comments and lines stay; `module.stripTypeScriptTypes` isn't in Node
+  22.12, and Rolldown's transform loses comments. Only its relative imports of `.ts` files of the same `helper/` folder are
+  renamed to `.mjs`. A runtime import of any other `.ts` file fails the build (`import type` is erased), as do a `.ts` and a `.mjs` of one name.
+- **Helper paths stay** the same below `mods/<name>/` of Herdr's folder: other machines, maybe on an older version, call
+  `mods/runs/helper/runs.mjs` there. `runbooks.ts` finds `skills/runbooks/` from `mods/` and, built, from `dist/mods/`.
 - **Shared files.** A file of `shared/` is bundled into each mod that imports it, so every built mod has its own module
   instance of it, inlined in `main.js`, or a chunk named by its path from the repository when `main.js` and `link.js` both
   import it (`dist/mods/acp-view/shared/runs/machine.js`, from `machine.ts`). State that mods must
   share therefore lives on `globalThis` (`shared/runs/store.ts` does, under `Symbol.for("herdr-factory.runs.v1")`), not in a module.
   `shared/` itself is never built or linked.
 - **One file.** A module that `main.js` and `link.js` both import (`shared/runs/machine.ts`,
-  `herdr-explorer/router.js`, `port-forward/forward.js`) is one file in `dist` that both import, named after its source:
-  `router.js` keeps state in it.
-- **Copied** as they are, with their mode: everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,
+  `herdr-explorer/data/router.ts`, `port-forward/forward.ts`) is one file in `dist` that both import, named after its
+  source (`data/router.js` for the explorer): the router keeps state in it.
+- **Copied** as they are, with their mode (a `.ts` helper is written with its mode too): everything else below `mods/<name>/` (`mod.json`, icons, `helper/`, `brief/`,
   `hooks/`, `bin/`, `bridge/`, fonts and their licences, scripts). **Not copied**: tests, `jsconfig.json`, README files,
-  `node_modules`, hidden files and folders, and what Herdr writes (`gpui-kit.d.ts`, `*.error`).
+  `node_modules`, hidden files and folders, what Herdr writes (`gpui-kit.d.ts`, `*.error`), and `.ts` files outside
+  `helper/`, `hooks/`, `bin/` and `bridge/`, which other programs run.
 - **A rebuild is safe for what runs.** It never empties `dist/`, writes a file beside its place and renames it, leaves an
   unchanged file alone, and removes only what the last build wrote (`dist/manifest.json`), so a file whose source is gone
   goes, and `acp-view/bridge/node_modules`, `gpui-kit.d.ts` and `*.error` stay. A build that fails before the renames
@@ -126,10 +141,11 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
   build repairs it.
   One build runs at a time (`flock` on the repository folder).
 - **Herdr writes its editor types** (`gpui-kit.d.ts`, and `jsconfig.json`) into the folder it is linked to, which is
-  `dist/mods/<name>/` now, not `mods/<name>/`. A source folder keeps its tracked `jsconfig.json` but has no `gpui-kit.d.ts` on a clean
-  clone: for types in an editor on a mod's JavaScript, copy
+  `dist/mods/<name>/` now, not `mods/<name>/`. A JavaScript mod's source folder keeps its tracked `jsconfig.json` but has no
+  `gpui-kit.d.ts` on a clean clone: for types in an editor on it, copy
   `~/.config/herdr-app/gpui-kit.d.ts` there (git ignores it, and the type check leaves the copy out). `shared/` has its
-  types from the root `tsconfig.json`.
+  types from the root `tsconfig.json`. A TypeScript mod has no `jsconfig.json`: the type check reads its
+  `main.ts` and `views/` with `tsconfig.views.json`.
 - **The bridge's packages** of `acp-view` are installed at a start, in `dist/mods/acp-view/bridge/` (`packages.sh`: `node_modules` is a
   link into `.packages/`), when they aren't those of its lockfile; a build keeps them.
 - `mods/factory-tabs/install.js` (the Factory button) finds the repository from the real path of its own link, `dist/mods/`

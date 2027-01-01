@@ -8,10 +8,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOGIN, REDIRECT, callback, connection } from "../helper/auth/oauth.mjs";
-import { createStore } from "../helper/auth/store.mjs";
-import { addSource } from "../helper/auth.mjs";
-import { collect, parseConfig } from "../helper/issues.mjs";
+import { LOGIN, REDIRECT, callback, connection } from "../helper/auth/oauth.ts";
+import { createStore } from "../helper/auth/store.ts";
+import { addSource } from "../helper/auth.ts";
+import { collect, parseConfig } from "../helper/issues.ts";
 
 async function temp(t) { const d = await mkdtemp(join(tmpdir(), "issues-")); t.after(() => rm(d, { recursive: true, force: true })); return d; }
 async function provider(t, answer) {
@@ -138,7 +138,7 @@ test("auth.mjs: an API token is no OAuth app to offer again", async (t) => {
   await createStore({ dir: join(home, ".local/share/herdr-factory"), secretTool: null })
     .save("jira:acme.atlassian.net", { provider: "jira", kind: "token", host: "https://acme.atlassian.net", email: "e", token: "secret-token" });
   const auth = (argv, input = "") => new Promise((resolve) => {
-    const p = spawn(process.execPath, [fileURLToPath(new URL("../helper/auth.mjs", import.meta.url)), ...argv], { env: { HOME: home, PATH: home } });
+    const p = spawn(process.execPath, [fileURLToPath(new URL("../helper/auth.ts", import.meta.url)), ...argv], { env: { HOME: home, PATH: home } });
     let out = "";
     // Answer only once asked: a line that arrives before the question is lost.
     for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { out += d; if (input && /Client ID.*: /.test(out)) p.stdin.end(input); });
@@ -159,7 +159,7 @@ test("auth.mjs: a login prints what each source answered and writes no list", as
   await mkdir(join(home, ".config/herdr-factory"), { recursive: true });
   await writeFile(config, JSON.stringify({ sources: [] }));
   const out = await new Promise((resolve) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL("../helper/auth.mjs", import.meta.url)), "login", "github", "--host", p.host], { env: { HOME: home, PATH: home } });
+    const child = spawn(process.execPath, [fileURLToPath(new URL("../helper/auth.ts", import.meta.url)), "login", "github", "--host", p.host], { env: { HOME: home, PATH: home } });
     let text = "", asked = false;
     for (const s of [child.stdout, child.stderr]) s.on("data", (d) => { text += d; if (!asked && /Client ID: /.test(text)) { asked = true; child.stdin.end("I\n"); } });
     child.on("close", () => resolve(text));

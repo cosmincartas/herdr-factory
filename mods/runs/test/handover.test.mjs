@@ -7,8 +7,9 @@ import { existsSync } from "node:fs";
 import { appendFile, chmod, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readStatus, treeState } from "../helper/repos.mjs";
-import { endStarted, handOptions, launch, listRuns, paths, projectOptions, report, runStages, start, stop } from "../helper/runs.mjs";
+import { readStatus, treeState } from "../helper/repos.ts";
+import { endStarted, handOptions, launch, projectOptions, start, stop } from "../helper/lifecycle.ts";
+import { listRuns, paths, report, runStages } from "../helper/state.ts";
 import { runOf } from "../../../shared/runs/state.ts";
 
 const ME = ["-c", "user.name=t", "-c", "user.email=t@example.com"];

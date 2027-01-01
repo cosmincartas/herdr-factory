@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { append, locked, readEvents } from "../helper/log.mjs";
+import { append, locked, readEvents } from "../helper/log.ts";
 
 const made = [];
 after(() => Promise.all(made.map((dir) => rm(dir, { recursive: true, force: true }))));
@@ -69,7 +69,7 @@ test("separate processes take turns", async () => {
   await writeFile(count, "");
   const code = `
     import { appendFile, readFile, rm, writeFile } from "node:fs/promises";
-    import { locked } from ${JSON.stringify(fileURLToPath(new URL("../helper/log.mjs", import.meta.url)))};
+    import { locked } from ${JSON.stringify(fileURLToPath(new URL("../helper/log.ts", import.meta.url)))};
     await locked(${JSON.stringify(dir)}, async () => {
       await writeFile(${JSON.stringify(inside)}, "", { flag: "wx" }); // fails when another is in here
       await new Promise((go) => setTimeout(go, 30));

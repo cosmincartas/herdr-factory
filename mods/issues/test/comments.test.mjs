@@ -8,11 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { createStore } from "../helper/auth/store.mjs";
-import * as github from "../helper/connectors/github.mjs";
-import * as jira from "../helper/connectors/jira.mjs";
-import { HttpError, getJson } from "../helper/connectors/shared.mjs";
-import { issueComments } from "../helper/projects.mjs";
+import { createStore } from "../helper/auth/store.ts";
+import * as github from "../helper/connectors/github.ts";
+import * as jira from "../helper/connectors/jira.ts";
+import { HttpError, getJson } from "../helper/connectors/shared.ts";
+import { issueComments } from "../helper/projects.ts";
 
 delete process.env.JIRA_API_TOKEN;
 const SITE = "https://acme.atlassian.net";
@@ -158,7 +158,7 @@ test("CLI: --comments prints one JSON object and writes nothing", async (t) => {
   // tokenEnv: no stored login is read.
   const { dir, projects, config } = await setup(t, [{ id: "jira", provider: "jira", site: "http://" + host, email: "me@x.test", tokenEnv: "TEST_TOKEN" }]);
   const before = await readdir(dir);
-  const node = (...args) => promisify(execFile)(process.execPath, [fileURLToPath(new URL("../helper/issues.mjs", import.meta.url)), ...args], { env: { PATH: "/usr/bin:/bin", HOME: dir, TEST_TOKEN: "test-token" } });
+  const node = (...args) => promisify(execFile)(process.execPath, [fileURLToPath(new URL("../helper/issues.ts", import.meta.url)), ...args], { env: { PATH: "/usr/bin:/bin", HOME: dir, TEST_TOKEN: "test-token" } });
   const run = await node("--comments", "APP-3", "--unit", `jira:${host}/APP`, "--projects", projects, "--config", config);
   assert.deepEqual(JSON.parse(run.stdout), { total: 1, comments: [{ author: "u1", created: BASE + 1000, body: "**c1**" }] });
   assert.deepEqual(seen, ["/rest/api/3/issue/APP-3/comment"]);
