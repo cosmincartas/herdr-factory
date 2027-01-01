@@ -8,18 +8,37 @@
 import { div, svg, View } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { checking, props, readTextFile, shared, theme, watchFolder } from "herdr";
+import type { AsyncContext, Color, Context } from "gpui-kit";
+import type { FolderWatch } from "herdr";
 
 export const SHOW = "md-preview.show";
-const ICON = name => `mods/md-preview/${name}.svg`;
+const ICON = (name: string) => `mods/md-preview/${name}.svg`;
 /** How often the file is read again besides the folder watch (remote files, ignored folders). */
 const POLL = 3000;
 
-const dirOf = path => { const at = path.lastIndexOf("/"); return at > 0 ? path.slice(0, at) : "/"; };
-const baseOf = path => path.slice(path.lastIndexOf("/") + 1);
+const dirOf = (path: string) => { const at = path.lastIndexOf("/"); return at > 0 ? path.slice(0, at) : "/"; };
+const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** The file to show, and when it was asked for. */
+type Want = { file: string | null; on: string | null; at: number };
+
+/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
+type Theme = Record<string, Color>;
 
 export default class MarkdownPreview extends View {
-  init(_props, cx) {
-    const p = props() ?? {};
+  // declare: a field is a property only once it is assigned (init, mostly)
+  declare tab: string | null;
+  declare want: Want;
+  declare file: string | null;
+  declare on: string | null;
+  declare text: string | null;
+  declare error: string | null;
+  declare loading: boolean;
+  declare watch: FolderWatch | null;
+  declare gen: number;
+
+  init(_props: unknown, cx: AsyncContext) {
+    const p: { tab?: string; file?: string; on?: string | null } = props() ?? {};
     this.tab = p.tab ?? null;
     this.want = { file: p.file ?? null, on: p.on ?? null, at: 0 };
     this.file = null; this.on = null;
@@ -33,12 +52,13 @@ export default class MarkdownPreview extends View {
 
   /** The file this pane should show: the newest request for its tab, else its props. */
   wanted() {
-    const req = this.tab ? shared(SHOW)?.[this.tab] : null;
+    // shared() is unknown: SHOW holds a request per tab.
+    const req = this.tab ? (shared(SHOW) as Record<string, Want> | null)?.[this.tab] : null;
     if (req?.file && req.at > this.want.at) this.want = { file: req.file, on: req.on ?? null, at: req.at };
     return this.want;
   }
 
-  settle(cx) {
+  settle(cx: AsyncContext) {
     const w = this.wanted();
     if (!w.file || (w.file === this.file && w.on === this.on)) return;
     this.file = w.file; this.on = w.on;
@@ -51,7 +71,7 @@ export default class MarkdownPreview extends View {
   }
 
   /** Reloads on changes in the file's folder (this computer only; POLL covers the rest). */
-  async follow(gen, cx) {
+  async follow(gen: number, cx: AsyncContext) {
     const dir = dirOf(this.file), name = this.file;
     while (gen === this.gen) {
       try {
@@ -63,7 +83,7 @@ export default class MarkdownPreview extends View {
     }
   }
 
-  async load(cx) {
+  async load(cx: Context) {
     if (this.loading) return;
     this.loading = true;
     const file = this.file, on = this.on;
@@ -73,13 +93,13 @@ export default class MarkdownPreview extends View {
       const error = text === null ? "File not found" : null;
       if (text !== this.text || error !== this.error) { this.text = text; this.error = error; cx.notify(); }
     } catch (e) {
-      if (file === this.file) { this.error = String(e?.message ?? e); cx.notify(); }
+      if (file === this.file) { this.error = String((e as Error)?.message ?? e); cx.notify(); }  // whatever was thrown
     } finally { this.loading = false; }
   }
 
-  render(cx) {
+  render(cx: Context) {
     this.wanted();
-    const t = theme();
+    const t = theme() as Theme;
     const name = this.file ? baseOf(this.file) : "Markdown preview";
     const where = this.file ? dirOf(this.file) + (this.on ? ` on ${this.on}` : "") : "";
     const header = h_flex().flex_none().h(32).px(10).gap(6).items_center().border_b(1).border_color(t.border)

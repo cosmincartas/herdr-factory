@@ -2,19 +2,19 @@
 // herdr-core takes each value as written (no YAML quoting) and the name from the
 // file's name.
 
-import { HARNESSES } from "./command.js";
+import { HARNESSES } from "./command.ts";
 
 // { head: lines, gap: blank lines before the instructions, body }, or null.
-export function parseTemplate(text) {
+export function parseTemplate(text: string) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
   if (!m) return null;
   const rest = text.slice(m[0].length);
-  const gap = rest.match(/^(?:[ \t]*\r?\n)*/)[0];
+  const gap = rest.match(/^(?:[ \t]*\r?\n)*/)![0];
   return { head: m[1].split(/\r?\n/), gap, body: rest.slice(gap.length) };
 }
 
 // The file with these keys set and, when given, this body; other lines stay.
-export function writeTemplate(text, keys, body) {
+export function writeTemplate(text: string | null | undefined, keys: Record<string, string>, body?: string) {
   const t = (text && parseTemplate(text)) || { head: [], gap: "\n", body: "" };
   const head = [...t.head];
   for (const [key, value] of Object.entries(keys)) {
@@ -27,7 +27,7 @@ export function writeTemplate(text, keys, body) {
   return "---\n" + head.join("\n") + "\n---\n" + (end ? (t.gap || "\n") + end : "");
 }
 
-export function nameError(name, taken) {
+export function nameError(name: string, taken: string[]) {
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) return "Name: 1-32 of a-z, 0-9, - and _, starting with a letter or digit.";
   if (HARNESSES[name]) return `"${name}" would hide the ${name} program from hc run.`;
   return taken.includes(name) ? `There is already a subagent called "${name}".` : null;

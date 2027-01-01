@@ -1,36 +1,52 @@
 // Agent Usage: plan limits for Claude, Codex and Copilot in a floating window
-// (palette: "Agent Usage"). The view only draws; helper/usage.mjs calls the
+// (palette: "Agent Usage"). The view only draws; helper/usage.ts calls the
 // providers and writes usage.json, which the view watches.
 
 import { View, div } from "gpui-kit";
+import type { AsyncContext, ClickEvent, Color, Context, FocusHandle, KeyEvent } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, home, nextCommand, props, theme, watchFolder } from "herdr";
+import type { Provider, Usage, UsageWindow } from "../../shared/usage/contract.ts";
+
+/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
+type Theme = Record<string, Color>;
 
 const STALE_MS = 5 * 60e3; // refresh on open, and while open, when the snapshot is older
 const TICK_MS = 30e3; // redraw the countdowns
 const OK = "#0aac23", WARN = "#fbb315", HIGH = "#f18a59", CRIT = "#dc3c3d";
-const levelColor = (p) => (p >= 95 ? CRIT : p >= 80 ? HIGH : p >= 60 ? WARN : OK);
-const stop = (_e, cx) => cx.stop_propagation();
+const levelColor = (p: number) => (p >= 95 ? CRIT : p >= 80 ? HIGH : p >= 60 ? WARN : OK);
+const stop = (_e: unknown, cx: Context) => cx.stop_propagation();
 
-const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
-const until = (t) => {
+const ago = (t: number) => { const s = (Date.now() - t) / 1000; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
+const until = (t: number) => {
   const s = Math.max(0, (t - Date.now()) / 1000);
   if (s < 60) return "under a minute";
   if (s < 3600) return Math.round(s / 60) + " min";
   if (s < 86400) return Math.floor(s / 3600) + " h " + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + " min";
   return Math.floor(s / 86400) + " d " + Math.floor((s % 86400) / 3600) + " h";
 };
-const when = (t) => {
+const when = (t: number) => {
   const d = new Date(t), now = new Date();
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   if (d.toDateString() === now.toDateString()) return time;
   if (t - Date.now() < 6 * 86400e3) return d.toLocaleDateString([], { weekday: "short" }) + " " + time;
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 };
-const cap = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : "");
+const cap = (s: string) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : "");
 
 export default class AgentUsage extends View {
-  init(_props, cx) {
+  // declare: a field is a property only once it is assigned (init, mostly)
+  declare data: Usage | null;
+  declare loading: boolean;
+  declare refreshing: boolean;
+  declare error: string;
+  declare dir: string;
+  declare file: string;
+  declare helper: string;
+  declare focus: FocusHandle;
+  declare node?: string;
+
+  init(_props: unknown, cx: AsyncContext) {
     this.data = null;
     this.loading = true;
     this.refreshing = false;
@@ -66,15 +82,15 @@ export default class AgentUsage extends View {
   stale() { return !this.data || Date.now() - this.data.generated > STALE_MS; }
 
   async load() {
-    const r = await exec("cat", [this.file]).catch(() => null);
+    const r = await exec("cat", [this.file]).catch((): null => null);
     if (r?.code === 0 && r.stdout) {
       try { this.data = JSON.parse(r.stdout); }
-      catch (e) { this.error = "Couldn't read " + this.file + ": " + e.message; }
+      catch (e) { this.error = "Couldn't read " + this.file + ": " + (e as Error).message; } // JSON.parse throws errors
     }
     this.loading = false;
   }
 
-  async refresh(cx) {
+  async refresh(cx: Context) {
     if (this.refreshing) return;
     this.refreshing = true;
     this.error = "";
@@ -92,10 +108,10 @@ export default class AgentUsage extends View {
   // Herdr's PATH may lack version managers (mise, nvm) that the shell rc adds: ask the shell once.
   async nodePath() {
     if (this.node) return this.node;
-    const direct = await exec("node", ["--version"]).catch(() => null);
+    const direct = await exec("node", ["--version"]).catch((): null => null);
     if (direct?.code === 0) return (this.node = "node");
     for (const shell of ["/bin/zsh", "/bin/bash"]) {
-      const r = await exec(shell, ["-lic", "command -v node"], { timeout: 15000 }).catch(() => null);
+      const r = await exec(shell, ["-lic", "command -v node"], { timeout: 15000 }).catch((): null => null);
       const p = r?.stdout.trim().split("\n").pop();
       if (r?.code === 0 && p?.startsWith("/")) return (this.node = p);
     }
@@ -106,16 +122,16 @@ export default class AgentUsage extends View {
 
   // ---------- pieces ----------
 
-  button(id, label, onClick, t) {
+  button(id: string, label: string, onClick: (e: ClickEvent, cx: Context) => void, t: Theme) {
     return div().id(id).px(10).py(4).rounded(6).text_size(12).bg(t.raised).text_color(t.foreground).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(onClick).child(label);
   }
 
-  badge(t, text) {
+  badge(t: Theme, text: string) {
     return div().px(7).py(1).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child(text);
   }
 
-  meter(t, id, w) {
+  meter(t: Theme, id: string, w: UsageWindow) {
     const used = w.usedPct;
     const color = used == null ? t.border : levelColor(used);
     const reset = w.resetsAt ? "resets in " + until(w.resetsAt) + " · " + when(w.resetsAt) : "";
@@ -127,11 +143,11 @@ export default class AgentUsage extends View {
         .child(div().text_size(15).font_semibold().text_color(used >= 80 ? color : t.foreground).child(used == null ? "–" : Math.round(used) + "%"))
         .child(div().text_size(11.5).text_color(t.muted).child("used")))
       .child(div().w_full().h(8).rounded(4).bg(t.raised).overflow_hidden()
-        .child(div().h_full().w((used ?? 0) + "%").min_w(used ? 3 : 0).rounded(4).bg(color)))
+        .child(div().h_full().w((used ?? 0) + "%" as `${number}%`).min_w(used ? 3 : 0).rounded(4).bg(color)))
       .when(!!sub, (el) => el.child(div().text_size(11.5).text_color(t.muted).truncate().child(sub)));
   }
 
-  card(t, p, i) {
+  card(t: Theme, p: Provider, i: number) {
     const status = p.error ? "Unavailable"
       : p.source === "session" ? "From the Codex session " + (p.sourceAt ? ago(p.sourceAt) : "")
       : "Live · " + ago(p.fetched);
@@ -149,8 +165,8 @@ export default class AgentUsage extends View {
       .when(!!p.note, (el) => el.child(div().text_size(11.5).text_color(t.muted).child(p.note)));
   }
 
-  render(cx) {
-    const t = theme();
+  render(cx: Context) {
+    const t = theme() as Theme; // Herdr's types call its colors strings
     const d = this.data;
     const header = h_flex().gap(12).items_center().px(16).py(10).border_b(1).border_color(t.border)
       .child(div().font_semibold().text_size(15).child("Agent Usage"))
@@ -163,7 +179,7 @@ export default class AgentUsage extends View {
       : div().p(8).text_color(t.muted).child(this.refreshing ? "Asking Claude, Codex and Copilot…" : this.loading ? "Loading…" : "Nothing yet. Press Refresh.");
     return v_flex().id("root").size_full().bg(t.surface).text_color(t.foreground).text_size(13)
       .track_focus(this.focus)
-      .on_key_down((e, cx) => {
+      .on_key_down((e: KeyEvent, cx) => {
         if (e.key === "escape") return this.close();
         if (e.key === "r" && !e.modifiers?.platform && !e.modifiers?.control) cx.spawn(async (cx) => this.refresh(cx));
       })
