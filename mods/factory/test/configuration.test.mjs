@@ -199,3 +199,15 @@ test("the timer reads the gates only while the page shows", async (t) => {
   await s.tick();
   assert.equal(reads(), 2);
 });
+
+test("a press that isn't saved yet still shows after another page", async (t) => {
+  const s = await openPage(t);
+  const release = held(s);
+  s.press("gate-feature-specs");
+  await s.tap("nav-dashboard");
+  await s.tap("menu-configuration");
+  assert.deepEqual([s.shown(), s.text("gates-saving")], [["On", "Off", "Off"], "Saving…"]);
+  await release();
+  assert.deepEqual([s.shown(), s.text("gates-saving")], [["On", "Off", "Off"], null]);
+  assert.deepEqual(JSON.parse(s.saved()).gates, { feature: { specs: true } });
+});

@@ -107,9 +107,6 @@ test("jarvis can't be reached: its last state stays, and nothing can be started 
   s.w.jarvis.layout = "unavailable";
   assert.deepEqual([s.off("issue-start"), s.off("hunt")], [true, true]);
   assert.match(s.text("issues-away"), /Can't reach jarvis\. The issues are from just now, and Start work is off until it is back\.\nTry again/);
-  s.w.files.set(FILE, file(project("app"), project("late")));
-  await s.tap("issues-again");
-  assert.ok(byId(s.draw(), "project-late"), "Try again reads the projects again");
   assert.match(s.text("factory-menu"), /\njarvis · not reached\n/);
   await s.tap("nav-dashboard");
   assert.match(s.text("card-jarvis/a"), /Can't reach jarvis\. Last seen 0 s ago, in fix\. The run may still be going\./);
@@ -251,4 +248,14 @@ test("jarvis goes away: a change is refused with the reason, and its projects st
 test("a run of jarvis belongs to the project of its repository there, not only of its path", async () => {
   const s = await open({ jarvis: { ...MORE, files: { [J(FILE)]: file(project("lib", { root: "/home/j/lib" })) }, runs: [run("a", { repo: "/home/j/lib/src" })] } });
   assert.match(s.text("card-jarvis/a"), /\nlib\njarvis\n/);
+});
+
+test("Try again on the Issues tab of a machine that is away reads the projects again", async () => {
+  const s = await open();
+  await s.tap("project-jarvis/app");
+  s.w.jarvis.layout = "unavailable";
+  s.w.files.set(FILE, file(project("app"), project("late")));
+  assert.equal(byId(s.draw(), "project-late"), null);
+  await s.tap("issues-again");
+  assert.ok(byId(s.draw(), "project-late"));
 });

@@ -719,3 +719,30 @@ test("while a project's page is shown: a runbook no run has and a removed projec
   assert.match(s.text("run-project"), /All projects/);
   assert.deepEqual(s.board().ready, ["d", "g"], "no runbook is chosen");
 });
+
+test("a dialog keeps the Dashboard's selection; another page lets the selection and the open list go, not the runbook or the read report", async () => {
+  const read = [];
+  const s = await open({ runs: [done("d", HOUR, { reportAt: 1 }), done("g", HOUR, { runbook: "docs", runbookTitle: "Docs" })], files: { "/runs/d/report.md": "Report of d" },
+    before: () => {
+      const real = host.readTextFile;
+      host.readTextFile = (path) => { if (path.startsWith("/runs/")) read.push(path); return real(path); };
+    } });
+  const chosen = (id) => s.$(id).fake.calls.filter(([k]) => k === "bg").at(-1)[1] === "<selected>";
+  const listOpen = () => called(s.$("run-projects"), "open")[0];
+  await s.tap("runbook:bug");
+  await s.tap("card-d");
+  const detail = called(s.$("run-detail"), "track_scroll")[0];
+  detail.set_offset(70);
+  await s.tap("projects-add");
+  await s.tap("add-cancel");
+  assert.deepEqual([s.selected(), called(s.$("run-detail"), "track_scroll")[0] === detail, detail.offset().y], ["Title d", true, 70]);
+  called(s.$("run-projects"), "on_open_change")[0](true, s.cx);
+  assert.equal(listOpen(), true);
+  await s.tap("project-app");
+  await s.tap("nav-dashboard");
+  assert.deepEqual([s.selected(), listOpen(), chosen("runbook:bug"), s.board().ready], [null, false, true, ["d"]]);
+  await s.tap("card-d");
+  assert.ok(s.text("run-detail").includes("Report of d"));
+  assert.deepEqual(read, ["/runs/d/report.md"], "the report isn't read again");
+  assert.deepEqual([called(s.$("run-detail"), "track_scroll")[0] === detail, detail.offset().y], [true, 0], "the details start at the top");
+});

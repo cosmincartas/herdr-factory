@@ -558,3 +558,31 @@ test("another project starts with every provider, and keeps the order and Assign
   await s.tap("project-lib");
   assert.deepEqual(state(), [true, false, true, true]);
 });
+
+test("the Issues tab keeps its search, provider, selection and scroll positions over a dialog and Setup, not over another project", async () => {
+  const s = await open();
+  const search = () => all(byId(s.draw(), "search-field")).find((x) => x.fake.tag === "input").fake.args[0];
+  const handle = (id) => called(byId(s.draw(), id), "track_scroll")[0];
+  const on = (id) => byId(s.draw(), id).fake.calls.filter(([k]) => k === "bg").at(-1)[1] === "<selected>";
+  search().set_value("title");
+  await s.tap("provider-github");
+  await s.tap("row-github:me/app#1");
+  const list = handle("issue-list"), detail = handle("issue-detail");
+  list.set_offset(48);
+  detail.set_offset(70);
+  const kept = () => [search().value(), on("provider-github"), s.rows(), /Title me\/app#1/.test(s.text("issue-detail")), list.offset().y, detail.offset().y];
+  const before = ["title", true, ["github:me/app#1"], true, 48, 70];
+  assert.deepEqual(kept(), before);
+  await s.tap("projects-add");
+  await s.tap("add-cancel");
+  assert.deepEqual(kept(), before, "a dialog");
+  await s.tap("tab-setup");
+  await s.tap("tab-issues");
+  assert.deepEqual(kept(), before, "Setup and back");
+  assert.deepEqual([handle("issue-list") === list, handle("issue-detail") === detail], [true, true]);
+  await s.tap("project-lib");
+  assert.deepEqual([search().value(), on("provider-all"), list.offset().y, detail.offset().y], ["", true, 0, 70]);
+  assert.match(s.text("issue-detail"), /Select an issue/);
+  await s.tap("row-github:me/lib#3");
+  assert.equal(detail.offset().y, 0, "another issue starts at the top");
+});

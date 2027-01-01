@@ -219,6 +219,14 @@ isn't JSON of this shape (an empty one too), or has another version, is shown as
 written to; fields the Factory doesn't know are kept. The first save writes a temporary file beside
 it and links that into place with `ln`, so the file is never half written.
 
+## Code
+
+`main.ts` draws the side menu, opens pages and dialogs, passes them keys and Escape, and reads each machine's
+files. The five pages (Dashboard, Issues, Setup, Connections, Configuration) are classes in `views/`, each built
+once per screen; Add a project and Start work are classes too, built anew each time the dialog opens. A class keeps
+its own state, text fields and scroll positions, and gets only the callbacks and data that its file's `Deps` type
+names. One `Keyboard` (`views/ui.ts`) makes the text fields and knows which one has the keyboard.
+
 ## Tests
 
 ```sh
