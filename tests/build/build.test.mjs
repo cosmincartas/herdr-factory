@@ -411,13 +411,34 @@ test("build: a helper's import put together at runtime, or of a .ts file that is
   await writeFile(at(".private/x.ts"), "export const x = 1;\n");
   const before = await tree(join(c.repo, "dist"));
   // The first two lead out of helper/ when `dir` is "..", though their text, read as a path, names gates.ts.
-  for (const spec of ["`./${dir}/../gates.ts`", '"./" + dir + "/../gates.ts"', "`./${dir}`", '"./.private/x.ts"']) {
+  for (const spec of ["`./${dir}/../gates.ts`", '"./" + dir + "/../gates.ts"', '"./.private/x.ts"']) {
     await writeFile(join(c.repo, file), was + `export const later = (dir: string) => import(${spec});\n`);
     const failed = build(c);
     assert.notEqual(failed.status, 0, spec);
     assert.match(failed.stderr, /log\.ts imports .*its own helper\/ folder/, spec);
     assert.deepEqual(await tree(join(c.repo, "dist")), before, spec);
   }
+});
+
+test("build: a helper may not import a .ts file that an entry bundles, as that one is not written", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, "mods/deep", path);
+  await mkdir(at("helper"), { recursive: true });
+  await writeFile(at("mod.json"), "{}\n");
+  await writeFile(at("helper/value.ts"), "export const value = 1;\n");
+  await writeFile(at("main.ts"), 'export { value } from "./helper/value.ts";\n');
+  await writeFile(at("helper/run.ts"), 'export { value } from "./value.ts";\n');
+  const failed = build(c, "deep");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /run\.ts imports \.\/value\.ts: .*its own helper\/ folder/);
+});
+
+test("build: a helper's import() that can't be a .ts path is left as it is, also with an interpolation", async (t) => {
+  const c = await built(t), file = "mods/runs/helper/log.ts", was = await read(c, file);
+  const line = "export const later = (name: string) => import(`node:${name}`);\n";
+  await writeFile(join(c.repo, file), was + line);
+  const r = build(c);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok((await read(c, "dist/mods/runs/helper/log.mjs")).endsWith("import(`node:${name}`);\n"));
 });
 
 test("build: the issues helpers are one .mjs each; importing them runs no main, started through a link each runs its own", async (t) => {

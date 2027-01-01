@@ -71,13 +71,12 @@ function stripped(path, helpers) {
   let out = code;
   for (const { start, end } of places) {
     const spec = code.slice(start, end);
-    // What is put together at runtime can lead anywhere, and no check of its text would see that.
-    if (spec.startsWith("`") && spec.includes("${")) throw refused(spec.slice(1, -1));
     const [, quote, from] = /^(["'`])([./].*\.ts)\1$/.exec(spec) ?? [];
     if (!from) continue;
     // From the file's own folder, so the path means the same in dist/. An absolute one wouldn't.
     const to = /^\.\.?\//.test(from) && join(dirname(path), from);
-    if (!to || from.includes(quote) || !helpers.has(to)) throw refused(from); // a quote inside: strings added together
+    // Put together at runtime, by a quote inside (strings added together) or an interpolation, it can lead anywhere.
+    if (!to || from.includes(quote) || (quote === "`" && from.includes("${")) || !helpers.has(to)) throw refused(from);
     out = out.slice(0, start + 1) + from.slice(0, -3) + ".mjs" + out.slice(end - 1);
   }
   return Buffer.from(out);
@@ -114,7 +113,7 @@ async function plan(name) {
   }
   const found = [...walk(dir)];
   // The .ts files that are written as helpers: a helper may import these, and no other.
-  const helpers = new Set(found.filter((rel) => TYPED_HELPER.test(rel) && !SKIP.test(rel)).map((rel) => join(dir, rel)));
+  const helpers = new Set(found.filter((rel) => TYPED_HELPER.test(rel) && !SKIP.test(rel)).map((rel) => join(dir, rel)).filter((path) => !bundled.has(path)));
   for (const rel of found) {
     const path = join(dir, rel);
     if (SKIP.test(rel) || bundled.has(path)) continue;
