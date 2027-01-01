@@ -3,14 +3,14 @@
 // The loader below is intentionally local to this file: Task 0 owns this check,
 // and it must fail by naming the missing core rather than by failing an import.
 // The fakes are local for the same reason; later tasks may add a shared
-// tests/port-forward/fakes.mjs without changing this acceptance check.
+// mods/port-forward/test/fakes.mjs without changing this acceptance check.
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
-const CORE_PATH = fileURLToPath(new URL("../../mods/port-forward/forward.js", import.meta.url));
+const CORE_PATH = fileURLToPath(new URL("../forward.ts", import.meta.url));
 
 /** Load one required export, or say which piece of the core is missing. */
 async function loadCore(exportName) {

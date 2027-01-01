@@ -1,21 +1,59 @@
 // The add / edit form: harness, model, effort, description and instructions of
-// one template. It holds the fields; main.js shows it in place of the list.
+// one template. It holds the fields; main.ts shows it in place of the list.
 
 import { div } from "gpui-kit";
+import type { ClickEvent, Color, Context, NativeElement } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, EditorState, Editor } from "gpui-base";
 import { exec, home, readTextFile, settings, theme, writeTextFile } from "herdr";
-import { HARNESSES, editCommand, parseCommand } from "./command.js";
-import { loadModels, matching } from "./models.js";
-import { nameError, parseTemplate, writeTemplate } from "./template.js";
+import { HARNESSES, editCommand, parseCommand } from "../logic/command.ts";
+import type { ParsedCommand } from "../logic/command.ts";
+import { loadModels, matching } from "../data/models.ts";
+import type { Model } from "../data/models.ts";
+import { nameError, parseTemplate, writeTemplate } from "../logic/template.ts";
+
+/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
+export type Theme = Record<string, Color>;
+type Click = (e: ClickEvent, cx: Context) => void;
+/** The window's button, which the form draws with too. */
+type Button = (id: string, label: string, onClick: Click, t: Theme, primary?: boolean) => NativeElement;
+/** The template to edit or copy. */
+type Source = { name: string; command?: string; description?: string; text: string };
+type Options = {
+  dir: string; source: Source | null; copy: boolean; taken: string[];
+  catalog: Record<string, Model[]>; done: (saved: string | null, cx: Context) => void;
+};
 
 const SHOWN = 8; // model suggestions at once
-const stop = (_e, cx) => cx.stop_propagation();
+const stop = (_e: unknown, cx: Context) => cx.stop_propagation();
 
 export class TemplateForm {
+  // declare: a field is a property only once the constructor assigns it
+  declare dir: string;
+  declare taken: string[];
+  declare catalog: Record<string, Model[]>;
+  declare done: Options["done"];
+  declare editing: boolean;
+  declare source: string | null;
+  declare text: string | null;
+  declare command: string;
+  declare start: ParsedCommand;
+  declare harness: string;
+  declare effort: string | null;
+  declare error: string;
+  declare saving: boolean;
+  declare leaving: boolean;
+  declare released?: boolean;
+  declare name: InputState | null;
+  declare description: InputState;
+  declare model: InputState;
+  declare picked: string;
+  declare body: EditorState;
+  declare initial: Record<string, string>;
+
   // source: { name, command, description, text } to edit or copy, or null.
   // catalog: model lists by harness, kept by the window. done(saved, cx) leaves.
-  constructor({ dir, source, copy, taken, catalog, done }, cx) {
-    const t = theme();
+  constructor({ dir, source, copy, taken, catalog, done }: Options, cx: Context) {
+    const t = theme() as Theme;
     Object.assign(this, { dir, taken, catalog, done });
     this.editing = Boolean(source) && !copy;
     this.source = source?.name ?? null;
@@ -33,7 +71,7 @@ export class TemplateForm {
     this.picked = this.start.model ?? ""; // not typed: suggest every model
     this.body = EditorState.new({
       language: "markdown", value: (source?.text && parseTemplate(source.text)?.body) || "", soft_wrap: true, line_numbers: false, folding: false,
-      font_family: settings().font_family, font_size: 12.5,
+      font_family: settings().font_family as string, font_size: 12.5,
       syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4 },
     });
     this.body.on("change", (_e, cx) => this.touch(cx));
@@ -43,16 +81,16 @@ export class TemplateForm {
     cx.timer.after(100, () => { if (!this.released) (this.name ?? this.model).focus(); });
   }
 
-  input(value, placeholder, cx) {
+  input(value: string, placeholder: string, cx: Context) {
     const state = InputState.new({ value, placeholder });
     state.on("change", (_e, cx) => this.touch(cx));
     state.on("submit", (_e, cx) => this.save(cx));
     return state;
   }
 
-  touch(cx) { this.error = ""; this.leaving = false; cx.notify(); }
+  touch(cx: Context) { this.error = ""; this.leaving = false; cx.notify(); }
 
-  values() {
+  values(): Record<string, string> {
     return { name: this.name?.value().trim() ?? "", description: this.description.value(), body: this.body.value(), command: this.newCommand() };
   }
 
@@ -64,20 +102,20 @@ export class TemplateForm {
     return editCommand(this.command, { harness: this.harness, model: this.model.value().trim(), effort: this.effort });
   }
 
-  setHarness(key, cx) {
+  setHarness(key: string, cx: Context) {
     if (key === this.harness) return;
     this.harness = key;
     // Models and efforts differ per harness; going back restores the template's own.
-    const own = key === this.start.program ? this.start : { model: null, effort: null };
+    const own: Pick<ParsedCommand, "model" | "effort"> = key === this.start.program ? this.start : { model: null, effort: null };
     this.setModel(own.model ?? "");
     this.effort = own.effort;
     this.suggest(cx);
     this.touch(cx);
   }
 
-  setModel(id) { this.picked = id; this.model.set_value(id); }
+  setModel(id: string) { this.picked = id; this.model.set_value(id); }
 
-  suggest(cx) {
+  suggest(cx: Context) {
     const key = this.harness;
     if (this.catalog[key] || !HARNESSES[key]) return;
     cx.spawn(async (cx) => {
@@ -86,7 +124,7 @@ export class TemplateForm {
     });
   }
 
-  leave(cx) {
+  leave(cx: Context) {
     if (this.saving) return;
     if (this.dirty() && !this.leaving) { this.leaving = true; cx.notify(); return; }
     this.done(null, cx);
@@ -97,7 +135,7 @@ export class TemplateForm {
     for (const s of [this.name, this.description, this.model, this.body]) s?.release();
   }
 
-  save(cx) {
+  save(cx: Context) {
     if (this.saving) return;
     const v = this.values();
     const name = this.editing ? this.source : v.name;
@@ -115,7 +153,7 @@ export class TemplateForm {
         this.done(name, cx);
       } catch (e) {
         this.saving = false;
-        this.error = "Not saved: " + (e?.message ?? e);
+        this.error = "Not saved: " + ((e as Error)?.message ?? e);
         cx.notify();
       }
     });
@@ -123,23 +161,23 @@ export class TemplateForm {
 
   // ---------- pieces ----------
 
-  chip(t, id, label, on, click) {
+  chip(t: Theme, id: string, label: string, on: boolean, click: Click) {
     return div().id(id).flex_none().px(9).py(3).rounded(6).text_size(12).cursor_pointer()
       .bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted).border(1).border_color(on ? t.accent : t.raised)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(click).child(label);
   }
 
-  field(t, label, content) {
+  field(t: Theme, label: string, content: NativeElement) {
     return h_flex().items_start().gap(12)
       .child(div().w(84).flex_none().pt(5).text_size(12).text_color(t.muted).child(label))
       .child(v_flex().flex_1().min_w(0).gap(6).child(content));
   }
 
-  box(t, state) {
+  box(t: Theme, state: InputState) {
     return Input.new(state).w_full().h(30).px(8).items_center().rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground);
   }
 
-  models(t) {
+  models(t: Theme) {
     const all = this.catalog[this.harness];
     if (!all) return div().text_size(11.5).text_color(t.dim).child("Loading models…");
     const value = this.model.value().trim();
@@ -151,17 +189,17 @@ export class TemplateForm {
       .when(!found.length, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(all.length ? "No listed model matches; the name is used as typed." : "Couldn't list models; type a name.")));
   }
 
-  efforts(t) {
+  efforts(t: Theme) {
     const model = this.catalog[this.harness]?.find((m) => m.id === this.model.value().trim());
     const list = [...(model?.efforts ?? HARNESSES[this.harness].efforts)];
     if (this.effort && !list.includes(this.effort)) list.push(this.effort);
-    const set = (v) => (_e, cx) => { this.effort = v; this.touch(cx); };
+    const set = (v: string | null) => (_e: unknown, cx: Context) => { this.effort = v; this.touch(cx); };
     return h_flex().flex_wrap().gap(4)
       .child(this.chip(t, "effort-default", "Default", !this.effort, set(null)))
       .children(list.map((v) => this.chip(t, "effort-" + v, v, v === this.effort, set(v))));
   }
 
-  render(t, button) {
+  render(t: Theme, button: Button) {
     const known = Boolean(HARNESSES[this.harness]);
     const harnesses = h_flex().flex_wrap().gap(4)
       .children(Object.entries(HARNESSES).map(([key, h]) => this.chip(t, "harness-" + key, h.label, key === this.harness, (_e, cx) => this.setHarness(key, cx))))
@@ -174,7 +212,7 @@ export class TemplateForm {
         .when(known, (el) => el
           .child(this.field(t, "Model", v_flex().gap(6).child(this.box(t, this.model)).child(this.models(t))))
           .child(this.field(t, "Reasoning", this.efforts(t))))
-        .child(this.field(t, "Command", div().pt(5).text_size(12).text_color(t.muted).font_family(settings().font_family).child(this.newCommand())))
+        .child(this.field(t, "Command", div().pt(5).text_size(12).text_color(t.muted).font_family(settings().font_family as string).child(this.newCommand())))
         .child(this.field(t, "Description", this.box(t, this.description)))
         // Takes the height the other fields leave.
         .child(h_flex().flex_1().min_h(240).items_stretch().gap(12)
@@ -189,12 +227,12 @@ export class TemplateForm {
 }
 
 // Writes only if the file is still what the form read (expected null: a new one).
-export async function saveTemplate(dir, name, text, expected) {
+export async function saveTemplate(dir: string, name: string, text: string, expected: string | null) {
   let path = dir + "/" + name + ".md";
   if (expected === null) await exec("mkdir", ["-p", dir]);
   else {
     // Through a link (dotfiles), so it stays one.
-    const real = await exec("readlink", ["-f", path]).catch(() => null);
+    const real = await exec("readlink", ["-f", path]).catch((): null => null);
     if (real?.code === 0 && real.stdout.trim()) path = real.stdout.trim();
   }
   await writeTextFile(path, text, expected);

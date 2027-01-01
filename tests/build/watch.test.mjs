@@ -49,7 +49,7 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   await until(() => reloaded("layouts/herdr-factory.json") > seen, "layout reload");
   assert.ok(await touched("layouts/herdr-factory.json") > before, "the layout's link is touched");
 
-  const main = at("mods/md-preview/main.js"), built = at("dist/mods/md-preview/main.js"), good = await readFile(main, "utf8");
+  const main = at("mods/md-preview/main.ts"), built = at("dist/mods/md-preview/main.js"), good = await readFile(main, "utf8");
   const [preview, issues] = [await touched("mods/md-preview"), await touched("mods/issues")];
   await writeFile(main, good + "\nglobalThis.saved = 1;\n");
   await until(() => reloaded("mods/md-preview") === 1, "reload of md-preview");
@@ -68,7 +68,7 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   // An error is printed, the last build and the link stay, and it goes on.
   const was = await readFile(built, "utf8");
   await writeFile(main, good + "\nconst = ;\n");
-  await until(() => lines(err, /mods\/md-preview\/main\.js/) && lines(out, /not built/), "the error");
+  await until(() => lines(err, /mods\/md-preview\/main\.ts/) && lines(out, /not built/), "the error");
   assert.deepEqual([await readFile(built, "utf8"), await touched("mods/md-preview"), watcher.exitCode], [was, reloadedAt, null]);
   await writeFile(main, good + "\nglobalThis.saved = 2;\n");
   await until(() => reloaded("mods/md-preview") === 2, "the next good save");

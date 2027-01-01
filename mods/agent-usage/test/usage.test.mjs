@@ -1,7 +1,7 @@
 // node --test mods/agent-usage/test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseClaude, parseCodex, parseCodexSession, parseCopilot, toMs, windowLabel } from "../helper/usage.mjs";
+import { parseClaude, parseCodex, parseCodexSession, parseCopilot, toMs, windowLabel } from "../helper/usage.ts";
 
 test("toMs reads ISO, dates, unix seconds and ms", () => {
   assert.equal(toMs("2026-12-11T18:00:00Z"), Date.UTC(2026, 11, 11, 18));

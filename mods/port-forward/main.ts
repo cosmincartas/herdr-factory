@@ -1,8 +1,9 @@
 // The "Port forwards" dialog (UI-1): choose an SSH machine, add a forward and
-// stop one. All behavior lives in forward.js; this view only builds its Deps,
+// stop one. All behavior lives in forward.ts; this view only builds its Deps,
 // holds the form and shows the result.
 
 import { View, div } from "gpui-kit";
+import type { AsyncContext, Color, Context, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { checking, exec, hc, notify, spaces, theme } from "herdr";
 import {
@@ -11,15 +12,13 @@ import {
   parseForwardForm,
   sshMachines,
   stopForward,
-} from "./forward.js";
-
-/** @typedef {import("./forward.js").Deps} Deps */
+} from "./forward.ts";
+import type { Deps, Forward, Machine } from "./forward.ts";
 
 /**
- * The effects forward.js performs, from herdr and the system (spec Deps).
- * @type {Deps}
+ * The effects forward.ts performs, from herdr and the system (spec Deps).
  */
-const deps = {
+const deps: Deps = {
   hc: (args) => hc(args),
   exec: (command, args, options) => exec(command, args, options),
   notify: (n) => notify(n),
@@ -30,8 +29,30 @@ const deps = {
   now: () => Date.now(),
 };
 
+/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
+type Theme = Record<string, Color>;
+
+/** What a first load gave: its value, or what it threw. */
+type Settled<T> = { v?: T; e?: unknown };
+
 export default class PortForwards extends View {
-  init(_props, cx) {
+  // declare: a field is a property only once it is assigned (init, mostly)
+  declare machines: Machine[] | null;
+  declare forwards: Forward[] | null;
+  declare loading: boolean;
+  declare error: string;
+  declare machine: string | null;
+  declare adding: boolean;
+  declare stopping: Set<string>;
+  declare forwardsSeq: number;
+  declare remoteFocused: boolean;
+  declare localFocused: boolean;
+  declare localPlaceholder: string;
+  declare handle: FocusHandle;
+  declare remote: InputState;
+  declare local: InputState;
+
+  init(_props: unknown, cx: AsyncContext) {
     this.machines = null; // null while `hc machine ls` runs
     this.forwards = null; // null while `hc ls` runs
     this.loading = true;
@@ -68,8 +89,8 @@ export default class PortForwards extends View {
 
     cx.spawn(async (cx) => {
       const [machines, forwards] = await Promise.all([
-        sshMachines(deps).then((v) => ({ v })).catch((e) => ({ e })),
-        listForwards(deps).then((v) => ({ v })).catch((e) => ({ e })),
+        sshMachines(deps).then((v): Settled<Machine[]> => ({ v })).catch((e): Settled<Machine[]> => ({ e })),
+        listForwards(deps).then((v): Settled<Forward[]> => ({ v })).catch((e): Settled<Forward[]> => ({ e })),
       ]);
       this.machines = machines.v ?? [];
       this.forwards = forwards.v ?? [];
@@ -82,7 +103,7 @@ export default class PortForwards extends View {
   }
 
   /** The local port field, its placeholder showing the remote port as it is typed. */
-  newLocal(placeholder) {
+  newLocal(placeholder: string) {
     const state = InputState.new({ value: this.local?.value() ?? "", placeholder });
     state.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
     state.on("submit", (_e, cx) => this.add(cx));
@@ -108,7 +129,7 @@ export default class PortForwards extends View {
     this.machine = active && names.includes(active) ? active : (names[0] ?? null);
   }
 
-  add(cx) {
+  add(cx: Context) {
     if (this.loading || this.adding || !(this.machines ?? []).length) return;
     this.error = "";
     const parsed = parseForwardForm({
@@ -137,7 +158,7 @@ export default class PortForwards extends View {
     });
   }
 
-  stop(forward, cx) {
+  stop(forward: Forward, cx: Context) {
     if (this.stopping.has(forward.address)) return;
     this.error = "";
     this.stopping.add(forward.address);
@@ -165,7 +186,7 @@ export default class PortForwards extends View {
     }
   }
 
-  chip(machine, t) {
+  chip(machine: Machine, t: Theme) {
     const selected = machine.name === this.machine;
     return div()
       .id(`pf-machine-${machine.name}`)
@@ -184,7 +205,7 @@ export default class PortForwards extends View {
       .child(machine.name);
   }
 
-  field(t, label, input, focused) {
+  field(t: Theme, label: string, input: InputState, focused: boolean) {
     return h_flex()
       .gap(6)
       .items_center()
@@ -203,7 +224,7 @@ export default class PortForwards extends View {
       );
   }
 
-  form(t, cx) {
+  form(t: Theme, cx: Context) {
     const disabled = this.loading || this.adding || !(this.machines ?? []).length;
     return h_flex()
       .gap(12)
@@ -231,7 +252,7 @@ export default class PortForwards extends View {
       );
   }
 
-  row(t, forward, cx) {
+  row(t: Theme, forward: Forward, cx: Context) {
     const stopping = this.stopping.has(forward.address);
     return h_flex()
       .id(`pf-${forward.address}`)
@@ -273,7 +294,7 @@ export default class PortForwards extends View {
       );
   }
 
-  list(t, cx, loaded, forwards) {
+  list(t: Theme, cx: Context, loaded: boolean, forwards: Forward[]) {
     if (!loaded) {
       return v_flex().flex_1().min_h(0).child(div().text_color(t.muted).child("Loading…"));
     }
@@ -289,8 +310,8 @@ export default class PortForwards extends View {
       .children(forwards.map((forward) => this.row(t, forward, cx)));
   }
 
-  render(cx) {
-    const t = theme();
+  render(cx: Context) {
+    const t = theme() as Theme;
     const machines = this.machines ?? [];
     const loaded = !this.loading;
     const noMachines = loaded && machines.length === 0;
@@ -322,4 +343,4 @@ export default class PortForwards extends View {
   }
 }
 
-const messageOf = (e) => String(e?.message ?? e ?? "failed");
+const messageOf = (e: unknown) => String((e as Error)?.message ?? e ?? "failed"); // whatever was thrown

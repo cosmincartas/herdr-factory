@@ -110,7 +110,7 @@ test("build: a second build changes nothing; a rebuild replaces only what change
   }
   const old = Object.fromEntries(await Promise.all(["md-preview/main.js", "md-preview/mod.json", "runs/main.js", "factory/main.js"].map(async (p) => [p, (await stat(at(p))).ino])));
   await rm(join(c.repo, "mods/factory/jira.svg"));
-  await edit(c, "mods/md-preview/main.js", (s) => s + "\nglobalThis.other = 1;\n");
+  await edit(c, "mods/md-preview/main.ts", (s) => s + "\nglobalThis.other = 1;\n");
   await chmod(join(c.repo, "mods/herdr-explorer/bin/herdr-explorer"), 0o644); // a mode alone is a change
   const r = build(c);
   assert.deepEqual([r.status, r.stdout.split("\n").sort()], [0, ["", "built factory", "built herdr-explorer", "built md-preview"]]);
