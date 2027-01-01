@@ -204,7 +204,8 @@ test("a turn that ends well with calls that gave no result fails once, at its re
   const turns = active("a");
   turns.add("b");
   const handed = turns.frame(echo("b"), missing);
-  assert.deepEqual([handed[0], settled(handed)], [{ do: "close-turn", uuid: "a" }, [failed]]);
+  assert.deepEqual([handed[0], settled(handed)], [{ do: "close-turn", uuid: "a", failed: true }, [failed]]);
+  assert.deepEqual(active("a").frame(result("a"), missing)[0], { do: "close-turn", uuid: "a", failed: true });
   assert.deepEqual(settled(turns.frame(result("b"), missing)), [["b", "end_turn"]]);
   assert.deepEqual(settled(active("a").frame(result("a", { stop_reason: "max_tokens" }), missing)), [["a", "max_tokens"]]);
   const stopped = active("a");

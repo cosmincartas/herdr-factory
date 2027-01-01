@@ -845,10 +845,10 @@ test("a permission answered after its turn ended without it allows nothing", asy
   await w.sdk.frame(toolUse("toolu_p", "Bash", { command: "rm p" }));
   const call = await w.sdk.canUseTool("Bash", { command: "rm p" }, { toolUseID: "toolu_p" });
   const request = await view.next("permission");
-  await w.sdk.frame(result(push));
+  await w.sdk.frame(result(push)); // the turn has no result for the call: it ended badly, and its request is taken back
   await end(view);
   view.send({ t: "permit", id: request.id, optionId: "allow-once" });
-  assert.equal((await call.returned).behavior, "deny");
+  await assert.rejects(call.returned, /aborted/);
 });
 
 test("Claude dying while a switch of model waits publishes nothing more", async (t) => {

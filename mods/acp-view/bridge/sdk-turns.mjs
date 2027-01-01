@@ -36,7 +36,8 @@ const usageOf = (u) => (u ? {
 // A turn that ends without a result of its own has used nothing.
 const NONE = Object.freeze({ inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 0 });
 
-const namedBy = (r) => r.user_message_uuids ?? (r.user_message_uuid ? [r.user_message_uuid] : []);
+/** The prompts a result says it answers. */
+export const namedBy = (r) => r.user_message_uuids ?? (r.user_message_uuid ? [r.user_message_uuid] : []);
 
 // { stopReason } or { error } of a result. `word`: see apiFailure.
 function ending(r, word) {
@@ -137,7 +138,8 @@ export function createTurns() {
     const done = { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage, ...(end.failed ? { failed: end.failed } : {}) } };
     if (end.stopReason !== "end_turn") return settle(uuid, done);
     const missing = unfinished(uuid);
-    return [{ do: "close-turn", uuid }, ...settle(uuid, missing.length
+    // Without the results it owes it ended badly too.
+    return [missing.length ? closed(uuid) : { do: "close-turn", uuid }, ...settle(uuid, missing.length
       ? { do: "reject", uuid, error: new Error(`Claude ended the turn without returning results for tool calls: ${missing.join(", ")}`) }
       : done)];
   }

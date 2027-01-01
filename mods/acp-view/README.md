@@ -205,10 +205,12 @@ session title.
 - **Resume:** the earlier messages come from the transcript, also those from before a compaction, and the session keeps
   its id and its file. As with the adapter, a compaction's summary shows as your message. Unlike with the adapter, a
   subagent's steps are in its card. A session that can't be resumed gives a notice and a new one.
-- **`/clear`:** Claude Code's other names for it, `/reset` and `/new`, start a new session too. A command that runs in the
-  background survives it, and reports into the new conversation. What the old conversation still asks is withdrawn at the
-  switch. A message you send behind one of these shows, and goes, in the new conversation once it is there. Typed into
-  the terminal while only a subagent works, `/clear` keeps its place in the queue.
+- **`/clear`:** Claude Code's other names for it, `/reset` and `/new`, and `/clear` with a name, are `/clear` here: no
+  line of their own in the pane, which turns them down while Claude works; typed into the terminal, they wait. A command
+  that runs in the background survives it, and reports into the new conversation. What the old conversation still asks is
+  withdrawn at the switch, and what the new one asks meanwhile shows once the switch is done. A message you send behind a
+  `/clear` shows, and goes, in the new conversation once it is there. Typed into the terminal while only a subagent works,
+  `/clear` keeps its place in the queue.
 - **Claude's own turns:** when a background command or subagent ends, Claude may go on by itself. The header says
   Working and hc `working` until it is done, **Stop** ends it, and `/clear` and the timers above count it as a turn.
   Such a turn has no line under it (duration, tokens, **Copy**), and the pane sends no notification that it finished.
@@ -218,8 +220,9 @@ session title.
 - **Failures:** not logged in, an expired login, a usage limit or no network ends the turn with what happened and what to
   do, also when it makes a compaction fail, and a notice says when Claude Code keeps trying. When `claude` itself ends, in
   a turn or between turns, the pane says so, the bridge stays, and `claude` is started again in the same conversation: by
-  your next message, or at once for one that still waited. After a start that failed, your message shows and goes when
-  the next try succeeds; **Stop** drops it.
+  your next message, or at once for one that still waited. After a start that failed, your message waits for the next
+  try, and shows and goes when it succeeds; **Stop** drops a message sent from the pane. When a start or a restart fails,
+  all that waited for it, also what you typed into the terminal, is shown above the error and not sent: send it again.
 
 What the SDK agent does is ported from `@agentclientprotocol/claude-agent-acp` 0.119.2 (Apache-2.0, Zed Industries), so a
 new adapter version does not reach it. Left out of that adapter's handling:

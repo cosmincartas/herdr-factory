@@ -28,18 +28,20 @@
  * @typedef {Omit<import("../contract.js").Status, "seq">
  *   | Omit<import("../contract.js").Notice, "seq">
  *   | Omit<import("../contract.js").Exit, "seq">
- *   | Omit<import("../contract.js").Session, "seq">
+ *   | (Omit<import("../contract.js").Session, "seq"> & { error?: string })
  *   | Omit<import("../contract.js").QuestionDone, "seq">
  *   | Omit<import("../contract.js").PermitDone, "seq">
  *   | AgentWork | AgentUpdate | AgentPermission | AgentQuestion} AgentEvent
  *
  * status, notice: while start() runs. session: the session the agent is in, at the end of start() and of
  *   clear(): the bridge switches to it there. Also when its Claude started a new conversation by itself (the SDK agent,
- *   as after /reset): another id than the last, without a clear(). exit: the agent's process ended; no method works after it. An agent that
- *   can start another process for the session (the SDK agent) sends none: its next prompt() does that.
+ *   as on leaving plan mode with a cleared context): another id than the last, without a clear(). exit: the agent's
+ *   process ended; no method works after it. An agent that can start another process for the session (the SDK agent) sends none: its next prompt() does that.
  * question_done (action "cancel"), permit_done (optionId null): the agent withdrew a request the person has not
  *   answered. Never for one the bridge answered itself; the bridge ignores one it has none of.
  *   An agent withdraws what was asked in a conversation before the session event of the next one.
+ *   `error` (only at the end of clear()): the agent's Claude ended while this session was made. The bridge shows it in the
+ *   new session and tells hc; it is not sent to the views as part of the session message.
  *
  * @typedef {Object} AgentWork  What Claude Code does beyond the messages the bridge sent. Said at every change.
  * @property {"work"} t
@@ -92,19 +94,23 @@
  *   its transcript comes as updates (from that session) before the session event. A session that cannot be resumed is no error: the agent says so in a notice and starts
  *   a new one. Resolves after the session event. Rejects when no session could be made; the message of its Error is shown.
  *   The rejection comes one step after the failed reply, so an update that was read together with it may reach the bridge before it.
- * @property {(options: { mode: () => string | null }) => Promise<void>} clear
+ * @property {(options: { mode: () => string | null, text?: string }) => Promise<void>} clear
  *   A new session in place of the current one; the old one stays resumable. The new one is in the mode `mode()` says
- *   when it offers that mode, read as late as possible: the session event says which it is in. Until the session event,
- *   prompt, stop, permit, answer, setMode and setConfig mean the old session, while the new one's updates already come.
- *   The agent has asked to end the old session before it emits, so what the bridge sends then goes to the new one. Resolves after
- *   the session event. Rejects when no new session could be made: the old one is the current one still. An Error with
- *   `failed: true` is hc's error too.
+ *   when it offers that mode, read as late as possible: the session event says which it is in. `text`: what the person
+ *   wrote, for an agent that has `clears`. Until the session event, prompt, stop, permit, answer, setMode and setConfig
+ *   mean the old session. The adapter's updates of the new one come already then; the SDK agent gives nothing of the new
+ *   conversation before the session event. The agent has asked to end the old session before it emits, so what the
+ *   bridge sends then goes to the new one. Resolves after the session event. Rejects when no new session could be made:
+ *   the old one is the current one still. An Error with `failed: true` is hc's error too; with `again: true`, the
+ *   agent's Claude was gone and could not be started for it (see prompt).
  *   As with start(), an update that was read together with the failed reply may reach the bridge before the rejection.
  * @property {(blocks: PromptBlock[]) => Promise<TurnResult>} prompt
  *   Sends a message. Resolves when its turn is over, also a stopped one (stopReason "cancelled"). May be called while a
  *   turn runs (the SDK agent then sends it after that turn). Rejects when the turn failed or the agent ended. The
  *   message of the Error is shown as it is: it says what happened and what to do. Several messages can be rejected with
- *   one Error: with `once: true` on it, its text is shown once.
+ *   one Error: with `once: true` on it, its text is shown once. An Error with `again: true`: the agent's Claude was gone
+ *   and could not be started, and nothing was sent; what waits in the bridge's queue fails with it, and the next message
+ *   tries again.
  * @property {() => void} stop
  *   Stops what runs in the current session. Answers no request: the bridge does that. Harmless without a turn.
  * @property {(id: string, optionId: string | null | undefined) => void} permit
@@ -121,8 +127,12 @@
  *   Ends the agent. Does not throw. An exit event may follow.
  * @property {(text: string) => boolean} [ownTurn]  (The SDK agent.) True for a text that must be a turn of its own, as one
  *   that starts with a command of Claude Code's: the terminal's queue joins it with nothing.
- * @property {() => Promise<void> | null} [switching]  (The SDK agent.) While a message that starts a new conversation is
- *   under way: a promise of its end. A message of a view waits for it, so that it shows in the new one.
+ * @property {(text: string) => boolean} [clears]  (The SDK agent.) True for a text that is one of Claude Code's own
+ *   commands for a new conversation (/clear with a name, /reset, /new; not a command of the person's own of that name):
+ *   the bridge runs it as its /clear, through clear(), which gets the text.
+ * @property {() => boolean} [switching]  (The SDK agent.) True while clear() runs. A message given meanwhile goes to the
+ *   conversation that comes, so the bridge keeps a view's message in its queue until clear() has ended, and turns a
+ *   view's /clear down.
  * @property {() => boolean} [workToCome]  (The SDK agent.) True while a work event is on its way to the bridge: typed text
  *   waits for what it says.
  */

@@ -35,7 +35,7 @@ const FAKE_SDK = join(HERE, "fake-sdk.mjs");
 /** The methods of an agent (agent.mjs): both return exactly these. */
 export const AGENT_METHODS = ["start", "clear", "prompt", "stop", "permit", "answer", "setMode", "setConfig", "close"];
 /** The methods only an agent that needs them has. */
-export const OPTIONAL_METHODS = ["ownTurn", "switching", "workToCome"];
+export const OPTIONAL_METHODS = ["ownTurn", "clears", "switching", "workToCome"];
 // What the adapter's package needs besides what the bridge has itself.
 const OF_ADAPTER = ["@agentclientprotocol/sdk", "zod"];
 /** How long any wait takes before it gives up (ms). A bound, never a pause: every wait ends when what it waits for is there. */

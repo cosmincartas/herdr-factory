@@ -184,7 +184,7 @@ scene("start: a failed one that can be tried again is started by the next messag
   assert.equal((await v.next("user")).text, "anyone?");
 });
 
-scene("the terminal: a failed start says error, and typed text starts again and then goes", { pty: true, hc: true }, async (w, ctl) => {
+scene("the terminal: a failed start says error, fails what waited for it, and typed text starts again and then goes", { pty: true, hc: true }, async (w, ctl) => {
   const start = await ctl.call("start");
   await start.fail("no Claude here", true);
   await status(w, "error", FAILED);
@@ -192,11 +192,12 @@ scene("the terminal: a failed start says error, and typed text starts again and 
   const second = await ctl.call("start", 2);
   await second.fail("no Claude here", true);
   await w.ttyUntil((tty) => tty.split("! Could not start Claude").length === 3, "the second error");
+  assert.deepEqual((await (await w.view("v2")).next("hello")).history.filter((e) => e.t === "user").map((e) => e.text), ["one"]);
   w.type("two");
   const third = await ctl.call("start", 3);
   await ctl.emit(session(w, "s1"));
   await third.ok();
-  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "one\n\ntwo" }]]);
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "two" }]]);
   await status(w, "working");
 });
 

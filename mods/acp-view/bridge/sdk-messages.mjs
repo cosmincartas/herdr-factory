@@ -362,10 +362,15 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   /** The ids of the calls of a turn that Claude Code ran and has given no result for. */
   const unfinished = (turn) => owed(turn).filter(([, call]) => call.ran).map(([id]) => id);
 
-  /** Ends the cards of a turn that has ended: none of them gets a result now. */
-  const closeTurn = (turn) => [
+  /**
+   * Ends the cards of a turn that has ended: none of them gets a result now. `failed`: the turn ended badly, and the
+   * cards that only ask end with it.
+   */
+  const closeTurn = (turn, failed = false) => [
     ...(compaction?.open ? endCompaction(undefined, "failed", NOT_COMPACTED) : []),
-    ...owed(turn).flatMap(([id, call]) => close(id, call, call.ran ? NO_RESULT : NOT_RUN)),
+    ...[...calls]
+      .filter(([id, call]) => call.open && call.turn === turn && (failed || !isPermissionOnly(id, call.name)))
+      .flatMap(([id, call]) => close(id, call, call.ran ? NO_RESULT : NOT_RUN)),
   ];
 
   /** Ends the cards of the calls that were streamed and never made: no later message completes them. */

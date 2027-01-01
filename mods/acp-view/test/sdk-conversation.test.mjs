@@ -3,7 +3,7 @@
 // the order of what the view gets, when things come close together.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BRIDGE, makeWorld, until } from "./world.mjs";
 import { NEW, card, cleared, count, echo, end, ends, errors, heard, init, messages, ownResult, pushes, queued, result, said, sentText, start, state,
@@ -29,6 +29,28 @@ async function background(w, view) {
   await end(view);
   return push;
 }
+
+const NOT_STARTED = "Claude has not started, so there is nothing to clear. Send a message to start it.";
+const BUSY = "Claude is working. Stop the turn (or let it finish), then /clear.";
+const AGAIN = "Claude Code could not be started again: no claude. Send a message to try again.";
+const PNG = { name: "dot.png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==" };
+/** What a view has of a conversation: the messages and the ends of their turns. */
+const rows = (hello) => hello.history.filter((e) => e.t === "user" || e.t === "turn_end").map((e) => e.text ?? e.t);
+const notices = (view) => messages(view).filter((m) => m.t === "notice").map((m) => m.text);
+/** The bridge has read all the view sent before. */
+const read = async (view, key) => {
+  view.send({ t: "render", key, src: "" });
+  await view.seen((m) => m.t === "asset" && m.key === key, key + " read");
+};
+const states = (w) => words(w.tty).map((s) => s.state);
+/** assets.save() waits until the file `save-go` is in the bridge's folder. */
+const heldSave = async () => {
+  const source = await readFile(join(BRIDGE, "assets.mjs"), "utf8");
+  const text = source.replace(/async save\(buf, hint = ""\) \{/, (head) => head + '\n    while (!(await exists("save-go"))) await new Promise((r) => setTimeout(r, 10));');
+  assert.notEqual(text, source);
+  return { "assets.mjs": { text } };
+};
+const save = (w) => writeFile(join(w.root, "save-go"), "");
 
 // --- the order of what the view gets ---------------------------------------------------------------------------------
 
@@ -90,9 +112,7 @@ test("a request of the conversation that was left is withdrawn, and a late yes a
   const call = await w.sdk.canUseTool("Bash", { command: "touch x" }, { toolUseID: "toolu_child", agentID: "t1" });
   const request = await view.next("permission");
   await status(w, "blocked");
-  view.send({ t: "prompt", text: "/reset" });
-  await cleared(w, await w.sdk.pushed(2));
-  await w.sdk.frame(state("idle"));
+  await w.sdk.frame(init(NEW), state("idle")); // Claude Code changes the conversation by itself
   await assert.rejects(call.returned, /aborted/);
   await view.seen((m) => m.t === "permit_done" && m.id === request.id && m.optionId === null, "the withdrawal");
   view.send({ t: "permit", id: request.id, optionId: "allow-once" });
@@ -101,6 +121,21 @@ test("a request of the conversation that was left is withdrawn, and a late yes a
   const hello = await fresh(w);
   assert.equal(hello.history.some((e) => e.t === "permission"), false);
 });
+
+for (const name of ["/reset", "/new"]) {
+  test("a view's " + name + " with a request open is turned down, and the request can still be answered", async (t) => {
+    const { w, view } = await start(t);
+    await background(w, view);
+    const call = await w.sdk.canUseTool("Bash", { command: "touch x" }, { toolUseID: "toolu_child", agentID: "t1" });
+    const request = await view.next("permission");
+    view.send({ t: "prompt", text: name });
+    await read(view, "sent");
+    assert.deepEqual(notices(view), [BUSY]);
+    view.send({ t: "permit", id: request.id, optionId: "allow-once" });
+    assert.equal((await call.returned).behavior, "allow");
+    assert.equal(pushes(w), 1);
+  });
+}
 
 test("a Write whose preview is read while the conversation changes asks nothing", async (t) => {
   const { w, view } = await start(t);
@@ -322,19 +357,26 @@ for (const [what, before] of [["with only a background subagent at work", backgr
 
 // --- a start that failed ---------------------------------------------------------------------------------------------
 
-async function failedStart(t, options = {}) {
+/** A bridge whose first start failed, and whose next one will wait. */
+async function noStart(t, options = {}) {
   const w = await makeWorld({ factory: { acpViewAgent: "sdk" }, sdkAnswers: { initializationResult: { error: "no claude" } }, ...options });
   t.after(() => w.stop());
   const view = await w.view();
   await view.seen((m) => m.t === "error" || (m.t === "hello" && m.history.some((e) => e.t === "error")), "the failed start");
   await w.sdk.hold("initializationResult");
-  view.send({ t: "prompt", text: "do this" });
-  await view.seen((m) => m.t === "user" && m.text === "do this", "the message, before claude has started");
-  await w.sdk.query(2);
   return { w, view };
 }
 
-test("a message sent after a failed start shows at once and goes when the start succeeds", async (t) => {
+/** noStart() with a message of the view that waits for the next start. */
+async function failedStart(t, options = {}) {
+  const { w, view } = await noStart(t, options);
+  view.send({ t: "prompt", text: "do this" });
+  await w.sdk.query(2);
+  await read(view, "sent");
+  return { w, view };
+}
+
+test("a message sent after a failed start is shown and goes once, when the start succeeds", async (t) => {
   const { w, view } = await failedStart(t);
   await w.sdk.answer("initializationResult", READY);
   const push = await w.sdk.pushed();
@@ -344,26 +386,50 @@ test("a message sent after a failed start shows at once and goes when the start 
   assert.deepEqual(users(view), ["do this"]);
 });
 
+test("the view learns of the session before the message that started it, and can save its id", async (t) => {
+  const { w, view } = await failedStart(t);
+  await w.sdk.answer("initializationResult", READY);
+  await view.seen((m) => m.t === "user", "the message");
+  assert.deepEqual(messages(view).filter((m) => m.t === "session" || m.t === "user").map((m) => m.t), ["session", "user"]);
+});
+
 test("Stop drops a message that waits for claude to start", async (t) => {
   const { w, view } = await failedStart(t);
   view.send({ t: "cancel" });
-  view.send({ t: "render", key: "stopped", src: "" });
-  await view.seen((m) => m.t === "asset", "the Stop read");
+  await read(view, "stopped");
   await w.sdk.answer("initializationResult", READY);
   await view.seen((m) => m.t === "turn_end" && m.stopReason === "cancelled", "the end of the message");
+  assert.deepEqual(users(view), ["do this"]);
+  assert.equal(pushes(w), 0);
   const push = await turn(w, view, "next");
   assert.equal(push.message.content.at(-1).text, "next");
-  assert.equal(pushes(w), 1);
 });
 
 test("a message stays shown above the error when the start fails again", async (t) => {
   const { w, view } = await failedStart(t);
   await w.sdk.fail("initializationResult", "still no claude");
   await view.seen((m) => m.t === "error" && /still no claude/.test(m.text), "the second failure");
-  await view.seen((m) => m.t === "working" && m.working === 0, "ready");
   const shown = (await fresh(w)).history.flatMap((e) => (e.t === "user" ? [e.text] : e.t === "error" ? ["error"] : []));
   assert.deepEqual(shown, ["error", "do this", "error"]);
   assert.equal(pushes(w), 0);
+});
+
+test("one start that fails fails all that waited for it, and only a message sent since goes with the next", async (t) => {
+  const { w, view } = await noStart(t, terminal);
+  view.send({ t: "prompt", text: "first" });
+  await w.sdk.query(2);
+  await read(view, "first");
+  w.type("second");
+  await queued(w, 2);
+  await w.sdk.fail("initializationResult", "still no claude");
+  await view.seen((m) => m.t === "error" && /still no claude/.test(m.text), "the second failure");
+  await status(w, "error", /still no claude/);
+  await w.sdk.answer("initializationResult", READY);
+  view.send({ t: "prompt", text: "third" });
+  assert.equal(await sentText(w, 1), "third");
+  const shown = (await fresh(w)).history.flatMap((e) => (e.t === "user" ? [e.text] : e.t === "error" ? ["error"] : []));
+  assert.deepEqual(shown, ["error", "first", "second", "error", "third"]);
+  assert.equal(pushes(w), 1);
 });
 
 test("a message sent after a failed resume comes after the transcript that the next try shows", async (t) => {
@@ -373,6 +439,113 @@ test("a message sent after a failed resume comes after the transcript that the n
   await w.sdk.pushed();
   const history = (await fresh(w)).history.flatMap((e) => (e.t === "user" ? [e.text] : e.update?.sessionUpdate === "user_message_chunk" ? [e.update.content.text] : []));
   assert.deepEqual(history, ["earlier", "do this"]);
+  assert.equal(view.frames.filter((f) => JSON.parse(f).t === "hello").length, 1);
+});
+
+test("a /reset with no session is turned down, and the message behind it goes once in the session that starts", async (t) => {
+  const { w, view } = await noStart(t);
+  view.send({ t: "prompt", text: "/reset" });
+  view.send({ t: "prompt", text: "important" });
+  await w.sdk.query(2);
+  await read(view, "sent");
+  assert.deepEqual(notices(view), [NOT_STARTED]);
+  await w.sdk.answer("initializationResult", READY);
+  const push = await w.sdk.pushed();
+  assert.equal(push.message.content.at(-1).text, "important");
+  await w.sdk.frame(echo(push), result(push));
+  await end(view);
+  assert.deepEqual(rows(await fresh(w)), ["important", "turn_end"]);
+  assert.deepEqual([pushes(w), w.sdk.queries.length], [1, 2]);
+});
+
+test("a /clear of the view with no session is turned down at once, and a Stop leaves nothing to run", async (t) => {
+  const { w, view } = await failedStart(t);
+  view.send({ t: "prompt", text: "/clear" });
+  await read(view, "clear");
+  assert.deepEqual(notices(view), [NOT_STARTED]);
+  view.send({ t: "cancel" });
+  await read(view, "stopped");
+  await w.sdk.answer("initializationResult", READY);
+  await view.seen((m) => m.t === "turn_end" && m.stopReason === "cancelled", "the end of the message");
+  await read(view, "after");
+  assert.deepEqual([pushes(w), count(view, "cleared")], [0, 0]);
+});
+
+for (const held of [false, true]) {
+  test("a picture sent while a start is tried again starts no second claude" + (held ? ", also when it is saved slowly" : ""), async (t) => {
+    const { w, view } = await noStart(t, held ? { replace: await heldSave() } : {});
+    view.send({ t: "prompt", text: "first" });
+    await w.sdk.query(2);
+    view.send({ t: "prompt", text: "pic", images: [PNG] });
+    await read(view, "sent");
+    await w.sdk.answer("initializationResult", READY);
+    const first = await w.sdk.pushed();
+    if (held) await save(w);
+    await view.seen((m) => m.t === "user" && m.text === "pic", "the picture");
+    await w.sdk.frame(echo(first), result(first));
+    const second = await w.sdk.pushed(2);
+    assert.deepEqual([second.message.content.at(-1).text, second.session_id], ["pic", first.session_id]);
+    await w.sdk.frame(echo(second), result(second));
+    await until(() => count(view, "turn_end") === 2, "both ends");
+    await until(() => workingNow(view) === 0, "ready");
+    assert.deepEqual([w.sdk.queries.length, count(view, "cleared")], [2, 0]);
+    assert.deepEqual(rows(await fresh(w)).filter((r) => r !== "turn_end"), ["first", "pic"]);
+  });
+}
+
+test("a typed /clear that waits for a start is not overtaken by what the view sends after it", async (t) => {
+  const { w, view } = await noStart(t, terminal);
+  w.type("/clear");
+  await queued(w, 1);
+  await w.sdk.query(2);
+  view.send({ t: "prompt", text: "secret" });
+  await read(view, "secret");
+  await w.sdk.answer("initializationResult", READY);
+  const clear = await w.sdk.pushed();
+  assert.equal(clear.message.content.at(-1).text, "/clear");
+  await cleared(w, clear);
+  const push = await w.sdk.pushed(2);
+  assert.deepEqual([push.message.content.at(-1).text, push.session_id], ["secret", NEW]);
+  await w.sdk.frame(echo(push), result(push, { session_id: NEW }));
+  await end(view);
+  assert.deepEqual(rows(await fresh(w)), ["secret", "turn_end"]);
+});
+
+test("text typed behind a picture that waits for the start goes after it", async (t) => {
+  const { w, view } = await noStart(t, { ...terminal, replace: await heldSave() });
+  view.send({ t: "prompt", text: "pic", images: [PNG] });
+  await w.sdk.query(2);
+  await read(view, "sent");
+  w.type("typed");
+  await queued(w, 2);
+  await w.sdk.answer("initializationResult", READY);
+  await view.next("session");
+  await read(view, "started");
+  await save(w);
+  const push = await w.sdk.pushed();
+  assert.equal(push.message.content.at(-1).text, "pic");
+  await w.sdk.frame(echo(push), result(push));
+  assert.equal(await sentText(w, 2), "typed");
+});
+
+test("a /clear typed behind a picture that waits for the start runs after its turn", async (t) => {
+  const { w, view } = await noStart(t, { ...terminal, replace: await heldSave() });
+  view.send({ t: "prompt", text: "pic", images: [PNG] });
+  await w.sdk.query(2);
+  await read(view, "sent");
+  w.type("/clear");
+  await queued(w, 2).catch(() => {});
+  await w.sdk.answer("initializationResult", READY);
+  await view.next("session");
+  await read(view, "started");
+  assert.equal(pushes(w), 0);
+  await save(w);
+  const push = await w.sdk.pushed();
+  assert.equal(push.message.content.at(-1).text, "pic");
+  await w.sdk.frame(echo(push), result(push));
+  await end(view);
+  assert.deepEqual([users(view), count(view, "cleared")], [["pic"], 0]);
+  assert.equal(await sentText(w, 2), "/clear");
 });
 
 test("a shutdown while the transcript is read starts no claude", async (t) => {
@@ -451,3 +624,257 @@ for (const [what, compactError, hc] of [
     assert.equal(messages(view).filter((m) => m.update?.title === "Compact conversation").length, 1);
   });
 }
+
+// --- a new conversation, and what waits for it -----------------------------------------------------------------------
+
+test("what the new conversation asks before /clear has ended shows in it", async (t) => {
+  const { w, view } = await start(t, terminal);
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(init(NEW), echo(push));
+  const call = await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_child", agentID: "t1" });
+  await read(view, "asked");
+  assert.equal(count(view, "permission"), 0);
+  await w.sdk.frame(result(push, { session_id: NEW }), state("idle"));
+  const request = await view.next("permission");
+  const order = messages(view).flatMap((m) => (m.t === "cleared" || m.t === "permission" ? [m.t] : m.t === "session" && m.sessionId === NEW ? ["session"]
+    : m.update?.toolCallId === "toolu_child" ? ["card"] : []));
+  assert.deepEqual(order, ["cleared", "session", "card", "permission"]);
+  await status(w, "blocked");
+  assert.equal((await fresh(w)).history.some((e) => e.t === "permission"), true);
+  view.send({ t: "permit", id: request.id, optionId: "allow-once" });
+  assert.equal((await call.returned).behavior, "allow");
+});
+
+test("a request of the new conversation that is taken back before /clear has ended leaves nothing asked", async (t) => {
+  const { w, view } = await start(t, terminal);
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(init(NEW), echo(push));
+  const call = await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_child", agentID: "t1" });
+  await w.sdk.abort(call.n);
+  await assert.rejects(call.returned, /aborted/);
+  await w.sdk.frame(result(push, { session_id: NEW }), state("idle"));
+  const request = await view.next("permission");
+  await view.seen((m) => m.t === "permit_done" && m.id === request.id && m.optionId === null, "the withdrawal");
+  await status(w, "idle");
+  assert.deepEqual(messages(view).flatMap((m) => (["cleared", "permission", "permit_done"].includes(m.t) ? [m.t] : [])), ["cleared", "permission", "permit_done"]);
+});
+
+test("a claude that dies while the mode is set after a /clear says so in the new session", async (t) => {
+  const { w, view } = await start(t, terminal);
+  const sets = () => w.sdk.calls.filter((c) => c.called === "setPermissionMode").length;
+  view.send({ t: "mode", modeId: "auto" });
+  await view.seen((m) => m.update?.currentModeId === "auto", "auto");
+  const before = sets();
+  await w.sdk.hold("setPermissionMode");
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await cleared(w, push, NEW, { permissionMode: "default" });
+  await w.sdk.called("setPermissionMode", before + 1);
+  await w.sdk.crash(KILL);
+  await status(w, "error", BETWEEN);
+  await view.seen((m) => m.t === "error", "the error");
+  assert.deepEqual(messages(view).flatMap((m) => (m.t === "cleared" || m.t === "error" ? [m.t] : m.t === "session" && m.sessionId === NEW ? ["session"] : [])), ["cleared", "session", "error"]);
+  const history = (await fresh(w)).history;
+  assert.deepEqual(history.filter((e) => e.t === "error").map((e) => e.text), [BETWEEN]);
+  assert.equal(history.find((e) => e.t === "session").error, undefined);
+});
+
+test("a claude that dies during a /clear, after the new conversation has begun, never leaves hc idle before the error", async (t) => {
+  const { w, view } = await start(t, terminal);
+  await status(w, "idle");
+  const before = states(w).length;
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(init(NEW), echo(push));
+  await w.sdk.crash(KILL);
+  await status(w, "error", DIED);
+  assert.equal(states(w).slice(before).includes("idle"), false, states(w).join());
+  assert.deepEqual((await fresh(w)).history.filter((e) => e.t !== "update").map((e) => (e.t === "session" ? e.sessionId : e.t)), ["cleared", NEW, "error"]);
+});
+
+test("a message behind a /reset that was stopped goes once, into the conversation that survived", async (t) => {
+  const { w, view } = await start(t);
+  view.send({ t: "prompt", text: "/reset" });
+  const reset = await w.sdk.pushed();
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  view.send({ t: "prompt", text: "important" });
+  await read(view, "sent");
+  assert.equal(pushes(w), 1);
+  await cleared(w, reset);
+  const push = await w.sdk.pushed(2);
+  assert.deepEqual([push.message.content.at(-1).text, push.session_id], ["important", NEW]);
+  await w.sdk.frame(echo(push), result(push, { session_id: NEW }));
+  await end(view);
+  assert.deepEqual(rows(await fresh(w)), ["important", "turn_end"]);
+});
+
+for (const early of [false, true]) {
+  test("a typed /clear behind a /reset runs, " + (early ? "before" : "after") + " the view's message that came " + (early ? "after" : "before") + " it", async (t) => {
+    const { w, view } = await start(t, terminal);
+    view.send({ t: "prompt", text: "/reset" });
+    const reset = await w.sdk.pushed();
+    if (early) {
+      w.type("/clear");
+      await queued(w, 1);
+    }
+    view.send({ t: "prompt", text: "important" });
+    await read(view, "sent");
+    if (!early) {
+      w.type("/clear");
+      await queued(w, 2);
+      w.type("behind");
+      await queued(w, 3);
+    }
+    const THIRD = "33333333-2222-3333-4444-555555555555";
+    await cleared(w, reset);
+    const one = await w.sdk.pushed(2);
+    assert.equal(one.message.content.at(-1).text, early ? "/clear" : "important");
+    if (early) await cleared(w, one, THIRD);
+    else await w.sdk.frame(echo(one), result(one, { session_id: NEW }));
+    const two = await w.sdk.pushed(3);
+    assert.deepEqual([two.message.content.at(-1).text, two.session_id], early ? ["important", THIRD] : ["/clear", NEW]);
+    if (early) {
+      await view.seen((m) => m.t === "user" && m.text === "important", "its row");
+      assert.deepEqual([(await fresh(w)).sessionId, rows(await fresh(w, "v3"))], [THIRD, ["important"]]);
+    } else {
+      await cleared(w, two, THIRD);
+      const three = await w.sdk.pushed(4);
+      assert.deepEqual([three.message.content.at(-1).text, three.session_id], ["behind", THIRD]);
+    }
+    assert.deepEqual(notices(view), []);
+  });
+}
+
+test("a /clear of the view behind a /reset is turned down at once, and does not run after a Stop", async (t) => {
+  const { w, view } = await start(t);
+  view.send({ t: "prompt", text: "/reset" });
+  const reset = await w.sdk.pushed();
+  await w.sdk.frame(echo(reset));
+  await heard(w, view, "resetting");
+  view.send({ t: "prompt", text: "/clear" });
+  await read(view, "clear");
+  assert.deepEqual(notices(view), [BUSY]);
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  await w.sdk.frame(result(reset, { subtype: "error_during_execution", errors: [], terminal_reason: "aborted_streaming" }));
+  await view.seen((m) => m.t === "working" && m.working === 0, "ready");
+  await read(view, "after");
+  assert.equal(pushes(w), 1);
+});
+
+test("a /clear of the view and a message behind a /reset: one new conversation, and the message in it", async (t) => {
+  const { w, view } = await start(t);
+  for (const text of ["/reset", "/clear", "important"]) view.send({ t: "prompt", text });
+  await read(view, "sent");
+  assert.deepEqual(notices(view), [BUSY]);
+  await cleared(w, await w.sdk.pushed());
+  const push = await w.sdk.pushed(2);
+  assert.deepEqual([push.message.content.at(-1).text, push.session_id], ["important", NEW]);
+  await w.sdk.frame(echo(push), result(push, { session_id: NEW }));
+  await end(view);
+  assert.equal(count(view, "cleared"), 1);
+  assert.deepEqual(rows(await fresh(w)), ["important", "turn_end"]);
+});
+
+test("hc is not idle between a /reset and the message the view sent behind it", async (t) => {
+  const { w, view } = await start(t, terminal);
+  await status(w, "idle");
+  const before = states(w).length;
+  view.send({ t: "prompt", text: "/reset" });
+  const reset = await w.sdk.pushed();
+  view.send({ t: "prompt", text: "important" });
+  await read(view, "sent");
+  await cleared(w, reset);
+  const push = await w.sdk.pushed(2);
+  await w.sdk.frame(echo(push), result(push, { session_id: NEW }));
+  await end(view);
+  await status(w, "idle");
+  const said = states(w).slice(before);
+  assert.equal(said.indexOf("idle"), said.length - 1, said.join());
+});
+
+for (const echoed of [false, true]) {
+  test("a result of a /clear that is tagged with the session it leaves ends it" + (echoed ? ", after its echo" : ""), async (t) => {
+    const { w, view, session } = await start(t);
+    view.send({ t: "prompt", text: echoed ? "/reset" : "/clear" });
+    const push = await w.sdk.pushed();
+    await w.sdk.frame(init(NEW), ...(echoed ? [echo(push)] : []), result(push, { uuid: "its-own", session_id: session.sessionId }), state("idle"));
+    await view.seen((m) => m.t === "session" && m.sessionId === NEW, "the new session");
+    await view.seen((m) => m.t === "working" && m.working === 0, "ready");
+    const hello = await fresh(w);
+    assert.deepEqual([hello.sessionId, hello.working, errors(view)], [NEW, 0, []]);
+  });
+}
+
+// --- what a turn that ends badly still asks --------------------------------------------------------------------------
+
+/** A turn of Claude's own that asks for a host of the network. */
+async function asksForHost(w, view) {
+  await w.sdk.frame(state("running"));
+  const call = await w.sdk.canUseTool("SandboxNetworkAccess", { host: "example.com" }, { toolUseID: "toolu_net" });
+  return { call, request: await view.next("permission") };
+}
+
+test("a failed turn of Claude's own takes back what it asks of the network", async (t) => {
+  const { w, view } = await start(t, terminal);
+  const { call, request } = await asksForHost(w, view);
+  await w.sdk.frame(ownResult({ subtype: "error_during_execution", is_error: true, errors: ["boom"] }), state("idle"));
+  await view.seen((m) => m.t === "permit_done" && m.id === request.id && m.optionId === null, "the withdrawal");
+  await view.seen((m) => m.update?.toolCallId === "toolu_net" && m.update.status === "failed", "the end of the card");
+  view.send({ t: "permit", id: request.id, optionId: "allow-once" });
+  await assert.rejects(call.returned, /aborted/);
+  await status(w, "error");
+});
+
+test("a Stop of Claude's own turn that only an idle answers ends what it asked of the network", async (t) => {
+  const { w, view } = await start(t);
+  await asksForHost(w, view);
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  await w.sdk.frame(state("idle"));
+  await view.seen((m) => m.update?.toolCallId === "toolu_net" && m.update.status === "failed", "the end of the card");
+});
+
+test("a failed turn of Claude's own leaves a background subagent's request, which can still be allowed", async (t) => {
+  const { w, view, session } = await start(t);
+  await background(w, view);
+  const call = await w.sdk.canUseTool("Bash", { command: "touch x" }, { toolUseID: "toolu_child", agentID: "t1" });
+  const request = await view.next("permission");
+  await w.sdk.frame(init(session.sessionId), ownResult({ session_id: session.sessionId, subtype: "error_during_execution", is_error: true, errors: ["boom"] }));
+  await view.seen((m) => m.t === "error", "the failure");
+  view.send({ t: "permit", id: request.id, optionId: "allow-once" });
+  assert.equal((await call.returned).behavior, "allow");
+  assert.equal(count(view, "permit_done"), 1);
+});
+
+test("a turn that ends without the results it owes takes back its question", async (t) => {
+  const { w, view } = await start(t);
+  const push = await turn(w, view);
+  await w.sdk.frame(toolUse("toolu_b", "Bash", { command: "ls" }));
+  const call = await w.sdk.canUseTool("AskUserQuestion", { questions: [{ question: "Go on?", options: [{ label: "Yes" }] }] }, { toolUseID: "confirm_1" });
+  const question = await view.next("question");
+  await w.sdk.frame(result(push));
+  await view.seen((m) => m.t === "question_done" && m.id === question.id && m.action === "cancel", "the withdrawal");
+  await assert.rejects(call.returned, /aborted/);
+  assert.equal(card(view, "confirm_1").status, "failed");
+});
+
+// --- a claude that can't be started again ----------------------------------------------------------------------------
+
+test("a restart that fails fails what waits from hc with it, and starts no further claude", async (t) => {
+  const { w, view } = await waiting(t);
+  await w.sdk.fail("initializationResult", "no claude");
+  await w.sdk.crash(KILL);
+  await status(w, "error", /could not be started again/);
+  await view.seen((m) => m.t === "working" && m.working === 0, "ready");
+  const shown = (await fresh(w)).history.flatMap((e) => (e.t === "user" || e.t === "error" ? [e.text] : []));
+  assert.deepEqual(shown, ["one", "two", DIED, "three", AGAIN]);
+  await w.sdk.query(2);
+  assert.deepEqual([w.sdk.queries.length, pushes(w)], [2, 1]);
+  await w.sdk.answer("initializationResult", READY);
+  view.send({ t: "prompt", text: "again" });
+  assert.equal(await sentText(w, 2), "again");
+});

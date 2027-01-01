@@ -506,3 +506,10 @@ test("retries are said once a turn, from the third on, and what Anthropic answer
     run(t, result());
   }
 });
+
+test("a turn that ended badly takes the cards that only ask with it, one that ended well leaves them", () => {
+  const t = createTranslator({ cwd, currentTurn: () => "a" });
+  run(t, full([use("net", "SandboxNetworkAccess", { host: "example.com" }), use("confirm_1", "AskUserQuestion", {})]));
+  assert.deepEqual(t.closeTurn("a"), []);
+  assert.deepEqual(t.closeTurn("a", true).map((u) => [u.toolCallId, u.status]), [["net", "failed"], ["confirm_1", "failed"]]);
+});
