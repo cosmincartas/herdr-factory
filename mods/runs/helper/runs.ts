@@ -46,7 +46,7 @@ import { fileURLToPath } from "node:url";
 import { gateSettings, setGate } from "./gates.ts";
 import { questionId } from "./flow.ts";
 import { loadRunbooks } from "./runbooks.ts";
-import type { FarList, Run, RunDiff, RunReviews } from "../../../shared/runs/contract.ts";
+import type { FarList, GateSettings, ProjectOptions, Run, RunDiff, RunReviews, Started } from "../../../shared/runs/contract.ts";
 import { folder, instructions, known, listRuns, paths, report, runDiff, runReviews, runStages, runTexts } from "./state.ts";
 import { checkWords, handOptions, projectOptions, reap, show, start, stop, viewer } from "./lifecycle.ts";
 import type { Wanted } from "./lifecycle.ts";
@@ -111,9 +111,9 @@ async function main() {
     case "options": {
       const wanted = startWords(rest);
       checkWords(wanted);
-      return print(await (wanted.worktree ? handOptions({ ...wanted, goal: wanted.goal ?? "" }) : projectOptions(wanted)));
+      return print(wanted.worktree ? await handOptions({ ...wanted, goal: wanted.goal ?? "" }) : (await projectOptions(wanted)) satisfies Omit<ProjectOptions, "runbooks">); // its runbooks: OfferedRunbook says more than offer() is typed as
     }
-    case "start": return print(await start(startWords(rest)));
+    case "start": return print((await start(startWords(rest))) satisfies Started);
     case "list": {
       const runs = await listRuns(), stamp = createHash("sha256").update(JSON.stringify(runs)).digest("hex").slice(0, 16);
       if (!rest.includes("--unless")) return print({ runs } satisfies { runs: Run[] });
@@ -154,7 +154,7 @@ async function main() {
         if (more[0] !== "on" && more[0] !== "off") throw new Error("usage: runs.mjs gates set <runbook> <gate> on|off");
         await setGate(runbook, b, more[0] === "on");
       } else if (id !== undefined) throw new Error("usage: runs.mjs gates [set <runbook> <gate> on|off]");
-      return print(await gateSettings(runbooks));
+      return print((await gateSettings(runbooks)) satisfies GateSettings);
     }
     case "gate": {
       const made = await gate(id, a, [b, ...more].filter(Boolean).join(" "));

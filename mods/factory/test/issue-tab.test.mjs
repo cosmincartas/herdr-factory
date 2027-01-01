@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.js");
+const { default: Factory } = await import("../main.ts");
 
 const issue = (provider, ref, more) => ({ key: `${provider}:${ref}`, source: provider, provider, ref, title: "Title " + ref, url: "https://x.test/" + ref,
   status: "Open", category: "todo", type: null, priority: null, assignees: [], labels: [], updated: Date.now() - 3600e3, body: "", assignedToMe: false, ...more });

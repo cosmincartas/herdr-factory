@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.js");
+const { default: Factory } = await import("../main.ts");
 
 const APP = project("app", { jira: ["APP"] });
 const issue = (ref) => ({ key: "jira:" + ref, source: "jira", provider: "jira", ref, title: "Title " + ref, url: "https://x.test/" + ref, status: "Open", category: "todo",

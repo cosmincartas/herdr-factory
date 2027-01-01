@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, file, host, project, repo, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.js");
+const { default: Factory } = await import("../main.ts");
 
 const RUNS = fileURLToPath(new URL("../../runs/helper/runs.ts", import.meta.url));
 const SWITCHES = ["gate-feature-specs", "gate-feature-plan", "gate-bug-fix"];

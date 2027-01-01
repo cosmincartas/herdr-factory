@@ -88,7 +88,7 @@ the adapter's package (`test/interface.test.mjs` searches the other source files
 `agent-usage` (`main.ts`, `helper/`), and the flat `port-forward` (`main.ts`, `link.ts`, `forward.ts`), `md-preview` and
 `herdr-tui-prefix` (`main.ts`). `acp-view`, `factory` and the four clones are flat JavaScript with a `main.js`
 (and `link.js` in `acp-view`). `shared/` is TypeScript:
-`shared/runs/` (`contract.ts`: what `runs.ts` prints; `machine.ts`, `state.ts`, `store.ts`,
+`shared/runs/` (`contract.ts`: what `runs.ts` prints; `condition.ts`: what a run looks like now, without Herdr for `logic/` and exported by `state.ts` too; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/observatory/contract.ts` and `shared/usage/contract.ts` (what the helpers of
 `agent-observatory` and `agent-usage` write), `shared/issues/contract.ts` (what `issues.mjs` and `connections.mjs` of `mods/issues` print and write),
 `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/` (the

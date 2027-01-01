@@ -6,11 +6,11 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { notify, run, spaces } from "herdr";
-import { gatesText, goTo, idOn } from "../../shared/runs/state.ts";
-import { command, refresh, runsNow } from "../../shared/runs/store.ts";
-import { errorLine, heading, machineChip, showFar, warnLine } from "../../shared/runs/ui.ts";
-import { short, StartFrom } from "./start-from.js";
-import { button, stop, tilde } from "./ui.js";
+import { gatesText, goTo, idOn } from "../../../shared/runs/state.ts";
+import { command, refresh, runsNow } from "../../../shared/runs/store.ts";
+import { errorLine, heading, machineChip, showFar, warnLine } from "../../../shared/runs/ui.ts";
+import { short, StartFrom } from "./start-from.ts";
+import { button, stop, tilde } from "./ui.ts";
 
 const START_MS = 480000;
 const HUNT = "hunt"; // the runbook that needs no issue

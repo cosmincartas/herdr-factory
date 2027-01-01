@@ -5,9 +5,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, home, readTextFile, run, spaces } from "herdr";
-import { nodePath } from "../../shared/runs/store.ts";
-import { errorLine, heading } from "../../shared/runs/ui.ts";
-import { button, field, stop } from "./ui.js";
+import { nodePath } from "../../../shared/runs/store.ts";
+import { errorLine, heading } from "../../../shared/runs/ui.ts";
+import { button, field, stop } from "./ui.ts";
 
 export const CONNECTIONS = "@connections"; // a page; no project id has an @
 export const LOGIN_FIELDS = ["site", "email", "token"];

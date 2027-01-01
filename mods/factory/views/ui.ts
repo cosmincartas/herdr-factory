@@ -4,8 +4,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, Switch } from "gpui-base";
 import { home } from "herdr";
-import { fillOf } from "./projects.js";
-import { errorLine } from "../../shared/runs/ui.ts";
+import { fillOf } from "../logic/projects.ts";
+import { errorLine } from "../../../shared/runs/ui.ts";
 
 /** For on_mouse_down: a press on a control isn't a press on what is behind it. */
 export const stop = (_e, cx) => cx.stop_propagation();

@@ -5,12 +5,12 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover, Scrollbar } from "gpui-base";
 import { spaces, terminals } from "herdr";
-import { HERE, OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "./dashboard.js";
-import { bars, goTo, refOf, titleOf } from "../../shared/runs/state.ts";
-import { farErrors, runsError, runsNow } from "../../shared/runs/store.ts";
-import { errorLine, filled, heading, machineChip, mark, reviewButton, stageBar } from "../../shared/runs/ui.ts";
-import { goThere } from "./start-work.js";
-import { button, choice, field, square, stop } from "./ui.js";
+import { HERE, OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "../logic/dashboard.ts";
+import { bars, goTo, refOf, titleOf } from "../../../shared/runs/state.ts";
+import { farErrors, runsError, runsNow } from "../../../shared/runs/store.ts";
+import { errorLine, filled, heading, machineChip, mark, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
+import { goThere } from "./start-work.ts";
+import { button, choice, field, square, stop } from "./ui.ts";
 
 // A column's least width: under four of them the board scrolls sideways. It is also the board's least
 // beside the details. LEAST: the height the board keeps, for the headings and part of a card, while

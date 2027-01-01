@@ -4,9 +4,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
-import { command } from "../../shared/runs/store.ts";
-import { errorLine } from "../../shared/runs/ui.ts";
-import { setting, settings, toggle } from "./ui.js";
+import { command } from "../../../shared/runs/store.ts";
+import { errorLine } from "../../../shared/runs/ui.ts";
+import { setting, settings, toggle } from "./ui.ts";
 
 export const CONFIGURATION = "@configuration"; // a page; no project id has an @
 const NO_ANSWER = "The helper gave no answer.";

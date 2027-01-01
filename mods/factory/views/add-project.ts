@@ -6,10 +6,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { pickFolder } from "herdr";
-import { errorLine, heading } from "../../shared/runs/ui.ts";
-import { add, inFactory, mainGithub, taken } from "./projects.js";
-import { short } from "./start-from.js";
-import { button, choice, folderRows, stop, tilde } from "./ui.js";
+import { errorLine, heading } from "../../../shared/runs/ui.ts";
+import { add, inFactory, mainGithub, taken } from "../logic/projects.ts";
+import { short } from "./start-from.ts";
+import { button, choice, folderRows, stop, tilde } from "./ui.ts";
 
 export function addProject(view, cx) {
   view.landing = false;

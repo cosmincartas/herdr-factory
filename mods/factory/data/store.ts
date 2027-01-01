@@ -3,16 +3,32 @@
 // folders are there. Outside this file the ids of another machine's projects have its name (`jarvis/shop`).
 
 import { exec, readTextFile } from "herdr";
-import { homeOf, writeText } from "./files.js";
-import { parse, remotesFrom, repoFrom, serialize } from "./projects.js";
-import { bareOf, idOn } from "../../shared/runs/state.ts";
+import { homeOf, writeText } from "./files.ts";
+import { parse, remotesFrom, repoFrom, serialize } from "../logic/projects.ts";
+import type { Change, Data, Project, Remote, Repository } from "../logic/projects.ts";
+import { bareOf, idOn } from "../../../shared/runs/state.ts";
+
+/** What git says about a folder. */
+type Found = { repo: Repository; problem?: undefined; why?: undefined } | { repo?: undefined; problem: "git" | "missing" | "plain"; why: string };
 
 const LOOK_MS = 10000;
 const FOLDER = "/.config/herdr-factory", FILE = FOLDER + "/projects.json";
-const why = (e) => String(e?.message ?? e).slice(0, 300);
+const why = (e: unknown) => String((e as Error | null | undefined)?.message ?? e).slice(0, 300);
 
 export class Store {
-  constructor(machine = null) {
+  declare machine: string | null; // null: this computer
+  declare shown: string;
+  declare projects: Project[];
+  declare error: string;
+  declare loaded: boolean;
+  declare text: string | null | undefined;
+  declare seen: Map<string, Found>;
+  declare looking: Map<string, Promise<Found>>;
+  declare remotes: Map<string, Promise<Remote[]>>;
+  declare last: Promise<unknown>;
+  declare reading: Promise<boolean> | null;
+
+  constructor(machine: string | null = null) {
     this.machine = machine;
     this.shown = `~${FILE}${machine ? ` on ${machine}` : ""}`; // what an error calls the file
     this.projects = [];
@@ -26,20 +42,20 @@ export class Store {
     this.reading = null; // the read that is going or waits
   }
 
-  exec(command, args) { return exec(command, args, { on: this.machine, timeout: LOOK_MS }); }
-  git(folder, args) { return this.exec("git", ["-C", folder, ...args]); }
+  exec(command: string, args: string[]) { return exec(command, args, { on: this.machine, timeout: LOOK_MS }); }
+  git(folder: string, args: string[]) { return this.exec("git", ["-C", folder, ...args]); }
 
   /** A project's id as the file has it: what the changes of projects.js take. */
-  idIn(id) { return this.machine ? bareOf(id) : id; }
+  idIn(id: string) { return this.machine ? bareOf(id) : id; }
 
   /** One read or write after the other: writes started together would refuse each other. */
-  queue(job) {
+  queue<T>(job: () => Promise<T>) {
     const done = this.last.then(job);
     this.last = done.catch(() => {});
     return done;
   }
 
-  take(text, { data, error }) {
+  take(text: string | null | undefined, { data, error }: { data?: Data; error?: string }) {
     this.text = text;
     this.loaded = true;
     this.projects = (data?.projects ?? []).map((p) => (this.machine ? { ...p, id: idOn(this.machine, p.id), machine: this.machine } : p));
@@ -47,7 +63,7 @@ export class Store {
   }
 
   /** The file couldn't be read: for a machine whose connection failed, what was read before still stands. */
-  miss(e) {
+  miss(e: unknown) {
     if (!this.machine) return this.take(undefined, { error: why(e) });
     this.error = `Couldn't read ${this.shown}: ${why(e)}`;
   }
@@ -67,18 +83,18 @@ export class Store {
    * Applies a change of projects.js to the file as it is now. → its { data, id }, or { error }.
    * `roots`: the change compares repositories, so git looks at the roots it hasn't seen first.
    */
-  change(op, { roots = false } = {}) {
-    return this.queue(async () => {
-      let text;
+  change(op: (data: Data, keyOf: (root: string) => string | null) => Change, { roots = false } = {}) {
+    return this.queue(async (): Promise<Change> => {
+      let text: string | null = null;
       const read = async () => { text = await this.readFile(); };
       try { await read(); } catch (e) { return { error: `Couldn't read ${this.shown}: ${why(e)}` }; }
       for (let again = false; ; again = true) {
         const parsed = parse(text);
-        if (parsed.error) { this.take(text, parsed); return { error: this.error }; }
+        if (parsed.error !== undefined) { this.take(text, parsed); return { error: this.error }; }
         if (roots) await Promise.all(parsed.data.projects.map((p) => this.known(p.root)));
         const next = op(parsed.data, (root) => this.keyOf(root));
-        if (next.error) { this.take(text, parsed); return next; }
-        const written = serialize(next.data), before = text;
+        if (next.error !== undefined) { this.take(text, parsed); return next; }
+        const written = serialize(next.data), before: string | null = text;
         try {
           if (before === null) await this.create(written);
           else await writeText(this.machine, (await homeOf(this.machine)) + FILE, written, before);
@@ -98,7 +114,7 @@ export class Store {
    * The first write. writeTextFile replaces a file in one step but doesn't create it in one, so the
    * text goes to a file beside it, which is then linked into place: never over a file that appeared.
    */
-  async create(text) {
+  async create(text: string) {
     const home = await homeOf(this.machine), temp = `${home + FILE}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     await this.exec("mkdir", ["-p", home + FOLDER]).catch(() => {});
     try {
@@ -112,14 +128,14 @@ export class Store {
 
   // ---------- git ----------
 
-  keyOf(folder) { return this.seen.get(folder)?.repo?.key ?? null; }
+  keyOf(folder: string) { return this.seen.get(folder)?.repo?.key ?? null; }
 
   /** What git says about a folder, asked once. */
-  known(folder) { return this.looking.get(folder) ?? this.look(folder); }
+  known(folder: string) { return this.looking.get(folder) ?? this.look(folder); }
 
   /** Asks git about a folder now. → { repo } or { problem, why }. When git couldn't be run, known() asks again. */
-  look(folder) {
-    const found = this.ask(folder).catch((e) => ({ problem: "git", why: `Git couldn't be run: ${why(e)}` }))
+  look(folder: string): Promise<Found> {
+    const found: Promise<Found> = this.ask(folder).catch((e): Found => ({ problem: "git", why: `Git couldn't be run: ${why(e)}` }))
       .then((result) => {
         // A look that a newer one, or keep(), has overtaken doesn't undo what that found.
         if (this.looking.get(folder) === found || !this.seen.has(folder)) {
@@ -132,7 +148,7 @@ export class Store {
     return found;
   }
 
-  async ask(folder) {
+  async ask(folder: string): Promise<Found> {
     const r = await this.git(folder, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
     const repo = r.code === 0 ? repoFrom(r.stdout) : null;
     if (!repo) {
@@ -142,12 +158,12 @@ export class Store {
     }
     // Several folders of one repository: its remotes are asked once.
     if (!this.remotes.has(repo.key)) this.remotes.set(repo.key, this.git(folder, ["remote", "-v"]).then((x) => (x.code === 0 ? remotesFrom(x.stdout) : [])));
-    const remotes = await this.remotes.get(repo.key).catch((e) => { this.remotes.delete(repo.key); throw e; });
+    const remotes = await this.remotes.get(repo.key)!.catch((e) => { this.remotes.delete(repo.key); throw e; });
     return { repo: { ...repo, remotes } };
   }
 
   /** A folder the person chose or typed, also from ~: git looks again, at its remotes too. */
-  async chosen(folder) {
+  async chosen(folder: string): Promise<Found> {
     if (folder === "~" || folder.startsWith("~/")) {
       try { folder = (await homeOf(this.machine)) + folder.slice(1); } catch (e) { return { problem: "git", why: why(e) }; }
     }
@@ -157,8 +173,9 @@ export class Store {
   }
 
   /** A repository git has just looked at, about to be a root: nothing more to ask git about it. */
-  keep(repo) {
-    this.seen.set(repo.folder, { repo });
-    this.looking.set(repo.folder, Promise.resolve({ repo }));
+  keep(repo: Repository) {
+    const found = { repo };
+    this.seen.set(repo.folder, found);
+    this.looking.set(repo.folder, Promise.resolve(found));
   }
 }
