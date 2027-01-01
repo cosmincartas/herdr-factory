@@ -176,7 +176,7 @@ class SdkSide {
       check();
     }), what + " of the fake SDK").finally(() => this.waiting.delete(check));
   }
-  /** What the lookup of commands.mjs was opened with, when it is (or a failure at LIMIT). */
+  /** What the lookup of commands.ts was opened with, when it is (or a failure at LIMIT). */
   get opened() { return withLimit(this.whenOpened, "call of query() of the fake SDK"); }
   query(nth = 1) { return this.when(() => this.queries[nth - 1], "session query " + nth); }
   called(method, nth = 1) { return this.when(() => this.calls.filter((m) => m.called === method)[nth - 1], "call " + nth + " of " + method); }
@@ -225,7 +225,7 @@ class SdkSide {
   answer(method, value) { return this.set(method, { value }); }
   fail(method, message) { return this.set(method, { error: message }); }
   hold(method) { return this.set(method, { hold: true }); }
-  /** The answer of supportedCommands(), once commands.mjs has asked. */
+  /** The answer of supportedCommands(), once commands.ts has asked. */
   async release(commands) { await this.opened; await this.answer("supportedCommands", commands); }
 }
 

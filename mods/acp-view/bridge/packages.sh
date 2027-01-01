@@ -7,7 +7,7 @@
 # that runs goes on reading the folder it started from (Node keeps the real path of what it loads).
 cd "$(dirname "$0")" || exit 1
 store=.packages lock=$store/lock gate=$store/lock.takeover stamp=node_modules/.lock-installed
-polls=1080 # of 0.5 s: 9 minutes, less than the limit of prepare() in link.js
+polls=1080 # of 0.5 s: 9 minutes, less than the limit of prepare() in link.ts
 
 ready() { cmp -s package-lock.json "$stamp" 2>/dev/null; }
 # A run of this script, not another process with a pid that was used again.

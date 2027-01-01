@@ -60,7 +60,7 @@ async function world({ machines = [{ name: "jarvis", target: "them@jarvis:2222",
   running.push(w.relay);
   w.ended = new Promise((r) => w.relay.on("exit", r));
   w.info = await until(() => readFile(info, "utf8").then(JSON.parse, () => null));
-  /** A view, as link.js connects one. */
+  /** A view, as link.ts connects one. */
   w.view = async (token = w.info.token) => {
     const ws = new WebSocket(`ws://127.0.0.1:${w.info.port}/?token=${token}&view=v1`), said = [];
     ws.on("message", (d) => said.push(JSON.parse(String(d))));

@@ -199,5 +199,5 @@ test("the contract and agent.ts are imported for their types only", async () => 
     assert.deepEqual(typeImports(text).filter(named), all, relative(MOD, path));
     n += all.length;
   }
-  assert.ok(n >= 1, "the imports are found: " + n);
+  assert.ok(n >= 27, "the imports are found: " + n);
 });
