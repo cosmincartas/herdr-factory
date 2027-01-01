@@ -19,8 +19,8 @@ const RANK: Partial<Record<Category, number>> = { doing: 0, todo: 1 };
 // copes with, is taken as it is. So the types say more than is looked at, as the contract is what the helper writes.
 
 /** Whether a value can be shown as text: not an object, which no element takes as a child. */
-const shown = (x: unknown) => x === null || typeof x !== "object";
-const absentOr = (x: unknown, is: (x: unknown) => boolean) => x === undefined || x === null || is(x);
+export const shown = (x: unknown) => x === null || typeof x !== "object";
+export const absentOr = (x: unknown, is: (x: unknown) => boolean) => x === undefined || x === null || is(x);
 const isString = (x: unknown) => typeof x === "string";
 
 const drawableIssue = (x: unknown) => x !== null && (!record(x) || ([x.title, x.ref, x.status, x.type, x.priority].every(shown)

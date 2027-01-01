@@ -2,23 +2,45 @@
 // runbook has. runs.mjs (mods/runs) reads and writes the settings; the page shows what it answers.
 
 import { div } from "gpui-kit";
+import type { Context } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
-import { command } from "../../../shared/runs/store.ts";
+import type Factory from "../main.ts";
+import { shown } from "../logic/issues.ts";
+import { record } from "../../../shared/runs/contract.ts";
+import type { GateSettings } from "../../../shared/runs/contract.ts";
+import { command, messageOf } from "../../../shared/runs/store.ts";
 import { errorLine } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 import { setting, settings, toggle } from "./ui.ts";
 
 export const CONFIGURATION = "@configuration"; // a page; no project id has an @
-const NO_ANSWER = "The helper gave no answer.";
+export const NO_ANSWER = "The helper gave no answer.";
 
-/** What the page knows and does. `view` is the screen (main.js). */
+type Gated = GateSettings["runbooks"][number];
+type Gate = Gated["gates"][number];
+
+// What the page would throw on while drawing is refused; the rest is taken as runs.mjs wrote it.
+const isGate = (g: unknown) => record(g) && shown(g.title);
+const isGated = (r: unknown) => record(r) && [r.name, r.title, r.error].every(shown) && Array.isArray(r.gates) && r.gates.every(isGate);
+const isSettings = (x: unknown): x is GateSettings => record(x) && shown(x.error) && Array.isArray(x.runbooks) && x.runbooks.every(isGated);
+
+/** What the page knows and does. `view` is the screen (main.ts). */
 export class Gates {
-  constructor(view) {
+  declare view: Factory;
+  declare data: GateSettings | null;
+  declare looking: boolean;
+  declare wanted: Map<string, { on: boolean; presses: number }>;
+  declare last: Promise<string>;
+  declare readError: string;
+  declare saveError: string;
+
+  constructor(view: Factory) {
     this.view = view;
     this.data = null; // what `runs.mjs gates` answered last; null: not read yet
     this.looking = false; // a read waits or runs
     this.wanted = new Map(); // "runbook gate" -> { on, presses }: pressed, not saved yet
-    this.last = Promise.resolve(); // the newest call: they run one at a time, in the order they were made
+    this.last = Promise.resolve(""); // the newest call: they run one at a time, in the order they were made
     this.forget();
   }
 
@@ -29,19 +51,19 @@ export class Gates {
   }
 
   /** Runs a command after those before it and keeps the settings it prints. → why it failed, or "". */
-  call(args) {
+  call(args: string[]) {
     return (this.last = this.last.then(async () => {
       try {
         const data = await command(args);
-        if (!Array.isArray(data?.runbooks)) return NO_ANSWER;
+        if (!isSettings(data)) return NO_ANSWER;
         this.data = data;
         return "";
-      } catch (e) { return e.message; }
+      } catch (e) { return messageOf(e); }
     }));
   }
 
   /** Reads the settings, unless a read is already on its way: a slow helper gets no pile of them. */
-  check(cx) {
+  check(cx: Context) {
     if (checking() || this.looking) return;
     this.looking = true;
     const read = this.call(["gates"]);
@@ -55,9 +77,9 @@ export class Gates {
   }
 
   /** The switch as it shows: what was pressed last, until that is saved. */
-  on(runbook, gate) { return this.wanted.get(`${runbook} ${gate.id}`)?.on ?? gate.on; }
+  on(runbook: string, gate: Gate) { return this.wanted.get(`${runbook} ${gate.id}`)?.on ?? gate.on; }
 
-  toggle(runbook, id, cx) {
+  toggle(runbook: string, id: string, cx: Context) {
     const gate = this.data?.runbooks.find((r) => r.name === runbook)?.gates.find((g) => g.id === id);
     if (!gate) return;
     const key = `${runbook} ${id}`, on = !this.on(runbook, gate);
@@ -79,11 +101,11 @@ export class Gates {
   }
 }
 
-export function configurationPage(view, t) {
+export function configurationPage(view: Factory, t: Theme) {
   const { gates } = view, { data } = gates;
-  const line = (id, text) => div().id(id).flex_none().text_size(12).text_color(t.muted).child(text);
-  const failed = (id, text) => errorLine(t, text).id(id).flex_none().text_size(12);
-  const row = (r, g) => {
+  const line = (id: string, text: string) => div().id(id).flex_none().text_size(12).text_color(t.muted).child(text);
+  const failed = (id: string, text: string) => errorLine(t, text).id(id).flex_none().text_size(12);
+  const row = (r: Gated, g: Gate) => {
     const on = gates.on(r.name, g);
     const about = `${on === null ? "Unknown. " : ""}Stops after the ${g.stage} stage, for you to approve ${g.file}.`;
     // What can't be read can't be switched either.

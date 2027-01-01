@@ -3,46 +3,66 @@
 // loopback, never as an argument or in a file.
 
 import { div } from "gpui-kit";
+import type { AsyncContext, Color, Context } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, home, readTextFile, run, spaces } from "herdr";
-import { nodePath } from "../../../shared/runs/store.ts";
+import type Factory from "../main.ts";
+import { shown } from "../logic/issues.ts";
+import type { Connection, Rendezvous } from "../../../shared/issues/contract.ts";
+import { record } from "../../../shared/runs/contract.ts";
+import { messageOf, nodePath } from "../../../shared/runs/store.ts";
 import { errorLine, heading } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 import { button, field, stop } from "./ui.ts";
+
+// QuickJS has it; Herdr's types don't name it.
+declare const crypto: { getRandomValues(bytes: Uint8Array): Uint8Array };
 
 export const CONNECTIONS = "@connections"; // a page; no project id has an @
 export const LOGIN_FIELDS = ["site", "email", "token"];
 const TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens";
-const NO_ANSWER = { ok: false, message: "The helper gave no answer." };
-const UNREACHED = { ok: false, message: "Couldn't reach the helper; if a proxy is set, add 127.0.0.1 to NO_PROXY." };
-const STATES = { works: "Connected.", rejected: "The login is rejected.", unchecked: "Couldn't check the login.", none: "No login." };
+/** The line a run of connections.mjs printed, as far as the page reads it. */
+type Answer = { ok: boolean; message?: string; connections?: unknown; site?: unknown; saved?: unknown };
+type Login = { site: string; email: string; token: string };
 
-const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+const NO_ANSWER: Answer = { ok: false, message: "The helper gave no answer." };
+const UNREACHED: Answer = { ok: false, message: "Couldn't reach the helper; if a proxy is set, add 127.0.0.1 to NO_PROXY." };
+const STATES: Record<string, string> = { works: "Connected.", rejected: "The login is rejected.", unchecked: "Couldn't check the login.", none: "No login." };
+
+const parse = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
+
+const isAnswer = (x: unknown): x is Answer => record(x) && typeof x.ok === "boolean" && shown(x.message);
+/** Whether the cards of status's connections can be drawn; a login of another provider is never drawn. */
+const isConnections = (x: unknown): x is Connection[] => Array.isArray(x) && x.every((c: unknown) => c !== null
+  && (!record(c) || (c.provider !== "github" && c.provider !== "jira") || (typeof c.site === "string" && [c.state, c.email, c.detail].every(shown))));
+const isRendezvous = (x: unknown): x is Rendezvous => record(x) && typeof x.port === "number" && Number.isInteger(x.port) && x.port >= 1024 && x.port <= 65535
+  && typeof x.ask === "string" && typeof x.proof === "string";
 
 /** Runs the helper → the line it printed. What exec failed with is never shown: it isn't ours. */
-async function helper(args, timeout) {
+async function helper(args: string[], timeout: number): Promise<Answer> {
   let path;
-  try { path = await nodePath(); } catch (e) { return { ok: false, message: e.message }; }
-  const r = await exec(path, [appHome() + "/mods/issues/helper/connections.mjs", ...args], { timeout }).catch(() => null);
+  try { path = await nodePath(); } catch (e) { return { ok: false, message: messageOf(e) }; }
+  const r = await exec(path, [appHome() + "/mods/issues/helper/connections.mjs", ...args], { timeout }).catch((): null => null);
   const answer = parse(r?.stdout);
-  return typeof answer?.ok === "boolean" ? answer : NO_ANSWER;
+  return isAnswer(answer) ? answer : NO_ANSWER;
 }
 
 /**
  * Starts a helper that waits for the token on a port of its own, and posts it there once the
  * listener has shown the proof that only the helper's 0600 file holds. → the helper's answer.
  */
-async function handOver(cx, login, closed) {
+async function handOver(cx: AsyncContext, login: Login, closed: () => boolean) {
   const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  let done = null;
+  let done: Answer | null = null;
   const running = helper(["connect", "--rendezvous", id], 120000).then((answer) => (done = answer));
   const file = `${home()}/.local/share/herdr-factory/connect/${id}.json`;
-  let meet = null;
+  let meet: unknown = null;
   for (let i = 0; !meet && !done && !closed() && i < 200; i++) { // 10 s
     await cx.sleep(50);
-    meet = parse(await readTextFile(file).catch(() => null));
+    meet = parse(await readTextFile(file).catch((): null => null));
   }
-  const { port, ask, proof } = meet ?? {};
-  if (!Number.isInteger(port) || port < 1024 || port > 65535 || typeof ask !== "string" || typeof proof !== "string") return done ?? UNREACHED;
+  if (!isRendezvous(meet)) return done ?? UNREACHED;
+  const { port, ask, proof } = meet;
   const base = "http://127.0.0.1:" + port, headers = { "X-Herdr-Ask": ask };
   try {
     const ready = await fetch(base + "/ready", { headers });
@@ -55,9 +75,21 @@ async function handOver(cx, login, closed) {
   return running;
 }
 
-/** What the page knows and does. `view` is the screen (main.js): it holds the text fields. */
+/** What the page knows and does. `view` is the screen (main.ts): it holds the text fields. */
 export class Logins {
-  constructor(view) {
+  declare view: Factory;
+  declare list: Connection[] | null;
+  declare looking: boolean;
+  declare again: boolean;
+  declare connecting: boolean;
+  declare removing: boolean;
+  declare opening: boolean;
+  declare checkError: string;
+  declare connectNote: { ok: boolean; text: string } | null;
+  declare removeNote: { key: string; text: string } | null;
+  declare terminalError: string;
+
+  constructor(view: Factory) {
     this.view = view;
     this.list = null; // status's connections; null: not read yet
     this.looking = false; // a status call runs
@@ -77,7 +109,7 @@ export class Logins {
   }
 
   /** Reads the logins, one call at a time. Not on the timer: each is tried at its provider. */
-  check(cx) {
+  check(cx: Context) {
     if (checking()) return;
     if (this.looking) { this.again = true; return; }
     this.looking = true;
@@ -87,8 +119,9 @@ export class Logins {
         const r = await helper(["status"], 60000);
         if (this.view.closed) return;
         if (this.again) continue; // this answer is from before the change
-        this.checkError = r.ok && Array.isArray(r.connections) ? "" : `Couldn't check the logins. ${r.message ?? NO_ANSWER.message}`;
-        if (!this.checkError) { this.list = r.connections; this.prefill(); }
+        const list = r.ok && isConnections(r.connections) ? r.connections : null;
+        this.checkError = list ? "" : `Couldn't check the logins. ${r.message ?? NO_ANSWER.message}`;
+        if (list) { this.list = list; this.prefill(); }
       } while (this.again);
       this.looking = false;
       cx.notify();
@@ -104,7 +137,7 @@ export class Logins {
     fields.email.set_value(bad.email ?? "");
   }
 
-  connect(cx) {
+  connect(cx: Context) {
     if (this.connecting || checking()) return;
     const { site, email, token } = this.view.fields;
     // Out of the field before anything waits: only this attempt holds the token.
@@ -128,7 +161,7 @@ export class Logins {
     cx.notify();
   }
 
-  remove(key, cx) {
+  remove(key: string, cx: Context) {
     if (this.removing) return;
     this.removing = true;
     this.removeNote = null;
@@ -143,7 +176,7 @@ export class Logins {
   }
 
   /** Your own OAuth app asks for a client ID: a terminal on this computer does that. */
-  terminal(provider, name, host, cx) {
+  terminal(provider: Connection["provider"], name: string, host: string | null, cx: Context) {
     if (this.opening) return;
     this.opening = true;
     this.terminalError = "";
@@ -156,7 +189,7 @@ export class Logins {
         else await run("space.new", { name: "Connect " + name, folder: home(), machine: "", argv });
         this.view.dismiss(); // the screen would cover the terminal
       } catch (e) {
-        this.terminalError = "Couldn't open a terminal: " + (e?.message ?? e);
+        this.terminalError = "Couldn't open a terminal: " + ((e as Error)?.message ?? e); // also when it isn't an Error
         cx.notify();
       } finally { this.opening = false; }
     });
@@ -165,18 +198,18 @@ export class Logins {
 
 // ---------- drawing ----------
 
-const line = (t, text, color = t.muted) => div().flex_none().text_size(12).text_color(color).child(text);
-const failed = (t, text) => errorLine(t, text).flex_none().text_size(12);
+const line = (t: Theme, text: string, color: Color = t.muted) => div().flex_none().text_size(12).text_color(color).child(text);
+const failed = (t: Theme, text: string) => errorLine(t, text).flex_none().text_size(12);
 
-function source(c) {
+function source(c: Connection) {
   if (c.source === "env") return `From ${c.provider === "jira" ? "JIRA_API_TOKEN" : "GH_TOKEN, GITHUB_TOKEN or GH_ENTERPRISE_TOKEN"} in the environment.`;
   return { gh: "From gh (GitHub CLI).", config: "From tokenCommand or tokenEnv in connectors.json.", oauth: "OAuth login, stored by Herdr factory.", token: "API token, stored by Herdr factory." }[c.source] ?? null;
 }
 
-const oauthButton = (logins, t, id, provider, name, host) => h_flex().flex_none()
+const oauthButton = (logins: Logins, t: Theme, id: string, provider: Connection["provider"], name: string, host: string | null) => h_flex().flex_none()
   .child(button(t, id, "Use your own OAuth app instead", (_e, cx) => logins.terminal(provider, name, host, cx)));
 
-function card(logins, t, c) {
+function card(logins: Logins, t: Theme, c: Connection) {
   const bad = c.state === "rejected" || c.state === "unchecked";
   const gh = c.provider === "github" && (c.state === "none" || (c.state === "rejected" && (c.source === "gh" || c.source === "oauth")));
   const host = c.site === "https://github.com" ? "" : " --hostname " + c.site.replace(/^https:\/\//, "");
@@ -196,9 +229,9 @@ function card(logins, t, c) {
     .when(logins.removeNote?.key === c.key, (el) => el.child(failed(t, logins.removeNote.text)));
 }
 
-function form(view, logins, t) {
+function form(view: Factory, logins: Logins, t: Theme) {
   const replaced = (logins.list ?? []).filter((c) => c.provider === "jira" && c.source === "oauth").map((c) => c.site);
-  const input = (name, label) => h_flex().flex_none().gap(8).items_center()
+  const input = (name: "site" | "email" | "token", label: string) => h_flex().flex_none().gap(8).items_center()
     .child(div().w(80).flex_none().text_size(12).child(label))
     .child(field(t, `${name}-field`, view.fields[name], view.editing === name));
   const note = logins.connectNote;
@@ -214,9 +247,9 @@ function form(view, logins, t) {
     .child(oauthButton(logins, t, "oauth-jira", "jira", "Jira", null));
 }
 
-export function connectionsPage(view, t) {
-  const { logins } = view, of = (provider) => (logins.list ?? []).filter((c) => c.provider === provider);
-  const section = (title, provider) => v_flex().flex_none().gap(8).child(heading(t, title).flex_none())
+export function connectionsPage(view: Factory, t: Theme) {
+  const { logins } = view, of = (provider: Connection["provider"]) => (logins.list ?? []).filter((c) => c.provider === provider);
+  const section = (title: string, provider: Connection["provider"]) => v_flex().flex_none().gap(8).child(heading(t, title).flex_none())
     .children(of(provider).map((c) => card(logins, t, c)));
   return v_flex().id("connections").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
     .child(h_flex().flex_none().gap(8).items_center()

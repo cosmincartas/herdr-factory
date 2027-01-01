@@ -1,73 +1,83 @@
 // The Dashboard: the filters, every run on a board with a column per state, and the selected run's details beside it
-// (shared/runs/detail.ts). `view` is the screen (main.js): it holds the state and carries the actions out.
-// dashboard.js has the rules.
+// (shared/runs/detail.ts). `view` is the screen (main.ts): it holds the state and carries the actions out.
+// logic/dashboard.ts has the rules.
 
 import { div } from "gpui-kit";
+import type { Context, KeyEvent, NativeElement, Point } from "gpui-kit";
 import { h_flex, v_flex, Popover, Scrollbar } from "gpui-base";
-import { spaces, terminals } from "herdr";
+import { spaces } from "herdr";
+import type { SpaceInfo } from "herdr";
+import type Factory from "../main.ts";
+import type { Entry } from "../logic/dashboard.ts";
 import { HERE, OTHER, columns, emptyText, entries, matching, runbooksOf, stateOf, timeOf } from "../logic/dashboard.ts";
 import { bars, goTo, refOf, titleOf } from "../../../shared/runs/state.ts";
-import { farErrors, runsError, runsNow } from "../../../shared/runs/store.ts";
+import { farErrors, listTerminals, runsError, runsNow } from "../../../shared/runs/store.ts";
+import type { Run } from "../../../shared/runs/contract.ts";
 import { errorLine, filled, heading, machineChip, mark, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 import { goThere } from "./start-work.ts";
 import { button, choice, field, square, stop } from "./ui.ts";
 
 // A column's least width: under four of them the board scrolls sideways. It is also the board's least
 // beside the details. LEAST: the height the board keeps, for the headings and part of a card, while
 // what is above it can still keep ROW, about a row of filters.
+type Board = ReturnType<typeof columns>;
+/** What the cards need of the draw: the open spaces, the time, and whether a filter leaves runs out. */
+type Draw = { open: SpaceInfo[]; now: number; filtered: boolean };
+
 const COLUMN = 260, LEAST = 160, ROW = 40;
 // What each key moves by: [columns, cards].
-const MOVES = { down: [0, 1], j: [0, 1], up: [0, -1], k: [0, -1], left: [-1, 0], h: [-1, 0], right: [1, 0], l: [1, 0] };
+const MOVES: Record<string, [number, number]> = { down: [0, 1], j: [0, 1], up: [0, -1], k: [0, -1], left: [-1, 0], h: [-1, 0], right: [1, 0], l: [1, 0] };
 
 /**
  * Keeps the wheel over a scroller from the sideways scrollers around it, which take up and down as
  * sideways too. `mine`: whether this one was the scroller's. The handler is on a parent of the scroller:
  * on the scroller itself it would stop that one's own scrolling.
  */
-const holdWheel = (scroller, mine) => v_flex().flex_1().min_h(0)
+const holdWheel = (scroller: NativeElement, mine: (delta: Point) => boolean) => v_flex().flex_1().min_h(0)
   .on_scroll_wheel((e, cx) => { if (mine(e.delta)) cx.stop_propagation(); }).child(scroller);
-const upOrDown = (d) => Math.abs(d.y) > Math.abs(d.x);
+const upOrDown = (d: Point) => Math.abs(d.y) > Math.abs(d.x);
 
 /** Every run as the Dashboard sees it now. Once per draw: the side menu counts the same ones. */
-export const runsOf = (view) => entries(runsNow() ?? [], {
-  terminals: terminals(), now: Date.now(), projects: view.machines.projects(), keyOf: (folder, machine) => view.machines.at(machine).store.keyOf(folder),
+export const runsOf = (view: Factory) => entries(runsNow() ?? [], {
+  terminals: listTerminals(), now: Date.now(), projects: view.machines.projects(), keyOf: (folder: string, machine: string | null) => view.machines.at(machine).store.keyOf(folder),
 });
 
 /** The machines there is a choice of: this computer and those with herdr-factory. */
-const machinesOf = (view) => [HERE, ...view.machines.others()];
+const machinesOf = (view: Factory) => [HERE, ...view.machines.others()];
 /** The chosen machine: null for all, also when there is only one. */
-function machineChosen(view) {
+function machineChosen(view: Factory) {
   const { machine } = view.runFilters, all = machinesOf(view);
   return all.length > 1 && all.includes(machine) ? machine : null;
 }
 
 /** The chosen project: null for all, also once a chosen one was removed. */
-function projectChosen(view) {
+function projectChosen(view: Factory) {
   const { project } = view.runFilters;
   return project === OTHER || view.machines.projects().some((p) => p.id === project) ? project : null;
 }
 
 /** The chosen runbook: null for all, also once no run has the chosen one. */
-function runbookChosen(view) {
+function runbookChosen(view: Factory) {
   const { runbook } = view.runFilters;
   return (runsNow() ?? []).some((r) => r.runbook === runbook) ? runbook : null;
 }
 
 /** Those that the filters and the search keep. */
-const kept = (view, all) => matching(all, { machine: machineChosen(view), project: projectChosen(view), runbook: runbookChosen(view), words: view.fields.runs.value() });
+const kept = (view: Factory, all: Entry[]) => matching(all, { machine: machineChosen(view), project: projectChosen(view), runbook: runbookChosen(view), words: view.fields.runs.value() });
 
 /** The board of what they keep. */
-const boardOf = (view, all) => columns(kept(view, all), view.runAll);
+const boardOf = (view: Factory, all: Entry[]) => columns(kept(view, all), view.runAll);
 
 /** Where the selected run is among them: its column, or -1. */
-const columnOfSelected = (view, board) => board.findIndex((c) => c.entries.some((e) => e.run.id === view.runSelected));
+const columnOfSelected = (view: Factory, board: Board) => board.findIndex((c) => c.entries.some((e) => e.run.id === view.runSelected));
 
 /**
  * The selected run, or null. It is let go once it is no longer listed, or the filters or the search
  * leave it out. Not for its state: the details stay when a run changes that. A chosen runbook that no
  * run has any more is let go too, so that it doesn't come back chosen.
  */
-export function keepRun(view) {
+export function keepRun(view: Factory) {
   if (!runsNow()) return null;
   view.runFilters.runbook = runbookChosen(view);
   if (!view.runSelected) return null;
@@ -77,13 +87,13 @@ export function keepRun(view) {
 }
 
 /** Has the selected run's report and size of changes read. */
-export function loadRun(view, cx) {
+export function loadRun(view: Factory, cx: Context) {
   if (view.closed || view.page !== null) return;
   const r = keepRun(view);
   if (r) view.runDetail.load(r, cx);
 }
 
-function select(view, id, cx) {
+function select(view: Factory, id: string, cx: Context) {
   view.landing = false; // the person is at work here: the current space's project no longer takes over
   view.leave();
   if (id !== view.runSelected) {
@@ -97,7 +107,7 @@ function select(view, id, cx) {
 }
 
 /** Scrolls to the selected run: back to the board beside the details, to its column, and that one to its card. */
-function reveal(view) {
+function reveal(view: Factory) {
   const board = boardOf(view, runsOf(view)), c = columnOfSelected(view, board);
   if (c < 0) return;
   view.runPairScroll.scroll_to_item(0);
@@ -107,7 +117,7 @@ function reveal(view) {
 }
 
 /** The board was laid out. Opening the details narrows it, which can put the selected card out of sight. */
-function resized(view, cx) {
+function resized(view: Factory, cx: Context) {
   // Only that once: a later size is the person resizing the window, who may be looking elsewhere.
   if (!view.runOpened) return;
   view.runOpened = false;
@@ -116,21 +126,21 @@ function resized(view, cx) {
 }
 
 /** After a filter or the search changed: a run that they leave out isn't shown beside the board either. */
-export function refilter(view, cx) {
+export function refilter(view: Factory, cx: Context) {
   view.landing = false;
   keepRun(view);
   for (const scroll of Object.values(view.runScrolls)) scroll.scroll_to_item(0);
   cx.notify();
 }
 
-function filter(view, change, cx) {
+function filter(view: Factory, change: Partial<Factory["runFilters"]>, cx: Context) {
   Object.assign(view.runFilters, change);
   view.choiceOpen = null;
   refilter(view, cx);
 }
 
 /** The run a key goes to, or null to stay. */
-function move(view, board, [across, down]) {
+function move(view: Factory, board: Board, [across, down]: [number, number]) {
   let c = columnOfSelected(view, board);
   if (c < 0) return board.find((column) => column.cards.length)?.cards[0] ?? null;
   const at = board[c].entries.findIndex((e) => e.run.id === view.runSelected);
@@ -143,8 +153,8 @@ function move(view, board, [across, down]) {
   return cards[Math.max(0, Math.min(cards.length - 1, at + down))];
 }
 
-/** A key on the Dashboard; main.js has seen that nothing else wants it. */
-export function runKey(view, e, cx) {
+/** A key on the Dashboard; main.ts has seen that nothing else wants it. */
+export function runKey(view: Factory, e: KeyEvent, cx: Context) {
   if (Object.hasOwn(MOVES, e.key)) {
     const to = move(view, boardOf(view, runsOf(view)), MOVES[e.key]);
     if (!to) return;
@@ -154,7 +164,7 @@ export function runKey(view, e, cx) {
 }
 
 /** A list to choose one of. `name`: "machine" or "project", its key in the filters. `options`: [[value, its text, its element's id], …]. */
-function choiceOf(view, t, name, title, chosen, options) {
+function choiceOf(view: Factory, t: Theme, name: "machine" | "project", title: string, chosen: string | null, options: [string | null, string, string][]) {
   return h_flex().flex_none().gap(6).items_center()
     .child(div().text_size(12).text_color(t.muted).child(title))
     .child(Popover.new(`run-${name}s`).anchor("top_right").open(view.choiceOpen === name)
@@ -167,23 +177,23 @@ function choiceOf(view, t, name, title, chosen, options) {
           .on_click((_e, cx) => filter(view, { [name]: value }, cx)).child(text)))));
 }
 
-const machineName = (machine) => (machine === HERE ? "this computer" : machine);
+const machineName = (machine: string) => (machine === HERE ? "this computer" : machine);
 
-function machineChoice(view, t) {
-  const options = [[null, "All machines", "run-machine-all"], ...machinesOf(view).map((m) => [m, m === HERE ? "This computer" : m, m === HERE ? "run-machine-here" : "run-machine:" + m])];
+function machineChoice(view: Factory, t: Theme) {
+  const options: [string | null, string, string][] = [[null, "All machines", "run-machine-all"], ...machinesOf(view).map((m): [string, string, string] => [m, m === HERE ? "This computer" : m, m === HERE ? "run-machine-here" : "run-machine:" + m])];
   return choiceOf(view, t, "machine", "Machine", machineChosen(view), options);
 }
 
-function projectChoice(view, t, all) {
+function projectChoice(view: Factory, t: Theme, all: Entry[]) {
   const chosen = projectChosen(view), other = chosen === OTHER || all.some((e) => !e.project);
-  const options = [[null, "All projects", "run-project-all"], ...view.machines.projects().map((p) => [p.id, p.name + (p.machine ? ` · ${p.machine}` : ""), "run-project:" + p.id]),
-    ...(other ? [[OTHER, "Other folders", "run-project-other"]] : [])];
+  const others: [string, string, string][] = other ? [[OTHER, "Other folders", "run-project-other"]] : [];
+  const options: [string | null, string, string][] = [[null, "All projects", "run-project-all"], ...view.machines.projects().map((p): [string, string, string] => [p.id, p.name + (p.machine ? ` · ${p.machine}` : ""), "run-project:" + p.id]), ...others];
   return choiceOf(view, t, "project", "Project", chosen, options);
 }
 
-function filterBar(view, t, all) {
+function filterBar(view: Factory, t: Theme, all: Entry[]) {
   const chosen = runbookChosen(view);
-  const runbook = (id, name, key) => choice(t, key, name, chosen === id, (_e, cx) => filter(view, { runbook: id }, cx));
+  const runbook = (id: string | null, name: string, key: string) => choice(t, key, name, chosen === id, (_e, cx) => filter(view, { runbook: id }, cx));
   return h_flex().id("run-filters").flex_none().flex_wrap().gap(6).items_center().pb(8)
     .child(h_flex().id("run-runbooks").flex_1().min_w(200).flex_wrap().gap(6)
       .child(runbook(null, "All runbooks", "runbook-all"))
@@ -194,21 +204,21 @@ function filterBar(view, t, all) {
 }
 
 /** One bar per stage. */
-const stageBars = (t, e) => h_flex().flex_none().gap(3).children(bars(e.run, e.c.kind).map((b) => div().w(14).child(stageBar(t, b.state))));
+const stageBars = (t: Theme, e: Entry) => h_flex().flex_none().gap(3).children(bars(e.run, e.c.kind).map((b) => div().w(14).child(stageBar(t, b.state))));
 
 /** Why its Stop failed. */
-const stopFailure = (view, t, run) => {
+const stopFailure = (view: Factory, t: Theme, run: Run) => {
   const text = view.runDetail.stopper.error(run);
   return text ? errorLine(t, text).id("failed-" + run.id).text_size(12) : null;
 };
 
-const goButton = (view, t, run, open) => {
+const goButton = (view: Factory, t: Theme, run: Run, open: SpaceInfo[]) => {
   const to = goTo(run, open);
   return to ? button(t, "go-" + run.id, "Go to its space", () => goThere(view, to)) : null;
 };
 
 /** One run. One that needs the person stands out, with its question in full and Review at an approval gate, else Answer when a terminal waits. */
-function card(view, t, e, open, now) {
+function card(view: Factory, t: Theme, e: Entry, open: SpaceInfo[], now: number) {
   const { run: r, c } = e, on = r.id === view.runSelected, needs = e.group === "needs";
   const review = reviewButton(t, r, c), go = goButton(view, t, r, open), failed = stopFailure(view, t, r), said = stateOf(e);
   const state = div().id("run-state:" + r.id).w_full().min_w(0);
@@ -238,7 +248,7 @@ function card(view, t, e, open, now) {
 }
 
 /** A column: its heading, and its cards, one child each so that it can scroll to one. */
-function column(view, t, { id, name, none, entries: runs, cards }, { open, now, filtered }) {
+function column(view: Factory, t: Theme, { id, name, none, entries: runs, cards }: Board[number], { open, now, filtered }: Draw) {
   return v_flex().id("column-" + id).flex_1().min_w(COLUMN).min_h(0)
     .child(heading(t, `${name} ${runs.length}`).id("head-" + id).flex_none().pt(4).pb(6))
     .child(holdWheel(v_flex().id("cards-" + id).flex_1().min_h(0).gap(8).pb(12).overflow_y_scrollbar().track_scroll(view.runScrolls[id])
@@ -249,7 +259,7 @@ function column(view, t, { id, name, none, entries: runs, cards }, { open, now, 
 }
 
 /** The four columns side by side; sideways it scrolls when they don't fit. */
-function board(view, t, list, filtered) {
+function board(view: Factory, t: Theme, list: Entry[], filtered: boolean) {
   const at = { open: spaces(), now: Date.now(), filtered };
   const columnsRow = h_flex().id("run-board").size_full().items_stretch().gap(10).overflow_x_scroll().track_scroll(view.runBoardScroll)
     .children(columns(list, view.runAll).map((c) => column(view, t, c, at)));
@@ -258,18 +268,18 @@ function board(view, t, list, filtered) {
     .child(Scrollbar.horizontal("run-board").viewport_from_layout().absolute().bottom(0).left(0).right(0).h(9));
 }
 
-function side(view, t, r) {
+function side(view: Factory, t: Theme, r: Run) {
   const failed = stopFailure(view, t, r);
   return v_flex().id("run-side").w(400).min_w(320).flex_shrink_1().min_h(0).border_l(1).border_color(t.border)
     .child(h_flex().flex_none().gap(8).items_center().justify_end().px(16).pt(8)
       .child(div().flex_1().min_w(0).when(!!failed, (el) => el.child(failed)))
       .child(button(t, "run-detail-close", "Close", (_e, cx) => { view.runSelected = null; cx.notify(); })))
     .child(holdWheel(div().id("run-detail").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(view.runDetailScroll)
-      .child(view.runDetail.draw(t, r, terminals())), upOrDown));
+      .child(view.runDetail.draw(t, r, listTerminals())), upOrDown));
 }
 
 /** `all`: runsOf(view). `offer`: what comes above the runs while there is no project, or null. */
-export function dashboardTab(view, t, all, offer) {
+export function dashboardTab(view: Factory, t: Theme, all: Entry[], offer: NativeElement | null) {
   const total = runsNow() ? all.length : null, error = runsError();
   const failed = [...farErrors().map(([name, why]) => [name, `Couldn't list the runs on ${name}: ${why}`]), ...view.machines.ready().filter((m) => m.name && m.store.error).map((m) => [m.name + "-projects", m.store.error])];
   const found = kept(view, all), machine = machineChosen(view), project = projectChosen(view), runbook = runbookChosen(view), words = view.fields.runs.value();

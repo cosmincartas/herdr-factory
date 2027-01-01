@@ -1,7 +1,7 @@
 // Where the Issues tab's list comes from: project-issues.json, and the helper of mods/issues that
 // writes it. The same helper answers an open issue's comments, which are kept in memory only. Also what
 // leaves the screen: a web page, or a terminal for a new login. With a machine, all of it is that one's:
-// the file, the helper and its logins; its project ids get the machine's name, as in store.js.
+// the file, the helper and its logins; its project ids get the machine's name, as in store.ts.
 
 import { exec, run, spaces } from "herdr";
 import type { Context, Task } from "gpui-kit";

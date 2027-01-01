@@ -54,7 +54,7 @@ export function openTerminal(address: string) {
     .finally(() => opening.delete(id));
 }
 
-const isViewer = (x: unknown): x is RunViewer =>
+export const isViewer = (x: unknown): x is RunViewer =>
   record(x) && typeof x.folder === "string" && Array.isArray(x.argv) && x.argv.every((a) => typeof a === "string");
 
 /** A listed run, whose viewer can be asked for; or a run just started there, with the viewer that `start` answered. */

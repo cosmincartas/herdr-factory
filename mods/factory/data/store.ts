@@ -1,5 +1,5 @@
 // Where the Factory's projects come from and go to: projects.json, read and written one at a time,
-// and what git says about a folder. projects.js has the rules. A store is one machine's: its file and its
+// and what git says about a folder. logic/projects.ts has the rules. A store is one machine's: its file and its
 // folders are there. Outside this file the ids of another machine's projects have its name (`jarvis/shop`).
 
 import { exec, readTextFile } from "herdr";
@@ -45,7 +45,7 @@ export class Store {
   exec(command: string, args: string[]) { return exec(command, args, { on: this.machine, timeout: LOOK_MS }); }
   git(folder: string, args: string[]) { return this.exec("git", ["-C", folder, ...args]); }
 
-  /** A project's id as the file has it: what the changes of projects.js take. */
+  /** A project's id as the file has it: what the changes of logic/projects.ts take. */
   idIn(id: string) { return this.machine ? bareOf(id) : id; }
 
   /** One read or write after the other: writes started together would refuse each other. */
@@ -80,7 +80,7 @@ export class Store {
   async readFile() { return readTextFile((await homeOf(this.machine)) + FILE, { on: this.machine }); }
 
   /**
-   * Applies a change of projects.js to the file as it is now. → its { data, id }, or { error }.
+   * Applies a change of logic/projects.ts to the file as it is now. → its { data, id }, or { error }.
    * `roots`: the change compares repositories, so git looks at the roots it hasn't seen first.
    */
   change(op: (data: Data, keyOf: (root: string) => string | null) => Change, { roots = false } = {}) {

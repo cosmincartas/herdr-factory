@@ -1,18 +1,22 @@
 // The Setup tab of a project: its name, its root workspace, where its issues come from, and Remove.
-// `view` is the screen (main.js): it holds the state and carries the actions out.
+// `view` is the screen (main.ts): it holds the state and carries the actions out.
 
 import { div } from "gpui-kit";
+import type { NativeElement } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import type Factory from "../main.ts";
 import { mainRemote, mismatch } from "../logic/projects.ts";
+import type { Project, Source } from "../logic/projects.ts";
 import { errorLine, heading, warnLine } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 import { button, field, tilde } from "./ui.ts";
 
-const KINDS = [["github", "GitHub repositories"], ["jira", "Jira projects"]];
+const KINDS: [Source, string][] = [["github", "GitHub repositories"], ["jira", "Jira projects"]];
 
-const section = (t, title) => v_flex().flex_none().gap(6)
+const section = (t: Theme, title: string) => v_flex().flex_none().gap(6)
   .child(heading(t, title).flex_none());
 
-function root(view, t, project) {
+function root(view: Factory, t: Theme, project: Project) {
   const found = view.store.seen.get(project.root), remote = found?.repo ? mainRemote(found.repo.remotes) : null;
   return section(t, "Root workspace")
     .child(h_flex().flex_none().gap(8).items_center()
@@ -24,7 +28,7 @@ function root(view, t, project) {
     .when(!!view.choosing, (el) => el.child(view.choices(t)));
 }
 
-function sources(view, t, project, [kind, title]) {
+function sources(view: Factory, t: Theme, project: Project, [kind, title]: [Source, string]) {
   return section(t, title)
     .children(project[kind].map((name) => h_flex().id(`${kind}-${name}`).flex_none().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().child(name))
@@ -34,7 +38,7 @@ function sources(view, t, project, [kind, title]) {
       .child(button(t, `${kind}-add`, "Add", (_e, cx) => view.submit(kind, cx))));
 }
 
-function warning(view, t, project) {
+function warning(view: Factory, t: Theme, project: Project) {
   const repo = view.store.seen.get(project.root)?.repo;
   if (!repo || !mismatch(project.github, repo.remotes)) return null;
   const remotes = repo.remotes.map((r) => `${r.name} (${r.url})`).join(", ");
@@ -42,7 +46,7 @@ function warning(view, t, project) {
     .id("warning").flex_none().p(10).rounded(8).border(1).border_color(t.border).text_size(12);
 }
 
-function removal(view, t, project) {
+function removal(view: Factory, t: Theme, project: Project): NativeElement {
   if (!view.removing) return h_flex().flex_none().child(button(t, "remove", "Remove project", (_e, cx) => view.askRemove(cx)));
   return v_flex().id("remove-question").flex_none().gap(8).p(10).rounded(8).border(1).border_color(t.border)
     .child(div().text_size(15).child(`Remove "${project.name}"? The Factory only forgets it: no folder, space or login is touched.`))
@@ -51,7 +55,7 @@ function removal(view, t, project) {
       .child(button(t, "remove-no", "Keep", (_e, cx) => view.keepProject(cx), true)));
 }
 
-export function setup(view, t, project) {
+export function setup(view: Factory, t: Theme, project: Project) {
   const warn = warning(view, t, project);
   return v_flex().id("setup").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
     .child(section(t, "Name").child(h_flex().flex_none().gap(8).items_center()

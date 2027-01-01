@@ -21,7 +21,7 @@ type KeyOf = (root: string) => string | null | undefined;
 type Op = (data: Data, keyOf: KeyOf) => Change;
 
 /** A project's colors and the fill of each: the sidebar's space marks, strong enough under a letter. */
-export const COLORS: Record<string, string> = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+export const COLORS: Record<string, `#${string}`> = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
 const NONE: Data = { version: 1, projects: [] };
 
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);

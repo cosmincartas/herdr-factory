@@ -1,17 +1,24 @@
 // The Add a project dialog: the machine when there are several, a folder there, what git says about it, then
 // the project. The folder is from the system's picker, on another machine an open space's or a typed one.
-// main.js draws it over the whole screen and gives it the keys. `view` is the screen: view.dialog is
+// main.ts draws it over the whole screen and gives it the keys. `view` is the screen: view.dialog is
 // the open one.
 
 import { div } from "gpui-kit";
+import type { Context, KeyEvent, NativeElement } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { pickFolder } from "herdr";
+import type Factory from "../main.ts";
 import { errorLine, heading } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
 import { add, inFactory, mainGithub, taken } from "../logic/projects.ts";
+import type { Change, Repository } from "../logic/projects.ts";
 import { short } from "./start-from.ts";
 import { button, choice, folderRows, stop, tilde } from "./ui.ts";
 
-export function addProject(view, cx) {
+/** What git says about a chosen folder, and whether it can be added. */
+type Checked = { repo?: Repository; error?: string };
+
+export function addProject(view: Factory, cx: Context) {
   view.landing = false;
   view.leave();
   // Change…'s list stays, as a new one: a pick that git is still looking at is dropped.
@@ -21,7 +28,18 @@ export function addProject(view, cx) {
 }
 
 class AddProject {
-  constructor(view) {
+  declare view: Factory;
+  declare machine: string | null;
+  declare anyPage: boolean;
+  declare folder: string | null;
+  declare repo: Repository | null;
+  declare error: string;
+  declare looking: Promise<Checked> | null;
+  declare picking: boolean;
+  declare adding: boolean;
+  declare writing: boolean;
+
+  constructor(view: Factory) {
     this.view = view;
     const open = view.machines.open().map((m) => m.name);
     this.machine = open.includes(view.machine()) ? view.machine() : open[0]; // null: this computer
@@ -42,18 +60,18 @@ class AddProject {
   get store() { return this.view.machines.at(this.machine).store; }
 
   /** Another machine: the folder was on the one before. */
-  on(machine, cx) {
+  on(machine: string | null, cx: Context) {
     if (this.picking || this.adding || machine === this.machine) return;
     Object.assign(this, { machine, folder: null, repo: null, error: "", looking: null });
     this.view.fields.folder.set_value("");
     cx.notify();
   }
 
-  async choose(cx) {
+  async choose(cx: Context) {
     if (this.picking || this.adding) return;
     this.picking = true;
     cx.notify();
-    const folder = await pickFolder({ prompt: "Use this folder" }).catch(() => null);
+    const folder = await pickFolder({ prompt: "Use this folder" }).catch((): null => null);
     this.picking = false;
     if (!this.shown()) return;
     this.view.leave(); // back from the picker
@@ -68,12 +86,12 @@ class AddProject {
   }
 
   /** Enter in the field, or its button. */
-  submit(cx) {
+  submit(cx: Context) {
     const typed = this.typed();
     if (typed && !this.adding) cx.spawn(async (cx) => this.use(typed, cx));
   }
 
-  async use(folder, cx) {
+  async use(folder: string, cx: Context) {
     this.folder = folder;
     this.repo = null;
     this.error = "";
@@ -87,7 +105,7 @@ class AddProject {
   }
 
   /** What git says about the folder now, and whether a project has its repository. → { repo } or { error } */
-  async check(folder) {
+  async check(folder: string): Promise<Checked> {
     const { store } = this;
     const { repo, why } = await store.chosen(folder);
     if (!repo) return { error: why };
@@ -99,7 +117,7 @@ class AddProject {
   ready() { return Boolean(this.repo && !this.picking && !this.adding); }
 
   /** Git looks again, and the change reads the file again. */
-  async add(cx) {
+  async add(cx: Context) {
     if (!this.ready()) return;
     const { view, store } = this;
     this.adding = true;
@@ -107,7 +125,7 @@ class AddProject {
     cx.notify();
     const { repo, why } = await store.chosen(this.folder);
     if (!this.shown()) return;
-    let r = { error: why };
+    let r: Change = { error: why };
     if (repo) {
       store.keep(repo);
       const github = mainGithub(repo.remotes), op = add({ repo, github: github ? [github] : [] });
@@ -133,22 +151,22 @@ class AddProject {
   }
 
   /** A key without a modifier. A held Enter is one press; in the field it is for what was typed, see submit(). */
-  key(e, cx) {
+  key(e: KeyEvent, cx: Context) {
     if (this.view.editing === "folder" && this.typed()) return;
     if (e.key === "enter" && !e.is_held) cx.spawn(async (cx) => this.add(cx));
   }
 
   /** Escape and Cancel. */
-  escape(cx) {
+  escape(cx: Context) {
     if (!this.writing) this.view.closeDialog(cx);
   }
 
-  render(t) {
+  render(t: Theme) {
     const checking = !!this.looking || this.adding;
     const github = this.repo && mainGithub(this.repo.remotes);
     // The one part that gives way: a long message scrolls, and the buttons stay.
-    const line = (id, el) => div().id(id).flex_initial().min_h(0).min_w(0).overflow_y_scroll().text_size(12).child(el);
-    const quiet = (text) => div().text_color(t.muted).child(text);
+    const line = (id: string, el: NativeElement) => div().id(id).flex_initial().min_h(0).min_w(0).overflow_y_scroll().text_size(12).child(el);
+    const quiet = (text: string) => div().text_color(t.muted).child(text);
     const { view, machine } = this, open = view.machines.open().map((m) => m.name);
     const chosen = div().id("add-folder").flex_1().min_w(0).text_color(this.folder ? t.foreground : t.muted)
       .child(this.folder ? short(tilde(this.folder, machine)) : "No folder chosen");
