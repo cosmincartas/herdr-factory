@@ -4,15 +4,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
-import { host, world } from "./world.mjs";
+import { FILE, file, host, project, repo, world } from "./world.mjs";
 
 const { Configuration } = await import("../views/configuration.ts");
 const { Connections } = await import("../views/connections.ts");
+const { Dashboard, runsOf } = await import("../views/dashboard-tab.ts");
+const { Machines } = await import("../data/machines.ts");
+const { join } = await import("../../../shared/runs/store.ts");
 const { Keyboard } = await import("../views/ui.ts");
 
 const VIEWS = new URL("../views/", import.meta.url);
 // The views that still take the screen; the list only gets shorter.
-const TO_MOVE = ["add-project.ts", "dashboard-tab.ts", "issue-tab.ts", "setup.ts", "start-from.ts", "start-work.ts"];
+const TO_MOVE = ["add-project.ts", "issue-tab.ts", "setup.ts", "start-from.ts", "start-work.ts"];
 
 /** Whether a file imports main.ts, its type included, or takes the screen: as `view`, or typed `Factory`. */
 function takesScreen(name) {
@@ -78,6 +81,74 @@ test("the Connections page without the screen: shown asks for the logins, its ow
     assert.equal(token.value(), "");
   }
   state("site").focus();
-  assert.deepEqual([page.escape(cx), state("site").value(), keyboard.typing], [true, "", null]);
-  assert.equal(page.escape(cx), false);
+  assert.deepEqual([page.escape(), state("site").value(), keyboard.typing], [true, "", null]);
+  assert.equal(page.escape(), false);
+});
+
+test("the Dashboard without the screen: runs load, Answer closes the screen, a filter that is gone is let go, Escape", async () => {
+  const w = world({ files: { [FILE]: file(project("app")) }, folders: { "/code/app": repo("/code/app") } });
+  const cx = fakeCx(), t = host.theme(), machines = new Machines(), keyboard = new Keyboard(cx.focus_handle()), did = [];
+  const run = (id, more) => ({ id, dir: "/runs/" + id, created: Date.now() - 60e3, status: "running", text: null, ended: null, space: "s" + id, worktree: "/w/" + id, repo: "/code/app", branch: "b",
+    terminal: "t-" + id, runbook: "bug", runbookTitle: "Fix a bug", reportAt: null, events: [], stages: [{ id: "fix", state: "working" }], issue: { ref: "A#" + id, title: "Title " + id }, ...more });
+  const asks = run("a", { status: "needs-you", text: "Keep it?", answered: null }), docs = run("d", { runbook: "docs", runbookTitle: "Docs" });
+  w.runs = [asks, docs];
+  host.terminals = () => [{ address: "t-a", state: "live", status: "idle", labels: { "factory.run": "a" } }];
+  host.panes = () => [{ pane: "p1", tab: "tab1", terminal: "t-a" }];
+  host.run = (name) => did.push(name);
+  await machines.at(null).store.read();
+  join(cx);
+  await settle();
+  let showing = true;
+  const page = new Dashboard({ keyboard, machines, showing: () => showing, stay: () => did.push("stay"), dismiss: () => did.push("dismiss") });
+  const $ = (id) => byId(page.draw(t, runsOf(machines), null), id);
+  const tap = async (id) => { click(page.draw(t, runsOf(machines), null), id, cx); await settle(); };
+  const relist = async (runs) => {
+    w.runs = runs;
+    const s = globalThis[Symbol.for("herdr-factory.runs.v1")];
+    s.wanted = s.loadedAt + 1;
+    for (const [ms, f] of cx.timers) if (ms === 2000) f(cx);
+    await settle();
+  };
+  assert.equal(page.escape(), false);
+  await tap("answer-a");
+  assert.deepEqual(did.splice(0), ["dismiss", "pane.focus"]);
+  const read = () => w.commands.filter((c) => c[2] === "diff").length;
+  showing = false;
+  page.select("a", cx);
+  await settle();
+  assert.equal(read(), 0, "a page that isn't shown reads no details");
+  showing = true;
+  page.load(cx);
+  await settle();
+  assert.equal(read(), 1);
+  page.left();
+  did.length = 0;
+  page.key({ key: "j" }, cx);
+  await settle();
+  assert.deepEqual([page.selected, !!$("run-detail"), did.splice(0)], ["a", true, ["stay"]]);
+  assert.equal(page.escape(), true);
+  assert.equal($("run-detail"), null);
+
+  await tap("runbook:docs");
+  await relist([asks]);
+  page.keep();
+  assert.equal(page.filters.runbook, null);
+
+  await tap("card-a");
+  called($("run-projects"), "on_open_change")[0](true, cx);
+  page.search.set_value("title");
+  page.search.focus();
+  const step = () => [page.escape(), page.choice, keyboard.typing === page.search, page.selected, page.search.value()];
+  assert.deepEqual(step(), [true, null, true, "a", "title"], "the open choice");
+  assert.deepEqual(step(), [true, null, false, "a", ""], "the field");
+  page.search.set_value("title");
+  showing = false;
+  assert.deepEqual(step(), [false, null, false, "a", "title"], "another page keeps them");
+  showing = true;
+  assert.deepEqual(step(), [true, null, false, null, "title"], "the details");
+  assert.deepEqual(step(), [true, null, false, null, ""], "the search's text");
+  assert.equal(page.escape(), false);
+  page.select("a", cx);
+  page.left();
+  assert.deepEqual([page.selected, page.all, page.choice], [null, false, null]);
 });

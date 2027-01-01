@@ -54,9 +54,9 @@ async function open({ runs = [], terminals = [], projects = [project("app"), pro
   /** What the board and each column were told to scroll to, from now on. */
   const scrolls = () => {
     const seen = [];
-    view.runPairScroll.scroll_to_item = (i) => seen.push(["pair", i]);
-    view.runBoardScroll.scroll_to_item = (i) => seen.push(["board", i]);
-    for (const [id, handle] of Object.entries(view.runScrolls)) handle.scroll_to_item = (i) => seen.push([id, i]);
+    view.dashboard.pairScroll.scroll_to_item = (i) => seen.push(["pair", i]);
+    view.dashboard.boardScroll.scroll_to_item = (i) => seen.push(["board", i]);
+    for (const [id, handle] of Object.entries(view.dashboard.scrolls)) handle.scroll_to_item = (i) => seen.push([id, i]);
     return seen;
   };
   /** The board's column was laid out this wide. */
@@ -380,7 +380,7 @@ test("a runbook's button has the newest run's title, else its name; one that no 
   assert.deepEqual(s.ids(/^runbook:/).map(s.text), ["docs", "New title"]);
   await s.tap("runbook:docs");
   await s.relist(runs.slice(0, 2));
-  assert.equal(s.view.runFilters.runbook, null);
+  assert.equal(s.view.dashboard.filters.runbook, null);
   assert.deepEqual(s.board().ready, ["d", "e"]);
   await s.relist(runs);
   assert.deepEqual(s.board().ready, ["d", "e", "g"], "it doesn't come back chosen");
@@ -483,7 +483,7 @@ test("details close when the run's title or project name no longer has the searc
   await s.tap("card-d");
   await rename("Shop");
   assert.equal(s.$("run-detail"), null);
-  assert.equal(s.view.runSelected, null);
+  assert.equal(s.view.dashboard.selected, null);
   await rename("app");
   assert.ok(s.$("card-d"));
   assert.equal(s.$("run-detail"), null);
@@ -508,7 +508,7 @@ test("details close when a git lookup that ends moves the run out of Other folde
   release();
   await settle();
   assert.equal(s.$("run-detail"), null);
-  assert.equal(s.view.runSelected, null);
+  assert.equal(s.view.dashboard.selected, null);
 });
 
 test("a removed project is no longer chosen, also when a new one gets its id; Other folders stays", async () => {
@@ -575,7 +575,7 @@ test("keys: / searches, Escape closes the details, the search, then the screen",
   const s = await open(MIXED());
   await s.key("j");
   await s.key("/");
-  assert.equal(s.view.keyboard.typing, s.view.fields.runs);
+  assert.equal(s.view.keyboard.typing, s.view.dashboard.search);
   await s.key("j");
   assert.equal(s.selected(), "Title b", "the field has the keys");
   s.view.keyboard.leave();

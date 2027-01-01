@@ -20,20 +20,19 @@ import { CONNECTIONS, Connections } from "./views/connections.ts";
 import type { Provider, Unit } from "../../shared/issues/contract.ts";
 import { needing } from "./logic/dashboard.ts";
 import type { Entry } from "./logic/dashboard.ts";
-import { dashboardTab, keepRun, loadRun, refilter, runKey, runsOf } from "./views/dashboard-tab.ts";
+import { Dashboard, runsOf } from "./views/dashboard-tab.ts";
 import { issueKey, issueTab, readComments } from "./views/issue-tab.ts";
 import { counts } from "./logic/issues.ts";
 import { Machines, openFolders } from "./data/machines.ts";
 import type { Store } from "./data/store.ts";
 import { addSource, remove, removeSource, rename, setRoot } from "./logic/projects.ts";
-import { machineOf, placeOf } from "../../shared/runs/state.ts";
-import { RunDetail } from "../../shared/runs/detail.ts";
+import { placeOf } from "../../shared/runs/state.ts";
 import { join, reached, refresh, runsNow } from "../../shared/runs/store.ts";
-import { errorLine, filled, heading, machineChip, openTerminal } from "../../shared/runs/ui.ts";
+import { errorLine, filled, heading, machineChip } from "../../shared/runs/ui.ts";
 import type { Theme } from "../../shared/runs/ui.ts";
 import type { StartFrom } from "./views/start-from.ts";
 import { setup } from "./views/setup.ts";
-import { goThere, startWork } from "./views/start-work.ts";
+import { startWork } from "./views/start-work.ts";
 import { button, choiceList, Keyboard, square, stop, tilde } from "./views/ui.ts";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
@@ -50,7 +49,7 @@ type Dialog = {
 type Choice = { error: string };
 type Loaded = ReturnType<Machines["at"]>;
 /** The screen's text fields (`fields`). */
-type FieldName = "name" | "github" | "jira" | "search" | "runs" | "from" | "root" | "folder";
+type FieldName = "name" | "github" | "jira" | "search" | "from" | "root" | "folder";
 
 /** The repositories the runs of a machine were made from. */
 const runRepos = (machine: string | null) => (runsNow() ?? []).filter((r) => (r.machine ?? null) === machine).map((r) => r.repo).filter(Boolean);
@@ -68,6 +67,7 @@ export default class Factory extends View {
   declare picking: boolean;
   declare named: string | null;
   declare fields: Record<FieldName, InputState>;
+  declare dashboard: Dashboard;
   declare connections: Connections;
   declare configuration: Configuration;
   declare closed: boolean;
@@ -77,16 +77,6 @@ export default class Factory extends View {
   declare fromScroll: VirtualListScrollHandle;
   declare listScroll: ScrollHandle;
   declare detailScroll: ScrollHandle;
-  declare runFilters: { machine: string | null; project: string | null; runbook: string | null };
-  declare runAll: boolean;
-  declare runSelected: string | null;
-  declare runOpened: boolean;
-  declare choiceOpen: string | null;
-  declare runPairScroll: ScrollHandle;
-  declare runBoardScroll: ScrollHandle;
-  declare runScrolls: Record<Entry["group"], ScrollHandle>;
-  declare runDetailScroll: ScrollHandle;
-  declare runDetail: RunDetail;
   declare poll?: Task;
   declare tick?: Task;
 
@@ -103,7 +93,7 @@ export default class Factory extends View {
     this.named = null; // the shown project's name as the name field last saw it
     this.fields = {
       name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
-      search: this.textField("search", "Search title, reference, label, person, status…"), runs: this.textField("runs", "Search runs"),
+      search: this.textField("search", "Search title, reference, label, person, status…"),
       from: this.textField("from", "Filter branches"), // the Start work dialog's list
       root: this.textField("root", "/home/you/code/app"), // Change… and the Add a project dialog: a folder of
       folder: this.textField("folder", "/home/you/code/app"), // another machine
@@ -119,19 +109,8 @@ export default class Factory extends View {
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
     this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
-    this.runFilters = { machine: null, project: null, runbook: null }; // null: all
-    this.runAll = false; // Ended shows all of its runs
-    this.runSelected = null; // the selected run's id
-    this.runOpened = false; // its details just opened: the board's next size brings it back into view
-    this.choiceOpen = null; // the open choice above the board: "machine" or "project"
-    this.runPairScroll = ScrollHandle.new(); // the board and the details beside it
-    this.runBoardScroll = ScrollHandle.new();
-    this.runScrolls = { needs: ScrollHandle.new(), working: ScrollHandle.new(), ready: ScrollHandle.new(), ended: ScrollHandle.new() };
-    this.runDetailScroll = ScrollHandle.new();
-    this.runDetail = new RunDetail(
-      (terminal) => this.answerRun(terminal),
-      (to) => goThere(to, () => this.dismiss()));
-    this.fields.runs.on("change", (_e, cx) => refilter(this, cx));
+    this.dashboard = new Dashboard({ keyboard: this.keyboard, machines: this.machines,
+      showing: () => !this.closed && this.page === null, stay: () => { this.landing = false; }, dismiss: () => this.dismiss() });
     this.fields.from.on("change", (_e, cx) => this.dialog?.from?.typed(this.fields.from.value(), cx));
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
     cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
@@ -143,7 +122,7 @@ export default class Factory extends View {
     // Time passes without an event: how long a run has taken, one that turns out to wait, the size of its changes.
     this.tick = cx.timer.every(TICK_MS, (cx) => {
       if (!window()?.visible || !runsNow()?.length) return;
-      loadRun(this, cx);
+      this.dashboard.load(cx);
       cx.notify();
     });
     join(cx, (cx) => {
@@ -151,8 +130,8 @@ export default class Factory extends View {
         if (m.name && !m.store.loaded) cx.spawn(async (cx) => this.refreshAt(m, cx)); // its runs just came
         else cx.spawn(async (cx) => this.look(m, runRepos(m.name), cx));
       }
-      keepRun(this); // on every page: a chosen runbook that this list no longer has is let go
-      loadRun(this, cx);
+      this.dashboard.keep(); // on every page: a chosen runbook that this list no longer has is let go
+      this.dashboard.load(cx);
     });
   }
 
@@ -191,7 +170,7 @@ export default class Factory extends View {
   async look({ store }: Loaded, folders: string[], cx: Context) {
     await Promise.all([...new Set(folders)].filter((f) => !store.seen.has(f) || store.seen.get(f).problem === "git").map(async (f) => {
       await store.known(f);
-      keepRun(this); // its project may be another one now
+      this.dashboard.keep(); // its project may be another one now
       cx.notify();
     }));
   }
@@ -246,10 +225,7 @@ export default class Factory extends View {
   /** After the projects changed: the shown one may be gone, or have another name. A typed name stays. */
   sync() {
     if (this.store.error) this.choosing = null;
-    // A removed project's id can go to a new one, which mustn't start out chosen. A file that can't be read removed nothing.
-    const chosen = this.runFilters.project;
-    if (chosen && !this.machines.at(machineOf(chosen)).store.error && !this.machines.projects().some((p) => p.id === chosen)) this.runFilters.project = null;
-    keepRun(this);
+    this.dashboard.sync();
     const project = this.project();
     if (!project) {
       if ([null, CONNECTIONS, CONFIGURATION].includes(this.page)) return;
@@ -276,9 +252,7 @@ export default class Factory extends View {
       this.fields.search.set_value("");
       this.filters.provider = null;
       this.selected = null;
-      this.runSelected = null;
-      this.runAll = false;
-      this.choiceOpen = null;
+      this.dashboard.left();
       this.comments.stop(); // the page's before this one
       this.listScroll.scroll_to_item(0);
     }
@@ -338,12 +312,6 @@ export default class Factory extends View {
 
   askRemove(cx: Context) { this.leave(); this.choosing = null; this.removing = true; cx.notify(); }
 
-  /** To the terminal that waits for the person: the screen covers it. */
-  answerRun(terminal: string) {
-    this.dismiss();
-    openTerminal(terminal);
-  }
-
   keepProject(cx: Context) { this.removing = false; this.leave(); cx.notify(); }
 
   closeDialog(cx: Context) { this.dialog = null; this.leave(); cx.notify(); }
@@ -353,14 +321,12 @@ export default class Factory extends View {
     if (this.dialog) return this.dialog.escape(cx);
     this.connections.forgetToken();
     const { typing } = this.keyboard, own = Object.values(this.fields).includes(typing); // else it is a page's own
-    if (this.choiceOpen) this.choiceOpen = null;
+    if (this.dashboard.escape()) {} // its choice, its field, its details and its search
     else if (own) this.keyboard.reset(typing, typing === this.fields.name ? this.project()?.name ?? "" : "");
     else if (this.choosing) return this.cancelChoice(cx);
     else if (this.removing) return this.keepProject(cx);
-    else if (this.page === null && this.runSelected) this.runSelected = null;
-    else if (this.page === null && this.fields.runs.value()) this.fields.runs.set_value("");
     else if (this.tab === "issues" && this.project() && this.fields.search.value()) this.fields.search.set_value("");
-    else if (this.connections.escape(cx)) {} // its fields
+    else if (this.connections.escape()) {} // its fields
     else return this.dismiss();
     cx.notify();
   }
@@ -374,7 +340,7 @@ export default class Factory extends View {
     if (this.keyboard.typing || this.choosing || this.removing) return;
     if (m.control || m.alt || m.platform || (m.shift && e.key !== "/")) return; // some layouts type / with shift
     if (project && this.tab === "issues") issueKey(this, project, e, cx);
-    else if (this.page === null) runKey(this, e, cx);
+    else if (this.page === null) this.dashboard.key(e, cx);
   }
 
   // ---------- changes ----------
@@ -396,7 +362,7 @@ export default class Factory extends View {
   submit(name: FieldName, cx: Context): void {
     if (name === "from" || name === "folder") return this.dialog?.submit?.(cx);
     if (name === "root") return this.useTyped(cx);
-    if (name === "search" || name === "runs") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
+    if (name === "search") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
     // A field is changed after saving only when it still shows what was submitted, in the same project.
     const unchanged = () => this.page === id && field.value() === text;
@@ -542,14 +508,14 @@ export default class Factory extends View {
   content(t: Theme, project: Project | null, runs: Entry[]): Element {
     if (this.page === CONNECTIONS) return this.connections.draw(t);
     if (this.page === CONFIGURATION) return this.configuration.draw(t);
-    if (!project) return dashboardTab(this, t, runs, this.noProjects() ? this.firstProject(t) : null);
+    if (!project) return this.dashboard.draw(t, runs, this.noProjects() ? this.firstProject(t) : null);
     if (this.tab === "setup") return setup(this, t, project);
     return issueTab(this, t, project);
   }
 
   render() {
     // Herdr types theme()'s colors as any string; the elements take "#…" ones, which they are.
-    const t = theme() as Theme, project = this.project(), runs = runsOf(this);
+    const t = theme() as Theme, project = this.project(), runs = runsOf(this.machines);
     const tab = ([id, label]: string[]) => div().id(`tab-${id}`).flex_none().px(10).py(4).rounded(6).cursor_pointer()
       .bg(this.tab === id ? t.selected : t.background).text_color(this.tab === id ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.showTab(id, cx)).child(label);

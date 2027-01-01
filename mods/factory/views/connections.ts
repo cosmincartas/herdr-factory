@@ -124,7 +124,7 @@ export class Connections {
   shown(cx: Context) { this.check(cx); }
 
   /** Escape: empties the field that has the keyboard, and leaves it. → whether one had it. */
-  escape(_cx: Context): boolean {
+  escape(): boolean {
     const { keyboard } = this.d;
     return keyboard.reset(this.site) || keyboard.reset(this.email) || keyboard.reset(this.token);
   }

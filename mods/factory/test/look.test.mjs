@@ -57,13 +57,13 @@ async function trees(colors) {
   const s = await open(colors);
   add("dashboard", s);
   for (const r of RUNS) {
-    s.view.runSelected = r.id;
-    s.view.runDetail.stopper.failed = { id: r.id, text: "couldn't end t5" };
+    s.view.dashboard.selected = r.id;
+    s.view.dashboard.detail.stopper.failed = { id: r.id, text: "couldn't end t5" };
     s.view.note = { page: null, text: "It couldn't be saved." };
     add(`dashboard, ${r.id} selected`, s);
   }
-  s.view.runSelected = null;
-  s.view.runFilters.runbook = "bug";
+  s.view.dashboard.selected = null;
+  s.view.dashboard.filters.runbook = "bug";
   called(byId(s.draw(), "run-projects"), "on_open_change")[0](true, s.cx);
   add("filters", s);
   await s.tap("project-app");
@@ -108,10 +108,10 @@ test("a selected card keeps its border and is filled with selected; only the que
   const card = (id) => byId(s.draw(), "card-" + id);
   for (const r of RUNS) {
     const before = called(card(r.id), "border_color");
-    s.view.runSelected = r.id;
+    s.view.dashboard.selected = r.id;
     assert.deepEqual([called(card(r.id), "border_color"), before, called(card(r.id), "bg")], [[colors.border], [colors.border], [colors.selected]]);
     assert.ok(all(card(r.id)).every((x) => called(x, "border_color")?.[0] !== colors.accent && called(x, "border_color")?.[0] !== colors.working), r.id);
-    s.view.runSelected = null;
+    s.view.dashboard.selected = null;
     // The marks (a mark says its sign only) and the card's bars aside.
     const filled = all(card(r.id)).filter((x) => called(x, "bg")?.[0] === colors.blocked && !["!", ""].includes(says(x)));
     assert.deepEqual(filled.map((x) => called(x, "id")?.[0]), r.id === "needs" ? ["run-state:needs"] : [], r.id);
