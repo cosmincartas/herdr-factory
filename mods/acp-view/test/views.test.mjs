@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { parseSync } from "rolldown/utils";
 
 const mod = new URL("../", import.meta.url), main = new URL("main.ts", mod);
-const views = readdirSync(new URL("views/", mod)).filter((f) => f.endsWith(".ts")).map((f) => new URL(`views/${f}`, mod));
+const views = readdirSync(new URL("views/", mod), { recursive: true }).filter((f) => f.endsWith(".ts")).map((f) => new URL(`views/${f}`, mod));
 const code = (file) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/.*$/gm, "$1");
 
 test("no view imports main.ts or names its class", () => {
@@ -21,7 +22,10 @@ test("no view imports main.ts or names its class", () => {
 
 test("main.ts hands no part itself", () => {
   const text = code(main);
-  const parts = [...text.matchAll(/import \{([^}]*)\} from "\.\/views\/[^"]*"/g)].flatMap((m) => m[1].split(",").map((x) => x.trim()));
+  // The names main.ts calls them by: `import { Composer as Box }` is `new Box(`.
+  const parts = parseSync("main.ts", readFileSync(main, "utf8")).program.body
+    .filter((n) => n.type === "ImportDeclaration" && n.source.value.startsWith("./views/"))
+    .flatMap((n) => n.specifiers.map((s) => s.local.name));
   const built = [...text.matchAll(/\bnew (\w+)\(/g)].filter((m) => parts.includes(m[1]));
   assert.ok(built.length, "main.ts builds the parts");
   for (const m of built) {

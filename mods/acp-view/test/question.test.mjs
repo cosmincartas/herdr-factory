@@ -2,7 +2,7 @@
 // that its keys do nothing while the form itself doesn't have the keyboard.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byId, called, click, fakeCx, host, resetHost, says } from "../../../shared/testing/fakes.ts";
+import { all, byId, called, click, fakeCx, host, resetHost, says } from "../../../shared/testing/fakes.ts";
 
 const { QuestionForm } = await import("../views/question.ts");
 const { Transcript } = await import("../logic/transcript.ts");
@@ -42,7 +42,10 @@ test("the open question takes the keyboard once", () => {
   assert.equal(w.form.open, false);
   w.open();
   assert.equal(w.form.open, true);
-  assert.ok(byId(w.draw(), "ask-q1"));
+  // Herdr gives on_key_down the keys only of an element that tracks the focused handle.
+  const keyed = all(w.draw()).filter((el) => called(el, "on_key_down"));
+  assert.deepEqual(keyed.map((el) => called(el, "id")[0]), ["ask-q1"]);
+  assert.equal(called(keyed[0], "track_focus")?.[0], w.focus);
   assert.equal(w.focus.focusCalls, 1);
   const ask = w.form.ask;
   w.open();

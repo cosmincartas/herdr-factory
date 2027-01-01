@@ -82,11 +82,40 @@ test("the / list is there, and its keys bound, only while a command is being typ
   assert.equal(w.press("down"), false);
 });
 
-test("up, down, ctrl-n and ctrl-p move the highlight, wrap and scroll to it", () => {
+// Three commands that fit "/c": with two, up and down would land on the same one.
+const three = [...commands, { name: "context" }];
+function listed() {
   const w = world();
+  w.update({ sessionUpdate: "available_commands_update", availableCommands: three });
   w.type("/c");
-  const at = (key) => { assert.equal(w.press(key), true); assert.equal(w.composer.slashScroll.at, w.composer.slashIndex); return w.composer.slashIndex; };
-  assert.deepEqual(["down", "down", "up", "ctrl-n", "ctrl-p"].map(at), [1, 0, 1, 0, 1]);
+  return w;
+}
+
+test("up, down, ctrl-n and ctrl-p move the highlight, wrap and scroll to it", () => {
+  const w = listed();
+  const selected = () => three.filter(({ name }) => called(byId(w.draw(), `slash-${name}`), "bg")?.[0] === w.t.selected).map((x) => x.name);
+  const at = (key) => {
+    assert.equal(w.press(key), true);
+    assert.deepEqual(selected(), [three[w.composer.slashScroll.at].name]);
+    return w.composer.slashScroll.at;
+  };
+  assert.deepEqual(selected(), ["clear"]);
+  for (const [down, up] of [["down", "up"], ["ctrl-n", "ctrl-p"]]) {
+    assert.deepEqual([down, down, down].map(at), [1, 2, 0]);
+    assert.deepEqual([up, up, up].map(at), [2, 1, 0]);
+  }
+});
+
+test("Enter and Tab take the highlighted command, not the first", () => {
+  const entered = listed();
+  entered.press("down");
+  entered.press("down");
+  entered.enter();
+  assert.deepEqual(entered.sent, [prompt("/context")]);
+  const tabbed = listed();
+  tabbed.press("down");
+  tabbed.press("tab");
+  assert.deepEqual([tabbed.text(), tabbed.sent], ["/compact ", []]);
 });
 
 test("Enter on a command without input sends it, on one with input it completes it first", () => {
