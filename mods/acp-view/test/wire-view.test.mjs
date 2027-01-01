@@ -41,7 +41,7 @@ test("the pane, given the frames of the main flow, sends what that flow sent to 
     session: () => view.setConfig("model", "sonnet"),
     config_option_update: () => view.cycleMode(),
     current_mode_update: () => { view.composer.input.set_value("Fix the bug"); view.composer.submit(w.cx); },
-    permission: (frame) => { if (frame.id === "700") view.permit(frame.id, frame.options.find((o) => o.kind === "allow_once").optionId); else view.cancel(); },
+    permission: (frame) => { if (frame.id === "700") view.conversation.permit(frame.id, frame.options.find((o) => o.kind === "allow_once").optionId); else view.cancel(); },
     question: () => { const q = view.transcript.pendingQuestion; pick(view.form.ask.picks, q.fields[0], q.fields[0].options[0].value); view.form.answerAsk("accept", w.cx); },
   };
   for (const frame of flow.views.v1) {
@@ -99,7 +99,7 @@ test("a pane that reconnects gets the history with both cards open, answers them
   assert.equal(view.transcript.pendingPermission.id, "930");
   assert.equal(view.transcript.pendingQuestion.id, "931");
   assert.equal(view.transcript.items.some((it) => it.kind === "user"), true, "the history is there");
-  view.permit("930", view.transcript.pendingPermission.options.find((o) => o.kind === "allow_once").optionId);
+  view.conversation.permit("930", view.transcript.pendingPermission.options.find((o) => o.kind === "allow_once").optionId);
   view.form.answerAsk("decline", w.cx);
   assert.deepEqual(w.sent, [flow.sent.v2[0], flow.sent["v1#2"][0]].map((m) => JSON.stringify(m)));
   produced.push(...w.sent);
