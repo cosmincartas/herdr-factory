@@ -1,12 +1,24 @@
-// The agent behind bridge.mjs: Claude Code through the claude-agent-acp adapter, a child process that speaks
-// JSON-RPC over stdio (ACP). This and commands.mjs are the only files that know the protocol; the interface is
-// agent.mjs.
+// The agent behind bridge.ts: Claude Code through the claude-agent-acp adapter, a child process that speaks
+// JSON-RPC over stdio (ACP). This and commands.ts are the only files that know the protocol; the interface is
+// agent.ts.
 
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { installedClaude } from "./claude-cli.ts";
 import { builtinCommands, builtinNames, withKinds } from "./commands.ts";
+import type { Agent, AgentOptions, AgentSessionUpdate, AgentToolCall, TurnResult } from "./agent.ts";
+import type { Command, ConfigOption, FormSchema, Modes, Session } from "../../../shared/acp/contract.ts";
+
+/**
+ * What the adapter writes, one object per line. `params` and `result` are as JSON.parse gives them (any): each place
+ * that reads them says what it reads.
+ */
+type Line = { id?: number | string; method?: string; params?: any; result?: any; error?: { message?: string } };
+/** The answer to `session/new` and `session/load`. */
+type Reply = { sessionId: string; modes?: Modes | null; models?: object | null; configOptions?: ConfigOption[] | null };
+/** A request of ours that waits for its reply. The `any`s are for that reply, as JSON.parse gives it. */
+type Pending = { resolve: (value: any) => void; reject: (reason: Error) => void; map?: (result: any) => unknown };
 
 const require = createRequire(import.meta.url);
 
@@ -14,19 +26,15 @@ const require = createRequire(import.meta.url);
 const SESSION_META = { claudeCode: { emitRawSDKMessages: [{ type: "system", subtype: "commands_changed" }] } };
 
 // The view never reads Claude Code's raw tool result in `_meta`, and it can be large.
-function withoutResponse(tc) {
+function withoutResponse<T extends AgentToolCall>(tc: T): T {
   if (!tc._meta?.claudeCode?.toolResponse) return tc;
-  const out = { ...tc };
-  out._meta = { ...out._meta, claudeCode: { ...out._meta.claudeCode } };
-  delete out._meta.claudeCode.toolResponse;
-  return out;
+  const out: AgentToolCall = { ...tc };
+  out._meta = { ...out._meta, claudeCode: { ...out._meta!.claudeCode } };
+  delete out._meta.claudeCode!.toolResponse;
+  return out as T;
 }
 
-/**
- * @param {import("./agent.mjs").AgentOptions} options
- * @returns {import("./agent.mjs").Agent}
- */
-export function createAgent({ cwd, emit, log, stderr }) {
+export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   const adapter = join(dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json")), "dist/index.js");
   // The adapter needs 2.1.327 or newer here; an older one fails the session at start.
   const claude = installedClaude();
@@ -43,24 +51,24 @@ export function createAgent({ cwd, emit, log, stderr }) {
     for (const [, p] of pending) p.reject(new Error("agent exited"));
   });
 
-  let sessionId = null;
-  let agentInfo = null;
+  let sessionId: string | null = null;
+  let agentInfo: Session["agent"] = null;
   let nextId = 0;
   // Requests we sent: id -> { resolve, reject, map }. `map` turns the reply into what the caller gets.
-  const pending = new Map();
+  const pending = new Map<number | string, Pending>();
   // Requests of the adapter that wait for the person: key -> the adapter's request id.
-  const permissions = new Map();
-  const questions = new Map();
-  const commands = new Map(); // session -> the commands it listed last, as the adapter sent them
-  let builtin = null; // names of Claude Code's own commands, once known
+  const permissions = new Map<string, Line["id"]>();
+  const questions = new Map<string, Line["id"]>();
+  const commands = new Map<string, Command[]>(); // session -> the commands it listed last, as the adapter sent them
+  let builtin: Set<string> | null = null; // names of Claude Code's own commands, once known
 
-  function request(method, params, map) {
+  function request<T = unknown>(method: string, params: object, map?: (result: any) => T): Promise<T> { // any: the parsed reply
     const id = ++nextId;
     proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    return new Promise((resolve, reject) => pending.set(id, { resolve, reject, map }));
+    return new Promise<T>((resolve, reject) => pending.set(id, { resolve, reject, map }));
   }
-  const notifyAgent = (method, params) => proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
-  const respond = (id, result, error) => proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, ...(error ? { error } : { result }) }) + "\n");
+  const notifyAgent = (method: string, params: object) => proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+  const respond = (id: number | string | undefined, result?: object, error?: object) => proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, ...(error ? { error } : { result }) }) + "\n");
 
   let buf = "";
   proc.stdout.on("data", (d) => {
@@ -70,13 +78,13 @@ export function createAgent({ cwd, emit, log, stderr }) {
       const line = buf.slice(0, n).trim();
       buf = buf.slice(n + 1);
       if (!line) continue;
-      let m;
+      let m: Line;
       try { m = JSON.parse(line); } catch { log("bad line from agent", line.slice(0, 200)); continue; }
       try { onMessage(m); } catch (e) { log("handler failed", e); }
     }
   });
 
-  function onMessage(m) {
+  function onMessage(m: Line) {
     if (m.id !== undefined && !m.method) {
       const p = pending.get(m.id);
       pending.delete(m.id);
@@ -87,8 +95,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
     }
     switch (m.method) {
       case "session/update": {
-        const u = m.params.update;
-        const from = m.params.sessionId;
+        const u: AgentSessionUpdate & { content?: unknown } = m.params.update;
+        const from: string = m.params.sessionId;
         if (u.sessionUpdate === "available_commands_update") {
           const list = u.availableCommands ?? [];
           commands.set(from, list);
@@ -101,7 +109,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
       }
       // Comes before the adapter's own update with the changed commands.
       case "_claude/sdkMessage": {
-        const msg = m.params?.message;
+        const msg: { subtype?: string; commands?: { name: string; builtin?: boolean }[] } | undefined = m.params?.message;
         if (msg?.subtype === "commands_changed" && msg.commands) builtin = builtinNames(msg.commands);
         return;
       }
@@ -112,7 +120,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
       // AskUserQuestion (and MCP server forms) as an ACP form elicitation. The
       // view draws the form; its answer goes back as the response (see `answer`).
       case "elicitation/create": {
-        const p = m.params ?? {};
+        const p: { mode?: string; requestedSchema?: FormSchema; toolCallId?: string; message?: string } = m.params ?? {};
         if (p.mode !== "form" || !p.requestedSchema) {
           respond(m.id, { action: "decline" });
           return;
@@ -144,15 +152,14 @@ export function createAgent({ cwd, emit, log, stderr }) {
   }
 
   // What the bridge shows of a session, from the adapter's answer to its new or load request.
-  /** @returns {Omit<import("../contract.js").Session, "seq">} */
-  const sessionEvent = (id, result, modes) => ({
+  const sessionEvent = (id: string, result: Reply | null, modes: Modes | null): Omit<Session, "seq"> => ({
     t: "session", sessionId: id, cwd, agent: agentInfo, modes, models: result?.models ?? null, configOptions: result?.configOptions ?? null,
   });
 
   return {
     async start({ resume }) {
       readBuiltin();
-      const init = await request("initialize", {
+      const init = await request<{ agentCapabilities?: { loadSession?: boolean }; agentInfo?: Session["agent"] }>("initialize", {
         protocolVersion: 1,
         // Form elicitation lets Claude ask (AskUserQuestion); without it the agent disables the tool.
         // promptSuggestions: Claude Code predicts the next message after each turn (one
@@ -164,19 +171,19 @@ export function createAgent({ cwd, emit, log, stderr }) {
         },
         clientInfo: { name: "herdr-acp-view", title: "Herdr ACP view", version: "0.1.0" },
       });
-      let result = null;
+      let result: Reply | null = null;
       if (resume && init.agentCapabilities?.loadSession) {
         emit({ t: "status", text: "Loading the previous session…" });
         try {
-          result = await request("session/load", { sessionId: resume, cwd, mcpServers: [], _meta: SESSION_META });
+          result = await request<Reply>("session/load", { sessionId: resume, cwd, mcpServers: [], _meta: SESSION_META });
           sessionId = resume;
         } catch (e) {
-          log("session/load failed", e.message);
-          emit({ t: "notice", text: `Could not resume the previous session (${e.message}). Started a new one.` });
+          log("session/load failed", (e as Error).message);
+          emit({ t: "notice", text: `Could not resume the previous session (${(e as Error).message}). Started a new one.` });
         }
       }
       if (!sessionId) {
-        result = await request("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
+        result = await request<Reply>("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
         sessionId = result.sessionId;
       }
       agentInfo = init.agentInfo ?? null;
@@ -186,9 +193,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
     // A new session in the same agent process, in place of the current one.
     async clear({ mode }) {
       const old = sessionId;
-      let result;
+      let result: Reply;
       try {
-        result = await request("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
+        result = await request<Reply>("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
       } catch (e) {
         // What a session that did not come to be listed is forgotten, so it is not sent again (see readBuiltin).
         for (const from of commands.keys()) if (from !== old) commands.delete(from);
@@ -200,18 +207,18 @@ export function createAgent({ cwd, emit, log, stderr }) {
       if (want && modes && want !== modes.currentModeId && modes.availableModes?.some((m) => m.id === want)) {
         try {
           await request("session/set_mode", { sessionId: result.sessionId, modeId: want });
-          modes = { ...modes, currentModeId: mode() };
+          modes = { ...modes, currentModeId: mode()! };
         } catch (e) {
-          log("could not keep the mode after /clear", e.message);
+          log("could not keep the mode after /clear", (e as Error).message);
         }
       }
       sessionId = result.sessionId;
-      commands.delete(old);
+      commands.delete(old!);
       request("session/close", { sessionId: old }).catch((e) => log("session/close failed", e.message));
       emit(sessionEvent(sessionId, result, modes));
     },
 
-    prompt: (blocks) => request("session/prompt", { sessionId, prompt: blocks }),
+    prompt: (blocks) => request<TurnResult>("session/prompt", { sessionId, prompt: blocks }),
 
     stop() {
       if (sessionId) notifyAgent("session/cancel", { sessionId });
@@ -231,7 +238,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
     // The agent answers with every option, since one can change another
     // (a model switch changes the effort levels on offer).
-    setConfig: (configId, value) => request("session/set_config_option", { sessionId, configId, value }, (r) => r?.configOptions),
+    setConfig: (configId, value) => request("session/set_config_option", { sessionId, configId, value }, (r: Partial<Reply> | undefined) => r?.configOptions),
 
     close() {
       try { proc.kill("SIGTERM"); } catch {}

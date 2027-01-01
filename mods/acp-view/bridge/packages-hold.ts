@@ -10,8 +10,10 @@ const current = () => {
   try { return realpathSync(fileURLToPath(new URL("node_modules", import.meta.url))); } catch { return undefined; }
 };
 
-/** @param {{ log: (...parts: unknown[]) => void }} options  @returns {() => void}  Lets the folder go. */
-export function holdPackages({ log }, modules = current()) {
+type Options = { log: (...parts: unknown[]) => void };
+
+/** Returns what lets the folder go. */
+export function holdPackages({ log }: Options, modules = current()): () => void {
   // Not a link that packages.sh made: nothing removes it.
   if (!/\/\.packages\/[^/]+\/node_modules$/.test(modules ?? "")) return () => {};
   // `read` is the shell's own, so no other program takes its place and its arguments stay. It ends when stdin does,
@@ -26,9 +28,8 @@ export function holdPackages({ log }, modules = current()) {
  * Loads what runs from the packages with their folder held: from before the load, so that no sweep takes it meanwhile,
  * and also the folder after it when an install moved the link, since either may be the one that was loaded. Not covered:
  * a sweep that listed the processes before the holder started, and two installs within one load.
- * @returns {Promise<{ loaded: unknown, release: () => void }>}
  */
-export async function loadHeld(load, options) {
+export async function loadHeld<T>(load: () => Promise<T>, options: Options): Promise<{ loaded: T; release: () => void }> {
   const before = current();
   const releases = [holdPackages(options, before)];
   const loaded = await load();

@@ -1,4 +1,4 @@
-// The bridge's terminal side, when it runs in an hc terminal (link.js starts it
+// The bridge's terminal side, when it runs in an hc terminal (link.ts starts it
 // with `hc run`). This makes the ACP session an hc agent:
 //
 //   - status:  OSC 7501 reports (working, idle, blocked, error), so hc and the
@@ -12,13 +12,32 @@
 // Claude's own tools inherit HC_TERMINAL_ID from this process, so terminals it
 // starts with `hc run` are children of this one.
 
+import type { Numbered } from "../../../shared/acp/contract.ts";
+
+/** What is shown: the bridge's events, and its own word for a message that waits. */
+type Shown = Numbered | { t: "queued"; count: number };
+
+type Options = { onSubmit: (text: string) => void; onInterrupt: () => void; app?: string };
+
 const ESC = "\x1b";
 const BEL = "\x07";
-const b64 = (s) => Buffer.from(String(s).replace(/[\r\n]+/g, " ").slice(0, 2048)).toString("base64");
+const b64 = (s: string) => Buffer.from(String(s).replace(/[\r\n]+/g, " ").slice(0, 2048)).toString("base64");
 
 export class TerminalSide {
+  declare onSubmit: (text: string) => void;
+  declare onInterrupt: () => void;
+  declare app: string;
+  declare out: NodeJS.WriteStream;
+  declare draft: string;
+  declare paste: boolean;
+  declare esc: string | null;
+  declare escTimer: NodeJS.Timeout | null;
+  declare last: "agent" | null;
+  declare partial: string;
+  declare word: string | null;
+
   // onSubmit(text): a finished message. onInterrupt(): Esc or Ctrl+C.
-  constructor({ onSubmit, onInterrupt, app = "claude-acp" }) {
+  constructor({ onSubmit, onInterrupt, app = "claude-acp" }: Options) {
     this.onSubmit = onSubmit;
     this.onInterrupt = onInterrupt;
     this.app = app;
@@ -35,19 +54,19 @@ export class TerminalSide {
   start() {
     if (process.stdin.isTTY) process.stdin.setRawMode(true);
     process.stdin.setEncoding("utf8");
-    process.stdin.on("data", (d) => this.feed(d));
+    process.stdin.on("data", (d: string) => this.feed(d));
     process.stdin.resume();
     this.write(`${ESC}[?2004h`); // bracketed paste: tells pasted text from keys
     return this;
   }
 
-  write(s) {
+  write(s: string) {
     try { this.out.write(s); } catch {}
   }
 
   // --- status ------------------------------------------------------------------
 
-  status(state, { kind, msg } = {}) {
+  status(state: "working" | "idle" | "blocked" | "error", { kind, msg }: { kind?: string; msg?: string } = {}) {
     const key = `${state}|${kind ?? ""}|${msg ?? ""}`;
     if (key === this.word) return;
     this.word = key;
@@ -57,21 +76,21 @@ export class TerminalSide {
     this.write(`${ESC}]7501;${f.join(":")}${BEL}`);
   }
 
-  title(text) {
+  title(text: string) {
     this.write(`${ESC}]2;${String(text).replace(/[\x00-\x1f]/g, " ").slice(0, 120)}${BEL}`);
   }
 
   // --- input -------------------------------------------------------------------
 
-  feed(d) {
-    clearTimeout(this.escTimer);
+  feed(d: string) {
+    clearTimeout(this.escTimer!);
     for (const ch of d) this.char(ch);
     // A lone Esc (not the start of a key sequence) stops the turn.
     if (this.esc === "") this.escTimer = setTimeout(() => { this.esc = null; if (!this.paste) this.onInterrupt(); }, 60);
     this.redraw();
   }
 
-  char(ch) {
+  char(ch: string): void {
     if (this.esc !== null) return this.sequence(ch);
     if (ch === ESC) { this.esc = ""; return; }
     if (this.paste) { this.draft += ch === "\r" ? "\n" : ch; return; }
@@ -88,7 +107,7 @@ export class TerminalSide {
   }
 
   // ESC [ params final: bracketed paste markers; other keys (arrows, ...) are ignored.
-  sequence(ch) {
+  sequence(ch: string) {
     const s = this.esc + ch;
     if (s === "[" || s === "O") { this.esc = s; return; }
     if (s.startsWith("[") && s.length > 1 && /[\x40-\x7e]/.test(ch)) {
@@ -116,28 +135,28 @@ export class TerminalSide {
   // The draft's last line under the log, as "› text".
   redraw() {
     const cols = this.out.columns || 100;
-    const line = this.draft.split("\n").at(-1);
+    const line = this.draft.split("\n").at(-1)!;
     const shown = this.draft ? `› ${[...line].slice(-(cols - 3)).join("")}` : "";
     this.write(`\r${ESC}[2K${shown}`);
   }
 
   // Whole lines above the draft line (the cursor stays at the start of the
   // draft line, so clearing it never erases the log).
-  print(text) {
+  print(text: string) {
     this.flushAgent();
     this.line(text);
   }
 
-  line(text) {
+  line(text: string) {
     this.write(`\r${ESC}[2K${String(text).replace(/\r?\n/g, "\r\n")}\r\n`);
     if (this.draft) this.redraw();
   }
 
   // Streamed agent text: printed a line at a time.
-  agentText(text) {
+  agentText(text: string) {
     if (this.last !== "agent") { this.line(""); this.last = "agent"; this.partial = ""; }
     const parts = (this.partial + text).split("\n");
-    this.partial = parts.pop();
+    this.partial = parts.pop()!;
     for (const p of parts) this.line(p);
   }
 
@@ -148,8 +167,8 @@ export class TerminalSide {
     this.partial = "";
   }
 
-  // The bridge's events (see bridge.mjs emit) as plain text.
-  show(ev) {
+  // The bridge's events (see bridge.ts emit) as plain text.
+  show(ev: Shown) {
     switch (ev.t) {
       case "user":
         this.print(`\n› ${ev.text.replace(/\n/g, "\n  ")}`);
@@ -177,7 +196,7 @@ export class TerminalSide {
         this.print(`  ? ${ev.message || "Claude has a question"} (answer it in the rich pane)`);
         return;
       case "question_done":
-        this.print(`  ${{ accept: "✓ answered", decline: "– skipped" }[ev.action] ?? "✗ cancelled"}`);
+        this.print(`  ${{ accept: "✓ answered", decline: "– skipped" }[ev.action as "accept" | "decline"] ?? "✗ cancelled"}`);
         return;
       case "turn_end":
         this.print(`— turn ended (${ev.stopReason})`);

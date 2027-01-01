@@ -14,8 +14,17 @@ export const FOLDER = "mods/acp-view-assets";
 const MAX_BYTES = 25 * 1024 * 1024;
 const RASTER_ZOOM = 2;
 
+/** A picture saved as a file: `path` is relative to the app home. */
+type Picture = { path: string; width: number; height: number };
+
 export class Assets {
-  constructor(appHome, cwd) {
+  declare appHome: string;
+  declare cwd: string;
+  declare dir: string;
+  declare ready: Promise<void>;
+  declare cache: Map<string, Promise<Picture>>;
+
+  constructor(appHome: string, cwd: string) {
     this.appHome = appHome;
     this.cwd = cwd;
     this.dir = `${appHome}/${FOLDER}`;
@@ -32,7 +41,7 @@ export class Assets {
   }
 
   // Raw bytes -> { path (relative to app home), width, height }.
-  async save(buf, hint = "") {
+  async save(buf: Buffer, hint = ""): Promise<Picture> {
     await this.ready;
     let kind = sniff(buf);
     if (!kind && (hint.includes("svg") || looksLikeSvg(buf))) kind = "svg";
@@ -45,7 +54,7 @@ export class Assets {
     return { path: `${FOLDER}/${name}`, width: size?.width ?? 0, height: size?.height ?? 0 };
   }
 
-  async saveSvg(svg, background) {
+  async saveSvg(svg: string, background?: string): Promise<Picture> {
     await this.ready;
     const flat = flattenSvg(svg);
     const resvg = new Resvg(flat, {
@@ -60,7 +69,7 @@ export class Assets {
     return { path: `${FOLDER}/${name}`, width: Math.round(resvg.width), height: Math.round(resvg.height) };
   }
 
-  async mermaid(src, colors = {}) {
+  async mermaid(src: string, colors: Record<string, string> = {}) {
     const key = `m:${hash(Buffer.from(src + JSON.stringify(colors)))}`;
     return this.memo(key, async () => {
       const svg = await renderMermaid(src, { ...clean(colors), font: "Noto Sans" });
@@ -70,7 +79,7 @@ export class Assets {
 
   // A Markdown image reference: absolute or ~ path, path relative to the
   // session folder, file:// URL, http(s) URL or data: URL.
-  async file(src) {
+  async file(src: string) {
     const key = `f:${src}`;
     return this.memo(key, async () => {
       if (/^data:/i.test(src)) {
@@ -98,22 +107,22 @@ export class Assets {
     });
   }
 
-  memo(key, make) {
+  memo(key: string, make: () => Promise<Picture>): Promise<Picture> {
     if (!this.cache.has(key)) {
       const p = make();
       this.cache.set(key, p);
       p.catch(() => this.cache.delete(key));
     }
-    return this.cache.get(key);
+    return this.cache.get(key)!;
   }
 }
 
-const hash = (buf) => createHash("sha1").update(buf).digest("hex").slice(0, 20);
-const exists = (p) => access(p).then(() => true, () => false);
-const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === "string" && v).map(([k, v]) => [k, v.length === 9 && v.startsWith("#") ? v.slice(0, 7) : v]));
-const looksLikeSvg = (buf) => /<svg[\s>]/i.test(buf.subarray(0, 2048).toString("utf8"));
+const hash = (buf: Buffer) => createHash("sha1").update(buf).digest("hex").slice(0, 20);
+const exists = (p: string) => access(p).then(() => true, () => false);
+const clean = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === "string" && v).map(([k, v]) => [k, v.length === 9 && v.startsWith("#") ? v.slice(0, 7) : v]));
+const looksLikeSvg = (buf: Buffer) => /<svg[\s>]/i.test(buf.subarray(0, 2048).toString("utf8"));
 
-function sniff(b) {
+function sniff(b: Buffer) {
   if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
   if (b.length > 6 && b.toString("ascii", 0, 4) === "GIF8") return "gif";
@@ -122,7 +131,7 @@ function sniff(b) {
   return null;
 }
 
-export function imageSize(b, kind = sniff(b)) {
+export function imageSize(b: Buffer, kind = sniff(b)) {
   try {
     switch (kind) {
       case "png": return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
@@ -153,16 +162,16 @@ export function imageSize(b, kind = sniff(b)) {
 // properties nor color-mix(). beautiful-mermaid relies on both, so resolve
 // them into literal colors before rasterizing.
 
-const toRgb = (c) => {
+const toRgb = (c: string) => {
   c = c.trim();
   if (/^#[0-9a-f]{3}$/i.test(c)) c = "#" + [...c.slice(1)].map((x) => x + x).join("");
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c);
   return m ? [1, 2, 3].map((i) => parseInt(m[i], 16)) : null;
 };
-const toHex = (rgb) => "#" + rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+const toHex = (rgb: number[]) => "#" + rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 
-function splitTop(s) {
-  const out = [];
+function splitTop(s: string) {
+  const out: string[] = [];
   let depth = 0, cur = "";
   for (const ch of s) {
     if (ch === "(") depth++;
@@ -173,7 +182,7 @@ function splitTop(s) {
   return out.map((x) => x.trim());
 }
 
-function matching(s, open) {
+function matching(s: string, open: number) {
   let d = 0;
   for (let i = open; i < s.length; i++) {
     if (s[i] === "(") d++;
@@ -182,14 +191,14 @@ function matching(s, open) {
   return s.length - 1;
 }
 
-export function flattenSvg(svg) {
-  const vars = {};
-  const decl = (block) => { for (const m of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);?/g)) vars[m[1]] = m[2].trim(); };
+export function flattenSvg(svg: string) {
+  const vars: Record<string, string> = {};
+  const decl = (block: string) => { for (const m of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);?/g)) vars[m[1]] = m[2].trim(); };
   const root = /<svg[^>]*style="([^"]*)"/.exec(svg);
   if (root) decl(root[1]);
   for (const m of svg.matchAll(/(?:svg|:root)\s*\{([^}]*)\}/g)) decl(m[1].replace(/\/\*[\s\S]*?\*\//g, ""));
 
-  const resolveExpr = (expr, depth = 0) => {
+  const resolveExpr = (expr: string, depth = 0): string => {
     if (depth > 20) return expr;
     let out = "", i = 0;
     while (i < expr.length) {
@@ -202,8 +211,8 @@ export function flattenSvg(svg) {
         out += vars[name] !== undefined ? resolveExpr(vars[name], depth + 1)
           : fallback !== undefined ? resolveExpr(fallback, depth + 1) : "none";
       } else {
-        const parse = (a) => {
-          const m = /^(.*?)(?:\s+([\d.]+)%)?$/.exec(resolveExpr(a, depth + 1).trim());
+        const parse = (a: string): [number[] | null, number | null] => {
+          const m = /^(.*?)(?:\s+([\d.]+)%)?$/.exec(resolveExpr(a, depth + 1).trim())!;
           return [toRgb(m[1]), m[2] !== undefined ? +m[2] / 100 : null];
         };
         const [ca, pa] = parse(args[1] ?? "");
@@ -218,8 +227,8 @@ export function flattenSvg(svg) {
 
   return svg
     .replace(/@import[^;]*;/g, "")
-    .replace(/(?:--[\w-]+\s*:[^;"}]*;?\s*)+/g, (m) => (m.includes("\n") ? "\n" : ""))
-    .replace(/(fill|stroke|stop-color|color|flood-color)="([^"]*(?:var|color-mix)\([^"]*)"/g, (_, a, v) => `${a}="${resolveExpr(v)}"`)
-    .replace(/style="([^"]*)"/g, (_, v) => `style="${resolveExpr(v)}"`)
-    .replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/g, (_, a, css, b) => a + resolveExpr(css) + b);
+    .replace(/(?:--[\w-]+\s*:[^;"}]*;?\s*)+/g, (m: string) => (m.includes("\n") ? "\n" : ""))
+    .replace(/(fill|stroke|stop-color|color|flood-color)="([^"]*(?:var|color-mix)\([^"]*)"/g, (_: string, a: string, v: string) => `${a}="${resolveExpr(v)}"`)
+    .replace(/style="([^"]*)"/g, (_: string, v: string) => `style="${resolveExpr(v)}"`)
+    .replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/g, (_: string, a: string, css: string, b: string) => a + resolveExpr(css) + b);
 }

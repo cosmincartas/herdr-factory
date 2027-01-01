@@ -45,7 +45,7 @@ const read = async (view, key) => {
 const states = (w) => words(w.tty).map((s) => s.state);
 /** assets.save() waits until the file `save-go` is in the bridge's folder. */
 const heldSave = async () => {
-  return { "assets.ts": await patched("assets.ts", /async save\(buf, hint = ""\) \{/, (head) => head + '\n    while (!(await exists("save-go"))) await new Promise((r) => setTimeout(r, 10));') };
+  return { "assets.ts": await patched("assets.ts", /async save\(buf: Buffer, hint = ""\): Promise<Picture> \{/, (head) => head + '\n    while (!(await exists("save-go"))) await new Promise((r) => setTimeout(r, 10));') };
 };
 const save = (w) => writeFile(join(w.root, "save-go"), "");
 

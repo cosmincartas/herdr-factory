@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 // acp-view bridge: the session of one Claude Code, for the views.
 //
-//   acp-view mod  <--loopback WebSocket, JSON-->  bridge  <--agent.mjs-->  the agent (acp-agent.mjs: Claude over ACP)
+//   acp-view mod  <--loopback WebSocket, JSON-->  bridge  <--agent.ts-->  the agent (acp-agent.ts: Claude over ACP)
 //
 // The bridge owns the agent and keeps every event it produced, so a
 // view that reloads or reconnects gets the whole transcript replayed. It also
 // turns pictures (agent image blocks, Mermaid, Markdown image references)
 // into files the view can show, and turns the agent's diffs into unified patches.
 //
-// The mod starts it in an hc terminal (see link.js), so the session is an hc
+// The mod starts it in an hc terminal (see link.ts), so the session is an hc
 // agent: it reports OSC 7501 status, text typed into the terminal (hc send,
 // child notes) becomes a prompt, and Claude's tools inherit HC_TERMINAL_ID,
-// so agents it starts with `hc run` are its children (see terminal.mjs).
+// so agents it starts with `hc run` are its children (see terminal.ts).
 // Run outside a terminal (no TTY or no HC_TERMINAL_ID), it is view-only as
 // before. Diagnostics go to --log.
 //
@@ -27,9 +27,31 @@ import { Assets } from "./assets.ts";
 import { TerminalSide } from "./terminal.ts";
 import { chooseAgent } from "./agent-choice.ts";
 import { loadHeld } from "./packages-hold.ts";
+import type { WebSocket } from "ws";
+import type { AddressInfo } from "node:net";
+import type {
+  Agent, AgentBlock, AgentEvent, AgentOptions, AgentSessionUpdate, AgentToolCall, AgentToolContent, AgentWork, Failure, PromptBlock,
+} from "./agent.ts";
+import type {
+  Asset, Block, ChunkUpdate, Command, FromView, Hello, Kept, Numbered, SessionUpdate, ToolCall, ToolCallUpdate, Usage, User,
+} from "../../../shared/acp/contract.ts";
+
+/** A numbered message before it has its number: each kind without `seq`. */
+type Unnumbered = Numbered extends infer M ? M extends unknown ? Omit<M, "seq"> : never : never;
+/** A view's socket, with what the bridge notes on it. */
+type ViewSocket = WebSocket & { view?: string | null; closing?: boolean };
+/** A message that waits: typed text, or one of a view (`pane`). */
+type Queued = {
+  text: string;
+  images?: ((string & { name?: undefined }) | { name: string; data: string })[];
+  pane?: boolean;
+  stopped?: boolean;
+};
+/** A tool call or another update, as the agent hands it over, with whatever content it has. */
+type RawUpdate = AgentSessionUpdate & { content?: AgentToolCall["content"] };
 
 const args = Object.fromEntries(
-  process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
+  process.argv.slice(2).reduce<[string, string][]>((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
 );
 const CWD = args.cwd ?? process.cwd();
 const APP_HOME = args["app-home"];
@@ -43,60 +65,60 @@ if (!APP_HOME || !INFO) {
 }
 
 const logStream = args.log ? createWriteStream(args.log, { flags: "a" }) : process.stderr;
-const log = (...a) => logStream.write(`${new Date().toISOString()} ${a.map((x) => (x instanceof Error ? x.stack : typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`);
+const log: (...a: unknown[]) => void = (...a) => logStream.write(`${new Date().toISOString()} ${a.map((x) => (x instanceof Error ? x.stack : typeof x === "string" ? x : JSON.stringify(x))).join(" ")}\n`);
 const assets = new Assets(APP_HOME, CWD);
 
 // --- event log + clients ----------------------------------------------------
 
-const history = [];
-const clients = new Set();
+const history: Kept[] = [];
+const clients = new Set<ViewSocket>();
 let seq = 0;
-let lastUsage = null;
+let lastUsage: Usage | null = null;
 
-function emit(ev) {
-  ev.seq = ++seq;
+function emit(ev: Unnumbered) {
+  const sent: Numbered = Object.assign(ev, { seq: ++seq });
   // Coalesce streamed text so a replay is not thousands of tiny messages.
   const last = history.at(-1);
-  const u = ev.t === "update" ? ev.update : null;
-  const lu = last?.t === "update" ? last.update : null;
+  const u = sent.t === "update" ? sent.update : null;
+  const lu = (last?.t === "update" ? last.update : null) as ChunkUpdate | null; // only a chunk is merged
   if (u && lu && u.sessionUpdate === lu.sessionUpdate && (u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk")
     && u.content?.type === "text" && lu.content?.type === "text" && (u.messageId ?? null) === (lu.messageId ?? null)) {
     lu.content.text += u.content.text;
-    last.seq = ev.seq;
-  } else if (ev.t === "usage") {
-    lastUsage = ev;
-  } else if (ev.t !== "working") {
-    history.push(ev);
+    last!.seq = sent.seq;
+  } else if (sent.t === "usage") {
+    lastUsage = sent;
+  } else if (sent.t !== "working") {
+    history.push(sent);
   }
-  const text = JSON.stringify(ev);
+  const text = JSON.stringify(sent);
   for (const ws of clients) ws.send(text);
   if (term) {
-    term.show(ev);
-    if (ev.t === "update" && ev.update?.sessionUpdate === "session_info_update" && ev.update.title) term.title(`${ev.update.title} · Claude ACP`);
+    term.show(sent);
+    if (sent.t === "update" && sent.update?.sessionUpdate === "session_info_update" && sent.update.title) term.title(`${sent.update.title} · Claude ACP`);
   }
 }
 
-// --- the hc terminal side (see terminal.mjs) ----------------------------------------
+// --- the hc terminal side (see terminal.ts) ----------------------------------------
 
 const HC_ID = process.env.HC_TERMINAL_ID || null;
 const term = HC_ID && process.stdin.isTTY && process.stdout.isTTY
   ? new TerminalSide({ onSubmit: (text) => typed(text), onInterrupt: () => cancel() })
   : null;
 // Messages typed in while a turn runs (hc notes, reports): sent as the next turn.
-const queue = [];
-// What the agent does beyond the messages sent to it (its work event; see agent.mjs).
-let own = "none";
+const queue: Queued[] = [];
+// What the agent does beyond the messages sent to it (its work event; see agent.ts).
+let own: AgentWork["work"] = "none";
 // A view's message that waits for a start that is tried again counts too, so that the pane has its Stop.
 const busy = () => working + (own === "none" ? 0 : 1) + (!sessionId && startAgain && queue.some((m) => m.pane) ? 1 : 0);
 // Typed text waits for a turn, not for what only runs in the background.
 const inTurn = () => working > 0 || own === "turn" || !!agent.workToCome?.();
 // A failure hc has yet to say: what still runs may only be Claude Code about to say that it is idle.
-let unsaid = null;
+let unsaid: string | null = null;
 
 // Waiting on the person: a permission prompt or a question (form elicitation).
 const asking = () => permissions.size + questions.size;
 
-function typed(text) {
+function typed(text: string) {
   // It waits for the session, as all typed text does.
   if (!sessionId && startAgain) startSession();
   // Nothing overtakes what waits, whatever it waits for.
@@ -132,11 +154,11 @@ function drain() {
 function report() {
   if (!term) return;
   if (permissions.size) {
-    const title = [...permissions.values()].at(-1).title;
+    const title = [...permissions.values()].at(-1)!.title;
     return term.status("blocked", { kind: "permission", msg: title ?? "Permission requested" });
   }
   if (questions.size) {
-    const title = [...questions.values()].at(-1);
+    const title = [...questions.values()].at(-1)!;
     return term.status("blocked", { kind: "question", msg: title ?? "Claude has a question" });
   }
   if (busy()) return term.status("working");
@@ -154,7 +176,7 @@ function settle() {
 // Live hc terminals this one started (Claude's subagents).
 function liveChildren() {
   if (!HC_ID) return Promise.resolve(0);
-  return new Promise((resolve) => {
+  return new Promise<number>((resolve) => {
     const p = spawn("hc", ["ls", "--json"], { stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
@@ -162,7 +184,7 @@ function liveChildren() {
     p.on("close", () => {
       try {
         const list = JSON.parse(out).terminals ?? [];
-        resolve(list.filter((t) => t.parent === HC_ID && t.state === "live").length);
+        resolve(list.filter((t: { parent?: string; state?: string }) => t.parent === HC_ID && t.state === "live").length);
       } catch {
         resolve(0);
       }
@@ -170,34 +192,28 @@ function liveChildren() {
   });
 }
 
-// --- the agent (see agent.mjs) ---------------------------------------------------------
+// --- the agent (see agent.ts) ---------------------------------------------------------
 
 // Only the chosen agent is loaded: with the setting off, nothing of the SDK agent runs.
 const choice = chooseAgent();
 log("agent:", choice.kind, "(" + choice.why + ")");
 const load = () => (choice.kind === "sdk" ? import("./sdk-agent.ts") : import("./acp-agent.ts"));
-// The SDK agent's packages are held from before they are loaded (see packages-hold.mjs).
-const { loaded: { createAgent }, release: releasePackages } = choice.kind === "sdk" ? await loadHeld(load, { log }) : { loaded: await load(), release: () => {} };
+// The SDK agent's packages are held from before they are loaded (see packages-hold.ts).
+type Loaded = { loaded: { createAgent: (options: AgentOptions) => Agent }; release: () => void };
+const { loaded: { createAgent }, release: releasePackages }: Loaded = choice.kind === "sdk" ? await loadHeld<Loaded["loaded"]>(load, { log }) : { loaded: await load(), release: () => {} };
 const agent = createAgent({ cwd: CWD, emit: fromAgent, log, stderr: (d) => logStream.write(d) });
 
 // Open permission prompts: key -> { title, shown }, shown being the promise of its card going out.
-const permissions = new Map();
+const permissions = new Map<string, { title: string | null; shown?: Promise<ToolCall> }>();
 // Open form questions: key -> the question's own title.
-const questions = new Map();
+const questions = new Map<string, string | null>();
 
-/**
- * @param {import("./agent.mjs").AgentEvent} ev
- * @param {string} [from]  The session of an update.
- */
-function fromAgent(ev, from) {
+/** `from`: the session of an update. */
+function fromAgent(ev: AgentEvent, from?: string) {
   return onAgent(ev, from).catch((e) => log("handler failed", e));
 }
 
-/**
- * @param {import("./agent.mjs").AgentEvent} ev
- * @param {string} [from]
- */
-async function onAgent(ev, from) {
+async function onAgent(ev: AgentEvent, from?: string) {
   switch (ev.t) {
     case "update": {
       const update = await transformUpdate(ev.update);
@@ -208,7 +224,7 @@ async function onAgent(ev, from) {
       return;
     }
     case "permission": {
-      const p = { title: ev.toolCall.title ?? null };
+      const p: { title: string | null; shown?: Promise<ToolCall> } = { title: ev.toolCall.title ?? null };
       permissions.set(ev.id, p);
       report();
       p.shown = transformToolCall(ev.toolCall);
@@ -291,7 +307,7 @@ async function onAgent(ev, from) {
 }
 
 // The conversation the views have gives way to the one of `ev`.
-function replaceSession(old, ev) {
+function replaceSession(old: string | null, ev: Unnumbered) {
   closed.add(old);
   history.length = 0;
   lastUsage = null;
@@ -303,47 +319,48 @@ function replaceSession(old, ev) {
 
 // --- transforming agent payloads for the view ------------------------------------
 
-async function transformBlock(block) {
+async function transformBlock(block: AgentBlock | string): Promise<Block | string> {
   if (!block || typeof block !== "object") return block;
   if (block.type === "image" && block.data) {
     try {
       const a = await assets.save(Buffer.from(block.data, "base64"), block.mimeType ?? "");
       return { type: "image", mimeType: block.mimeType, ...a };
     } catch (e) {
-      return { type: "text", text: `*(image could not be shown: ${e.message})*` };
+      return { type: "text", text: `*(image could not be shown: ${(e as Error).message})*` };
     }
   }
   if (block.type === "resource" && block.resource?.blob && /^image\//.test(block.resource.mimeType ?? "")) {
-    return transformBlock({ type: "image", data: block.resource.blob, mimeType: block.resource.mimeType });
+    return transformBlock({ type: "image", data: block.resource.blob, mimeType: block.resource.mimeType! });
   }
-  return block;
+  return block as Block; // anything else stays as it came
 }
 
-async function transformToolCall(tc) {
-  const out = { ...tc };
+/** `T`: what the caller takes the call as. */
+async function transformToolCall<T extends ToolCall = ToolCall>(tc: AgentToolCall): Promise<T> {
+  const out: Omit<AgentToolCall, "content"> & { content?: unknown } = { ...tc };
   // The view shows raw output only as text. Anything else (a picture Claude read,
   // as base64) is in `content` too, and would grow the replay past the 8 MB or so
   // the pane's WebSocket takes in one message: it could then never reconnect.
   if (typeof out.rawOutput !== "string") delete out.rawOutput;
   else if (out.rawOutput.length > 20000) out.rawOutput = out.rawOutput.slice(0, 20000) + "\n…";
   if (Array.isArray(out.content)) {
-    out.content = await Promise.all(out.content.map(async (c) => {
+    out.content = await Promise.all(out.content.map(async (c: AgentToolContent) => {
       if (c.type === "content") return { ...c, content: await transformBlock(c.content) };
       if (c.type === "diff") {
         const patch = createTwoFilesPatch(c.path, c.path, c.oldText ?? "", c.newText ?? "", "", "", { context: 3 });
         const lines = patch.split("\n").slice(2);
         // Counted before clipping. The first two lines are the ---/+++ file header.
-        const count = (sign) => lines.slice(2).filter((l) => l[0] === sign).length;
+        const count = (sign: string) => lines.slice(2).filter((l) => l[0] === sign).length;
         const clipped = lines.length > 1500 ? [...lines.slice(0, 1500), `… ${lines.length - 1500} more lines`] : lines;
         return { type: "diff", path: c.path, isNew: c.oldText == null, added: count("+"), removed: count("-"), unified: clipped.join("\n") };
       }
       return c;
     }));
   }
-  return out;
+  return out as T;
 }
 
-function onUpdate(update) {
+function onUpdate(update: SessionUpdate) {
   if (update.sessionUpdate === "usage_update") return emit({ t: "usage", update });
   if (update.sessionUpdate === "current_mode_update") mode = update.currentModeId;
   if (update.sessionUpdate === "available_commands_update") {
@@ -356,29 +373,29 @@ function onUpdate(update) {
   emit({ t: "update", update });
 }
 
-async function transformUpdate(u) {
-  if (u.content && !Array.isArray(u.content)) return { ...u, content: await transformBlock(u.content) };
-  if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") return transformToolCall(u);
-  return u;
+async function transformUpdate(u: RawUpdate): Promise<SessionUpdate> {
+  if (u.content && !Array.isArray(u.content)) return { ...u, content: await transformBlock(u.content) } as SessionUpdate;
+  if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") return transformToolCall<ToolCallUpdate>(u);
+  return u as SessionUpdate;
 }
 
 // --- session lifecycle -----------------------------------------------------------
 
-let sessionId = null;
+let sessionId: string | null = null;
 let working = 0;
-let mode = null;
+let mode: string | null = null;
 
-const CLEAR_COMMAND = { name: "clear", description: "Start a new session with empty context; this one stays in Sessions", input: null, kind: "claude" };
+const CLEAR_COMMAND: Command = { name: "clear", description: "Start a new session with empty context; this one stays in Sessions", input: null, kind: "claude" };
 let ownClear = false;
-let clearing = null; // while a /clear is under way: a promise that endClear settles, for what waits for it
-let clearEnded = null; // settles it
-const early = []; // the new session's updates from before the switch to it
-const closed = new Set(); // sessions left by /clear: late updates are dropped
+let clearing: Promise<void> | null = null; // while a /clear is under way: a promise that endClear settles, for what waits for it
+let clearEnded: (() => void) | null = null; // settles it
+const early: SessionUpdate[] = []; // the new session's updates from before the switch to it
+const closed = new Set<string | null | undefined>(); // sessions left by /clear: late updates are dropped
 let renewals = 0; // sessions that took over without a /clear of the bridge's
 // /clear, and what the agent says is another name for it.
-const isClear = (text) => (!ownClear && /^\/clear\s*$/.test(text ?? "")) || !!agent.clears?.(text ?? "");
+const isClear = (text: string) => (!ownClear && /^\/clear\s*$/.test(text ?? "")) || !!agent.clears?.(text ?? "");
 
-let starting = null; // the start under way
+let starting: Promise<void> | null = null; // the start under way
 let startAgain = false; // the last start failed, and the agent says that it can start again
 let saving = 0; // messages whose pictures are being saved, their row not shown yet: no /clear starts meanwhile
 
@@ -409,7 +426,7 @@ function startSession() {
 // The bridge stays, and with it the hc address and the sub-agents. The old
 // session's transcript is kept, so the pane's Sessions list can resume it.
 // The switch to the new session is the agent's session message (see onAgent).
-async function clear(text) {
+async function clear(text: string) {
   const old = sessionId;
   unsaid = null; // of what was before it
   working++;
@@ -418,16 +435,16 @@ async function clear(text) {
   try {
     await agent.clear({ mode: () => mode, text });
   } catch (e) {
-    log("/clear failed", e.message);
-    if (e.again) unsent();
-    const said = `Could not clear the session: ${e.message}`;
+    log("/clear failed", (e as Error).message);
+    if ((e as Failure).again) unsent();
+    const said = `Could not clear the session: ${(e as Error).message}`;
     emit({ t: "error", text: said });
-    if (e.failed) unsaid = said; // hc's error too
+    if ((e as Failure).failed) unsaid = said; // hc's error too
     endClear(old);
   }
 }
 
-function endClear(old) {
+function endClear(old: string | null) {
   // Taken first: drain() below can start a queued /clear, which makes a gate of its own.
   const release = clearEnded;
   clearEnded = null;
@@ -448,7 +465,7 @@ function endClear(old) {
 const BUSY = "Claude is working. Stop the turn (or let it finish), then /clear.";
 const NOT_STARTED = "Claude has not started, so there is nothing to clear. Send a message to start it.";
 
-async function prompt(msg, { queued = false } = {}) {
+async function prompt(msg: Queued, { queued = false } = {}): Promise<void> {
   // Asked anew after a wait, which can bring another session's commands.
   const clears = () => isClear(msg.text) && !msg.images?.length;
   // A view's message that can't be shown yet: a start is to be tried again, or the agent is on its way to a new
@@ -471,21 +488,20 @@ async function prompt(msg, { queued = false } = {}) {
     clearing = new Promise((resolve) => (clearEnded = resolve));
     return clear(msg.text);
   }
-  /** @type {import("./agent.mjs").PromptBlock[]} */
-  const blocks = [];
-  const shown = [];
+  const blocks: PromptBlock[] = [];
+  const shown: User["images"] = [];
   saving++;
   try {
     for (const p of msg.images ?? []) {
       try {
-        const data = typeof p === "string" ? await readFile(p) : Buffer.from(p.data, "base64"); // from relay.mjs: the file is on its machine
+        const data = typeof p === "string" ? await readFile(p) : Buffer.from(p.data, "base64"); // from relay.ts: the file is on its machine
         const a = await assets.save(data, p.name ?? p);
-        const mimeType = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[a.path.split(".").pop()];
+        const mimeType = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[a.path.split(".").pop() as "png" | "jpg" | "gif" | "webp"];
         if (!mimeType) throw new Error("only PNG, JPEG, GIF and WebP can be sent");
         blocks.push({ type: "image", mimeType, data: data.toString("base64") });
         shown.push(a);
       } catch (e) {
-        emit({ t: "notice", text: `Could not attach ${p.name ?? p}: ${e.message}` });
+        emit({ t: "notice", text: `Could not attach ${p.name ?? p}: ${(e as Error).message}` });
       }
     }
   } finally {
@@ -500,7 +516,7 @@ async function prompt(msg, { queued = false } = {}) {
   report();
   const started = Date.now();
   const at = renewals;
-  let failed = null;
+  let failed: string | null = null;
   try {
     // A Stop came while it waited in the queue: shown, not sent.
     const r = msg.stopped ? { stopReason: "cancelled" } : await agent.prompt(blocks);
@@ -509,11 +525,11 @@ async function prompt(msg, { queued = false } = {}) {
     // Of a turn that started a new conversation the views have nothing left to end.
     if (renewals === at) emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
   } catch (e) {
-    failed = e.message;
-    if (e.again) unsent(); // before the text: what waited is shown above it
+    failed = (e as Error).message;
+    if ((e as Failure).again) unsent(); // before the text: what waited is shown above it
     // One Error for several messages is shown once.
-    if (!(e.once && e.shown)) emit({ t: "error", text: e.message });
-    e.shown = true;
+    if (!((e as Failure).once && (e as Failure).shown)) emit({ t: "error", text: (e as Error).message });
+    (e as Failure).shown = true;
   } finally {
     working--;
     emit({ t: "working", working: busy() });
@@ -546,7 +562,7 @@ function cancel() {
   settle(); // typed text may have waited for a request that no turn's end follows
 }
 
-async function onClientMessage(ws, msg) {
+async function onClientMessage(ws: ViewSocket, msg: FromView) {
   // Meant for the session the person will be in.
   if (clearing && (msg.t === "mode" || msg.t === "config")) await clearing;
   switch (msg.t) {
@@ -578,7 +594,7 @@ async function onClientMessage(ws, msg) {
         mode = (await agent.setMode(msg.modeId)) ?? msg.modeId;
         emit({ t: "update", update: { sessionUpdate: "current_mode_update", currentModeId: mode } });
       } catch (e) {
-        emit({ t: "notice", text: `Could not switch mode: ${e.message}` });
+        emit({ t: "notice", text: `Could not switch mode: ${(e as Error).message}` });
       }
       return;
     // A session config option: model, effort (thought_level), Fast mode, …
@@ -590,15 +606,15 @@ async function onClientMessage(ws, msg) {
         const options = await agent.setConfig(msg.configId, msg.value);
         if (Array.isArray(options)) emit({ t: "update", update: { sessionUpdate: "config_option_update", configOptions: options } });
       } catch (e) {
-        emit({ t: "notice", text: `Could not change ${msg.configId}: ${e.message}` });
+        emit({ t: "notice", text: `Could not change ${msg.configId}: ${(e as Error).message}` });
       }
       return;
     case "render": {
       try {
         const a = msg.kind === "mermaid" ? await assets.mermaid(msg.src, msg.colors) : await assets.file(msg.src);
-        ws.send(JSON.stringify({ t: "asset", key: msg.key, ...a }));
+        ws.send(JSON.stringify({ t: "asset", key: msg.key, ...a } satisfies Asset));
       } catch (e) {
-        ws.send(JSON.stringify({ t: "asset", key: msg.key, error: String(e.message ?? e) }));
+        ws.send(JSON.stringify({ t: "asset", key: msg.key, error: String((e as Error).message ?? e) } satisfies Asset));
       }
       return;
     }
@@ -611,11 +627,11 @@ async function onClientMessage(ws, msg) {
 
 const token = randomBytes(18).toString("base64url");
 const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, maxPayload: 32 * 1024 * 1024 });
-let idleTimer = null;
-let closeTimer = null;
-const armIdle = () => {
-  clearTimeout(idleTimer);
-  clearTimeout(closeTimer);
+let idleTimer: NodeJS.Timeout | null = null;
+let closeTimer: NodeJS.Timeout | null = null;
+const armIdle = (): void => {
+  clearTimeout(idleTimer!);
+  clearTimeout(closeTimer!);
   if (clients.size === 0) idleTimer = setTimeout(async () => {
     // Never walk away from a running turn, an unanswered permission prompt,
     // or subagents (hc ends a terminal's children with it).
@@ -626,9 +642,9 @@ const armIdle = () => {
   }, IDLE_MS);
 };
 
-const hello = () => JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working: busy(), terminal: term ? HC_ID : null });
+const hello = () => JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working: busy(), terminal: term ? HC_ID : null } satisfies Hello);
 
-wss.on("connection", (ws, req) => {
+wss.on("connection", (ws: ViewSocket, req) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (url.searchParams.get("token") !== token) { ws.close(1008, "bad token"); return; }
   // The same pane again: Herdr reloaded the mod, which stops the old build but
@@ -646,7 +662,7 @@ wss.on("connection", (ws, req) => {
   armIdle();
   ws.send(hello());
   ws.on("message", (data) => {
-    let msg;
+    let msg: FromView;
     try { msg = JSON.parse(String(data)); } catch { return; }
     onClientMessage(ws, msg).catch((e) => log("client message failed", e));
   });
@@ -672,7 +688,7 @@ wss.on("connection", (ws, req) => {
 });
 
 wss.on("listening", async () => {
-  const { port } = wss.address();
+  const { port } = wss.address() as AddressInfo;
   const tmp = `${INFO}.${process.pid}.tmp`;
   await writeFile(tmp, JSON.stringify({ port, token, pid: process.pid, cwd: CWD, appHome: APP_HOME }));
   await rename(tmp, INFO);
@@ -687,7 +703,7 @@ wss.on("listening", async () => {
 });
 
 let stopping = false;
-async function shutdown(code) {
+async function shutdown(code: number) {
   if (stopping) return;
   stopping = true;
   term?.stop();
