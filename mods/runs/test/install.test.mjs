@@ -122,7 +122,7 @@ test("install: a build that can't be made ends it with the reason, and every lin
   const made = await links(w), dist = await tree(join(w.repo, "dist"));
   await writeFile(join(w.repo, "mods/issues/views/plain.ts"), (await readFile(join(w.repo, "mods/issues/views/plain.ts"), "utf8")) + "\nconst = ;\n");
   // A change that would build, in a mod that sorts before the broken one: none of it is published.
-  await writeFile(join(w.repo, "mods/acp-view/main.js"), (await readFile(join(w.repo, "mods/acp-view/main.js"), "utf8")) + "\nglobalThis.x = 1;\n");
+  await writeFile(join(w.repo, "mods/acp-view/main.ts"), (await readFile(join(w.repo, "mods/acp-view/main.ts"), "utf8")) + "\nglobalThis.x = 1;\n");
   await rm(join(w.app, "mods/runs")); // a link install.sh would make again, were the build good
   const gap = await links(w);
   const broken = w.run();

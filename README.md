@@ -102,8 +102,8 @@ git pull && ./install.sh
 ```
 
 A pull alone no longer updates the mods: Herdr runs `dist/`, which `install.sh` (or `./watch.sh`) builds, and a new mod
-is only linked by `install.sh`. (A machine whose links still lead to `mods/` keeps running those files, so a pull updates
-them until `./install.sh` moves the links.) As after any change to a mod, new panes and tabs load the new build; open ones
+is only linked by `install.sh`. (On a machine whose links still lead to `mods/`, most mods don't load, as a TypeScript mod has no `main.js`
+there and most clones import from `shared/`, until `./install.sh` has moved the links.) As after any change to a mod, new panes and tabs load the new build; open ones
 need a restart, or `touch -h` on the mod's link (see Edit). When the Factory's or New space's mod isn't linked, their
 buttons say so and offer to run `install.sh`, after naming what it would replace; they find Node.js through your login
 shell if Herdr's own `PATH` has none. `./install.sh --dry-run` prints that without changing anything: no packages, no

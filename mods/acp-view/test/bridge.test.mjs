@@ -1,5 +1,5 @@
-// The real bridge.mjs (a copy, see world.mjs) behind a fake agent in place of acp-agent.mjs: what the bridge does with the
-// interface of agent.mjs, with a ws client as the view. The fake (fake-agent.mjs) tells the test each call it gets, with its
+// The real bridge.ts (a copy, see world.mjs) behind a fake agent in place of acp-agent.ts: what the bridge does with the
+// interface of agent.ts, with a ws client as the view. The fake (fake-agent.mjs) tells the test each call it gets, with its
 // arguments, and does what the test says: emit an event, settle a call. What the view gets is checked frame by frame; what
 // the agent got is checked as the list of its calls. The wire of the real agent is in wire.test.mjs, its requests in
 // acp-agent.test.mjs.
@@ -82,7 +82,7 @@ function scene(name, opts, body) {
     const ctl = await control();
     let w;
     try {
-      w = await makeWorld({ ...opts, replace: { "acp-agent.mjs": FAKE }, env: { FAKE_AGENT_PORT: String(ctl.port) } });
+      w = await makeWorld({ ...opts, replace: { "acp-agent.ts": FAKE }, env: { FAKE_AGENT_PORT: String(ctl.port) } });
       await body(w, ctl);
       assert.ok(!w.claudeStarted(), "the stub of the real Claude was started");
     } catch (e) {

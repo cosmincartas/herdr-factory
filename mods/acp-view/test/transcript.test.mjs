@@ -1,15 +1,9 @@
 // node --test mods/acp-view/test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-
-// Herdr loads these as modules without a package.json; import them the same way.
-const url = async (name, swap = (s) => s) =>
-  "data:text/javascript," + encodeURIComponent(swap(await readFile(new URL("../" + name, import.meta.url), "utf8")));
-const questions = await url("questions.js");
-const { Transcript } = await import(await url("transcript.js", (s) => s.replace('"./questions.js"', () => JSON.stringify(questions))));
-const { rows, gapBefore, groupTitle, diffStat, duration, turnTokens } = await import(await url("groups.js"));
-const { segments, fence, diffRanges, editorLanguage } = await import(await url("segments.js"));
+import { Transcript } from "../logic/transcript.ts";
+import { rows, gapBefore, groupTitle, diffStat, duration, turnTokens } from "../logic/groups.ts";
+import { segments, fence, diffRanges, editorLanguage } from "../logic/segments.ts";
 
 const update = (u) => ({ t: "update", update: u });
 const call = (toolCallId, kind, rest = {}, parent) => update({

@@ -2,7 +2,7 @@
 // What is expected here is what the adapter shows for the same tool call (acceptance criterion A4).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { finalChange, markdownEscape, planEntries, toolCard, toolResult } from "../bridge/sdk-tools.mjs";
+import { finalChange, markdownEscape, planEntries, toolCard, toolResult } from "../bridge/sdk-tools.ts";
 
 const cwd = "/w/project";
 const text = (t) => ({ type: "content", content: { type: "text", text: t } });

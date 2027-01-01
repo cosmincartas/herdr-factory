@@ -451,12 +451,12 @@ test("with the right packages, a take-over that a live start holds up is not wai
   assert.ok((await t.sleeps()).length <= 1, "no polling: " + (await t.sleeps()).length + " sleeps");
 });
 
-// The SDK agent's Claude has no path of the bridge in its command line: packages-hold.mjs names the folder instead.
+// The SDK agent's Claude has no path of the bridge in its command line: packages-hold.ts names the folder instead.
 test("a sweep keeps the folder that a running bridge holds, and removes it once the bridge let it go", async () => {
   const t = await setup();
   await t.run();
-  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.mjs", import.meta.url)), join(t.bridge, "packages-hold.mjs"));
-  const { holdPackages } = await import(join(t.bridge, "packages-hold.mjs"));
+  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.ts", import.meta.url)), join(t.bridge, "packages-hold.ts"));
+  const { holdPackages } = await import(join(t.bridge, "packages-hold.ts"));
   const held = (await t.folders())[0];
   const release = holdPackages({ log: (...parts) => assert.fail(parts.join(" ")) });
   try {
@@ -474,8 +474,8 @@ test("a sweep keeps the folder that a running bridge holds, and removes it once 
 test("an install while a bridge loads removes neither the folder from before the load nor the one after it", async () => {
   const t = await setup();
   await t.run();
-  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.mjs", import.meta.url)), join(t.bridge, "packages-hold.mjs"));
-  const { loadHeld } = await import(join(t.bridge, "packages-hold.mjs"));
+  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.ts", import.meta.url)), join(t.bridge, "packages-hold.ts"));
+  const { loadHeld } = await import(join(t.bridge, "packages-hold.ts"));
   const [first] = await t.folders();
   let second;
   const { loaded, release } = await loadHeld(async () => {
@@ -500,8 +500,8 @@ test("an install while a bridge loads removes neither the folder from before the
 test("nothing is started where node_modules is not a link of packages.sh", async () => {
   const t = await setup();
   await mkdir(join(t.bridge, "node_modules"));
-  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.mjs", import.meta.url)), join(t.bridge, "packages-hold.mjs"));
-  const { holdPackages } = await import(join(t.bridge, "packages-hold.mjs"));
+  await copyFile(fileURLToPath(new URL("../bridge/packages-hold.ts", import.meta.url)), join(t.bridge, "packages-hold.ts"));
+  const { holdPackages } = await import(join(t.bridge, "packages-hold.ts"));
   holdPackages({ log() {} })();
   assert.ok(!execFileSync("ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8" }).includes(t.bridge + "/node_modules/"));
 });

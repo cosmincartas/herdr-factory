@@ -2,7 +2,7 @@
 // session-*.js files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_UNAVAILABLE_NOTICE, availableModes, commands, configOptions, currentEffort, currentModel, customAgents, effortAfterSwitch, effortOption, fastMode, fastModeChange, flagSettings, modeForModel, modelRows, rewritePrompt, ultracodeState } from "../bridge/sdk-session.mjs";
+import { AUTO_UNAVAILABLE_NOTICE, availableModes, commands, configOptions, currentEffort, currentModel, customAgents, effortAfterSwitch, effortOption, fastMode, fastModeChange, flagSettings, modeForModel, modelRows, rewritePrompt, ultracodeState } from "../bridge/sdk-session.ts";
 
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const MODELS = [

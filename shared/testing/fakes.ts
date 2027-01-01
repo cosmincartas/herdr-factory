@@ -55,7 +55,7 @@ export function resetHost(more?: Record<string, any>) {
   routes.length = 0;
   delete world[Symbol.for("herdr-factory.runs.v1")];
   const saved = new Map<string, string>();
-  world.localStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: unknown) => { saved.set(k, String(v)); } };
+  world.localStorage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: unknown) => { saved.set(k, String(v)); }, removeItem: (k: string) => { saved.delete(k); } };
   Object.assign(host, {
     appHome: () => "/app", home: () => "/home/me", checking: () => false, props: () => ({}), spaces: () => [], panes: () => [], terminals: () => [],
     theme: () => new Proxy({}, { get: (_t: object, k) => `<${String(k)}>` }), settings: () => ({ zoom: 1 }), layoutOptions: () => ({}), nextCommand: () => new Promise(() => {}),
@@ -89,9 +89,10 @@ export function constructed(draw: () => unknown) {
   return built;
 }
 const make = (names: string[]) => names.map((n) => `export const ${n} = (...a) => globalThis.fakeElement("${n}", ...a);`).join("\n");
+const SOCKET = 'export const WebSocket = { connect: (...a) => globalThis.fakeCall("connect", a) };';
 const KIT = make(["div", "svg", "image"]) + "\nexport class View {}";
 const BASE = make(["h_flex", "v_flex"]) + `
-export const TextView = { markdown: (...a) => globalThis.fakeElement("markdown", ...a) };
+export const TextView = { markdown: (...a) => globalThis.fakeElement("markdown", ...a), html: (...a) => globalThis.fakeElement("html", ...a) };
 export const Button = { new: (id) => globalThis.fakeElement("button").id(id) };
 export const Switch = { new: (id) => globalThis.fakeElement("switch").id(id) };
 export const Scrollbar = { horizontal: () => globalThis.fakeElement("scrollbar"), vertical: () => globalThis.fakeElement("scrollbar") };
@@ -99,6 +100,8 @@ export const Popover = { new: (id) => globalThis.fakeElement("popover").id(id) }
 export const Input = { new: (state) => globalThis.fakeElement("input", state) };
 export const Textarea = { new: (state) => globalThis.fakeElement("input", state) };
 export const TextareaState = { new: (options) => InputState.new(options) };
+export const Editor = Textarea;
+export const EditorState = TextareaState;
 // A handler gets \`(event, cx)\`: \`host.inputCx\`, else a cx of its own. \`set_value\` tells "change" unless \`host.quietSet\`.
 export const InputState = { new: ({ value = "" } = {}) => {
   const on = {};
@@ -108,6 +111,7 @@ export const InputState = { new: ({ value = "" } = {}) => {
     set_value(v) { value = v; if (!globalThis.fakeHost.quietSet) state.tell("change"); },
     set_masked(masked) { this.masked = masked; },
     set_selected_range(range) { state.selected = range; },
+    set_auto_grow() {}, set_marks() {}, release() {},
     on: (event, f) => { (on[event] ??= []).push(f); },
     tell(event, e = {}, cx = globalThis.fakeHost.inputCx ?? globalThis.fakeInputCx) { for (const f of on[event] ?? []) f(e, cx); },
     focus() { state.focused = true; state.tell("focus"); },
@@ -130,7 +134,7 @@ export const v_virtual_list = (...a) => globalThis.fakeElement("vlist", ...a);
 export class VirtualListScrollHandle extends ScrollHandle {
   static new() { const handle = new this(); handle.calls.push(["new"]); return handle; }
 }`;
-registerHooks({ resolve: (name, context, next) => (name === "herdr" ? js(HERDR) : name === "gpui-kit" ? js(KIT) : name === "gpui-base" ? js(BASE) : next(name, context)) });
+registerHooks({ resolve: (name, context, next) => (name === "herdr" ? js(HERDR) : name === "gpui-kit" ? js(KIT) : name === "gpui-base" ? js(BASE) : name === "websocket" ? js(SOCKET) : next(name, context)) });
 
 world.fakeInputCx = { notify() {}, stop_propagation() {}, spawn: (body: (cx: any) => unknown) => { Promise.resolve().then(() => body(world.fakeInputCx)); }, timer: { after: (_ms: number, f: unknown) => { world.fakeInputCx.later = f; } } };
 

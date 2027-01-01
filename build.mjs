@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds mods/<name>/ into dist/mods/<name>/: main and link (.js or .ts) bundled by Rolldown into main.js and link.js,
-// each helper/*.ts written as .mjs without its types, everything else a mod needs copied.
+// each bridge/*.ts and helper/*.ts written as .mjs without its types, everything else a mod needs copied.
 //   node build.mjs [name…]   every mod, or the named ones. Prints "built <name>" for each mod whose files changed.
 // Everything is planned in memory first, so an error in one mod changes nothing. Then each changed file is written
 // beside its place and renamed over it, so what runs never sees half a file. dist/manifest.json lists what the last
@@ -22,7 +22,7 @@ const SKIP = /^test\/|(^|\/)(\.[^/]*|README\.md|jsconfig\.json|gpui-kit\.d\.ts|[
 const STAGED = /^\..*\.tmp$/;
 // A .ts file is only copied from these folders, which other programs run. Anywhere else it is source of the bundle.
 const RUNS_AS_IS = /^(bin|bridge|helper|hooks)\//;
-const TYPED_HELPER = /^helper\/.+\.ts$/;
+const TYPED_HELPER = /^(bridge|helper)\/.+\.ts$/;
 
 // Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
 const missing = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
@@ -51,13 +51,14 @@ const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
 } };
 
 /**
- * A helper as any Node runs it: without its types, its imports of the .ts files of its mod's helper/ by their .mjs names. One file
- * stays one file, never bundled: each runs its main when it is the file that was started.
+ * A helper (or a file of bridge/) as any Node runs it: without its types, its imports of the .ts files of its folder by their
+ * .mjs names. One file stays one file, never bundled: each runs its main when it is the file that was started.
  * amaro is what Node strips types with, which Node 22.12 can't yet: each type becomes blanks, so comments and lines
  * stay as they are. (Rolldown's transform writes the code anew and loses comments.)
  */
-function stripped(path, helpers) {
-  const refused = (what) => new Error(shown + " imports " + what + ": at runtime a helper may import only the .ts files of its own helper/ folder, by a relative path (import type is fine)");
+function stripped(dir, path, helpers) {
+  const folder = relative(dir, path).split("/")[0]; // helper or bridge
+  const refused = (what) => new Error(shown + " imports " + what + ": at runtime a " + folder + " file may import only the .ts files of its own " + folder + "/ folder, by a relative path (import type is fine)");
   const shown = relative(root, path);
   let code;
   // It throws plain objects, without the file's name.
@@ -76,7 +77,7 @@ function stripped(path, helpers) {
     // From the file's own folder, so the path means the same in dist/. An absolute one wouldn't.
     const to = /^\.\.?\//.test(from) && join(dirname(path), from);
     // Put together at runtime, by a quote inside (strings added together) or an interpolation, it can lead anywhere.
-    if (!to || from.includes(quote) || (quote === "`" && from.includes("${")) || !helpers.has(to)) throw refused(from);
+    if (!to || from.includes(quote) || (quote === "`" && from.includes("${")) || !helpers.has(to) || !to.startsWith(join(dir, folder) + "/")) throw refused(from);
     out = out.slice(0, start + 1) + from.slice(0, -3) + ".mjs" + out.slice(end - 1);
   }
   return Buffer.from(out);
@@ -112,7 +113,7 @@ async function plan(name) {
     } finally { await bundle.close(); }
   }
   const found = [...walk(dir)];
-  // The .ts files that are written as helpers: a helper may import these, and no other.
+  // The .ts files that are written without their types: a helper or a file of bridge/ may import these, and no other.
   const helpers = new Set(found.filter((rel) => TYPED_HELPER.test(rel) && !SKIP.test(rel)).map((rel) => join(dir, rel)).filter((path) => !bundled.has(path)));
   for (const rel of found) {
     const path = join(dir, rel);
@@ -120,7 +121,7 @@ async function plan(name) {
     if (rel.endsWith(".ts") && !RUNS_AS_IS.test(rel)) continue; // also one that is only imported for its types
     const typed = TYPED_HELPER.test(rel), to = typed ? rel.slice(0, -3) + ".mjs" : rel;
     if (files.has(to)) throw new Error(name + ": " + to + " is both built and copied");
-    files.set(to, { data: typed ? stripped(path, helpers) : readFileSync(path), mode: statSync(path).mode & 0o777 });
+    files.set(to, { data: typed ? stripped(dir, path, helpers) : readFileSync(path), mode: statSync(path).mode & 0o777 });
   }
   return files;
 }

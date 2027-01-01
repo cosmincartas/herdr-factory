@@ -1,22 +1,22 @@
 // A world for the bridge tests: an isolated copy of bridge/, a fake agent behind it, and a view client.
 //
 //   makeWorld({ replace, args, pty, hc, ... })
-//     1. makes a new folder: a copy of the bridge's source files (by name: bridge/*.mjs and package.json, never
-//        node_modules or .packages), a node_modules folder of its own with links to the safe packages (ws, diff,
+//     1. makes a new folder: a copy of the bridge's source files (by name: bridge/*.ts and package.json, never
+//        node_modules or .packages; with ACP_VIEW_BRIDGE set to a built bridge/, its *.mjs, see built.test.mjs), a node_modules folder of its own with links to the safe packages (ws, diff,
 //        beautiful-mermaid, @resvg/resvg-js) and a fake of the adapter's package and of the SDK's (fake-sdk.mjs). With
 //        realAdapter, the adapter is a copy of the installed one instead, on the fake SDK;
 //     2. replaces what `replace` says (paths in the copy of bridge/: a file to take, or { text });
-//     3. checks the copy before anything starts: the adapter, the SDK and acp-agent.mjs (when there is one) resolve
+//     3. checks the copy before anything starts: the adapter, the SDK and acp-agent.ts (when there is one) resolve
 //        inside the copy, to the fakes or the replacements, and a link goes only to a safe package;
-//     4. starts the copy's bridge.mjs as a process, with an explicit environment: a temporary HOME and HERDR_APP_HOME, a
+//     4. starts the copy's bridge.ts as a process, with an explicit environment: a temporary HOME and HERDR_APP_HOME, a
 //        small PATH, a CLAUDE_CODE_EXECUTABLE that fails, no HC_*, no credentials, no NODE_OPTIONS;
 //     5. gives a view client, the control of the fakes, and ends and removes it all (also what failed).
 //
 // factory is what the temporary HOME's factory.json holds (an object, or its text); sdkAnswers is in fake-sdk.mjs.
 //
 // Nothing here starts the real Claude (with realAdapter the adapter runs the stub), hc or Herdr, and nothing here is shipped: the checkout's
-// files are only read. bridge.test.mjs puts a fake agent in place of acp-agent.mjs (replace: { "acp-agent.mjs": ... });
-// acp-agent.test.mjs puts a driver in place of bridge.mjs; the fake packages are in every copy, to fail closed.
+// files are only read. bridge.test.mjs puts a fake agent in place of acp-agent.ts (replace: { "acp-agent.ts": ... });
+// acp-agent.test.mjs puts a driver in place of bridge.ts; the fake packages are in every copy, to fail closed.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -30,9 +30,12 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const BRIDGE = join(HERE, "../bridge");
+// What a world copies and runs: the sources, or a built bridge/ (built.test.mjs). The packages are always the checkout's.
+const RUN = process.env.ACP_VIEW_BRIDGE ?? BRIDGE;
+const EXT = existsSync(join(RUN, "bridge.ts")) ? ".ts" : ".mjs";
 export const FAKE_ADAPTER = join(HERE, "fake-adapter.js");
 const FAKE_SDK = join(HERE, "fake-sdk.mjs");
-/** The methods of an agent (agent.mjs): both return exactly these. */
+/** The methods of an agent (agent.ts): both return exactly these. */
 export const AGENT_METHODS = ["start", "clear", "prompt", "stop", "permit", "answer", "setMode", "setConfig", "close"];
 /** The methods only an agent that needs them has. */
 export const OPTIONAL_METHODS = ["ownTurn", "clears", "switching", "workToCome"];
@@ -43,7 +46,7 @@ export const LIMIT = 20000;
 const SAFE = ["ws", "diff", "beautiful-mermaid", "@resvg/resvg-js"];
 const ADAPTER = "@agentclientprotocol/claude-agent-acp", SDK = "@anthropic-ai/claude-agent-sdk";
 
-const { WebSocket } = createRequire(join(BRIDGE, "bridge.mjs"))("ws");
+const { WebSocket } = createRequire(join(BRIDGE, "bridge.ts"))("ws");
 
 /** Waits for ready() to give something; it is asked again at each step, up to LIMIT. For a file that appears, or a process that ends. */
 export async function until(ready, what = "something") {
@@ -173,7 +176,7 @@ class SdkSide {
       check();
     }), what + " of the fake SDK").finally(() => this.waiting.delete(check));
   }
-  /** What the lookup of commands.mjs was opened with, when it is (or a failure at LIMIT). */
+  /** What the lookup of commands.ts was opened with, when it is (or a failure at LIMIT). */
   get opened() { return withLimit(this.whenOpened, "call of query() of the fake SDK"); }
   query(nth = 1) { return this.when(() => this.queries[nth - 1], "session query " + nth); }
   called(method, nth = 1) { return this.when(() => this.calls.filter((m) => m.called === method)[nth - 1], "call " + nth + " of " + method); }
@@ -222,11 +225,11 @@ class SdkSide {
   answer(method, value) { return this.set(method, { value }); }
   fail(method, message) { return this.set(method, { error: message }); }
   hold(method) { return this.set(method, { hold: true }); }
-  /** The answer of supportedCommands(), once commands.mjs has asked. */
+  /** The answer of supportedCommands(), once commands.ts has asked. */
   async release(commands) { await this.opened; await this.answer("supportedCommands", commands); }
 }
 
-/** A view: what link.js is to the bridge. */
+/** A view: what link.ts is to the bridge. */
 class View {
   constructor(ws, id) {
     this.id = id;
@@ -280,6 +283,15 @@ class View {
 
 const shell = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
+/** { text } for makeWorld's replace: bridge/<name> with `from` (a string or a RegExp), which it must have exactly once, replaced by `to`. */
+export async function patched(name, from, to) {
+  const source = await readFile(join(BRIDGE, name), "utf8");
+  const found = typeof from === "string" ? source.split(from).length - 1
+    : [...source.matchAll(new RegExp(from, from.flags.includes("g") ? from.flags : from.flags + "g"))].length;
+  assert.equal(found, 1, name + " has " + from + " " + found + " times");
+  return { text: source.replace(from, typeof to === "function" ? to : () => to) };
+}
+
 /** What the checkout's own bridge/ has to be, to be copied. */
 async function realModules() {
   const dir = join(BRIDGE, "node_modules");
@@ -295,8 +307,8 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
     for (const d of [w.bridgeDir, w.cwd, w.appHome, w.home, join(root, "bin"), join(root, "tmp")]) await mkdir(d, { recursive: true });
 
     // 1. The source files, by name.
-    for (const name of (await readdir(BRIDGE, { withFileTypes: true })).filter((e) => e.isFile() && (e.name.endsWith(".mjs") || e.name === "package.json")).map((e) => e.name)) {
-      await writeFile(join(w.bridgeDir, name), await readFile(join(BRIDGE, name)));
+    for (const name of (await readdir(RUN, { withFileTypes: true })).filter((e) => e.isFile() && (e.name.endsWith(EXT) || e.name === "package.json")).map((e) => e.name)) {
+      await writeFile(join(w.bridgeDir, name), await readFile(join(RUN, name)));
     }
     // 2. Its node_modules: links to the safe packages, and the two fakes (or the adapter itself).
     const modules = await realModules(), mine = join(w.bridgeDir, "node_modules");
@@ -349,7 +361,7 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
     const environment = { HOME: w.home, HERDR_APP_HOME: w.appHome, XDG_CONFIG_HOME: join(w.home, ".config"), XDG_STATE_HOME: join(w.home, ".state"), TMPDIR: join(root, "tmp"),
       PATH: join(root, "bin"), SHELL: "/bin/sh", LANG: "C.UTF-8", TERM: "xterm", CLAUDE_CODE_EXECUTABLE: stub,
       FAKE_ADAPTER_PORT: String(server.address().port), FAKE_ADAPTER_LOG: join(root, "adapter.log"), ...(hc ? { HC_TERMINAL_ID: "term-1" } : {}), ...env };
-    const argv = [join(w.bridgeDir, "bridge.mjs"), ...(defaultArgs ? ["--cwd", w.cwd, "--app-home", w.appHome, "--info", w.info, "--log", w.log] : []), ...args];
+    const argv = [join(w.bridgeDir, "bridge" + EXT), ...(defaultArgs ? ["--cwd", w.cwd, "--app-home", w.appHome, "--info", w.info, "--log", w.log] : []), ...args];
     if (pty) {
       // The bridge on a terminal of its own (script makes it); what it writes there is read here, never forwarded.
       const script = ["/usr/bin/script", "/usr/sbin/script", "/bin/script"].find((p) => existsSync(p));
@@ -375,7 +387,7 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
 
 function helpers(w) {
   return {
-    /** A view, connected like link.js does. → once the socket is open. */
+    /** A view, connected like link.ts does. → once the socket is open. */
     async view(id = "v1") {
       const ws = new WebSocket("ws://127.0.0.1:" + w.bridgeInfo.port + "/?token=" + w.bridgeInfo.token + "&view=" + id);
       const v = new View(ws, id);
@@ -427,8 +439,8 @@ async function check(w, modules, replaced, linked, realAdapter) {
     const deps = Object.keys(JSON.parse(await readFile(join(p, "package.json"), "utf8")).dependencies ?? {});
     assert.ok(!deps.includes(ADAPTER) && !deps.includes(SDK), p + " needs the adapter or the SDK");
   }
-  // What the copy's bridge.mjs resolves.
-  const require = createRequire(join(w.bridgeDir, "bridge.mjs"));
+  // What the copy's bridge.ts resolves.
+  const require = createRequire(join(w.bridgeDir, "bridge" + EXT));
   const adapterJson = require.resolve(ADAPTER + "/package.json");
   assert.ok(inside(adapterJson), "the adapter resolves outside the copy: " + adapterJson);
   const index = join(dirname(adapterJson), "dist/index.js");
@@ -436,14 +448,15 @@ async function check(w, modules, replaced, linked, realAdapter) {
   else assert.match(await readFile(index, "utf8"), /^\/\/ FAKE-CLAUDE-AGENT-ACP/, "not the fake adapter: " + index);
   assert.ok(inside(index));
   // The bridge's files all lie in one folder; the adapter resolves from its own.
-  for (const [what, fromHere] of [[SDK, join(w.bridgeDir, "commands.mjs")], ...(realAdapter ? [[SDK, index]] : [])]) {
+  for (const [what, fromHere] of [[SDK, join(w.bridgeDir, "commands" + EXT)], ...(realAdapter ? [[SDK, index]] : [])]) {
     const found = createRequire(fromHere).resolve(what);
     assert.ok(inside(found), "the SDK resolves outside the copy: " + found);
     assert.match(await readFile(found, "utf8"), /^\/\/ FAKE-CLAUDE-AGENT-SDK/, "not the fake SDK: " + found);
   }
-  if (existsSync(join(w.bridgeDir, "acp-agent.mjs"))) {
-    assert.ok(inside(join(w.bridgeDir, "acp-agent.mjs")));
-    if (replaced["acp-agent.mjs"]) await same(join(w.bridgeDir, "acp-agent.mjs"), replaced["acp-agent.mjs"]);
+  const adapterAgent = "acp-agent" + EXT;
+  if (existsSync(join(w.bridgeDir, adapterAgent))) {
+    assert.ok(inside(join(w.bridgeDir, adapterAgent)));
+    if (replaced[adapterAgent]) await same(join(w.bridgeDir, adapterAgent), replaced[adapterAgent]);
   }
   for (const [path, bytes] of Object.entries(replaced)) { assert.ok(inside(join(w.bridgeDir, path)), path); await same(join(w.bridgeDir, path), bytes); }
   // The safe packages are the real ones, from the packages the lockfile asked for.

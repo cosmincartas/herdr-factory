@@ -1,4 +1,4 @@
-// bridge/relay.mjs as it runs: a process of its own, with `hc`, `ssh` and `ps` replaced by scripts that stay on this computer.
+// bridge/relay.ts as it runs: a process of its own, with `hc`, `ssh` and `ps` replaced by scripts that stay on this computer.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -7,8 +7,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const { WebSocket, WebSocketServer } = createRequire(new URL("../bridge/relay.mjs", import.meta.url))("ws");
-const RELAY = new URL("../bridge/relay.mjs", import.meta.url).pathname;
+const { WebSocket, WebSocketServer } = createRequire(new URL("../bridge/relay.ts", import.meta.url))("ws");
+const RELAY = new URL("../bridge/relay.ts", import.meta.url).pathname;
 const PICTURE = "mods/acp-view-assets/0123456789abcdef0123.png", GONE = "mods/acp-view-assets/ffffffffffffffffffff.png";
 const until = async (ready) => { for (let i = 0; i < 400; i++) { const x = await ready(); if (x) return x; await new Promise((r) => setTimeout(r, 25)); } assert.fail("nothing came in 10 s"); };
 
@@ -60,7 +60,7 @@ async function world({ machines = [{ name: "jarvis", target: "them@jarvis:2222",
   running.push(w.relay);
   w.ended = new Promise((r) => w.relay.on("exit", r));
   w.info = await until(() => readFile(info, "utf8").then(JSON.parse, () => null));
-  /** A view, as link.js connects one. */
+  /** A view, as link.ts connects one. */
   w.view = async (token = w.info.token) => {
     const ws = new WebSocket(`ws://127.0.0.1:${w.info.port}/?token=${token}&view=v1`), said = [];
     ws.on("message", (d) => said.push(JSON.parse(String(d))));

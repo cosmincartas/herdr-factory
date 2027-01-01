@@ -5,5 +5,5 @@
   "compilerOptions": { "paths": { "herdr": ["./types/herdr.d.ts"] } },
   "files": ["types/gpui-kit.d.ts"],
   "include": ["shared/**/*.ts", "mods/**/*.ts"],
-  "exclude": ["shared/testing", "mods/*/helper", "mods/*/hooks", "mods/*/main.ts", "mods/*/views", "mods/**/gpui-kit.d.ts"]
+  "exclude": ["shared/testing", "mods/*/bridge", "mods/*/helper", "mods/*/hooks", "mods/*/main.ts", "mods/*/views", "mods/**/gpui-kit.d.ts"]
 }

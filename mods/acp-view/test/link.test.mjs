@@ -6,12 +6,13 @@ import { readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { host as fakeHost, resetHost } from "../../../shared/testing/fakes.ts";
 
-// link.js with Herdr's modules replaced: `host.connect` makes the sockets.
+// link.ts with the shared fakes of Herdr's modules, which answer from `host`: `host.connect` makes the sockets.
 // `files`: "machine:path" -> text, with `info` for every other path; `ran`: what ran, as [machine, command, …arguments].
 // `sh`: { app, home, env } lets this computer's `sh` run for real, on the folders `app` and `home`.
 const INFO = JSON.stringify({ pid: 1, port: 5, token: "t" });
-const host = globalThis.linkHost = { connect: null, info: INFO, files: {}, ran: [], away: false, dead: new Set(), terminals: [], spaces: [], hc: null, sh: null,
+const host = { connect: null, info: INFO, files: {}, ran: [], away: false, dead: new Set(), terminals: [], spaces: [], hc: null, sh: null,
   async exec(command, args, { on = null } = {}) {
     if (on && host.away) throw new Error(on + " is unreachable");
     host.ran.push([on, command, ...args]);
@@ -30,13 +31,12 @@ const host = globalThis.linkHost = { connect: null, info: INFO, files: {}, ran: 
     if (on && host.away) throw new Error(on + " is unreachable");
     return host.files[`${on ?? ""}:${path}`] ?? host.info;
   } };
-const module = (src) => JSON.stringify("data:text/javascript," + encodeURIComponent(src));
-const source = (await readFile(new URL("../link.js", import.meta.url), "utf8"))
-  .replace('"websocket"', () => module("export const WebSocket = { connect: (url) => linkHost.connect(url) };"))
-  .replace('"herdr"', () => module(`export const exec = (...a) => linkHost.exec(...a), hc = (args) => exec("hc", args), appHome = () => linkHost.sh?.app ?? "/app", home = () => linkHost.sh?.home ?? "/home/me",
-    readTextFile = (...a) => linkHost.read(...a), spaces = () => linkHost.spaces, terminals = () => linkHost.terminals;`))
-  .replace('"../../shared/runs/machine.ts"', JSON.stringify(new URL("../../../shared/runs/machine.ts", import.meta.url).href));
-const { Link } = await import("data:text/javascript," + encodeURIComponent(source));
+resetHost({
+  connect: (url) => host.connect(url),
+  exec: (...a) => host.exec(...a), hc: (args) => fakeHost.exec("hc", args), readTextFile: (...a) => host.read(...a),
+  appHome: () => host.sh?.app ?? "/app", home: () => host.sh?.home ?? "/home/me", spaces: () => host.spaces, terminals: () => host.terminals,
+});
+const { Link } = await import("../link.ts");
 
 const link = () => {
   const kept = new Map([["bridge-info", "/info"], ["view-id", "v1"]]);

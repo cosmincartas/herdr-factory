@@ -3,9 +3,9 @@
 // the order of what the view gets, when things come close together.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { BRIDGE, makeWorld, until } from "./world.mjs";
+import { makeWorld, patched, until } from "./world.mjs";
 import { NEW, card, cleared, count, echo, end, ends, errors, heard, init, messages, ownResult, pushes, queued, result, said, sentText, start, state,
   status, system, texts, toolResult, toolUse, turn, usage, workingNow, words } from "./sdk-world.mjs";
 
@@ -17,7 +17,7 @@ const terminal = { pty: true, hc: true };
 const users = (view) => messages(view).filter((m) => m.t === "user").map((m) => m.text);
 /** What a view that connects now gets. */
 const fresh = async (w, id = "v2") => (await (await w.view(id)).next("hello"));
-const short = async () => ({ "sdk-turns.mjs": { text: (await readFile(join(BRIDGE, "sdk-turns.mjs"), "utf8")).replace("STOP_MS = 30_000", "STOP_MS = 100") } });
+const short = async () => ({ "sdk-turns.ts": await patched("sdk-turns.ts", "STOP_MS = 30_000", "STOP_MS = 100") });
 const READY = { commands: [], agents: [], models: [{ value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default" }], claude_code_version: "1" };
 
 /** A turn that launched a subagent in the background, which holds Claude Code running. */
@@ -45,10 +45,7 @@ const read = async (view, key) => {
 const states = (w) => words(w.tty).map((s) => s.state);
 /** assets.save() waits until the file `save-go` is in the bridge's folder. */
 const heldSave = async () => {
-  const source = await readFile(join(BRIDGE, "assets.mjs"), "utf8");
-  const text = source.replace(/async save\(buf, hint = ""\) \{/, (head) => head + '\n    while (!(await exists("save-go"))) await new Promise((r) => setTimeout(r, 10));');
-  assert.notEqual(text, source);
-  return { "assets.mjs": { text } };
+  return { "assets.ts": await patched("assets.ts", /async save\(buf: Buffer, hint = ""\): Promise<Picture> \{/, (head) => head + '\n    while (!(await exists("save-go"))) await new Promise((r) => setTimeout(r, 10));') };
 };
 const save = (w) => writeFile(join(w.root, "save-go"), "");
 

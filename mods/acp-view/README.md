@@ -5,7 +5,7 @@ it natively. It isn't tied to a terminal: each pane owns one session in its
 folder, a new one or any earlier Claude Code session there.
 
 ```
-acp-view pane (GPUI mod) ──WebSocket (127.0.0.1, token)──▶ bridge/bridge.mjs ──agent.mjs──▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
+acp-view pane (GPUI mod) ──WebSocket (127.0.0.1, token)──▶ bridge/bridge.mjs ──Agent──────▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
                                                                                   └──▶ bridge/sdk-agent.mjs ──Agent SDK──▶ Claude   (off by default)
 ```
 
@@ -13,8 +13,11 @@ Claude and its bridge run on the machine of the pane's space. In a space of anot
 
 ```
 here:    acp-view pane ──WebSocket (127.0.0.1, token)──▶ bridge/relay.mjs ══ssh -W══╗
-there:   ╚══▶ bridge/bridge.mjs ──agent.mjs──▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
+there:   ╚══▶ bridge/bridge.mjs ──Agent──────▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
 ```
+
+The files of `bridge/` are TypeScript (`bridge/*.ts`). The `.mjs` files above are what the build writes in `dist/` and
+what runs.
 
 ## Use it
 
@@ -84,7 +87,7 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
 - Tool calls as single quiet lines that open to cards (diffs open by default, as unified
   patches with tinted lines and `+12 −3` in the title), thoughts (collapsed), permission requests as buttons.
   Reads and searches in a row fold into one line ("Read 6 files, 3 searches");
-  a click opens their cards. A failed one stays a card of its own (`groups.js`).
+  a click opens their cards. A failed one stays a card of its own (`logic/groups.ts`).
 - A subagent's tool calls inside its own card (from `_meta.claudeCode.parentToolUseId`):
   closed, it shows the step count and the current step; open, every step and its report.
 - The current plan, pinned above the message box: progress and the current step, or
@@ -108,9 +111,9 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
   form has focus: 1–9 pick (a single choice moves on to the next tab), ←/→
   switch tabs, Enter goes to the next tab or submits, Esc skips; Enter in a
   text box does the same as Enter. The transcript keeps a card with the answers.
-  `bridge/acp-agent.mjs` advertises ACP form elicitation (`elicitation: { form: {} }`),
+  `bridge/acp-agent.ts` advertises ACP form elicitation (`elicitation: { form: {} }`),
   which is what makes claude-agent-acp enable the tool; its questions arrive as
-  `elicitation/create` and are parsed in `questions.js`. MCP servers' forms
+  `elicitation/create` and are parsed in `logic/questions.ts`. MCP servers' forms
   (text, number, boolean, enum fields) use the same panel.
 - Mode chip under the message box (click cycles Manual → Accept edits → Plan → Auto →
   Bypass), colored by mode: red in Bypass. Stop.
@@ -127,14 +130,14 @@ it to focus that terminal). So the session works like a Claude terminal for hc:
   (macOS). When the clipboard has text too, only the text is pasted.
 - Type `/` for the session's slash commands (ACP `available_commands_update`:
   Claude Code's built-ins, skills, plugin and MCP commands), with argument hints
-  and descriptions, filtered as you type the name (`slash.js`). ↑/↓ or
+  and descriptions, filtered as you type the name (`logic/slash.ts`). ↑/↓ or
   Ctrl+P/Ctrl+N move, Tab or a click puts the name in the composer, Enter runs
   a command that takes no input (or whose whole name is typed) and completes
   the others, Esc closes. Each row says what it is: **Skill** (yours, a project's or
   a plugin's, custom commands included), **MCP** (a server's prompt) or **Claude Code**
   (its own, bundled skills such as `/code-review` included); a bare `/` lists them in
   that order. The adapter doesn't pass this on, so its side asks Claude Code itself
-  when it starts (`bridge/commands.mjs`, no model request). The list is what the agent offers, plus `/clear`:
+  when it starts (`bridge/commands.ts`, no model request). The list is what the agent offers, plus `/clear`:
   commands that only work in Claude Code's terminal UI (`/resume`, `/status`, …)
   aren't in it.
 - Commands and skills of the session named in a message (`/code-review`, anywhere in it)
@@ -181,7 +184,7 @@ address but no pane, so it isn't in the Agents sidebar.
 
 Files: bridge info (`pid`, `port`, `token`) and logs in `~/.local/state/herdr-acp-view/`,
 pictures in `~/.config/herdr-app/mods/acp-view-assets/` (content-named, safe to delete).
-`bridge/sessions.mjs CWD` prints the session list the picker shows.
+`node dist/mods/acp-view/bridge/sessions.mjs CWD` prints the session list the picker shows.
 
 ## Claude through the Agent SDK (off by default)
 
@@ -276,7 +279,7 @@ It needs herdr-factory on both machines, at the same version, and what `port-for
 `hc machine ls`, with a known host key and TCP forwarding allowed by its SSH server. It logs in with a key or an agent, or through
 the login that `hc machine login` shares while hc is connected: that covers a password or a key's passphrase.
 
-- Herdr draws a mod in the window that shows it, so the pane itself always runs here. A relay (`bridge/relay.mjs`, in an
+- Herdr draws a mod in the window that shows it, so the pane itself always runs here. A relay (`bridge/relay.ts`, in an
   hc terminal here without a pane, label `acp-view.relay`) passes its connection on through `ssh -W`. It ends
   a minute after its last view.
 - While the machine can't be reached the pane says so and tries again; after a refused login only when you click
@@ -338,27 +341,31 @@ changing one, restart Herdr (the terminals keep running).
 
 ## How it is split
 
-The bridge knows its agent only through `bridge/agent.mjs`, which is JSDoc and no code: start or resume a session, send a
+The bridge knows its agent only through `bridge/agent.ts`, which is types only: start or resume a session, send a
 message, stop, answer a permission or a question, change mode, model and effort, clear, close, and the events that come
-back. A few members are optional, for what only one agent needs, so the bridge never asks which one runs. It has two implementations, and `bridge/agent-choice.mjs` picks one at the bridge's start; only that one is loaded.
-`bridge/acp-agent.mjs`, with `bridge/commands.mjs`, is the adapter's side: the adapter's process, JSON-RPC, the ACP method
-names, `_meta` and the adapter's environment. `bridge/sdk-agent.mjs` and the other `bridge/sdk-*.mjs` files are the SDK's
-side, which imports nothing of the adapter's (only `sdk-questions.mjs` and `sdk-messages.mjs` write `_meta`, the fields
-the view reads: a question's choice and the subagent of a call). Of those, `sdk-agent.mjs` alone calls the SDK and keeps
+back. A few members are optional, for what only one agent needs, so the bridge never asks which one runs. It has two implementations, and `bridge/agent-choice.ts` picks one at the bridge's start; only that one is loaded.
+`bridge/acp-agent.ts`, with `bridge/commands.ts`, is the adapter's side: the adapter's process, JSON-RPC, the ACP method
+names, `_meta` and the adapter's environment. `bridge/sdk-agent.ts` and the other `bridge/sdk-*.ts` files are the SDK's
+side, which imports nothing of the adapter's (only `sdk-questions.ts` and `sdk-messages.ts` write `_meta`, the fields
+the view reads: a question's choice and the subagent of a call). Of those, `sdk-agent.ts` alone calls the SDK and keeps
 the session; the others are pure: the options (`sdk-options`), how each turn ends (`sdk-turns`), the messages and cards
 (`sdk-messages`, `sdk-tools`), a stored session as a resume shows it (`sdk-history`), the texts of failures
 (`sdk-failures`), what a permission offers and allows (`sdk-permissions`: an allow is built there only, for an offered
-option of that request), the forms (`sdk-questions`) and the session's options and commands (`sdk-session`). Both share `claude-cli.mjs` (which `claude` runs) and `command-kinds.mjs`.
+option of that request), the forms (`sdk-questions`) and the session's options and commands (`sdk-session`). Both share `claude-cli.ts` (which `claude` runs) and `command-kinds.ts`.
 `test/interface.test.mjs` keeps the two apart (it searches the source files of `bridge/`, not the manifests
 `package.json` and `package-lock.json`, which name the packages, nor installed packages or hidden files). Everything else of the bridge is on the view's side:
-`bridge.mjs` (the views' server, the history, the queue, hc status, the timers, pictures and diffs), `relay.mjs`,
-`terminal.mjs`, `assets.mjs`, `sessions.mjs`.
+`bridge.ts` (the views' server, the history, the queue, hc status, the timers, pictures and diffs), `relay.ts`,
+`terminal.ts`, `assets.ts`, `sessions.ts`.
 
-`contract.js` (JSDoc only) writes down every message between the bridge and the view: 17 kinds to the view, 9 from it.
+`shared/acp/contract.ts` (types only) writes down every message between the bridge and the view: 17 kinds to the view
+(`ToView`), 9 from it (`FromView`). Both sides use it for what they send and what they handle.
 `test/interface.test.mjs` checks that it has the kinds and fields that `test/wire.golden.json` has. A change of the wire
-changes both; #60 makes it `shared/acp/contract.ts`.
+changes both.
 
-The tests run the real `bridge.mjs` as a process in a temporary copy of `bridge/` (`test/world.mjs`), with the copy's own
+The view is `main.ts` (the pane) and `link.ts` (its connection to the bridge), with `logic/` (pure rules: the transcript,
+the tool rows, questions, segments, slash commands) and `data/store.ts` (what the pane keeps).
+
+The tests run the real `bridge.ts` as a process in a temporary copy of `bridge/` (`test/world.mjs`), with the copy's own
 `node_modules`: links to four safe packages, and fakes of the adapter's package and the SDK (`test/fake-sdk.mjs`, which says
 at its top how a test drives it). What stands in for the agent is a file replaced in the copy, so shipped code has no switch for it:
 - `agent-choice.test.mjs`: the setting, `--resume`, and the agent the bridge loads for them.
@@ -375,10 +382,12 @@ at its top how a test drives it). What stands in for the agent is a file replace
 - `resume.test.mjs`: `recordings/resumed.json` resumed through the real adapter and through the SDK agent, compared the
   same way; also a second view, and a second bridge. `both.mjs` has what it shares with `replay.test.mjs`.
 - `real-adapter.test.mjs`: the installed adapter, copied into the world (`realAdapter`), on the fake SDK.
-- `bridge.test.mjs`: `acp-agent.mjs` is replaced by `fake-agent.mjs`. The test says what the agent does and checks each
+- `bridge.test.mjs`: `acp-agent.ts` is replaced by `fake-agent.mjs`. The test says what the agent does and checks each
   call the bridge made, with its arguments, and each frame a view got.
-- `acp-agent.test.mjs`: `bridge.mjs` is replaced by a small driver, which runs the real `acp-agent.mjs` against the fake adapter.
+- `acp-agent.test.mjs`: `bridge.ts` is replaced by a small driver, which runs the real `acp-agent.ts` against the fake adapter.
   It checks the requests it writes and the events and results it gives.
+- `built.test.mjs`: builds the mod in a copy of the checkout and runs some flows of `wire.test.mjs` on the built `.mjs`
+  files.
 - `wire.test.mjs`: everything real, against the fake adapter. Each flow's frames and lines are compared with
   `wire.golden.json`, the recording of the bridge before the split. Rewrite it only by hand, when the wire is meant to
   change, and read the diff of the file first: `REWRITE_WIRE_GOLDEN_FROM_THIS_BRIDGE=yes node --test mods/acp-view/test/wire.test.mjs`.

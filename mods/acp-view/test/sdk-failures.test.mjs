@@ -3,7 +3,7 @@
 // tell the causes apart), the texts those of the design.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apiFailure, died, isApiError } from "../bridge/sdk-failures.mjs";
+import { apiFailure, died, isApiError } from "../bridge/sdk-failures.ts";
 
 const failed = (result, more = {}) => ({ type: "result", subtype: "success", is_error: true, terminal_reason: "api_error", api_error_status: null, result, ...more });
 

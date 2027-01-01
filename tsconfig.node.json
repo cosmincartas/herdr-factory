@@ -1,6 +1,6 @@
 {
-  // What Node runs: helper/ and the fakes of the tests. Node's types, never Herdr's.
+  // What Node runs: helper/, bridge/ and the fakes of the tests. Node's types, never Herdr's.
   "extends": "./tsconfig.pure.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["mods/*/helper/**/*.ts", "shared/testing/**/*.ts"]
+  "include": ["mods/*/helper/**/*.ts", "mods/*/bridge/**/*.ts", "shared/testing/**/*.ts"]
 }

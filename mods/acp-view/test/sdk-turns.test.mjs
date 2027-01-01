@@ -2,7 +2,7 @@
 // How each prompt ends, as the adapter ends it (result-end.js, the consumer and cancel of v1/acp-agent.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CANCELLED_CARD, createTurns, STOP_MS } from "../bridge/sdk-turns.mjs";
+import { CANCELLED_CARD, createTurns, STOP_MS } from "../bridge/sdk-turns.ts";
 
 const GONE = "Claude Code ended unexpectedly";
 

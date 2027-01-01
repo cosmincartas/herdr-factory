@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { chooseAgent } from "../bridge/agent-choice.mjs";
+import { chooseAgent } from "../bridge/agent-choice.ts";
 import { makeWorld, until } from "./world.mjs";
 
 const settings = (text) => (path) => {
@@ -28,7 +28,7 @@ test("only the string \"sdk\" chooses the SDK agent; anything else is the adapte
 const agent = (name) => ({ text: `export function createAgent({ emit }) {
   return { start: async () => emit({ t: "session", sessionId: "${name}", cwd: "", agent: { name: "${name}" }, modes: null, models: null, configOptions: null }), stop() {}, close() {} };
 }` });
-const replace = { "acp-agent.mjs": agent("adapter"), "sdk-agent.mjs": agent("sdk") };
+const replace = { "acp-agent.ts": agent("adapter"), "sdk-agent.ts": agent("sdk") };
 
 async function run(t, options) {
   const w = await makeWorld(options);
@@ -54,6 +54,6 @@ for (const [name, options, expected, line] of [
 }
 
 test("with the setting off, the bridge loads nothing of the SDK agent", async (t) => {
-  const got = await run(t, { replace: { ...replace, "sdk-agent.mjs": { text: 'throw new Error("loaded");' } } });
+  const got = await run(t, { replace: { ...replace, "sdk-agent.ts": { text: 'throw new Error("loaded");' } } });
   assert.equal(got.sessionId, "adapter");
 });
