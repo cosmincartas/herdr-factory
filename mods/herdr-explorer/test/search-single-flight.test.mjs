@@ -41,7 +41,7 @@ function searchExplorer() {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = "/repo";
+  explorer.place.root = "/repo";
   explorer.view = "search";
   return { explorer, cx };
 }
@@ -58,8 +58,8 @@ test("three queries while the first rg runs: one rg, then one more with the last
 
   // A keystroke: set the query, schedule, and let the debounce elapse.
   const type = async query => {
-    explorer.searchInput.set_value(query);
-    explorer.scheduleSearch(cx);
+    explorer.search.searchInput.set_value(query);
+    explorer.search.scheduleSearch(cx);
     cx.advance(300);
     await settle();
   };
@@ -70,27 +70,52 @@ test("three queries while the first rg runs: one rg, then one more with the last
 
   await type("ab");
   assert.equal(runs.length, 1, "concurrent rg: a second query started while the first was pending");
-  assert.equal(explorer.searching, true, "the spinner stays on while a query waits");
+  assert.equal(explorer.search.searching, true, "the spinner stays on while a query waits");
 
   await type("abc");
   assert.equal(runs.length, 1, "concurrent rg: a third query started while the first was pending");
-  assert.equal(explorer.searching, true, "the spinner stays on while a query waits");
+  assert.equal(explorer.search.searching, true, "the spinner stays on while a query waits");
 
   // The first rg settles: it is stale, so exactly one more starts, with the latest query.
   runs[0].answer.resolve({ code: 0, stdout: rgLine("a here", 1, "a"), stderr: "" });
   await settle();
   assert.equal(runs.length, 2);
   assert.equal(runs[1].args[runs[1].args.length - 2], "abc", "the waiting search runs the last query");
-  assert.equal(explorer.searching, true, "the spinner stays on across the handover");
-  assert.equal(explorer.results, null, "the stale query's results are not shown");
+  assert.equal(explorer.search.searching, true, "the spinner stays on across the handover");
+  assert.equal(explorer.search.results, null, "the stale query's results are not shown");
 
   runs[1].answer.resolve({ code: 0, stdout: rgLine("abc here", 4, "abc"), stderr: "" });
   await settle();
 
-  assert.deepEqual(explorer.results, {
+  assert.deepEqual(explorer.search.results, {
     files: [{ path: "src/a.js", matches: [{ line: 4, col: 1, text: "abc here", ranges: [[0, 3]] }] }],
     total: 1,
     truncated: false,
   });
-  assert.equal(explorer.searching, false, "the spinner stops when the last search is shown");
+  assert.equal(explorer.search.searching, false, "the spinner stops when the last search is shown");
+});
+
+test("a search that fails after the query changed leaves the shown results until the last query answers", async () => {
+  const { explorer, cx } = searchExplorer();
+  const runs = [];
+  onExec(/rg --no-config --json/, () => { const answer = deferred(); runs.push(answer); return answer.promise; });
+  const type = async query => {
+    explorer.search.searchInput.set_value(query);
+    explorer.search.scheduleSearch(cx);
+    cx.advance(300);
+    await settle();
+  };
+
+  await type("a");
+  runs[0].resolve({ code: 0, stdout: rgLine("a here", 1, "a"), stderr: "" });
+  await settle();
+  const shown = explorer.search.results;
+  assert.equal(shown.total, 1);
+
+  await type("ab");
+  await type("abc");
+  runs[1].resolve({ code: 2, stdout: "", stderr: "regex parse error" });
+  await settle();
+  assert.equal(runs.length, 3);
+  assert.deepEqual([explorer.search.results, explorer.search.searchError], [shown, null]);
 });

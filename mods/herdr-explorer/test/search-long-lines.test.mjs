@@ -118,17 +118,17 @@ function seededExplorer(result) {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = "/repo";
+  explorer.place.root = "/repo";
   explorer.view = "search";
-  explorer.results = result;
-  explorer.ssel = 1;  // row 0 is the file, row 1 its first match
+  explorer.search.results = result;
+  explorer.search.ssel = 1;  // row 0 is the file, row 1 its first match
   return { explorer, cx };
 }
 
 /** The command used to open the selected search row in a new editor. */
 async function openedArgs(result) {
   const { explorer, cx } = seededExplorer(result);
-  explorer.activate("search", true, cx);
+  explorer.search.activate(true, cx);
   await settle();
   return calls.run.find(call => call.name === "terminal.open")?.args.argv ?? null;
 }
@@ -138,7 +138,7 @@ async function openedArgs(result) {
 /** The parts of a result row's text: { text, lit }, where `lit` is a highlighted range. */
 function renderedParts(row) {
   const { explorer } = seededExplorer({ files: [], total: 0, truncated: false });
-  const drawn = explorer.resultRow({ kind: "match", path: "src/big.txt", ...row }, 0, TEST_THEME, true);
+  const drawn = explorer.search.resultRow({ kind: "match", path: "src/big.txt", ...row }, 0, TEST_THEME, true);
   const spans = all(drawn).filter(el => called(el, "children")).pop();
   return called(spans, "children")[0].map(el => ({
     text: el.fake.calls.find(([name, child]) => name === "child" && typeof child === "string")?.[1] ?? "",

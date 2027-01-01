@@ -191,5 +191,5 @@ test("herdr-explorer search: the mod applies the text the CLI left, tab and all"
 
   assert.equal(explorer.runtime, dir);
   assert.equal(explorer.view, "search");
-  assert.equal(explorer.searchInput.value(), "left\tright");
+  assert.equal(explorer.search.searchInput.value(), "left\tright");
 });

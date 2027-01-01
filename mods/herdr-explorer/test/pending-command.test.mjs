@@ -45,8 +45,8 @@ test("pending command: a request written before the panel started is applied at 
 
   assert.equal(explorer.runtime, RUNTIME);
   assert.equal(explorer.view, "tree");
-  assert.equal(explorer.findQuery, "foo");
-  assert.equal(explorer.findInput.value(), "foo");
+  assert.equal(explorer.find.findQuery, "foo");
+  assert.equal(explorer.find.findInput.value(), "foo");
   assert.ok(cx.redraws > 0, "the applied request is rendered");
 });
 
@@ -73,21 +73,21 @@ test("pending command: a wake during the initial read causes a follow-up read", 
   await settle();
 
   assert.ok(reads >= 2, "the wake caused a follow-up read");
-  assert.equal(explorer.findQuery, "late");
-  assert.equal(explorer.findInput.value(), "late");
+  assert.equal(explorer.find.findQuery, "late");
+  assert.equal(explorer.find.findInput.value(), "late");
 });
 
 test("pending command: the CLI's wake applies a request written while the panel ran", async () => {
   const { explorer } = startup();
   await settle();
-  assert.equal(explorer.findQuery, "");
+  assert.equal(explorer.find.findQuery, "");
 
   files.set(COMMAND, request("search", "needle"));
   pushCommand("pending");  // herdr-app do herdr-explorer.pending
   await settle();
 
   assert.equal(explorer.view, "search");
-  assert.equal(explorer.searchInput.value(), "needle");
+  assert.equal(explorer.search.searchInput.value(), "needle");
 });
 
 test("pending command: a folder watch batch naming the request applies it once", async () => {
@@ -97,26 +97,26 @@ test("pending command: a folder watch batch naming the request applies it once",
   files.set(COMMAND, request("find-files", "bar"));
   assert.ok(resolveWatch(RUNTIME, [`${RUNTIME}/command`]), "the runtime folder is watched");
   await settle();
-  assert.equal(explorer.findQuery, "bar");
+  assert.equal(explorer.find.findQuery, "bar");
   const applied = cx.redraws;
 
   // The same request stays on disk; a later batch must not apply it again.
   assert.ok(resolveWatch(RUNTIME, [COMMAND]), "the watch is re-armed");
   await settle();
   assert.equal(cx.redraws, applied, "the same request was applied twice");
-  assert.equal(explorer.findQuery, "bar");
+  assert.equal(explorer.find.findQuery, "bar");
 });
 
 test("pending command: a newer request is applied after an older one", async () => {
   files.set(COMMAND, request("find-files", "one"));
   const { explorer } = startup();
   await settle();
-  assert.equal(explorer.findQuery, "one");
+  assert.equal(explorer.find.findQuery, "one");
 
   files.set(COMMAND, request("find-files", "two"));
   pushCommand("pending");
   await settle();
-  assert.equal(explorer.findQuery, "two");
+  assert.equal(explorer.find.findQuery, "two");
 });
 
 test("pending command: a request already applied is not applied again by a fresh copy", async () => {
@@ -124,21 +124,21 @@ test("pending command: a request already applied is not applied again by a fresh
   const first = startup();
   await settle();
   assert.equal(first.explorer.view, "search");
-  assert.equal(first.explorer.searchInput.value(), "needle");
+  assert.equal(first.explorer.search.searchInput.value(), "needle");
 
   // A reload or another copy of the mod starts its own init against the same request on disk.
   const second = startup();
   await settle();
   assert.equal(second.explorer.runtime, RUNTIME);
   assert.equal(second.explorer.view, "tree", "the consumed request was applied twice");
-  assert.equal(second.explorer.searchInput.value(), "");
+  assert.equal(second.explorer.search.searchInput.value(), "");
 
   // A newer publication is a new wish, even in the fresh copy.
   files.set(COMMAND, request("search", "fresh"));
   assert.ok(resolveWatch(RUNTIME, [COMMAND]), "the fresh copy watches the runtime folder");
   await settle();
   assert.equal(second.explorer.view, "search");
-  assert.equal(second.explorer.searchInput.value(), "fresh");
+  assert.equal(second.explorer.search.searchInput.value(), "fresh");
 });
 
 test("pending command: a request older than 5 s is ignored", async () => {
@@ -146,8 +146,8 @@ test("pending command: a request older than 5 s is ignored", async () => {
   const { explorer } = startup();
   await settle();
 
-  assert.equal(explorer.findQuery, "");
-  assert.equal(explorer.findInput.value(), "");
+  assert.equal(explorer.find.findQuery, "");
+  assert.equal(explorer.find.findInput.value(), "");
   // It was read and judged stale, not applied.
   assert.ok(calls.readTextFile.some(c => c.path === COMMAND));
 });
@@ -158,7 +158,7 @@ test("pending command: a tab in the text survives the handoff", async () => {
   await settle();
 
   assert.equal(explorer.view, "search");
-  assert.equal(explorer.searchInput.value(), "left\tright", "the text after the framing keeps its tabs");
+  assert.equal(explorer.search.searchInput.value(), "left\tright", "the text after the framing keeps its tabs");
 });
 
 test("pending command: an explicit empty text clears the query and an omitted one leaves it", async () => {
@@ -168,18 +168,18 @@ test("pending command: an explicit empty text clears the query and an omitted on
   files.set(COMMAND, request("find-files", "doc"));
   pushCommand("pending");
   await settle();
-  assert.equal(explorer.findQuery, "doc");
+  assert.equal(explorer.find.findQuery, "doc");
 
   files.set(COMMAND, request("find-files"));  // no argument
   pushCommand("pending");
   await settle();
-  assert.equal(explorer.findQuery, "doc", "an omitted text must not clear the query");
+  assert.equal(explorer.find.findQuery, "doc", "an omitted text must not clear the query");
 
   files.set(COMMAND, request("find-files", ""));  // an explicit empty argument
   pushCommand("pending");
   await settle();
-  assert.equal(explorer.findQuery, "");
-  assert.equal(explorer.findInput.value(), "");
+  assert.equal(explorer.find.findQuery, "");
+  assert.equal(explorer.find.findInput.value(), "");
 });
 
 test("pending command: a redundant wake keeps the g prefix", async () => {
@@ -189,25 +189,25 @@ test("pending command: a redundant wake keeps the g prefix", async () => {
   files.set(COMMAND, request("find-files", "bar"));
   assert.ok(resolveWatch(RUNTIME, [COMMAND]), "the runtime folder is watched");
   await settle();
-  assert.equal(explorer.findQuery, "bar");
+  assert.equal(explorer.find.findQuery, "bar");
 
-  explorer.findInput.blur();  // back on the list, no input has the keyboard
-  assert.equal(explorer.typing, null);
+  explorer.find.findInput.blur();  // back on the list, no input has the keyboard
+  assert.equal(explorer.keyboard.typing, null);
   explorer.key({ key_char: "g", keystroke: "g" }, cx);
-  assert.equal(explorer.pending, "g");
+  assert.equal(explorer.keyboard.pending, "g");
 
   pushCommand("pending");  // the CLI's wake arrives with nothing new to apply
   await settle();
-  assert.equal(explorer.pending, "g", "a wake with no request must not cancel gg / ge / gw");
+  assert.equal(explorer.keyboard.pending, "g", "a wake with no request must not cancel gg / ge / gw");
 
   pushCommand("focus");  // not a Find files or Search action
   await settle();
-  assert.equal(explorer.pending, "g", "only Find files and Search clear the prefix");
+  assert.equal(explorer.keyboard.pending, "g", "only Find files and Search clear the prefix");
 
   pushCommand("find-files:doc");  // an actual Find files action does clear it
   await settle();
-  assert.equal(explorer.pending, null);
-  assert.equal(explorer.findQuery, "doc");
+  assert.equal(explorer.keyboard.pending, null);
+  assert.equal(explorer.find.findQuery, "doc");
 });
 
 test("command: find-files:TEXT and search:TEXT still start with that text", async () => {
@@ -215,9 +215,9 @@ test("command: find-files:TEXT and search:TEXT still start with that text", asyn
   await settle();
 
   explorer.command("find-files:doc", cx);
-  assert.equal(explorer.findQuery, "doc");
+  assert.equal(explorer.find.findQuery, "doc");
 
   explorer.command("search:body", cx);
   assert.equal(explorer.view, "search");
-  assert.equal(explorer.searchInput.value(), "body");
+  assert.equal(explorer.search.searchInput.value(), "body");
 });

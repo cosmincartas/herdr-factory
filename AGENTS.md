@@ -83,7 +83,8 @@ the adapter's package (`test/interface.test.mjs` searches the other source files
 
 **Today**: `mods/runs` (`main.ts`, `views/`, `logic/`), `mods/subagents` (`main.ts`, `views/`, `data/`, `logic/`),
 `mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins) and
-`mods/herdr-explorer` (`main.ts` and `link.ts` flat, `data/`: listing, search, file operations, preview, the router;
+`mods/herdr-explorer` (`main.ts`, `link.ts`; `views/`: the tree, Find files, Search and the edit row, and what they share;
+`data/`: listing, search, file operations, preview, the router;
 `logic/`: Find files and Search's pure rules) are TypeScript in the target layout. So are `agent-observatory` and
 `agent-usage` (`main.ts`, `helper/`), and the flat `port-forward` (`main.ts`, `link.ts`, `forward.ts`), `md-preview` and
 `herdr-tui-prefix` (`main.ts`). `acp-view`, `factory` and the four clones are flat JavaScript with a `main.js`

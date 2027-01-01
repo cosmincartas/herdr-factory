@@ -11,6 +11,7 @@ import { clockCx } from "../../../shared/testing/clock.ts";
 import { scriptedHost } from "../../../shared/testing/scripted.ts";
 
 const { default: Explorer } = await import("../main.ts");
+const treeScroll = e => e.tree.list.scroll;
 
 beforeEach(() => {
   scriptedHost();
@@ -35,8 +36,8 @@ function seeded() {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = ROOT;
-  explorer.gen = 1;
+  explorer.place.root = ROOT;
+  explorer.place.gen = 1;
   explorer.runtime = "/run/herdr-explorer";
   const request = `term1\t${ROOT}/a/b/c/d.js\n`;
   host.readTextFile = path => (String(path).endsWith("/reveal") ? request : null);
@@ -66,11 +67,11 @@ test("reveal starts the root and every missing ancestor together, then scrolls t
   await revealing;
   await settle();
 
-  assert.deepEqual([...explorer.open].sort(), ["a", "a/b", "a/b/c"], "reveal opens every ancestor");
-  assert.equal(explorer.cursor, "a/b/c/d.js", "reveal selects the revealed file");
-  const at = explorer.rows().findIndex(r => r.path === "a/b/c/d.js");
+  assert.deepEqual([...explorer.tree.open].sort(), ["a", "a/b", "a/b/c"], "reveal opens every ancestor");
+  assert.equal(explorer.tree.cursor, "a/b/c/d.js", "reveal selects the revealed file");
+  const at = explorer.tree.rows().findIndex(r => r.path === "a/b/c/d.js");
   assert.ok(at >= 0, "the revealed file has a row");
-  assert.equal(explorer.scroll.calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
+  assert.equal(treeScroll(explorer).calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
     "reveal scrolls to the revealed row");
 });
 
@@ -85,9 +86,9 @@ test("reveal shows why an ancestor above the file could not be listed", async ()
 
   await explorer.reveal(cx);
 
-  assert.equal(explorer.error, `Cannot list ${GONE}`,
+  assert.equal(explorer.tree.error, `Cannot list ${GONE}`,
     "the failed ancestor listing explains itself instead of vanishing");
-  assert.equal(explorer.listNote("tree"), `Cannot list ${GONE}`, "the tree note shows the failure");
+  assert.equal(explorer.tree.listNote(), `Cannot list ${GONE}`, "the tree note shows the failure");
 });
 
 test("reveal keeps the ancestors that listed when its own root listing fails", async () => {
@@ -102,7 +103,7 @@ test("reveal keeps the ancestors that listed when its own root listing fails", a
   onExec(/status/, () => ({ code: 0, stdout: "", stderr: "" }));
 
   // A refresh is listing the root when the reveal starts, so the reveal wants the root too.
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   const revealing = explorer.reveal(cx);
   await settle();
@@ -118,14 +119,14 @@ test("reveal keeps the ancestors that listed when its own root listing fails", a
   await settle();
 
   // The refresh has the root, so the reveal's own root failure must not lose what it listed.
-  assert.deepEqual([...explorer.open].sort(), ["a", "a/b", "a/b/c"], "reveal opens every ancestor");
+  assert.deepEqual([...explorer.tree.open].sort(), ["a", "a/b", "a/b/c"], "reveal opens every ancestor");
   for (const dir of ["a", "a/b", "a/b/c"]) {
-    assert.ok(explorer.entries.has(dir), `the successful listing of ${dir} is kept`);
+    assert.ok(explorer.tree.entries.has(dir), `the successful listing of ${dir} is kept`);
   }
-  assert.equal(explorer.cursor, "a/b/c/d.js", "reveal selects the revealed file");
-  const at = explorer.rows().findIndex(r => r.path === "a/b/c/d.js");
+  assert.equal(explorer.tree.cursor, "a/b/c/d.js", "reveal selects the revealed file");
+  const at = explorer.tree.rows().findIndex(r => r.path === "a/b/c/d.js");
   assert.ok(at >= 0, "the revealed file has a row");
-  assert.equal(explorer.scroll.calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
+  assert.equal(treeScroll(explorer).calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
     "reveal scrolls to the revealed row");
 });
 
@@ -162,5 +163,5 @@ test("reveal lists every ancestor past the first eight even when its own root li
 
   const last = `${ROOT}/${parts.join("/")}`;
   assert.ok(started.includes(last), `the queued ancestor is listed after the root failed: ${started.join(" ")}`);
-  assert.ok(explorer.entries.has(parts.join("/")), "the deepest ancestor's listing is kept");
+  assert.ok(explorer.tree.entries.has(parts.join("/")), "the deepest ancestor's listing is kept");
 });
