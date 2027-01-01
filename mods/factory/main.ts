@@ -15,7 +15,7 @@ import { h_flex, v_flex, InputState, ScrollHandle, VirtualListScrollHandle } fro
 import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import type { Project, Repo, Repository, Source } from "./logic/projects.ts";
 import { addProject } from "./views/add-project.ts";
-import { CONFIGURATION, configurationPage, Gates } from "./views/configuration.ts";
+import { Configuration, CONFIGURATION } from "./views/configuration.ts";
 import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./views/connections.ts";
 import type { Provider, Unit } from "../../shared/issues/contract.ts";
 import { needing } from "./logic/dashboard.ts";
@@ -71,7 +71,7 @@ export default class Factory extends View {
   declare named: string | null;
   declare fields: Record<FieldName, InputState>;
   declare logins: Logins;
-  declare gates: Gates;
+  declare configuration: Configuration;
   declare closed: boolean;
   declare filters: { provider: Provider | null; sort: string; mine: boolean };
   declare selected: string | null;
@@ -113,7 +113,7 @@ export default class Factory extends View {
     };
     this.fields.token.set_masked(true);
     this.logins = new Logins(this);
-    this.gates = new Gates(this);
+    this.configuration = new Configuration({ closed: () => this.closed });
     this.closed = false;
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
@@ -175,7 +175,7 @@ export default class Factory extends View {
 
   /** Reads the projects again and has git look at the folders that are new, on every machine by itself: a connection can be slow. */
   async refresh(cx: Context, first = false) {
-    if (this.page === CONFIGURATION) this.gates.check(cx); // another window may have switched one
+    if (this.page === CONFIGURATION) this.configuration.check(cx); // another window may have switched one
     await Promise.all(this.machines.ready().map((m) => this.refreshAt(m, cx, first && !m.name)));
   }
 
@@ -298,14 +298,14 @@ export default class Factory extends View {
     this.fields.root.set_value("");
     this.fields.token.set_value("");
     this.logins.forget();
-    this.gates.forget();
+    this.configuration.forget();
     this.sync();
   }
 
   show(page: string | null, cx: Context) {
     this.go(page);
     if (page === CONNECTIONS) this.logins.check(cx);
-    if (page === CONFIGURATION) this.gates.check(cx);
+    if (page === CONFIGURATION) this.configuration.shown(cx);
     this.redrawIssues(cx); // also the way back from a project's Setup
   }
 
@@ -545,7 +545,7 @@ export default class Factory extends View {
 
   content(t: Theme, project: Project | null, runs: Entry[]): Element {
     if (this.page === CONNECTIONS) return connectionsPage(this, t);
-    if (this.page === CONFIGURATION) return configurationPage(this, t);
+    if (this.page === CONFIGURATION) return this.configuration.draw(t);
     if (!project) return dashboardTab(this, t, runs, this.noProjects() ? this.firstProject(t) : null);
     if (this.tab === "setup") return setup(this, t, project);
     return issueTab(this, t, project);

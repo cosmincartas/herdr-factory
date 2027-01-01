@@ -91,7 +91,7 @@ async function trees(colors) {
   Object.assign(s.view.logins, { checkError: "Couldn't check the logins.", terminalError: "Couldn't open a terminal.", connectNote: { ok: false, text: "Rejected." }, removeNote: { key: "j", text: "Kept." } });
   add("connections", s);
   await s.tap("menu-configuration");
-  Object.assign(s.view.gates, { readError: "Couldn't read.", saveError: "Couldn't save.", data: { error: null, runbooks: [{ name: "bug", title: "Bug", error: "broken", gates: [{ id: "a", title: "Fix path", on: true }, { id: "b", title: "Specs", on: false }] }] } });
+  Object.assign(s.view.configuration, { readError: "Couldn't read.", saveError: "Couldn't save.", data: { error: null, runbooks: [{ name: "bug", title: "Bug", error: "broken", gates: [{ id: "a", title: "Fix path", on: true }, { id: "b", title: "Specs", on: false }] }] } });
   add("configuration", s);
   await s.tap("projects-add");
   s.view.dialog.error = "There is no such folder.";
