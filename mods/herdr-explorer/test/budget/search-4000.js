@@ -12,8 +12,8 @@ const FILES = 2000;
 export default class Search4000 extends Explorer {
   init(props, cx) {
     super.init(props, cx);
-    this.root = "/tmp/herdr-explorer-budget/search-4000";
-    this.gen = 1;
+    this.place.root = "/tmp/herdr-explorer-budget/search-4000";
+    this.place.gen = 1;
     this.entries = new Map([["", []]]);
     const files = [];
     for (let i = 0; i < FILES; i++) {

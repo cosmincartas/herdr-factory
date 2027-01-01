@@ -118,7 +118,7 @@ function seededExplorer(result) {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = "/repo";
+  explorer.place.root = "/repo";
   explorer.view = "search";
   explorer.results = result;
   explorer.ssel = 1;  // row 0 is the file, row 1 its first match

@@ -192,21 +192,21 @@ test("pending command: a redundant wake keeps the g prefix", async () => {
   assert.equal(explorer.findQuery, "bar");
 
   explorer.findInput.blur();  // back on the list, no input has the keyboard
-  assert.equal(explorer.typing, null);
+  assert.equal(explorer.keyboard.typing, null);
   explorer.key({ key_char: "g", keystroke: "g" }, cx);
-  assert.equal(explorer.pending, "g");
+  assert.equal(explorer.keyboard.pending, "g");
 
   pushCommand("pending");  // the CLI's wake arrives with nothing new to apply
   await settle();
-  assert.equal(explorer.pending, "g", "a wake with no request must not cancel gg / ge / gw");
+  assert.equal(explorer.keyboard.pending, "g", "a wake with no request must not cancel gg / ge / gw");
 
   pushCommand("focus");  // not a Find files or Search action
   await settle();
-  assert.equal(explorer.pending, "g", "only Find files and Search clear the prefix");
+  assert.equal(explorer.keyboard.pending, "g", "only Find files and Search clear the prefix");
 
   pushCommand("find-files:doc");  // an actual Find files action does clear it
   await settle();
-  assert.equal(explorer.pending, null);
+  assert.equal(explorer.keyboard.pending, null);
   assert.equal(explorer.findQuery, "doc");
 });
 

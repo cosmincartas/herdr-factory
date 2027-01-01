@@ -7,8 +7,8 @@ import Explorer from "../../main.ts";
 export default class Tree50 extends Explorer {
   init(props, cx) {
     super.init(props, cx);
-    this.root = "/tmp/herdr-explorer-budget/tree-50";
-    this.gen = 1;
+    this.place.root = "/tmp/herdr-explorer-budget/tree-50";
+    this.place.gen = 1;
     this.entries = new Map([["", Array.from({ length: 50 }, (_, i) => ({
       name: `file-${String(i).padStart(2, "0")}.js`,
       dir: false,

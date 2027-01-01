@@ -56,8 +56,8 @@ async function seeded(open = []) {
   const cx = host.inputCx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = root;
-  explorer.gen = 1;
+  explorer.place.root = root;
+  explorer.place.gen = 1;
   explorer.entries.set("", await listFolder(root, null));
   for (const rel of open) { explorer.open.add(rel); explorer.entries.set(rel, await listFolder(join(root, rel), null)); }
   explorer.invalidateRows();
@@ -137,7 +137,7 @@ test("a on a folder types the name at the top of that folder; Enter creates the 
   const { explorer, cx, root } = await seeded();
   explorer.cursor = "src";
   key(explorer, cx, "a");
-  assert.equal(explorer.typing, "edit", "the name input has the keyboard");
+  assert.equal(explorer.keyboard.typing, "edit", "the name input has the keyboard");
   assert.ok(explorer.open.has("src"), "the folder opens");
   const rows = explorer.rows(), at = rows.findIndex(r => r.edit);
   assert.equal(rows[at - 1].path, "src", "the name row is the folder's first child");
@@ -291,7 +291,7 @@ test("d then any key in the explorer: the dialog was dismissed, a late answer de
 test("the dialog names the Trash when the machine has one", async () => {
   const { explorer, cx } = await seeded();
   probe("gio", "box");
-  explorer.on = "box";
+  explorer.place.on = "box";
   explorer.cursor = "README.md";
   key(explorer, cx, "d");
   await until(() => calls.openOverlay.length === 1, "the confirm dialog");

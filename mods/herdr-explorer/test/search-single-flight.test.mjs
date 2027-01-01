@@ -41,7 +41,7 @@ function searchExplorer() {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = "/repo";
+  explorer.place.root = "/repo";
   explorer.view = "search";
   return { explorer, cx };
 }

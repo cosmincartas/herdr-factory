@@ -218,7 +218,7 @@ function seededExplorer() {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = "/repo";
+  explorer.place.root = "/repo";
   explorer.entries = new Map([
     ["", [
       { name: "src", dir: true },

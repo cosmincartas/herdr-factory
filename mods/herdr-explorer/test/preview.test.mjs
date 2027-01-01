@@ -31,8 +31,8 @@ async function seeded() {
   const cx = host.inputCx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = root;
-  explorer.gen = 1;
+  explorer.place.root = root;
+  explorer.place.gen = 1;
   explorer.entries.set("", await listFolder(root, null));
   explorer.invalidateRows();
   explorer.handle.focus();

@@ -15,6 +15,7 @@ import { scriptedHost } from "../../../shared/testing/scripted.ts";
 
 const { default: Explorer } = await import("../main.ts");
 const { VirtualListScrollHandle } = await import("gpui-base");
+const searchScroll = e => e.searchList.scroll;
 
 beforeEach(() => {
   scriptedHost();
@@ -45,8 +46,8 @@ function seededExplorer(res) {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = "/repo";
-  explorer.gen = 1;
+  explorer.place.root = "/repo";
+  explorer.place.gen = 1;
   explorer.entries = new Map([["", []]]);
   explorer.view = "search";
   explorer.results = res;
@@ -106,8 +107,8 @@ test("search: one virtual list, with a height per row", () => {
   assert.equal(vlists[0].fake.args[1], 6, "two file rows and their four match rows");
   assert.deepEqual(vlists[0].fake.args[2], [FILE_H, MATCH_H, MATCH_H, FILE_H, MATCH_H, MATCH_H],
     "a file row is 28 px tall and a match row 20 px");
-  assert.equal(tracked(vlists[0]), explorer.rscroll, "the list tracks the results scroll handle");
-  assert.ok(explorer.rscroll instanceof VirtualListScrollHandle,
+  assert.equal(tracked(vlists[0]), searchScroll(explorer), "the list tracks the results scroll handle");
+  assert.ok(searchScroll(explorer) instanceof VirtualListScrollHandle,
     "the results handle is a VirtualListScrollHandle, so the selection can scroll into view");
 
   const keys = Array.from({ length: 6 }, (_, i) => vlists[0].fake.args[3](i));
@@ -167,26 +168,26 @@ test("search: j, k, gg and ge scroll the selection into view", () => {
   const { explorer, cx } = seededExplorer(results(100));  // 200 rows
   const vlists = render(explorer, cx);
   assert.equal(vlists.length, 1, "one virtual list for the search results");
-  assert.equal(tracked(vlists[0]), explorer.rscroll, "the list tracks the results scroll handle");
-  assert.equal(scrolls(explorer.rscroll).length, 0, "rendering alone does not scroll");
+  assert.equal(tracked(vlists[0]), searchScroll(explorer), "the list tracks the results scroll handle");
+  assert.equal(scrolls(searchScroll(explorer)).length, 0, "rendering alone does not scroll");
 
   key(explorer, cx, "j");
   assert.equal(explorer.ssel, 1, "j moves the selection down");
-  assert.equal(scrolls(explorer.rscroll).at(-1), 1, "j scrolls the selected row into view");
+  assert.equal(scrolls(searchScroll(explorer)).at(-1), 1, "j scrolls the selected row into view");
 
   key(explorer, cx, "k");
   assert.equal(explorer.ssel, 0, "k moves back");
-  assert.equal(scrolls(explorer.rscroll).at(-1), 0, "k scrolls the selected row into view");
+  assert.equal(scrolls(searchScroll(explorer)).at(-1), 0, "k scrolls the selected row into view");
 
   key(explorer, cx, "g");
   key(explorer, cx, "e");
   assert.equal(explorer.ssel, 199, "ge goes to the last row");
-  assert.equal(scrolls(explorer.rscroll).at(-1), 199, "ge scrolls the last row into view");
+  assert.equal(scrolls(searchScroll(explorer)).at(-1), 199, "ge scrolls the last row into view");
 
   key(explorer, cx, "g");
   key(explorer, cx, "g");
   assert.equal(explorer.ssel, 0, "gg goes to the first row");
-  assert.equal(scrolls(explorer.rscroll).at(-1), 0, "gg scrolls the first row into view");
+  assert.equal(scrolls(searchScroll(explorer)).at(-1), 0, "gg scrolls the first row into view");
 });
 
 test("search: the rows are built once per change of the results or their folds", () => {

@@ -41,8 +41,8 @@ function seeded(open = OPEN, root = ROOT) {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = root;
-  explorer.gen = 1;
+  explorer.place.root = root;
+  explorer.place.gen = 1;
   explorer.open = new Set(open);
   return { explorer, cx };
 }

@@ -11,6 +11,7 @@ import { clockCx } from "../../../shared/testing/clock.ts";
 import { scriptedHost } from "../../../shared/testing/scripted.ts";
 
 const { default: Explorer } = await import("../main.ts");
+const treeScroll = e => e.treeList.scroll;
 
 beforeEach(() => {
   scriptedHost();
@@ -35,8 +36,8 @@ function seeded() {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = ROOT;
-  explorer.gen = 1;
+  explorer.place.root = ROOT;
+  explorer.place.gen = 1;
   explorer.runtime = "/run/herdr-explorer";
   const request = `term1\t${ROOT}/a/b/c/d.js\n`;
   host.readTextFile = path => (String(path).endsWith("/reveal") ? request : null);
@@ -70,7 +71,7 @@ test("reveal starts the root and every missing ancestor together, then scrolls t
   assert.equal(explorer.cursor, "a/b/c/d.js", "reveal selects the revealed file");
   const at = explorer.rows().findIndex(r => r.path === "a/b/c/d.js");
   assert.ok(at >= 0, "the revealed file has a row");
-  assert.equal(explorer.scroll.calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
+  assert.equal(treeScroll(explorer).calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
     "reveal scrolls to the revealed row");
 });
 
@@ -125,7 +126,7 @@ test("reveal keeps the ancestors that listed when its own root listing fails", a
   assert.equal(explorer.cursor, "a/b/c/d.js", "reveal selects the revealed file");
   const at = explorer.rows().findIndex(r => r.path === "a/b/c/d.js");
   assert.ok(at >= 0, "the revealed file has a row");
-  assert.equal(explorer.scroll.calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
+  assert.equal(treeScroll(explorer).calls.filter(([name]) => name === "scroll_to_item").at(-1)?.[1], at,
     "reveal scrolls to the revealed row");
 });
 

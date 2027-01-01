@@ -11,8 +11,8 @@ const ROWS = 5000;
 export default class Found5000 extends Explorer {
   init(props, cx) {
     super.init(props, cx);
-    this.root = "/tmp/herdr-explorer-budget/found-5000";
-    this.gen = 1;
+    this.place.root = "/tmp/herdr-explorer-budget/found-5000";
+    this.place.gen = 1;
     this.entries = new Map([["", []]]);
     this.findQuery = "file";
     this.fqFor = this.findQuery;

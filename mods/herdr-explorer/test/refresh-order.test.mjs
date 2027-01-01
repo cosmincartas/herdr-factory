@@ -47,8 +47,8 @@ function seededExplorer(root = ROOT) {
   const cx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = root;
-  explorer.gen = 1;
+  explorer.place.root = root;
+  explorer.place.gen = 1;
   explorer.open = new Set(["src"]);
   return { explorer, cx };
 }
