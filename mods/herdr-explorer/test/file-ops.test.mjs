@@ -58,9 +58,9 @@ async function seeded(open = []) {
   explorer.init(undefined, cx);
   explorer.place.root = root;
   explorer.place.gen = 1;
-  explorer.entries.set("", await listFolder(root, null));
-  for (const rel of open) { explorer.open.add(rel); explorer.entries.set(rel, await listFolder(join(root, rel), null)); }
-  explorer.invalidateRows();
+  explorer.tree.entries.set("", await listFolder(root, null));
+  for (const rel of open) { explorer.tree.open.add(rel); explorer.tree.entries.set(rel, await listFolder(join(root, rel), null)); }
+  explorer.tree.invalidateRows();
   explorer.handle.focus();
   return { explorer, cx, root };
 }
@@ -135,20 +135,20 @@ test("trashTool: asks once per machine", async () => {
 
 test("a on a folder types the name at the top of that folder; Enter creates the file and opens it", async () => {
   const { explorer, cx, root } = await seeded();
-  explorer.cursor = "src";
+  explorer.tree.cursor = "src";
   key(explorer, cx, "a");
   assert.equal(explorer.keyboard.typing, "edit", "the name input has the keyboard");
-  assert.ok(explorer.open.has("src"), "the folder opens");
-  const rows = explorer.rows(), at = rows.findIndex(r => r.edit);
+  assert.ok(explorer.tree.open.has("src"), "the folder opens");
+  const rows = explorer.tree.rows(), at = rows.findIndex(r => r.edit);
   assert.equal(rows[at - 1].path, "src", "the name row is the folder's first child");
   assert.equal(rows[at].depth, 1);
 
   explorer.editInput.set_value("new.js");
   explorer.editInput.tell("submit", {}, cx);
-  await until(() => explorer.cursor === "src/new.js", "the cursor on the new file");
+  await until(() => explorer.tree.cursor === "src/new.js", "the cursor on the new file");
   assert.ok((await stat(join(root, "src", "new.js"))).isFile());
   assert.equal(explorer.edit, null);
-  assert.ok(explorer.rows().some(r => r.path === "src/new.js"), "the new file has a row");
+  assert.ok(explorer.tree.rows().some(r => r.path === "src/new.js"), "the new file has a row");
   await until(() => calls.run.some(c => c.name === "terminal.open"), "the file opening");
   assert.equal(calls.run.find(c => c.name === "terminal.open").args.argv.at(-1), join(root, "src", "new.js"),
     "the new file opens in Neovim (a new nvim pane, as none is open)");
@@ -156,15 +156,15 @@ test("a on a folder types the name at the top of that folder; Enter creates the 
 
 test("a on a file creates beside it; a trailing / makes a folder, which is not opened in the editor", async () => {
   const { explorer, cx, root } = await seeded(["src"]);
-  explorer.cursor = "src/main.js";
+  explorer.tree.cursor = "src/main.js";
   key(explorer, cx, "a");
   assert.equal(explorer.edit.parent, "src");
   explorer.editInput.set_value("parts/deep/");
   explorer.editInput.tell("submit", {}, cx);
-  await until(() => explorer.cursor === "src/parts/deep", "the cursor on the new folder");
+  await until(() => explorer.tree.cursor === "src/parts/deep", "the cursor on the new folder");
   assert.ok((await stat(join(root, "src", "parts", "deep"))).isDirectory());
-  assert.ok(explorer.open.has("src/parts"), "the folders above it open");
-  assert.ok(explorer.rows().some(r => r.path === "src/parts/deep"));
+  assert.ok(explorer.tree.open.has("src/parts"), "the folders above it open");
+  assert.ok(explorer.tree.rows().some(r => r.path === "src/parts/deep"));
   assert.ok(!calls.run.some(c => c.name === "terminal.open"));
 });
 
@@ -172,7 +172,7 @@ test("a with no cursor creates at the root", async () => {
   const { explorer, cx } = await seeded();
   key(explorer, cx, "a");
   assert.equal(explorer.edit.parent, "");
-  assert.ok(explorer.rows()[0].edit);
+  assert.ok(explorer.tree.rows()[0].edit);
 });
 
 test("a name that exists keeps the input open with the reason", async () => {
@@ -204,7 +204,7 @@ test("Esc cancels the name and gives the tree the keyboard back; a click away ca
   key(explorer, cx, "escape");
   assert.equal(explorer.edit, null);
   assert.ok(explorer.handle.is_focused());
-  assert.ok(!explorer.rows().some(r => r.edit));
+  assert.ok(!explorer.tree.rows().some(r => r.edit));
 
   key(explorer, cx, "a");
   explorer.handle.focused = false;
@@ -216,42 +216,42 @@ test("Esc cancels the name and gives the tree the keyboard back; a click away ca
 
 test("a click on the row being edited does not end the edit", async () => {
   const { explorer, cx } = await seeded();
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   key(explorer, cx, "r");
-  explorer.clickTree("README.md", cx);
+  explorer.tree.clickTree("README.md", cx);
   assert.ok(explorer.edit, "still editing");
 });
 
 test("r types over the row with the name before the extension selected; Enter renames", async () => {
   const { explorer, cx, root } = await seeded();
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   key(explorer, cx, "r");
   assert.equal(explorer.editInput.value(), "README.md");
   assert.deepEqual(explorer.editInput.selected, { start: 0, end: 6 });
-  assert.ok(explorer.rows().find(r => r.path === "README.md").edit, "the row itself is edited");
+  assert.ok(explorer.tree.rows().find(r => r.path === "README.md").edit, "the row itself is edited");
   explorer.editInput.set_value("NOTES.md");
   explorer.editInput.tell("submit", {}, cx);
-  await until(() => explorer.cursor === "NOTES.md" && explorer.rows().some(r => r.path === "NOTES.md"), "the renamed row");
+  await until(() => explorer.tree.cursor === "NOTES.md" && explorer.tree.rows().some(r => r.path === "NOTES.md"), "the renamed row");
   assert.ok(existsSync(join(root, "NOTES.md")) && !existsSync(join(root, "README.md")));
-  assert.ok(!explorer.rows().some(r => r.path === "README.md"));
+  assert.ok(!explorer.tree.rows().some(r => r.path === "README.md"));
 });
 
 test("renaming an open folder keeps it and its open subfolders open under the new name", async () => {
   const { explorer, cx, root } = await seeded(["src", "src/lib"]);
-  explorer.cursor = "src";
+  explorer.tree.cursor = "src";
   key(explorer, cx, "r");
   assert.deepEqual(explorer.editInput.selected, { start: 0, end: 3 }, "a folder's whole name is selected");
   explorer.editInput.set_value("source");
   explorer.editInput.tell("submit", {}, cx);
   // The cursor moves before the folders have been listed again.
-  await until(() => explorer.cursor === "source" && explorer.rows().some(r => r.path === "source/lib/util.js"), "the renamed folder");
+  await until(() => explorer.tree.cursor === "source" && explorer.tree.rows().some(r => r.path === "source/lib/util.js"), "the renamed folder");
   assert.ok(existsSync(join(root, "source", "lib", "util.js")));
-  assert.deepEqual([...explorer.open].sort(), ["source", "source/lib"]);
+  assert.deepEqual([...explorer.tree.open].sort(), ["source", "source/lib"]);
 });
 
 test("an unchanged name ends the rename without running anything", async () => {
   const { explorer, cx } = await seeded();
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   key(explorer, cx, "r");
   const before = calls.exec.length;
   explorer.editInput.tell("submit", {}, cx);
@@ -261,7 +261,7 @@ test("an unchanged name ends the rename without running anything", async () => {
 
 test("d asks Herdr's confirm dialog; its answer deletes and selects the next row", async () => {
   const { explorer, cx, root } = await seeded(["src"]);
-  explorer.cursor = "src";
+  explorer.tree.cursor = "src";
   key(explorer, cx, "d");
   await until(() => calls.openOverlay.length === 1, "the confirm dialog");
   const spec = calls.openOverlay[0];
@@ -272,15 +272,15 @@ test("d asks Herdr's confirm dialog; its answer deletes and selects the next row
 
   pushCommand("delete-confirmed");
   await until(() => !existsSync(join(root, "src")), "src deleted");
-  await until(() => explorer.cursor === "README.md", "the cursor on the next row");
-  assert.ok(!explorer.open.has("src"));
+  await until(() => explorer.tree.cursor === "README.md", "the cursor on the next row");
+  assert.ok(!explorer.tree.open.has("src"));
   // The cursor moves before the folder has been listed again.
-  await until(() => !explorer.rows().some(r => r.path.startsWith("src")), "the row gone");
+  await until(() => !explorer.tree.rows().some(r => r.path.startsWith("src")), "the row gone");
 });
 
 test("d then any key in the explorer: the dialog was dismissed, a late answer deletes nothing", async () => {
   const { explorer, cx, root } = await seeded();
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   key(explorer, cx, "d");
   await until(() => explorer.pendingDelete, "the pending delete");
   key(explorer, cx, "j");
@@ -292,7 +292,7 @@ test("the dialog names the Trash when the machine has one", async () => {
   const { explorer, cx } = await seeded();
   probe("gio", "box");
   explorer.place.on = "box";
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   key(explorer, cx, "d");
   await until(() => calls.openOverlay.length === 1, "the confirm dialog");
   assert.match(calls.openOverlay[0].props.title, /Move “README.md” to the Trash\?/);
@@ -300,8 +300,8 @@ test("the dialog names the Trash when the machine has one", async () => {
 
 test("R refreshes; r renames instead", async () => {
   const { explorer, cx } = await seeded();
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   key(explorer, cx, "shift-r", "R");
-  assert.ok(explorer.loading, "shift-r starts a refresh");
+  assert.ok(explorer.tree.loading, "shift-r starts a refresh");
   assert.equal(explorer.edit, null);
 });

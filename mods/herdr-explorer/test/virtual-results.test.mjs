@@ -48,7 +48,7 @@ function seededExplorer(res) {
   explorer.init(undefined, cx);
   explorer.place.root = "/repo";
   explorer.place.gen = 1;
-  explorer.entries = new Map([["", []]]);
+  explorer.tree.entries = new Map([["", []]]);
   explorer.view = "search";
   explorer.search.results = res;
   return { explorer, cx };

@@ -43,7 +43,7 @@ function seeded(open = OPEN, root = ROOT) {
   explorer.init(undefined, cx);
   explorer.place.root = root;
   explorer.place.gen = 1;
-  explorer.open = new Set(open);
+  explorer.tree.open = new Set(open);
   return { explorer, cx };
 }
 
@@ -82,7 +82,7 @@ function pending() {
 test("a watch batch lists only the open folder that changed", async () => {
   const { explorer, cx } = await watching();
   const { listed } = routeRefresh();
-  explorer.refresh(cx);           // the full refresh the root starts with
+  explorer.tree.refresh(cx);           // the full refresh the root starts with
   await settle();
   listed.length = 0;
 
@@ -95,7 +95,7 @@ test("a watch batch lists only the open folder that changed", async () => {
 test("a batch naming an open folder lists only its parent", async () => {
   const { explorer, cx } = await watching();
   const { listed } = routeRefresh();
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   listed.length = 0;
 
@@ -112,7 +112,7 @@ test("an explorer rooted at / names the folder of a changed file", async () => {
   };
   const { explorer, cx } = await watching(["a"], "/");
   const { listed } = routeRefresh({ folders });
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   listed.length = 0;
 
@@ -132,9 +132,9 @@ test("a batch under a closed folder lists nothing and still updates marks", asyn
   const { listed, counts } = routeRefresh({
     status: () => ({ code: 0, stdout: statuses++ === 0 ? "" : " M closed/x.js\0", stderr: "" }),
   });
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
-  assert.deepEqual(explorer.marks, {}, "no marks before the change");
+  assert.deepEqual(explorer.tree.marks, {}, "no marks before the change");
   listed.length = 0;
   counts.status = 0;
 
@@ -143,13 +143,13 @@ test("a batch under a closed folder lists nothing and still updates marks", asyn
 
   assert.deepEqual(listed, [], `folders listed for a file in a closed folder: ${listed.join(" ")}`);
   assert.equal(counts.status, 1, "git status ran for the batch");
-  assert.deepEqual(explorer.marks, { [`${ROOT}/closed/x.js`]: "M" }, "the batch's marks are shown");
+  assert.deepEqual(explorer.tree.marks, { [`${ROOT}/closed/x.js`]: "M" }, "the batch's marks are shown");
 });
 
 test("a batch holding the root lists every open folder", async () => {
   const { explorer, cx } = await watching();
   const { listed } = routeRefresh();
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   listed.length = 0;
 
@@ -165,7 +165,7 @@ test("a batch that arrives during a refresh re-lists only its own folders", asyn
   const status = pending();
   const { listed } = routeRefresh({ status: () => status.promise });
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   assert.equal(listed.length, 4, "the first refresh listed the root and every open folder");
   listed.length = 0;
@@ -187,13 +187,13 @@ test("a queued full refresh re-lists every folder even after a targeted batch", 
   const { explorer, cx } = await watching();
   const status = pending();
   const { listed } = routeRefresh({ status: () => status.promise });
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   listed.length = 0;
 
   assert.ok(resolveWatch(ROOT, [`${ROOT}/a/two.js`]), "the explorer watches its root");  // queues
   await settle();
-  explorer.refresh(cx);           // a key press or the timer while the first refresh waits
+  explorer.tree.refresh(cx);           // a key press or the timer while the first refresh waits
   await settle();
 
   status.resolve({ code: 0, stdout: "", stderr: "" });
@@ -220,7 +220,7 @@ test("a full refresh starts its listings together, at most eight at a time", asy
   onExec(/status/, () => ({ code: 0, stdout: "", stderr: "" }));
   const all = [ROOT, ...many.map(rel => `${ROOT}/${rel}`)];
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   assert.ok(started.length > 1, `folders listed together before any answered: ${started.length}`);
   assert.ok(peak <= 8, `folders listed at once, peak: ${peak}`);
@@ -258,12 +258,12 @@ test("a failed root listing finishes its folders before the queued refresh start
   onExec(/status/, () => ({ code: 0, stdout: "", stderr: "" }));
   const all = [ROOT, ...many.map(rel => `${ROOT}/${rel}`)];
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   const pool = started.length;
   assert.ok(pool > 1, `folders listed together by the first pass: ${pool}`);
   assert.ok(peak <= 8, `folders listed at once by the first pass, peak: ${peak}`);
-  explorer.refresh(cx);           // queued: the first pass still runs
+  explorer.tree.refresh(cx);           // queued: the first pass still runs
   await settle();
 
   rootFailed.resolve();
@@ -271,7 +271,7 @@ test("a failed root listing finishes its folders before the queued refresh start
   assert.equal(started.length, pool,
     `folders listed while the first pass's ${pool - 1} folders are still pending: ${started.join(" ")}`);
 
-  for (let round = 0; explorer.error !== null || started.length < pool + all.length; round++) {
+  for (let round = 0; explorer.tree.error !== null || started.length < pool + all.length; round++) {
     assert.ok(round < 32, `no progress with ${started.length} listings started and ${new Set(started).size} folders`);
     assert.ok(waiting.length > 0, `no listing in flight with ${started.length} listings started`);
     for (const resolve of waiting.splice(0)) resolve();
@@ -281,7 +281,7 @@ test("a failed root listing finishes its folders before the queued refresh start
 
   assert.deepEqual([...new Set(started)].sort(), [...all].sort(), "every folder listed after the failed pass");
   assert.equal(rootCalls, 2, "the queued refresh listed the root again");
-  assert.equal(explorer.error, null, "the follow-up refresh cleared the error");
+  assert.equal(explorer.tree.error, null, "the follow-up refresh cleared the error");
 });
 
 test("an old pass stops listing when the root changes", async () => {
@@ -296,7 +296,7 @@ test("an old pass stops listing when the root changes", async () => {
   onExec(/rev-parse/, (_command, _args, options) => ({ code: 0, stdout: `${options.cwd}\n`, stderr: "" }));
   onExec(/status/, () => ({ code: 0, stdout: "", stderr: "" }));
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   const pool = started.length;
   assert.ok(pool > 1, `folders listed together by the first pass: ${pool}`);
@@ -322,18 +322,18 @@ test("an unsuccessful git rev-parse is tried again on the next refresh", async (
       : { code: 0, stdout: `${options.cwd}\n`, stderr: "" }),
   });
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
   assert.equal(counts.revParse, 1, "the first refresh probed the checkout");
   assert.equal(counts.status, 0, "no git status without a checkout");
-  assert.deepEqual(explorer.marks, {}, "no marks without a checkout");
+  assert.deepEqual(explorer.tree.marks, {}, "no marks without a checkout");
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
 
   assert.equal(counts.revParse, 2, "git rev-parse calls after a failed probe");
   assert.equal(counts.status, 1, "git status ran once discovery worked");
-  assert.deepEqual(explorer.marks, { [`${ROOT}/a/one.js`]: "M" }, "marks of the discovered checkout");
+  assert.deepEqual(explorer.tree.marks, { [`${ROOT}/a/one.js`]: "M" }, "marks of the discovered checkout");
 });
 
 test("a git probe still pending is shared when the root comes back", async () => {
@@ -348,7 +348,7 @@ test("a git probe still pending is shared when the root comes back", async () =>
   });
   onExec(/status/, () => { statuses++; return { code: 0, stdout: " M a/one.js\0", stderr: "" }; });
 
-  explorer.refresh(cx);           // the first root's rev-parse stays pending
+  explorer.tree.refresh(cx);           // the first root's rev-parse stays pending
   await settle();
   assert.equal(probes.get(ROOT), 1, "the first root probed once");
 
@@ -363,20 +363,20 @@ test("a git probe still pending is shared when the root comes back", async () =>
   await settle();
 
   assert.equal(statuses >= 2, true, `git status calls for the other root and the returning one: ${statuses}`);
-  assert.deepEqual(explorer.marks, { [`${ROOT}/a/one.js`]: "M" }, "the returning refresh showed its marks");
+  assert.deepEqual(explorer.tree.marks, { [`${ROOT}/a/one.js`]: "M" }, "the returning refresh showed its marks");
 });
 
 test("git rev-parse runs once per root, git status on every refresh", async () => {
   const { explorer, cx } = seeded();
   const { counts } = routeRefresh();
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
-  explorer.refresh(cx, [`${ROOT}/a/two.js`]);
+  explorer.tree.refresh(cx, [`${ROOT}/a/two.js`]);
   await settle();
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
 
   assert.equal(counts.revParse, 1, "git rev-parse calls for one root over four refreshes");

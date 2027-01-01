@@ -13,7 +13,7 @@ export default class Found5000 extends Explorer {
     super.init(props, cx);
     this.place.root = "/tmp/herdr-explorer-budget/found-5000";
     this.place.gen = 1;
-    this.entries = new Map([["", []]]);
+    this.tree.entries = new Map([["", []]]);
     this.find.findQuery = "file";
     this.find.fqFor = this.find.findQuery;
     this.find.found = Array.from({ length: ROWS }, (_, i) => {

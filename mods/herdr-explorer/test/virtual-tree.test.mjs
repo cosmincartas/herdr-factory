@@ -13,7 +13,7 @@ import { scriptedHost } from "../../../shared/testing/scripted.ts";
 
 const { default: Explorer } = await import("../main.ts");
 const { VirtualListScrollHandle } = await import("gpui-base");
-const treeScroll = e => e.treeList.scroll, findScroll = e => e.find.list.scroll;
+const treeScroll = e => e.tree.list.scroll, findScroll = e => e.find.list.scroll;
 
 beforeEach(() => {
   scriptedHost();
@@ -32,8 +32,8 @@ function seededExplorer({ entries = [["", []]], open = [] } = {}) {
   explorer.init(undefined, cx);
   explorer.place.root = "/repo";
   explorer.place.gen = 1;
-  explorer.entries = new Map(entries);
-  explorer.open = new Set(open);
+  explorer.tree.entries = new Map(entries);
+  explorer.tree.open = new Set(open);
   return { explorer, cx };
 }
 
@@ -102,7 +102,7 @@ test("tree: refresh drops the cached rows of a folder that went away", async () 
     ],
     open: ["gone", "slow"],
   });
-  assert.deepEqual(explorer.rows().map(r => r.path),
+  assert.deepEqual(explorer.tree.rows().map(r => r.path),
     ["gone", "gone/stale.js", "slow", "slow/wait.js", "keep.js"],
     "the cached rows start with both folders open");
 
@@ -119,11 +119,11 @@ test("tree: refresh drops the cached rows of a folder that went away", async () 
     return Promise.resolve({ code: 0, stdout: "", stderr: "" });
   });
 
-  explorer.refresh(cx);
+  explorer.tree.refresh(cx);
   await settle();
-  assert.ok(!explorer.open.has("gone"), "the missing folder is closed");
+  assert.ok(!explorer.tree.open.has("gone"), "the missing folder is closed");
   assert.ok(listed.includes("/repo/slow"), "the refresh is still waiting on the second folder");
-  assert.deepEqual(explorer.rows().map(r => r.path),
+  assert.deepEqual(explorer.tree.rows().map(r => r.path),
     ["gone", "slow", "slow/wait.js", "keep.js"],
     "rows cached from the closed folder are dropped while the refresh is still running");
 
@@ -166,17 +166,17 @@ test("tree: on_item_click toggles a folder, opens a file and moves the cursor", 
   const click = called(vlists[0], "on_item_click")[0];
 
   click("src", cx);
-  assert.equal(explorer.cursor, "src", "a click moves the cursor to the row");
-  assert.ok(explorer.open.has("src"), "clicking a folder toggles it open");
+  assert.equal(explorer.tree.cursor, "src", "a click moves the cursor to the row");
+  assert.ok(explorer.tree.open.has("src"), "clicking a folder toggles it open");
   assert.ok(explorer.handle.is_focused(), "a click takes the keyboard");
-  assert.deepEqual(explorer.rows().map(r => r.path), ["src", "src/main.js", "a.js"],
+  assert.deepEqual(explorer.tree.rows().map(r => r.path), ["src", "src/main.js", "a.js"],
     "the opened folder's rows are in the list");
 
   click("src", cx);
-  assert.ok(!explorer.open.has("src"), "clicking it again folds it");
+  assert.ok(!explorer.tree.open.has("src"), "clicking it again folds it");
 
   click("a.js", cx);
-  assert.equal(explorer.cursor, "a.js", "clicking a file selects its row");
+  assert.equal(explorer.tree.cursor, "a.js", "clicking a file selects its row");
   await settle();
   assert.deepEqual(opened, [{ path: "/repo/a.js", focus: true }],
     "clicking a file opens that file in Helix, focused");
@@ -222,25 +222,25 @@ test("tree: j, k, gg, ge and reveal scroll the list to the cursor's row", async 
   }));
 
   key(explorer, cx, "j");
-  assert.equal(explorer.cursor, "src", "j from no cursor lands on the first row");
+  assert.equal(explorer.tree.cursor, "src", "j from no cursor lands on the first row");
   assert.equal(scrolls(treeScroll(explorer)).at(-1), 0, "j scrolls to the row it moved to");
 
   key(explorer, cx, "j");
-  assert.equal(explorer.cursor, "file-0000.js");
+  assert.equal(explorer.tree.cursor, "file-0000.js");
   assert.equal(scrolls(treeScroll(explorer)).at(-1), 1, "j scrolls to the next row");
 
   key(explorer, cx, "k");
-  assert.equal(explorer.cursor, "src", "k moves back");
+  assert.equal(explorer.tree.cursor, "src", "k moves back");
   assert.equal(scrolls(treeScroll(explorer)).at(-1), 0, "k scrolls to the row it moved to");
 
   key(explorer, cx, "g");
   key(explorer, cx, "e");
-  assert.equal(explorer.cursor, "file-0000.js", "ge goes to the last row");
+  assert.equal(explorer.tree.cursor, "file-0000.js", "ge goes to the last row");
   assert.equal(scrolls(treeScroll(explorer)).at(-1), 1, "ge scrolls to the last row");
 
   key(explorer, cx, "g");
   key(explorer, cx, "g");
-  assert.equal(explorer.cursor, "src", "gg goes to the top row");
+  assert.equal(explorer.tree.cursor, "src", "gg goes to the top row");
   assert.equal(scrolls(treeScroll(explorer)).at(-1), 0, "gg scrolls to the top row");
 
   // Reveal: the file under a closed folder; the folder loads, then the row is scrolled to.
@@ -248,8 +248,8 @@ test("tree: j, k, gg, ge and reveal scroll the list to the cursor's row", async 
   const reveal = "term1\t/repo/src/x.js\n";
   host.readTextFile = path => (String(path).endsWith("/reveal") ? reveal : null);
   await explorer.reveal(cx);
-  assert.equal(explorer.cursor, "src/x.js", "reveal selects the file");
-  const rows = explorer.rows();
+  assert.equal(explorer.tree.cursor, "src/x.js", "reveal selects the file");
+  const rows = explorer.tree.rows();
   assert.equal(scrolls(treeScroll(explorer)).at(-1), rows.findIndex(r => r.path === "src/x.js"),
     "reveal scrolls to the cursor's row");
 });
@@ -307,7 +307,7 @@ test("tree: gw labels the rows the scroll handle reports as visible", () => {
 
   key(explorer, cx, "c");
   assert.equal(explorer.keyboard.jump, null, "typing the whole label ends the jump");
-  assert.equal(explorer.cursor, explorer.rows()[102].path, "the label moves the cursor to its row");
+  assert.equal(explorer.tree.cursor, explorer.tree.rows()[102].path, "the label moves the cursor to its row");
   assert.equal(scrolls(treeScroll(explorer)).at(-1), 102, "and scrolls that row into view");
 });
 

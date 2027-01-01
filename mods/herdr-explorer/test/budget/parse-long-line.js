@@ -139,7 +139,7 @@ export default class ParseLongLine extends Explorer {
 
     this.place.root = "/tmp/herdr-explorer-budget/parse-long-line";
     this.place.gen = 1;
-    this.entries = new Map([["", [{ name: "file-00.js", dir: false }]]]);
-    this.cursor = "file-00.js";
+    this.tree.entries = new Map([["", [{ name: "file-00.js", dir: false }]]]);
+    this.tree.cursor = "file-00.js";
   }
 }

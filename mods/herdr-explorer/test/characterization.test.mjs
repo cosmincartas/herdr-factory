@@ -219,7 +219,7 @@ function seededExplorer() {
   const explorer = new Explorer();
   explorer.init(undefined, cx);
   explorer.place.root = "/repo";
-  explorer.entries = new Map([
+  explorer.tree.entries = new Map([
     ["", [
       { name: "src", dir: true },
       { name: "README.md", dir: false },
@@ -232,13 +232,13 @@ function seededExplorer() {
     ]],
     ["src/lib", [{ name: "util.js", dir: false }]],
   ]);
-  explorer.open = new Set(["src", "src/lib"]);
+  explorer.tree.open = new Set(["src", "src/lib"]);
   return { explorer, cx };
 }
 
 test("Explorer.rows(): open folders walk depth-first, in listing order", () => {
   const { explorer, cx } = seededExplorer();
-  assert.deepEqual(explorer.rows(), [
+  assert.deepEqual(explorer.tree.rows(), [
     { path: "src", depth: 0, dir: true, name: "src" },
     { path: "src/main.js", depth: 1, dir: false, name: "main.js" },
     { path: "src/lib", depth: 1, dir: true, name: "lib" },
@@ -252,8 +252,8 @@ test("Explorer.rows(): open folders walk depth-first, in listing order", () => {
 
 test("Explorer.rows(): hiding dotfiles drops them at every depth", () => {
   const { explorer } = seededExplorer();
-  explorer.showHidden = false;
-  assert.deepEqual(explorer.rows().map(r => r.path), [
+  explorer.tree.showHidden = false;
+  assert.deepEqual(explorer.tree.rows().map(r => r.path), [
     "src", "src/main.js", "src/lib", "src/lib/util.js", "README.md",
   ]);
 });

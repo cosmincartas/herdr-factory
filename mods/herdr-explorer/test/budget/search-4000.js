@@ -14,7 +14,7 @@ export default class Search4000 extends Explorer {
     super.init(props, cx);
     this.place.root = "/tmp/herdr-explorer-budget/search-4000";
     this.place.gen = 1;
-    this.entries = new Map([["", []]]);
+    this.tree.entries = new Map([["", []]]);
     const files = [];
     for (let i = 0; i < FILES; i++) {
       const path = `packages/app-${i % 50}/src/file-${String(i).padStart(4, "0")}.ts`;

@@ -12,10 +12,10 @@ export default class Tree5000 extends Explorer {
     super.init(props, cx);
     this.place.root = "/tmp/herdr-explorer-budget/tree-5000";
     this.place.gen = 1;
-    this.entries = new Map([["", Array.from({ length: ROWS }, (_, i) => ({
+    this.tree.entries = new Map([["", Array.from({ length: ROWS }, (_, i) => ({
       name: `file-${String(i).padStart(4, "0")}.js`,
       dir: false,
     }))]]);
-    this.cursor = "file-0000.js";
+    this.tree.cursor = "file-0000.js";
   }
 }
