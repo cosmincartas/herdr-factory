@@ -1,5 +1,5 @@
 // Hand to the factory: a goal in the person's own words, a runbook, and what the code in the space's
-// folder is. The run works in that folder. helper/runs.mjs looks at the folder, refuses and starts;
+// folder is. The run works in that folder. helper/lifecycle.ts looks at the folder, refuses and starts;
 // nothing here changes it.
 
 import { div } from "gpui-kit";

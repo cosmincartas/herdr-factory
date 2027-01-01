@@ -174,7 +174,7 @@ export const asking = (some: SpaceInfo[], runs: Run[] | null | undefined, termin
 }).length;
 
 /**
- * The runs as they are: a going one whose orchestrator ended without a finish event has failed. helper/runs.mjs
+ * The runs as they are: a going one whose orchestrator ended without a finish event has failed. helper/lifecycle.ts
  * decides the same before a start (`leadAlive`). Only the terminals of the run's own machine count (another
  * one's are `machine/t7`): with none of them Herdr can't tell. One that isn't listed at all may still be starting.
  */
@@ -191,7 +191,7 @@ export function settled<R extends Run[] | null | undefined>(runs: R, terminals: 
 
 /**
  * The runs whose orchestrator may be ended: over for 10 s, idle and shown by no viewer. One that has a pane
- * of its own (herdr.space), as before viewers, is the person's to close. helper/runs.mjs `reap` decides.
+ * of its own (herdr.space), as before viewers, is the person's to close. helper/lifecycle.ts `reap` decides.
  */
 export function toEnd(runs: Run[], terminals: Terminal[], now: number): string[] {
   return runs.flatMap((run) => {

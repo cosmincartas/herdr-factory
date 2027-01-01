@@ -1,5 +1,5 @@
 // The Connections page of the Factory screen: the GitHub and Jira Cloud logins that all projects share.
-// mods/issues/helper/connections.mjs does the work. An API token reaches it over this computer's
+// mods/issues/helper/connections.ts does the work. An API token reaches it over this computer's
 // loopback, never as an argument or in a file.
 
 import { div } from "gpui-kit";
