@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "../../../shared/testing/fakes.ts";
 
-const { OTHER, columns, emptyText, entries, matching, projectOf, runbooksOf, stateOf } = await import("../dashboard.js");
+const { OTHER, columns, emptyText, entries, matching, projectOf, runbooksOf, stateOf } = await import("../logic/dashboard.ts");
 const { condition, word } = await import("../../../shared/runs/state.ts");
 
 const run = (id, more) => ({ id, created: 1, status: "running", stages: [{ id: "fix", state: "working" }, { id: "deliver", state: "waiting" }], repo: "/r", goal: "Do " + id, ...more });

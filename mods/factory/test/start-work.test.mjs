@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.js");
+const { default: Factory } = await import("../main.ts");
 
 const UPDATED = Date.now() - 3600e3; // one time for all: the list is sorted by it
 const issue = (ref) => ({ key: `jira:${ref}`, source: "jira", provider: "jira", ref, title: "Title " + ref, url: "https://x.test/" + ref,

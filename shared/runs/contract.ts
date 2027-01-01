@@ -85,6 +85,23 @@ type Tree = {
 /** `options --worktree …`: what a hand-over of a space's folder would find. */
 export type HandOptions = { runbooks: OfferedRunbook[]; suggested: string | null; missing: string[]; tree: Tree | null; problem?: string | null };
 
+/** A branch `options --root` offers; `at`: its last commit, in seconds. `kind`: "local" or "remote". */
+export type Branch = { ref: string; name: string; kind: string; at: number };
+/** `options … --root …`: what a start in a project would use. `root.problem`: why it can't start there. */
+export type ProjectOptions = {
+  issue: { key?: string; ref?: string; title?: string } | null; root: { folder: string; problem: string | null };
+  missing: string[]; branches: readonly Branch[]; defaultBase: { ref: string; name: string } | null;
+  going: string | null; suggested?: string | null;
+  runbooks: (OfferedRunbook & { branch: string | null; folder: string | null })[];
+};
+/** `gates` and `gates set`: the runbooks that have gates. `error`: why the file can't be used; `on` null: then. */
+export type GateSettings = {
+  file: string; error: string | null;
+  runbooks: { name: string; title?: string; gates: (Gate & { on: boolean | null })[]; error: string | null }[];
+};
+/** `start`: the run that was made, as far as a view reads it. `viewer`: only with `--no-view`. */
+export type Started = { id: string; worktree: string; viewer?: RunViewer };
+
 /**
  * Whether a list entry is a run: an object with an id. The rest is taken as the helper wrote it, also a status or a
  * stage's state of a newer version: a stricter look would stop showing what shows today (and the fixtures of the

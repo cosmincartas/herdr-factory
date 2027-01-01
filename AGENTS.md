@@ -86,14 +86,14 @@ files of `bridge/`; it leaves out the manifests `package.json` and `package-lock
 `mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
 **Today**: `mods/runs` (`main.ts`, `views/`, `logic/`), `mods/subagents` (`main.ts`, `views/`, `data/`, `logic/`),
-`mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins) and
+`mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins),
 `mods/herdr-explorer` (`main.ts`, `link.ts`; `views/`: the tree, Find files, Search and the edit row, and what they share;
 `data/`: listing, search, file operations, preview, the router;
-`logic/`: Find files and Search's pure rules) are TypeScript in the target layout. So are `agent-observatory` and
+`logic/`: Find files and Search's pure rules) and `mods/factory` (`main.ts`, `views/`, `data/`, `logic/`) are TypeScript in the target layout. So are `agent-observatory` and
 `agent-usage` (`main.ts`, `helper/`), and the flat `port-forward` (`main.ts`, `link.ts`, `forward.ts`), `md-preview` and
-`herdr-tui-prefix` (`main.ts`). `acp-view`, `factory` and the four clones are flat JavaScript with a `main.js`
+`herdr-tui-prefix` (`main.ts`). `acp-view` and the four clones are flat JavaScript with a `main.js`
 (and `link.js` in `acp-view`). `shared/` is TypeScript:
-`shared/runs/` (`contract.ts`: what `runs.ts` prints; `machine.ts`, `state.ts`, `store.ts`,
+`shared/runs/` (`contract.ts`: what `runs.ts` prints; `condition.ts`: what a run looks like now, without Herdr for `logic/` and exported by `state.ts` too; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/observatory/contract.ts` and `shared/usage/contract.ts` (what the helpers of
 `agent-observatory` and `agent-usage` write), `shared/issues/contract.ts` (what `issues.mjs` and `connections.mjs` of `mods/issues` print and write),
 `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/` (the

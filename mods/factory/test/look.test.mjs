@@ -5,7 +5,7 @@ import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/
 import { THEMES, faint } from "../../runs/test/contrast.mjs";
 import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.js");
+const { default: Factory } = await import("../main.ts");
 
 const STAGES = (at) => [["prepare", "done"], ["review", at], ["deliver", "waiting"]].map(([id, state]) => ({ id, state, started: 1, ended: null, text: null }));
 const run = (id, more) => ({

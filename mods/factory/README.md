@@ -221,5 +221,5 @@ it and links that into place with `ln`, so the file is never half written.
 
 ```sh
 node --test mods/factory/test/*.test.mjs
-herdr-app check mods/factory
+node build.mjs factory && herdr-app check dist/mods/factory
 ```

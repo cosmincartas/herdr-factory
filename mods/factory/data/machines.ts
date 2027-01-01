@@ -3,18 +3,23 @@
 // only the ids of another machine's projects say where they are (`jarvis/shop`).
 
 import { panes, spaces } from "herdr";
-import { CommentStore, IssueStore } from "./issue-store.js";
-import { placeOf } from "../../shared/runs/state.ts";
-import { hasFactory, otherMachines, reached } from "../../shared/runs/store.ts";
-import { Store } from "./store.js";
+import { CommentStore, IssueStore } from "./issue-store.ts";
+import { placeOf } from "../../../shared/runs/state.ts";
+import { hasFactory, otherMachines, reached } from "../../../shared/runs/store.ts";
+import { Store } from "./store.ts";
+
+/** What is kept of one machine; `name` null: this computer. */
+type Machine = { name: string | null; store: Store; issues: IssueStore; comments: CommentStore; folders: string[] };
 
 export class Machines {
+  declare known: Map<string | null, Machine>;
+
   constructor() { this.known = new Map(); } // name, null for this computer -> see at()
 
   /** `folders`: where the open spaces of the machine were at the last look. */
-  at(name) {
+  at(name: string | null): Machine {
     if (!this.known.has(name)) this.known.set(name, { name, store: new Store(name), issues: new IssueStore(name), comments: new CommentStore(name), folders: [] });
-    return this.known.get(name);
+    return this.known.get(name)!;
   }
 
   /** The other machines with herdr-factory, also while they can't be reached. */
@@ -32,7 +37,7 @@ export class Machines {
 }
 
 /** Where the open spaces of a machine are now. */
-export function openFolders(machine) {
+export function openFolders(machine: string | null) {
   const all = panes();
-  return [...new Set(spaces().filter((s) => (s.machine ?? null) === machine).map((s) => placeOf(s, all)).filter(Boolean))];
+  return [...new Set(spaces().filter((s) => (s.machine ?? null) === machine).map((s) => placeOf(s, all)).filter((f): f is string => !!f))];
 }

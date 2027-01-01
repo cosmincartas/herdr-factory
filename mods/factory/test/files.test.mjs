@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { host, resetHost } from "../../../shared/testing/fakes.ts";
 
-const { writeText } = await import("../files.js");
+const { writeText } = await import("../data/files.ts");
 
 test("a write replaces the file it read, also behind a link, and never one that changed or appeared", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "factory-files-")), at = join(dir, "it's a file.json"), link = join(dir, "link.json");

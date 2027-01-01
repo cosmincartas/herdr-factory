@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, file, hold, host, project, repo, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.js");
+const { default: Factory } = await import("../main.ts");
 
 const APP = repo("/code/app", { origin: "git@github.com:Own/app.git" });
 const LIB = repo("/code/lib", { origin: "git@github.com:own/lib" });

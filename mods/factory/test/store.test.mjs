@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FILE, file, host, project, repo, world } from "./world.mjs";
 
-const { Store } = await import("../store.js");
-const { add, rename } = await import("../projects.js");
+const { Store } = await import("../data/store.ts");
+const { add, rename } = await import("../logic/projects.ts");
 
 const adding = (folder) => add({ repo: { key: folder + "/.git", folder, name: folder.split("/").pop(), remotes: [] }, github: [] });
 

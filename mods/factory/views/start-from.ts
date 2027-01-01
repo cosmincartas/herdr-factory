@@ -1,23 +1,34 @@
-// The Start from field of the Start work dialog (start-work.js): the branch a run starts from, and the
+// The Start from field of the Start work dialog (start-work.ts): the branch a run starts from, and the
 // list under it to pick another. Nothing picked: the default of `runs.mjs options`, and no --base.
-// The list's filter field and scroll position are the screen's (main.js).
+// The list's filter field and scroll position are the screen's (main.ts).
 
 import { div } from "gpui-kit";
+import type { Context, NativeElement } from "gpui-kit";
 import { h_flex, v_virtual_list, Scrollbar } from "gpui-base";
-import { age } from "./issues.js";
-import { heading } from "../../shared/runs/ui.ts";
-import { field, stop } from "./ui.js";
+import type Factory from "../main.ts";
+import { age } from "../logic/issues.ts";
+import type { Branch, ProjectOptions } from "../../../shared/runs/contract.ts";
+import { heading } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/runs/ui.ts";
+import { field, stop } from "./ui.ts";
 
 const ROW_H = 24, ROWS = 6;
 
 /** A very long name loses its middle: in a wrapping sentence it would push the buttons off the screen. */
-export function short(name) {
+export function short(name: string) {
   const chars = [...name]; // never half a character
   return chars.length <= 60 ? name : chars.slice(0, 28).join("") + "…" + chars.slice(-28).join("");
 }
 
 export class StartFrom {
-  constructor(view) {
+  declare view: Factory;
+  declare picked: Branch | null;
+  declare open: boolean;
+  declare filter: string;
+  declare at: number;
+  declare swallow: boolean;
+
+  constructor(view: Factory) {
     this.view = view;
     this.picked = null; // { ref, name } of another branch than the default
     this.open = false;
@@ -27,16 +38,16 @@ export class StartFrom {
   }
 
   /** Not with a root that has a problem, nor with an answer that has no branches. */
-  usable(info) { return Boolean(info?.branches && !info.root.problem); }
+  usable(info: ProjectOptions | null) { return Boolean(info?.branches && !info.root.problem); }
 
   /** The branch that is shown; null: what is checked out. */
-  current(info) { return this.picked ?? info.defaultBase ?? null; }
+  current(info: ProjectOptions) { return this.picked ?? info.defaultBase ?? null; }
 
   /** What --base gets; null: none, so the default is fetched as ever. */
-  base(info) { return this.picked && this.picked.ref !== info.defaultBase?.ref ? this.picked.ref : null; }
+  base(info: ProjectOptions) { return this.picked && this.picked.ref !== info.defaultBase?.ref ? this.picked.ref : null; }
 
   /** The rows that match the filter, with the highlight on one of them. */
-  rows(info) {
+  rows(info: ProjectOptions) {
     const want = this.filter.trim().toLowerCase();
     const rows = (info.branches ?? []).filter((b) => b.name.toLowerCase().includes(want));
     this.at = Math.max(0, Math.min(this.at, rows.length - 1));
@@ -45,7 +56,7 @@ export class StartFrom {
 
   reveal() { this.view.fromScroll.scroll_to_item(this.at); }
 
-  show(info, cx) {
+  show(info: ProjectOptions, cx: Context) {
     const input = this.view.fields.from, current = this.current(info)?.ref;
     this.open = true;
     this.swallow = false;
@@ -60,13 +71,13 @@ export class StartFrom {
   }
 
   /** The keyboard goes back to the screen: Enter and Escape work in the dialog. */
-  close(cx) {
+  close(cx: Context) {
     this.open = false;
     this.view.leave();
     cx.notify();
   }
 
-  typed(text, cx) {
+  typed(text: string, cx: Context) {
     if (text === this.filter) return;
     this.filter = text;
     this.at = 0;
@@ -74,7 +85,7 @@ export class StartFrom {
     cx.notify();
   }
 
-  move(info, step, cx) {
+  move(info: ProjectOptions, step: number, cx: Context) {
     const n = this.rows(info).length;
     if (!n) return;
     this.at = (this.at + step + n) % n;
@@ -83,19 +94,19 @@ export class StartFrom {
   }
 
   /** `row`: none on an empty list, which stays open. */
-  pick(info, row, cx) {
+  pick(info: ProjectOptions, row: Branch | undefined, cx: Context) {
     if (!row) return;
     this.picked = row.ref === info.defaultBase?.ref ? null : row;
     this.close(cx);
   }
 
-  pickAt(info, cx) {
+  pickAt(info: ProjectOptions, cx: Context) {
     const rows = this.rows(info);
     this.pick(info, rows[this.at], cx);
   }
 
   /** The label, the field and, when open, the filter and the list: children of the dialog's panel. */
-  render(t, info, busy) {
+  render(t: Theme, info: ProjectOptions, busy: boolean) {
     const current = this.current(info), isDefault = !current || current.ref === info.defaultBase?.ref;
     const mark = () => div().flex_none().text_size(12).text_color(t.muted).child("default");
     const box = h_flex().id("start-from").flex_none().h(30).px(8).gap(8).items_center().rounded(6).border(1).border_color(this.open ? t.accent : t.input).bg(t.background)
@@ -110,9 +121,9 @@ export class StartFrom {
   }
 
   /** A virtual list: only the rows on screen are built, however many branches there are. */
-  list(t, info) {
+  list(t: Theme, info: ProjectOptions) {
     const rows = this.rows(info), def = info.defaultBase?.ref;
-    const row = (b, i) => h_flex().id(`from-row-${i}`).w_full().h(ROW_H).flex_none().px(8).gap(8).items_center().rounded(5).cursor_pointer()
+    const row = (b: Branch, i: number) => h_flex().id(`from-row-${i}`).w_full().h(ROW_H).flex_none().px(8).gap(8).items_center().rounded(5).cursor_pointer()
       .when(i === this.at, (el) => el.bg(t.selected)).when(i !== this.at, (el) => el.hover((s) => s.bg(t.hover)))
       .child(div().flex_1().min_w(0).truncate().child(b.name))
       .when(b.ref === def, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child("default")))
