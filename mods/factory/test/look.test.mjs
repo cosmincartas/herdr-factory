@@ -64,7 +64,7 @@ async function trees(colors) {
   }
   s.view.runSelected = null;
   s.view.runFilters.runbook = "bug";
-  s.view.projectsOpen = true;
+  called(byId(s.draw(), "run-projects"), "on_open_change")[0](true, s.cx);
   add("filters", s);
   await s.tap("project-app");
   await s.tap("row-jira:APP-1");

@@ -279,6 +279,63 @@ test("a name draft survives another change, the tabs and the timer, until anothe
   assert.equal(s.state("name").value(), "Theirs again");
 });
 
+test("a change of tab empties the GitHub and Jira fields, and closes the choice list and the remove question", async () => {
+  const s = await open(one());
+  const away = async () => { await s.tap("tab-issues"); await s.tap("tab-setup"); };
+  await setupOf(s, "app");
+  for (const field of ["github", "jira"]) s.state(field).set_value("typed");
+  await s.tap("root-change");
+  await away();
+  assert.deepEqual([s.state("github").value(), s.state("jira").value(), byId(s.draw(), "choices")], ["", "", null]);
+  await s.tap("remove");
+  await away();
+  assert.equal(byId(s.draw(), "remove-question"), null);
+  assert.ok(byId(s.draw(), "remove"));
+});
+
+test("Setup's Escape, one step at a time: the field, then the choice list or the question, then the screen", async () => {
+  const s = await open(one());
+  const shown = (id) => !!byId(s.draw(), id);
+  await setupOf(s, "app");
+  for (const [press, part, field, was] of [["root-change", "choices", "name", "app"], ["remove", "remove-question", "github", ""]]) {
+    await s.tap(press);
+    s.state(field).focus();
+    s.state(field).set_value("typed");
+    s.escape();
+    assert.deepEqual([s.state(field).value(), shown(part), s.closed], [was, true, []], "the field");
+    s.escape();
+    assert.deepEqual([shown(part), s.closed], [false, []], part);
+  }
+  s.escape();
+  assert.deepEqual(s.closed, ["o1"]);
+});
+
+test("why an action failed is shown on its page's tabs, and again after another page", async () => {
+  const s = await open(two());
+  await setupOf(s, "app");
+  await s.type("name", "");
+  const why = s.text("note");
+  assert.match(why, /A project needs a name\./);
+  await s.tap("tab-issues");
+  assert.equal(s.text("note"), why);
+  await s.tap("project-lib");
+  assert.equal(s.text("note"), null);
+  await s.tap("project-app");
+  assert.equal(s.text("note"), why);
+});
+
+test("a change of tab closes an open dialog: Add a project and Start work", async () => {
+  const s = await open(one());
+  await s.tap("project-app");
+  for (const [press, dialog] of [["projects-add", "add-project"], ["hunt", "start-work"]]) {
+    await s.tap(press);
+    assert.ok(byId(s.draw(), dialog), dialog);
+    await s.tap("tab-setup");
+    assert.equal(byId(s.draw(), dialog), null, dialog);
+    await s.tap("tab-issues");
+    assert.equal(byId(s.draw(), dialog), null, dialog);
+  }
+});
 const gitOf = (folder) => (command, args) => command === "git" && args[1] === folder;
 
 test("one choice at a time in Change…: a second pick or folder is refused while one is looked at", async () => {

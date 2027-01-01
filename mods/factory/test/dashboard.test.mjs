@@ -677,3 +677,45 @@ test("From an issue…: a run selected or a filter used before git has answered 
     assert.equal(s.view.page, null);
   }
 });
+
+test("Escape on the Dashboard, one step at a time: the open choice, the field, the details, the search's text, the screen", async () => {
+  const s = await open(MIXED());
+  const escape = async () => { called(s.$("factory"), "on_action")[1]({}, s.cx); await settle(); };
+  const chosen = () => called(s.$("run-projects"), "open")[0];
+  const inField = () => called(all(s.$("run-search-field")).find((x) => x.fake.tag === "input"), "border_color")[0] === "<accent>";
+  await s.key("j");
+  await s.find("title");
+  s.search().focus();
+  called(s.$("run-projects"), "on_open_change")[0](true, s.cx);
+  await escape();
+  assert.deepEqual([chosen(), inField(), s.search().value(), s.selected(), s.did], [false, true, "title", "Title b", []], "the choice");
+  await escape();
+  assert.deepEqual([inField(), s.search().value(), s.selected(), s.did], [false, "", "Title b", []], "the field");
+  await s.find("title");
+  await escape();
+  assert.deepEqual([s.search().value(), s.selected(), s.did], ["title", null, []], "the details");
+  await escape();
+  assert.deepEqual([s.search().value(), s.did], ["", []], "the search's text");
+  await escape();
+  assert.deepEqual(s.did, ["close"]);
+});
+
+test("while a project's page is shown: a runbook no run has and a removed project are let go, and the menu counts a new list", async () => {
+  const runs = [done("d", HOUR), done("g", HOUR, { runbook: "docs", runbookTitle: "Docs" })];
+  const s = await open({ runs });
+  const write = async (...projects) => { s.w.files.set(FILE, file(...projects)); await s.every(10000); };
+  await s.tap("runbook:docs");
+  await s.choose("run-project:lib");
+  await s.tap("project-app");
+  await s.relist(runs.slice(0, 1));
+  await s.relist(runs);
+  await write(project("app"));
+  await write(project("app"), project("lib"));
+  assert.equal(s.$("needs-count"), null);
+  await s.relist([asks("a"), ...runs]);
+  assert.equal(s.text("needs-count"), "1");
+  assert.ok(s.$("page-project-app"));
+  await s.tap("nav-dashboard");
+  assert.match(s.text("run-project"), /All projects/);
+  assert.deepEqual(s.board().ready, ["d", "g"], "no runbook is chosen");
+});

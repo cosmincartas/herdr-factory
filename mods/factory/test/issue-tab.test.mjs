@@ -544,3 +544,15 @@ test("comments: a failure that no wait was pending for stays after leaving and r
   assert.equal(s.asked.length, 1);
   assert.equal(s.panel(), "✕\nCouldn't load the comments: HTTP 500\nTry again");
 });
+
+test("another project starts with every provider, and keeps the order and Assigned to me", async () => {
+  const s = await open();
+  const on = (id) => byId(s.draw(), id).fake.calls.filter(([k]) => k === "bg").at(-1)[1] === "<selected>";
+  const state = () => ["provider-all", "provider-jira", "sort-status", "mine"].map(on);
+  await s.tap("sort-status");
+  await s.tap("mine");
+  await s.tap("provider-jira");
+  assert.deepEqual(state(), [false, true, true, true]);
+  await s.tap("project-lib");
+  assert.deepEqual(state(), [true, false, true, true]);
+});
