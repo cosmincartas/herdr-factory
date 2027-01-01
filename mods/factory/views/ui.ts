@@ -1,23 +1,19 @@
-// Small pieces of the Factory screen: buttons, a project's square, a text field and the list of
-// folders that Change… offers.
+// Small pieces of the Factory screen: buttons, a project's square, a text field, which field has the
+// keyboard, and the list of folders that Change… offers.
 
 import { div } from "gpui-kit";
-import type { ClickEvent, Context, NativeElement } from "gpui-kit";
-import { h_flex, v_flex, Input, Switch } from "gpui-base";
-import type { InputState } from "gpui-base";
+import type { ClickEvent, Context, FocusHandle, NativeElement } from "gpui-kit";
+import { h_flex, v_flex, Input, InputState, Switch } from "gpui-base";
 import { home } from "herdr";
-import type Factory from "../main.ts";
 import { fillOf } from "../logic/projects.ts";
 import type { Project, Repository } from "../logic/projects.ts";
 import { errorLine } from "../../../shared/runs/ui.ts";
 import type { Theme } from "../../../shared/runs/ui.ts";
 
-/** The screen's text fields (`fields` of main.ts). */
-export type FieldName = "name" | "github" | "jira" | "search" | "runs" | "from" | "root" | "folder" | "site" | "email" | "token";
 type Click = (e: ClickEvent, cx: Context) => void;
 /** What the list of folders shows and does. */
 type Folders = {
-  machine: string | null; repos: Repository[]; view: Factory; name: "root" | "folder";
+  machine: string | null; repos: Repository[]; input: InputState; typing: boolean; name: "root" | "folder";
   onPick: (repo: Repository, cx: Context) => void; onFolder?: (cx: Context) => void; onTyped: (cx: Context) => void;
 };
 
@@ -68,19 +64,54 @@ export const square = (project: Project) => h_flex().size(18).flex_none().rounde
 export const field = (t: Theme, id: string, state: InputState, on: boolean) => div().id(id).flex_1().min_w(0).on_mouse_down("left", stop)
   .child(Input.new(state).w_full().h(30).px(8).items_center().rounded(6).border(1).border_color(on ? t.accent : t.input).bg(t.background).text_color(t.foreground));
 
+/** Which text field has the keyboard. The screen has one; every field is made with it. */
+export class Keyboard {
+  declare root: FocusHandle; // the screen's own focus
+  declare typing: InputState | null; // the field that has the keyboard
+
+  constructor(root: FocusHandle) {
+    this.root = root;
+    this.typing = null;
+  }
+
+  /** A text field that says here when it has the keyboard. `submit`: Enter in it. */
+  input(placeholder: string, submit: (cx: Context) => void) {
+    const state = InputState.new({ value: "", placeholder });
+    state.on("focus", (_e, cx) => { this.typing = state; cx.notify(); });
+    state.on("blur", (_e, cx) => { if (this.typing === state) this.typing = null; cx.notify(); });
+    state.on("submit", (_e, cx) => submit(cx));
+    return state;
+  }
+
+  /** Takes the keyboard out of a text field: Escape then works on the screen. */
+  leave() {
+    this.typing = null;
+    this.root.focus();
+  }
+
+  /** Escape in `state`: back to `value` and out of it. → whether it had the keyboard. */
+  reset(state: InputState, value = "") {
+    if (this.typing !== state) return false;
+    state.set_value(value);
+    this.leave();
+    return true;
+  }
+}
+
 const folderRow = (t: Theme, id: string, label: string, about: string, onClick: Click) => h_flex().id(id).flex_none().gap(8).px(10).py(6).rounded(6).items_center().cursor_pointer()
   .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(onClick)
   .child(div().flex_none().child(label)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(about));
 
 /**
  * The folders of a machine to choose from: the repositories of its open spaces, then Choose folder… on this
- * computer. Herdr's picker shows no other one: there a path is typed, in the field `name` of `view`.
+ * computer. Herdr's picker shows no other one: there a path is typed, in `input` (`typing`: it has the
+ * keyboard). `name`: in the ids of that field and its button.
  */
-export function folderRows(t: Theme, { machine, repos, view, name, onPick, onFolder, onTyped }: Folders) {
+export function folderRows(t: Theme, { machine, repos, input, typing, name, onPick, onFolder, onTyped }: Folders) {
   const rows = repos.map((r) => folderRow(t, `choice-${r.folder}`, r.name, tilde(r.folder, machine), (_e, cx) => onPick(r, cx)));
   if (!machine) return [...rows, folderRow(t, "choose-folder", "Choose folder…", "", (_e, cx) => onFolder(cx))];
   return [...rows, h_flex().flex_none().px(10).py(4).gap(8).items_center()
-    .child(field(t, `${name}-field`, view.fields[name], view.editing === name))
+    .child(field(t, `${name}-field`, input, typing))
     .child(button(t, `${name}-use`, "Use this folder", (_e, cx) => onTyped(cx)))];
 }
 

@@ -3,10 +3,10 @@
 // loopback, never as an argument or in a file.
 
 import { div } from "gpui-kit";
-import type { AsyncContext, Color, Context } from "gpui-kit";
+import type { AsyncContext, Color, Context, NativeElement } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import type { InputState } from "gpui-base";
 import { appHome, checking, exec, home, readTextFile, run, spaces } from "herdr";
-import type Factory from "../main.ts";
 import { shown } from "../logic/issues.ts";
 import type { Connected, Connection, ConnectionsAnswer, Failed, Rendezvous, Status } from "../../../shared/issues/contract.ts";
 import { record } from "../../../shared/runs/contract.ts";
@@ -14,12 +14,12 @@ import { messageOf, nodePath } from "../../../shared/runs/store.ts";
 import { errorLine, heading } from "../../../shared/runs/ui.ts";
 import type { Theme } from "../../../shared/runs/ui.ts";
 import { button, field, stop } from "./ui.ts";
+import type { Keyboard } from "./ui.ts";
 
 // QuickJS has it; Herdr's types don't name it.
 declare const crypto: { getRandomValues(bytes: Uint8Array): Uint8Array };
 
 export const CONNECTIONS = "@connections"; // a page; no project id has an @
-export const LOGIN_FIELDS = ["site", "email", "token"];
 const TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens";
 /**
  * The line a run of connections.mjs printed. Only `ok` and `message` are looked at when it is read (isAnswer): the other
@@ -79,9 +79,20 @@ async function handOver(cx: AsyncContext, login: Login, closed: () => boolean) {
   return running;
 }
 
-/** What the page knows and does. `view` is the screen (main.ts): it holds the text fields. */
-export class Logins {
-  declare view: Factory;
+/** What the page gets from the screen. */
+type Deps = {
+  keyboard: Keyboard;
+  closed: () => boolean; // the screen is gone: an answer changes nothing
+  showing: () => boolean; // the page is the one on screen
+  dismiss: () => void; // a login terminal opened: the screen would cover it
+};
+
+/** What the page knows, does and draws. */
+export class Connections {
+  declare d: Deps;
+  declare site: InputState;
+  declare email: InputState;
+  declare token: InputState;
   declare list: Connection[] | null;
   declare looking: boolean;
   declare again: boolean;
@@ -93,8 +104,13 @@ export class Logins {
   declare removeNote: { key: string; text: string } | null;
   declare terminalError: string;
 
-  constructor(view: Factory) {
-    this.view = view;
+  constructor(d: Deps) {
+    this.d = d;
+    const input = (placeholder: string) => d.keyboard.input(placeholder, (cx) => this.connect(cx));
+    this.site = input("https://acme.atlassian.net");
+    this.email = input("you@example.com");
+    this.token = input("API token");
+    this.token.set_masked(true);
     this.list = null; // status's connections; null: not read yet
     this.looking = false; // a status call runs
     this.again = false; // something changed while it ran
@@ -104,8 +120,20 @@ export class Logins {
     this.forget();
   }
 
-  /** The notes belong to one visit of the page. */
+  /** The page is shown. */
+  shown(cx: Context) { this.check(cx); }
+
+  /** Escape: empties the field that has the keyboard, and leaves it. → whether one had it. */
+  escape(): boolean {
+    const { keyboard } = this.d;
+    return keyboard.reset(this.site) || keyboard.reset(this.email) || keyboard.reset(this.token);
+  }
+
+  forgetToken() { this.token.set_value(""); }
+
+  /** The token and the notes belong to one visit of the page. */
   forget() {
+    this.forgetToken();
     this.checkError = "";
     this.connectNote = null; // { ok, text }
     this.removeNote = null; // { key, text }
@@ -121,7 +149,7 @@ export class Logins {
       do {
         this.again = false;
         const r = await helper(["status"], 60000);
-        if (this.view.closed) return;
+        if (this.d.closed()) return;
         if (this.again) continue; // this answer is from before the change
         const list = r.ok && isConnections(r.connections) ? r.connections : null;
         this.checkError = list ? "" : `Couldn't check the logins. ${r.message ?? NO_ANSWER.message}`;
@@ -135,24 +163,24 @@ export class Logins {
 
   /** A rejected Jira login: the form asks for its new token. */
   prefill() {
-    const { page, fields } = this.view, bad = this.list.find((c) => c.provider === "jira" && c.state === "rejected");
-    if (page !== CONNECTIONS || !bad || fields.site.value() || fields.email.value()) return;
-    fields.site.set_value(bad.site);
-    fields.email.set_value(bad.email ?? "");
+    const { site, email } = this, bad = this.list.find((c) => c.provider === "jira" && c.state === "rejected");
+    if (!this.d.showing() || !bad || site.value() || email.value()) return;
+    site.set_value(bad.site);
+    email.set_value(bad.email ?? "");
   }
 
   connect(cx: Context) {
     if (this.connecting || checking()) return;
-    const { site, email, token } = this.view.fields;
+    const { site, email, token } = this;
     // Out of the field before anything waits: only this attempt holds the token.
     const login = { site: site.value(), email: email.value(), token: token.value() };
     token.set_value("");
     this.connecting = true;
     this.connectNote = null;
     cx.spawn(async (cx) => {
-      const r = await handOver(cx, login, () => this.view.closed).catch(() => NO_ANSWER);
+      const r = await handOver(cx, login, () => this.d.closed()).catch(() => NO_ANSWER);
       this.connecting = false;
-      if (this.view.closed) return;
+      if (this.d.closed()) return;
       this.connectNote = r.ok
         ? { ok: true, text: `Connected to ${r.site}.` + (r.saved === "file" ? " No system keyring answered, so the login is in a file only you can read." : "") }
         : { ok: false, text: r.message || NO_ANSWER.message };
@@ -172,7 +200,7 @@ export class Logins {
     cx.spawn(async (cx) => {
       const r = await helper(["remove", key], 60000);
       this.removing = false;
-      if (this.view.closed) return;
+      if (this.d.closed()) return;
       if (r.ok) this.check(cx);
       else this.removeNote = { key, text: r.message || NO_ANSWER.message };
       cx.notify();
@@ -187,16 +215,51 @@ export class Logins {
     cx.spawn(async (cx) => {
       try {
         const argv = [await nodePath(), appHome() + "/mods/issues/helper/auth.mjs", "login", provider, ...(host ? ["--host", host] : []), "--pause"];
-        if (this.view.closed || this.view.page !== CONNECTIONS) return;
+        if (!this.d.showing()) return;
         const here = spaces().find((s) => s.active);
         if (here && !here.machine) await run("tab.new", { name: "Connect " + name, folder: home(), argv });
         else await run("space.new", { name: "Connect " + name, folder: home(), machine: "", argv });
-        this.view.dismiss(); // the screen would cover the terminal
+        this.d.dismiss(); // the screen would cover the terminal
       } catch (e) {
         this.terminalError = "Couldn't open a terminal: " + ((e as Error)?.message ?? e); // also when it isn't an Error
         cx.notify();
       } finally { this.opening = false; }
     });
+  }
+
+  form(t: Theme): NativeElement {
+    const replaced = (this.list ?? []).filter((c) => c.provider === "jira" && c.source === "oauth").map((c) => c.site);
+    const input = (name: "site" | "email" | "token", label: string) => h_flex().flex_none().gap(8).items_center()
+      .child(div().w(80).flex_none().text_size(12).child(label))
+      .child(field(t, `${name}-field`, this[name], this.d.keyboard.typing === this[name]));
+    const note = this.connectNote;
+    return v_flex().id("jira-form").flex_none().gap(8)
+      .child(input("site", "Site"))
+      .child(input("email", "Email"))
+      .child(input("token", "API token"))
+      .child(h_flex().flex_none().child(div().id("token-page").text_size(12).text_color(t.accent).cursor_pointer()
+        .on_mouse_down("left", stop).on_click((_e, cx) => cx.open_url(TOKEN_PAGE)).child("Create an API token at Atlassian")))
+      .when(!!replaced.length, (el) => el.child(line(t, `Connecting ${replaced.join(", ")} with a token replaces its OAuth login.`)))
+      .child(h_flex().flex_none().child(button(t, "connect", this.connecting ? "Connecting…" : "Connect", (_e, cx) => this.connect(cx), true)))
+      .when(!!note, (el) => el.child((note.ok ? line(t, note.text, t.foreground) : failed(t, note.text)).id("connect-note")))
+      .child(oauthButton(this, t, "oauth-jira", "jira", "Jira", null));
+  }
+
+  draw(t: Theme): NativeElement {
+    const of = (provider: Connection["provider"]) => (this.list ?? []).filter((c) => c.provider === provider);
+    const section = (title: string, provider: Connection["provider"]) => v_flex().flex_none().gap(8).child(heading(t, title).flex_none())
+      .children(of(provider).map((c) => card(this, t, c)));
+    return v_flex().id("connections").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
+      .child(h_flex().flex_none().gap(8).items_center()
+        .child(div().flex_1().min_w(0).text_color(t.muted).child("Logins are shared by all projects."))
+        .child(button(t, "check-again", this.looking ? "Checking…" : "Check again", (_e, cx) => this.check(cx))))
+      .when(!!this.checkError, (el) => el.child(errorLine(t, this.checkError).id("check-error").flex_none()))
+      .when(!!this.terminalError, (el) => el.child(errorLine(t, this.terminalError).flex_none()))
+      .child(section("GitHub", "github")
+        .when(!!this.list && !of("github").length, (el) => el
+          .child(line(t, "No GitHub source is set up. Run `gh auth login` in a terminal, or:"))
+          .child(oauthButton(this, t, "oauth-github", "github", "GitHub", null))))
+      .child(section("Jira Cloud", "jira").child(this.form(t)));
   }
 }
 
@@ -210,10 +273,10 @@ function source(c: Connection) {
   return { gh: "From gh (GitHub CLI).", config: "From tokenCommand or tokenEnv in connectors.json.", oauth: "OAuth login, stored by Herdr factory.", token: "API token, stored by Herdr factory." }[c.source] ?? null;
 }
 
-const oauthButton = (logins: Logins, t: Theme, id: string, provider: Connection["provider"], name: string, host: string | null) => h_flex().flex_none()
+const oauthButton = (logins: Connections, t: Theme, id: string, provider: Connection["provider"], name: string, host: string | null) => h_flex().flex_none()
   .child(button(t, id, "Use your own OAuth app instead", (_e, cx) => logins.terminal(provider, name, host, cx)));
 
-function card(logins: Logins, t: Theme, c: Connection) {
+function card(logins: Connections, t: Theme, c: Connection) {
   const bad = c.state === "rejected" || c.state === "unchecked";
   const gh = c.provider === "github" && (c.state === "none" || (c.state === "rejected" && (c.source === "gh" || c.source === "oauth")));
   const host = c.site === "https://github.com" ? "" : " --hostname " + c.site.replace(/^https:\/\//, "");
@@ -231,39 +294,4 @@ function card(logins: Logins, t: Theme, c: Connection) {
       .child(line(t, `Run \`gh auth login${host}\` in a terminal, then Check again.`))
       .child(oauthButton(logins, t, `oauth-${c.key}`, "github", "GitHub", c.site)))
     .when(logins.removeNote?.key === c.key, (el) => el.child(failed(t, logins.removeNote.text)));
-}
-
-function form(view: Factory, logins: Logins, t: Theme) {
-  const replaced = (logins.list ?? []).filter((c) => c.provider === "jira" && c.source === "oauth").map((c) => c.site);
-  const input = (name: "site" | "email" | "token", label: string) => h_flex().flex_none().gap(8).items_center()
-    .child(div().w(80).flex_none().text_size(12).child(label))
-    .child(field(t, `${name}-field`, view.fields[name], view.editing === name));
-  const note = logins.connectNote;
-  return v_flex().id("jira-form").flex_none().gap(8)
-    .child(input("site", "Site"))
-    .child(input("email", "Email"))
-    .child(input("token", "API token"))
-    .child(h_flex().flex_none().child(div().id("token-page").text_size(12).text_color(t.accent).cursor_pointer()
-      .on_mouse_down("left", stop).on_click((_e, cx) => cx.open_url(TOKEN_PAGE)).child("Create an API token at Atlassian")))
-    .when(!!replaced.length, (el) => el.child(line(t, `Connecting ${replaced.join(", ")} with a token replaces its OAuth login.`)))
-    .child(h_flex().flex_none().child(button(t, "connect", logins.connecting ? "Connecting…" : "Connect", (_e, cx) => logins.connect(cx), true)))
-    .when(!!note, (el) => el.child((note.ok ? line(t, note.text, t.foreground) : failed(t, note.text)).id("connect-note")))
-    .child(oauthButton(logins, t, "oauth-jira", "jira", "Jira", null));
-}
-
-export function connectionsPage(view: Factory, t: Theme) {
-  const { logins } = view, of = (provider: Connection["provider"]) => (logins.list ?? []).filter((c) => c.provider === provider);
-  const section = (title: string, provider: Connection["provider"]) => v_flex().flex_none().gap(8).child(heading(t, title).flex_none())
-    .children(of(provider).map((c) => card(logins, t, c)));
-  return v_flex().id("connections").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
-    .child(h_flex().flex_none().gap(8).items_center()
-      .child(div().flex_1().min_w(0).text_color(t.muted).child("Logins are shared by all projects."))
-      .child(button(t, "check-again", logins.looking ? "Checking…" : "Check again", (_e, cx) => logins.check(cx))))
-    .when(!!logins.checkError, (el) => el.child(errorLine(t, logins.checkError).id("check-error").flex_none()))
-    .when(!!logins.terminalError, (el) => el.child(errorLine(t, logins.terminalError).flex_none()))
-    .child(section("GitHub", "github")
-      .when(!!logins.list && !of("github").length, (el) => el
-        .child(line(t, "No GitHub source is set up. Run `gh auth login` in a terminal, or:"))
-        .child(oauthButton(logins, t, "oauth-github", "github", "GitHub", null))))
-    .child(section("Jira Cloud", "jira").child(form(view, logins, t)));
 }

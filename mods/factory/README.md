@@ -6,9 +6,11 @@ project: the one whose root workspace is in the same git repository as the space
 it shows the first project's, and without projects the Dashboard. A page you choose
 before git has answered stays.
 
-Its side menu has the Dashboard, your projects, and **Connections** and **Configuration** at its foot. The X or Escape closes
-it; Escape first closes the branch list of the Start work dialog, then an open dialog, leaves a text field, the choice list
-or the remove question, closes a run's details, or clears the search.
+Its side menu has the Dashboard, your projects, and **Connections** and **Configuration** at its foot. The X closes it.
+Escape takes the first of these: close the branch list of the Start work dialog; close an open dialog; close the open
+**Machine** or **Project** list above the Dashboard's board; empty the text field that has the keyboard (Setup's name gets
+the project's back) and leave it; close the list of **Change…**; close the remove question; close a run's details; clear
+the text of a search; close the screen.
 
 ## Dashboard
 
@@ -53,7 +55,7 @@ The counts are of what they keep, also of the runs that Ended doesn't show.
 | `j` `k`, up, down | select the next or previous run of the column |
 | `h` `l`, left, right | go to the next column that has runs |
 | `/` | search |
-| Escape | close the details, then clear the search, then close |
+| Escape | close the open list above the board, then the details, then clear the search, then close |
 
 The Dashboard shows the helper's list; see [Factory runs](../runs/README.md#how-it-works) for its limits. **Past runs…**
 at the top closes the screen and lists them in a dialog.
@@ -216,6 +218,14 @@ is written to it.
 isn't JSON of this shape (an empty one too), or has another version, is shown as an error and never
 written to; fields the Factory doesn't know are kept. The first save writes a temporary file beside
 it and links that into place with `ln`, so the file is never half written.
+
+## Code
+
+`main.ts` draws the side menu, opens pages and dialogs, passes them keys and Escape, and reads each machine's
+files. The five pages (Dashboard, Issues, Setup, Connections, Configuration) are classes in `views/`, each built
+once per screen; Add a project and Start work are classes too, built anew each time the dialog opens. A class keeps
+its own state, text fields and scroll positions, and gets only the callbacks and data that its file's `Deps` type
+names. One `Keyboard` (`views/ui.ts`) makes the text fields and knows which one has the keyboard.
 
 ## Tests
 

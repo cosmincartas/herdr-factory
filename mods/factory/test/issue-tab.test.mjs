@@ -40,7 +40,7 @@ async function open(text = cache(usual()), { helper, more, projects = [APP, LIB,
   const escape = () => called(byId(draw(), "factory"), "on_action")[1]({}, cx);
   const tick = async () => { cx.timers[0][1](cx); await settle(); };
   const rows = () => all(draw()).map((x) => called(x, "id")?.[0]).filter((id) => id?.startsWith("row-")).map((id) => id.slice(4));
-  const search = () => view.fields.search;
+  const search = () => view.issues.search;
   const runs = () => w.commands.filter(([, script]) => script?.endsWith("issues.mjs"));
   const opened = () => w.commands.filter(([c]) => c === "xdg-open").map(([, url]) => url);
   await tap("project-app");
@@ -116,7 +116,7 @@ test("an address that isn't a web page has no button and no key", async () => {
 
 test("keys: j, k and arrows move, o opens, r refreshes, / searches", async () => {
   const s = await open();
-  const at = () => s.view.selected;
+  const at = () => s.view.issues.selected;
   await s.key("j");
   assert.equal(at(), "jira:APP-2");
   await s.key("down");
@@ -130,14 +130,14 @@ test("keys: j, k and arrows move, o opens, r refreshes, / searches", async () =>
   await s.key("r");
   assert.deepEqual(s.runs(), [["/usr/bin/node", "/app/mods/issues/helper/issues.mjs", "--projects", FILE, "--out", ISSUES]]);
   await s.key("/");
-  assert.equal(s.view.editing, "search");
+  assert.equal(s.view.keyboard.typing, s.view.issues.search);
 });
 
 test("keys do nothing in a text field, with a modifier or on Setup", async () => {
   const s = await open();
   const nothing = async (why, modifiers) => {
     for (const k of ["j", "down", "o", "r"]) await s.key(k, modifiers);
-    assert.deepEqual([s.view.selected, s.runs(), s.opened()], [null, [], []], why);
+    assert.deepEqual([s.view.issues.selected, s.runs(), s.opened()], [null, [], []], why);
   };
   for (const modifier of ["control", "alt", "platform", "shift"]) await nothing(modifier, { [modifier]: true });
   s.search().focus();
@@ -149,14 +149,16 @@ test("keys do nothing in a text field, with a modifier or on Setup", async () =>
 
 test("Escape first clears the search, then closes; inside the field it does both at once", async () => {
   const s = await open();
+  /** How often an Escape redraws the screen. */
+  const escape = () => { const before = s.cx.redraws; s.escape(); return s.cx.redraws - before; };
   s.search().set_value("ann");
-  s.escape();
+  assert.equal(escape(), 1);
   assert.deepEqual([s.search().value(), s.closed], ["", []]);
   s.search().focus();
   s.search().set_value("ann");
-  s.escape();
-  assert.deepEqual([s.search().value(), s.view.editing, s.closed], ["", null, []]);
-  s.escape();
+  assert.equal(escape(), 1);
+  assert.deepEqual([s.search().value(), s.view.keyboard.typing, s.closed], ["", null, []]);
+  assert.equal(escape(), 0, "a screen that goes isn't redrawn");
   assert.deepEqual(s.closed, ["o1"]);
 });
 
@@ -165,7 +167,7 @@ test("another project starts without the search and the selection", async () => 
   await s.key("j");
   s.search().set_value("APP");
   await s.tap("project-lib");
-  assert.deepEqual([s.search().value(), s.view.selected], ["", null]);
+  assert.deepEqual([s.search().value(), s.view.issues.selected], ["", null]);
 });
 
 test("the cache shows while the helper still runs; only one run at a time", async () => {
@@ -198,7 +200,7 @@ test("no cache: it is fetched at once; a helper failure stays in the tab, and is
 test("new sources in Setup are fetched", async () => {
   const s = await open();
   await s.tap("tab-setup");
-  const state = s.view.fields.github;
+  const state = s.view.setup.github;
   state.set_value("me/more");
   state.tell("submit");
   await settle();
@@ -246,9 +248,9 @@ test("Enter in the search only leaves it: the text stays, nothing is stored, the
   s.search().set_value("APP");
   s.search().tell("submit");
   await settle();
-  assert.deepEqual([s.search().value(), s.view.editing, s.w.writes, s.text("note")], ["APP", null, [], null]);
+  assert.deepEqual([s.search().value(), s.view.keyboard.typing, s.w.writes, s.text("note")], ["APP", null, [], null]);
   await s.key("j");
-  assert.equal(s.view.selected, "jira:APP-2");
+  assert.equal(s.view.issues.selected, "jira:APP-2");
 });
 
 test("a cache over 1 MiB is read", async () => {
@@ -543,4 +545,44 @@ test("comments: a failure that no wait was pending for stays after leaving and r
   await s.wait();
   assert.equal(s.asked.length, 1);
   assert.equal(s.panel(), "✕\nCouldn't load the comments: HTTP 500\nTry again");
+});
+
+test("another project starts with every provider, and keeps the order and Assigned to me", async () => {
+  const s = await open();
+  const on = (id) => byId(s.draw(), id).fake.calls.filter(([k]) => k === "bg").at(-1)[1] === "<selected>";
+  const state = () => ["provider-all", "provider-jira", "sort-status", "mine"].map(on);
+  await s.tap("sort-status");
+  await s.tap("mine");
+  await s.tap("provider-jira");
+  assert.deepEqual(state(), [false, true, true, true]);
+  await s.tap("project-lib");
+  assert.deepEqual(state(), [true, false, true, true]);
+});
+
+test("the Issues tab keeps its search, provider, selection and scroll positions over a dialog and Setup, not over another project", async () => {
+  const s = await open();
+  const search = () => all(byId(s.draw(), "search-field")).find((x) => x.fake.tag === "input").fake.args[0];
+  const handle = (id) => called(byId(s.draw(), id), "track_scroll")[0];
+  const on = (id) => byId(s.draw(), id).fake.calls.filter(([k]) => k === "bg").at(-1)[1] === "<selected>";
+  search().set_value("title");
+  await s.tap("provider-github");
+  await s.tap("row-github:me/app#1");
+  const list = handle("issue-list"), detail = handle("issue-detail");
+  list.set_offset(48);
+  detail.set_offset(70);
+  const kept = () => [search().value(), on("provider-github"), s.rows(), /Title me\/app#1/.test(s.text("issue-detail")), list.offset().y, detail.offset().y];
+  const before = ["title", true, ["github:me/app#1"], true, 48, 70];
+  assert.deepEqual(kept(), before);
+  await s.tap("projects-add");
+  await s.tap("add-cancel");
+  assert.deepEqual(kept(), before, "a dialog");
+  await s.tap("tab-setup");
+  await s.tap("tab-issues");
+  assert.deepEqual(kept(), before, "Setup and back");
+  assert.deepEqual([handle("issue-list") === list, handle("issue-detail") === detail], [true, true]);
+  await s.tap("project-lib");
+  assert.deepEqual([search().value(), on("provider-all"), list.offset().y, detail.offset().y], ["", true, 0, 70]);
+  assert.match(s.text("issue-detail"), /Select an issue/);
+  await s.tap("row-github:me/lib#3");
+  assert.equal(detail.offset().y, 0, "another issue starts at the top");
 });

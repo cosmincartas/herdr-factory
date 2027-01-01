@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
-import { host, world } from "./world.mjs";
+import { FILE, file, host, project, repo, world } from "./world.mjs";
 
 const { default: Factory } = await import("../main.ts");
 
@@ -15,7 +15,7 @@ const jira = (more) => ({ key: "jira:acme.atlassian.net", provider: "jira", site
 
 /** The screen with a fake helper: `h.connections` is what status prints, `h.connect` and `h.remove` likewise. */
 async function open(more = {}) {
-  const w = world();
+  const w = world({ files: more.files, folders: more.folders });
   const h = {
     w, connections: [github()], execs: [], fetches: [], closed: [], opened: [], ran: [],
     connect: { ok: true, key: jira().key, site: SITE, kind: "token", account: "Me", gateway: false, saved: "keyring", sourceAdded: true },
@@ -292,4 +292,47 @@ test("its ids: one Connections item, outside the scrolling menu", async () => {
   const s = await open();
   assert.equal(all(s.draw()).filter((x) => called(x, "id")?.[0] === "menu-connections").length, 1);
   assert.equal(byId(byId(s.draw(), "factory-menu"), "menu-connections"), null);
+});
+
+/** Escape as Herdr sends it: to the screen's binding. */
+const escape = async (s) => { called(byId(s.draw(), "factory"), "on_action")[1]({}, s.cx); await settle(); };
+
+test("the token field is masked, and emptied by a change of tab and by every Escape outside a dialog", async () => {
+  const s = await openPage({ files: { [FILE]: file(project("app")) }, folders: { "/code/app": repo("/code/app") } });
+  const token = s.state("token");
+  assert.equal(token.masked, true);
+  await s.tap("project-app");
+  for (const tab of ["tab-setup", "tab-issues"]) {
+    token.set_value(TOKEN);
+    await s.tap(tab);
+    assert.equal(token.value(), "", tab);
+  }
+  token.set_value(TOKEN);
+  await escape(s);
+  assert.equal(token.value(), "", "on another page");
+  s.closed.length = 0;
+  await s.tap("menu-connections");
+  s.state("site").focus();
+  s.state("site").set_value(SITE);
+  token.set_value(TOKEN);
+  await escape(s);
+  assert.deepEqual([s.state("site").value(), token.value(), s.closed], ["", "", []], "also when the Escape leaves another field");
+});
+
+test("an Escape that closes a dialog opened from Connections keeps the token", async () => {
+  const s = await openPage();
+  s.fill();
+  await s.tap("projects-add");
+  assert.ok(byId(s.draw(), "add-project"));
+  await escape(s);
+  assert.equal(byId(s.draw(), "add-project"), null);
+  assert.deepEqual([s.values(), s.closed], [[SITE, "me@acme.com", TOKEN], []]);
+});
+
+test("the site and the email are kept while another page is shown", async () => {
+  const s = await openPage();
+  s.fill();
+  await s.tap("nav-dashboard");
+  await s.tap("menu-connections");
+  assert.deepEqual(s.values(), [SITE, "me@acme.com", ""]);
 });

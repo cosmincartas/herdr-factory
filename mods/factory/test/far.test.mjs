@@ -133,8 +133,45 @@ test("a login that jarvis needs opens in a terminal there", async () => {
 const saved = (s) => JSON.parse(s.w.jarvis.files.get(J(FILE))).projects;
 const LIB = repo("/home/j/lib", { origin: "git@github.com:own/lib" });
 const MORE = { ...FAR, open: ["/home/j/lib"], folders: { "/code/app": repo("/code/app"), "/home/j/lib": LIB, "/home/j/lib/src": LIB, "/plain": null } };
-const type = (s, field, text) => s.view.fields[field].set_value(text);
+const type = (s, field, text) => (field === "folder" ? s.view.dialog.input : s.view.setup[field]).set_value(text);
 
+test("the chosen machine, project and search stay while another page is shown, and over a dialog", async () => {
+  const s = await open({ jarvis: { ...FAR, runs: [run("a")] }, runs: [run("b")] });
+  const unfold = (list) => called(byId(s.draw(), list), "on_open_change")[0](true, s.cx);
+  const search = () => all(byId(s.draw(), "run-search-field")).find((x) => x.fake.tag === "input").fake.args[0];
+  const kept = () => [s.text("run-machine"), s.text("run-project"), search().value(), cards(s)];
+  unfold("run-machines"); await s.tap("run-machine-here");
+  unfold("run-projects"); await s.tap("run-project:app");
+  search().set_value("run b");
+  const chosen = kept();
+  assert.deepEqual(chosen, ["This computer ▾", "app ▾", "run b", ["card-b"]]);
+  await s.tap("project-app");
+  await s.tap("nav-dashboard");
+  assert.deepEqual(kept(), chosen, "another page");
+  await s.tap("projects-add");
+  called(byId(s.draw(), "factory"), "on_action")[1]({}, s.cx); await settle();
+  assert.equal(byId(s.draw(), "add-project"), null);
+  assert.deepEqual([kept(), s.closed], [chosen, []], "over a dialog");
+});
+
+test("Add a project's typed folder is empty when the dialog opens again", async () => {
+  const s = await open({ jarvis: MORE });
+  const folder = () => all(byId(s.draw(), "folder-field")).find((x) => x.fake.tag === "input").fake.args[0];
+  await s.tap("project-jarvis/app");
+  await s.tap("projects-add"); // on the page's machine
+  folder().set_value("/code/typed");
+  await s.tap("add-cancel");
+  await s.tap("projects-add");
+  assert.equal(folder().value(), "");
+});
+test("a change of tab empties the typed root folder", async () => {
+  const s = await open({ jarvis: MORE });
+  const root = () => all(byId(s.draw(), "root-field")).find((x) => x.fake.tag === "input").fake.args[0];
+  await s.tap("project-jarvis/app"); await s.tap("tab-setup"); await s.tap("root-change");
+  root().set_value("/code/typed");
+  await s.tap("tab-issues"); await s.tap("tab-setup"); await s.tap("root-change");
+  assert.equal(root().value(), "");
+});
 test("Setup changes a project of jarvis there: its name, sources and root, and Remove", async () => {
   const s = await open({ jarvis: MORE }), before = s.w.files.get(FILE);
   await s.tap("project-jarvis/app"); await s.tap("tab-setup");
@@ -176,10 +213,10 @@ test("+ asks on which machine: a repository of a space there, or a typed path", 
 
 test("Enter in the typed path looks at it, and never adds the folder chosen before", async () => {
   const s = await open({ jarvis: MORE });
-  const enter = async () => { called(byId(s.draw(), "factory"), "on_key_down")[0]({ key: "enter", modifiers: {} }, s.cx); s.view.submit("folder", s.cx); await settle(); };
+  const enter = async () => { called(byId(s.draw(), "factory"), "on_key_down")[0]({ key: "enter", modifiers: {} }, s.cx); s.view.dialog.input.tell("submit", {}, s.cx); await settle(); };
   await s.tap("project-jarvis/app"); await s.tap("projects-add"); // on the page's machine
   await s.tap("choice-/home/j/lib");
-  s.view.editing = "folder"; type(s, "folder", "/plain"); await enter();
+  s.view.keyboard.typing = s.view.dialog.input; type(s, "folder", "/plain"); await enter();
   assert.match(s.text("add-error"), /isn't in a git repository/);
   assert.equal(saved(s).length, 1);
   type(s, "folder", "/home/j/lib"); await enter();
@@ -211,4 +248,14 @@ test("jarvis goes away: a change is refused with the reason, and its projects st
 test("a run of jarvis belongs to the project of its repository there, not only of its path", async () => {
   const s = await open({ jarvis: { ...MORE, files: { [J(FILE)]: file(project("lib", { root: "/home/j/lib" })) }, runs: [run("a", { repo: "/home/j/lib/src" })] } });
   assert.match(s.text("card-jarvis/a"), /\nlib\njarvis\n/);
+});
+
+test("Try again on the Issues tab of a machine that is away reads the projects again", async () => {
+  const s = await open();
+  await s.tap("project-jarvis/app");
+  s.w.jarvis.layout = "unavailable";
+  s.w.files.set(FILE, file(project("app"), project("late")));
+  assert.equal(byId(s.draw(), "project-late"), null);
+  await s.tap("issues-again");
+  assert.ok(byId(s.draw(), "project-late"));
 });

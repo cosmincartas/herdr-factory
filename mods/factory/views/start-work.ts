@@ -1,13 +1,11 @@
 // The Start work dialog: a runbook for an issue, or a hunt for bugs without one, then a run made from the project's root workspace.
-// runs.mjs (mods/runs) does the work. main.ts draws it over the whole screen and gives it the keys.
-// `view` is the screen: view.dialog is the open one. A project of another machine: the run is made and works
-// there, and its space is opened from here.
+// runs.mjs (mods/runs) does the work. main.ts opens it, draws it over the whole screen and gives it the keys.
+// A project of another machine: the run is made and works there, and its space is opened from here.
 
 import { div } from "gpui-kit";
 import type { Context, KeyEvent, NativeElement } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { notify, run, spaces } from "herdr";
-import type Factory from "../main.ts";
 import { absentOr, shown } from "../logic/issues.ts";
 import type { Project } from "../logic/projects.ts";
 import type { Issue } from "../../../shared/issues/contract.ts";
@@ -20,6 +18,7 @@ import type { Theme } from "../../../shared/runs/ui.ts";
 import { NO_ANSWER } from "./configuration.ts";
 import { short, StartFrom } from "./start-from.ts";
 import { button, stop, tilde } from "./ui.ts";
+import type { Keyboard } from "./ui.ts";
 
 const START_MS = 480000;
 const HUNT = "hunt"; // the runbook that needs no issue
@@ -42,21 +41,24 @@ const isOptions = (x: unknown): x is ProjectOptions => record(x) && record(x.roo
 const isStarted = (x: unknown): x is Required<Pick<Started, "viewer">> => record(x) && isViewer(x.viewer);
 
 /** Goes there, and closes the screen: it covers the space. */
-export function goThere(view: Factory, to: NonNullable<ReturnType<typeof goTo>>) {
+export function goThere(to: NonNullable<ReturnType<typeof goTo>>, dismiss: () => void) {
   run(to.name, to.args);
-  view.dismiss();
+  dismiss();
 }
 
-/** `issue` null: a hunt for bugs, on the branch that is picked. */
-export function startWork(view: Factory, project: Project, issue: StartIssue | null, cx: Context) {
-  view.leave();
-  const dialog = (view.dialog = new StartWork(view, project, issue));
-  cx.spawn(async (cx) => dialog.load(cx));
-  cx.notify();
-}
+/** What the dialog gets from the screen. */
+type Deps = {
+  keyboard: Keyboard;
+  project: Project;
+  issue: StartIssue | null; // null: a hunt for bugs, on the branch that is picked
+  showing: () => boolean; // still the open dialog
+  close: (cx: Context) => void;
+  setup: (cx: Context) => void; // the project's Setup
+  dismiss: () => void; // the run's space is open, or Go to its space: the screen would cover it
+};
 
-class StartWork {
-  declare view: Factory;
+export class StartWork {
+  declare d: Deps;
   declare root: string;
   declare machine: string | null;
   declare name: string;
@@ -68,22 +70,23 @@ class StartWork {
   declare error: string;
   declare from: StartFrom;
 
-  constructor(view: Factory, { name, root, machine = null }: Project, issue: StartIssue | null) {
-    this.view = view;
+  constructor(d: Deps) {
+    const { name, root, machine = null } = d.project;
+    this.d = d;
     this.root = root;
     this.machine = machine; // null: this computer
     this.name = name; // the project's
-    this.issue = issue; // { key, ref, title }, or null
+    this.issue = d.issue; // { key, ref, title }, or null
     this.info = null; // what `runs.mjs options` said
     this.runbook = null;
     this.looking = false;
     this.busy = false; // a start is going
     this.error = "";
-    this.from = new StartFrom(view); // stays through another runbook and a failed start
+    this.from = new StartFrom({ keyboard: d.keyboard, showing: d.showing, enter: (cx) => this.submit(cx) }); // stays through another runbook and a failed start
   }
 
   /** Still on the screen: an answer for a dialog that was closed, or opened again, is dropped. */
-  shown() { return this.view.dialog === this; }
+  shown() { return this.d.showing(); }
 
   /** Asks what there is to start with. An error already on the screen stays. */
   async load(cx: Context) {
@@ -129,7 +132,7 @@ class StartWork {
     refresh(); // the list of runs
     if (!this.shown()) return;
     // The run's space is open and has the focus: the screen only has to go. Still busy, so nothing starts twice.
-    if (started) return this.view.dismiss();
+    if (started) return this.d.dismiss();
     this.busy = false;
     this.error = error;
     await this.load(cx); // a name taken meanwhile, or a run that stayed
@@ -163,8 +166,11 @@ class StartWork {
   /** Escape closes the list, else the dialog, unless it is starting. */
   escape(cx: Context) {
     if (this.from.open) this.from.close(cx);
-    else if (!this.busy) this.view.closeDialog(cx);
+    else if (!this.busy) this.d.close(cx);
   }
+
+  /** The press is over: the next Enter counts again. */
+  keyUp() { this.from.swallow = false; }
 
   /** Enter picks in an open list. Else it does the main button: with a run going that is its space, so Enter never makes a second run. */
   enter(cx: Context) {
@@ -173,10 +179,10 @@ class StartWork {
     if (this.busy) return;
     if (!this.info?.going) return cx.spawn(async (cx) => this.start(cx));
     const to = this.there();
-    if (to) goThere(this.view, to);
+    if (to) goThere(to, () => this.d.dismiss());
   }
 
-  render(t: Theme) {
+  draw(t: Theme) {
     const i = this.info, chosen = this.chosen(), going = i?.going, to = going && !this.busy ? this.there() : null;
     const from = this.from.usable(i) ? this.from.current(i) : null;
     const { machine } = this, gates = gatesText(chosen); // read-only: Configuration switches them, on the run's own machine
@@ -198,21 +204,21 @@ class StartWork {
       .when(!!i, (el) => el
         .child(heading(t, "Runbook").flex_none())
         .child(v_flex().id("runbooks").flex_initial().min_h(0).gap(6).overflow_y_scroll().children(i.runbooks.map(card)))
-        .when(this.from.usable(i), (el) => el.children(this.from.render(t, i, this.busy)))
+        .when(this.from.usable(i), (el) => el.children(this.from.draw(t, i, this.busy)))
         .when(!!chosen?.branch, (el) => el.child(line("start-where", quiet(
           `${machine ? `Runs on ${machine}. Makes a new space there, in ${where} on branch ${branch}, opens it here too,` : `Makes a new space under the root, in ${where} on branch ${branch},`} and starts Claude there in auto mode. ${machine ? "It goes on when you close Herdr here. " : ""}It commits locally; it never pushes or opens a pull request.`)).min_w(0)))
         .when(!!gates, (el) => el.child(line("start-gates", chosen.gatesError ? errorLine(t, gates) : quiet(gates + (machine ? ` The gates are set on ${machine}.` : "")))))
         .when(!!i.root.problem, (el) => el
           .child(line("start-root", errorLine(t, i.root.problem)))
-          .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.view.showTab("setup", cx)))))
+          .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.d.setup(cx)))))
         .when(!!going, (el) => el.child(line("start-going", warnLine(t, `Run ${going} is already working on this issue. Starting makes a second one.`))))
         .children(i.missing.map((text, k) => line("start-missing-" + k, errorLine(t, text)))))
       .when(this.looking, (el) => el.child(line("start-looking", quiet("Looking up the runbooks and the branch…"))))
       .when(!!this.error, (el) => el.child(line("start-error", errorLine(t, this.error))))
       .child(h_flex().flex_none().gap(8).justify_end()
-        .child(button(t, "start-cancel", "Cancel", (_e, cx) => this.view.closeDialog(cx), false, this.busy))
+        .child(button(t, "start-cancel", "Cancel", (_e, cx) => this.d.close(cx), false, this.busy))
         .child(button(t, "start-go-ahead", this.busy ? "Starting…" : (going ? "Start another" : "Start") + (machine ? ` on ${machine}` : ""), (_e, cx) => cx.spawn(async (cx) => this.start(cx)), !going, !this.ready()))
-        .when(!!to, (el) => el.child(button(t, "start-go", "Go to its space", () => goThere(this.view, to), true))));
+        .when(!!to, (el) => el.child(button(t, "start-go", "Go to its space", () => goThere(to, () => this.d.dismiss()), true))));
     // Over everything: a press or a scroll beside the panel ends here, and does nothing.
     return h_flex().id("start-backdrop").absolute().inset_0().p(24).items_center().justify_center().bg("#00000080").cursor_default()
       .on_mouse_down("left", stop).on_mouse_down("right", stop).on_mouse_down("middle", stop).on_scroll_wheel(stop)
