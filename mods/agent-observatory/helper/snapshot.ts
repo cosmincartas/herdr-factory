@@ -70,7 +70,7 @@ function worktreeName(cwd: string | null | undefined) {
 }
 const cleanPrompt = (p: string | null | undefined) => { const a = /<command-args>([\s\S]*?)<\/command-args>/.exec(p || ''); const n = /<command-name>([^<]+)<\/command-name>/.exec(p || ''); return ((n ? n[1] + ' ' : '') + (a ? a[1] : p || '')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100); };
 function unionK(xs: Segment[]) { xs = xs.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]); const out: Segment[] = []; for (const [a, b, k] of xs) { const l = out.at(-1); if (l && a <= l[1]) { l[1] = Math.max(l[1], b); if (k === 'w') l[2] = 'w'; } else out.push([a, b, k]); } return out; }
-// A command given as a list comes back as one: the casts where this is read keep what that does.
+// A command given as a list comes back as one.
 const inputText = (c: Call) => { const i = c.input; if (i == null) return ''; if (typeof i === 'string') return i; return i.command ?? i.cmd ?? JSON.stringify(i); };
 
 // Lifecycle files a session wrote (not merely read): file-writing tools, or a shell/patch that names the file.
@@ -105,7 +105,7 @@ function summarize(s: Parsed, a: Analysis, file: string): Session {
   const turns = a.turns.map((t) => { const ss = segs.filter((g) => g[0] >= t.start - 1 && g[1] <= t.end + 1); const sum = (k: Kind) => ss.filter((g) => g[2] === k).reduce((p, g) => p + g[1] - g[0], 0);
     return { prompt: cleanPrompt(t.prompt), start: t.start, dur: t.end - t.start, tools: t.tools, m: sum('m'), t: sum('t'), w: sum('w'), errors: t.errors }; });
   const alerts: Alert[] = [];
-  for (const t of top) if (t.end && t.end - t.start > 30 * 60e3) alerts.push({ level: 'serious', title: 'Likely stalled', what: t.name + ' call ran ' + Math.round((t.end - t.start) / 60e3) + ' min', detail: inputText(t).slice(0, 160) as string });
+  for (const t of top) if (t.end && t.end - t.start > 30 * 60e3) alerts.push({ level: 'serious', title: 'Likely stalled', what: t.name + ' call ran ' + Math.round((t.end - t.start) / 60e3) + ' min', detail: inputText(t).slice(0, 160) });
   for (const [c, k] of a.repeats) if (k >= 20) alerts.push({ level: 'warning', title: 'Busy loop', what: k + '× the same command', detail: c.slice(0, 160) });
   if (a.errors.length >= 5) alerts.push({ level: 'warning', title: 'Error-prone', what: a.errors.length + ' failed tool calls', detail: a.errors.map((e) => inputText(e)).filter((x) => x && x !== '{}').slice(0, 3).map((x) => x.slice(0, 60)).join(' · ') });
   if (wait > 10e3) alerts.push({ level: 'info', title: 'Waited on you mid-turn', what: Math.round(wait / 1000) + ' s blocked on a question', detail: 'AskUserQuestion inside a turn' });
@@ -122,7 +122,7 @@ function summarize(s: Parsed, a: Analysis, file: string): Session {
     st: { wall: a.wall, active: a.active, model, tool, wait, idle: a.idle, calls: top.length, nested: s.tools.length - top.length, errors: a.errors.length, out: s.tokens.out, inp: s.tokens.in, cache: s.tokens.cacheRead, cost: s.costUSD },
     segs: segs.map(([x, y, k]): Segment => [Math.round(x), Math.round(y), k]), turns, byTool,
     cmds: [...a.cmds].sort((x, y) => y[1] - x[1]).slice(0, 12),
-    slow: a.slow.slice(0, 6).map((c): Session['slow'][number] => [c.d, c.name, c.name === 'Poll' ? '(waits for a running REPL script)' : (inputText(c) as string).replace(/\s+/g, ' ').slice(0, 140)]),
+    slow: a.slow.slice(0, 6).map((c): Session['slow'][number] => [c.d, c.name, c.name === 'Poll' ? '(waits for a running REPL script)' : (inputText(c) as string /* a list throws here, as before */).replace(/\s+/g, ' ').slice(0, 140)]),
     alerts, skills: [...a.skills], lifecycle: [...a.lifecycle], writes: lifecycleWrites(s), hcOps: a.hcOps.length,
   };
 }

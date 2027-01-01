@@ -2,7 +2,8 @@
 
 /** Where a stretch of a turn went: the model, tools, or waiting on you. */
 export type Kind = "m" | "t" | "w";
-export type Alert = { level: "critical" | "serious" | "warning" | "info"; title: string; what: string; detail: string };
+/** `detail` is a list for a stalled call whose command was given as one. */
+export type Alert = { level: "critical" | "serious" | "warning" | "info"; title: string; what: string; detail: string | string[] };
 type Stats = {
   wall: number; active: number; model: number; tool: number; wait: number; idle: number; calls: number; nested: number; errors: number;
   out: number; inp: number; cache: number; cost?: number | null;

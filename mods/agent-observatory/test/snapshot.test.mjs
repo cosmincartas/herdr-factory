@@ -84,8 +84,14 @@ function pi(cwd) {
   ];
 }
 
+// The helper names a worktree by the first .herdr/worktrees/<repo>/<name> in a folder's path. With the temp folder inside
+// a real one (TMPDIR), the invented session spells that part so that it isn't taken for its own: the folder is the same.
+const spelled = (path) => path.replaceAll("/.herdr/worktrees/", "/.herdr/./worktrees/");
+
 function world(home) {
-  const repo = join(home, ".herdr/worktrees/demo-repo/feat-demo"), other = join(home, "plain");
+  // Put together as text: join would take the "." out again.
+  const said = spelled(home);
+  const repo = said + "/.herdr/worktrees/demo-repo/feat-demo", other = said + "/plain";
   const projects = join(home, ".claude/projects/demo");
   const root = join(projects, "claude-root.jsonl");
   put(root, jsonl(claude(repo)), 3000);
@@ -105,7 +111,7 @@ function world(home) {
     "term-root": { agent: "claude", state: "running", where: "demo", info: { created_ms: ms(-90), argv: ["claude"], cwd: repo } },
     "term-codex": { agent: null, state: "exited", where: "demo", info: { parent: "term-root", created_ms: ms(30), finished_ms: ms(130), argv: ["sh", "hc-agent.sh", "codex"], cwd: repo } },
     "term-pi": { agent: "pi", state: "running", where: "demo", info: { parent: "term-root", created_ms: ms(198), argv: ["/bin/zsh"], foreground: { cwd: other, argv: ["pi"] } } },
-    "term-lost": { agent: "codex", state: "exited", where: "demo", info: { parent: "term-codex", created_ms: ms(125), argv: ["codex"], cwd: join(home, "nowhere") } },
+    "term-lost": { agent: "codex", state: "exited", where: "demo", info: { parent: "term-codex", created_ms: ms(125), argv: ["codex"], cwd: said + "/nowhere" } },
     "term-shell": { agent: null, state: "running", where: "demo", info: { parent: "term-root", created_ms: ms(20), argv: ["/bin/bash"], cwd: repo } },
     "term-alone": { agent: null, state: "running", where: "elsewhere", info: { created_ms: ms(0), argv: ["/bin/bash"], cwd: home } },
   };
@@ -131,7 +137,7 @@ test("the summary of an invented session is the recorded one", (t) => {
   // --days reaches back to the fixed dates above, whenever this runs.
   const run = spawnSync(process.execPath, [HELPER, "--days", "36500", "--max", "5", "--out", out], { env: { HOME: home, PATH: bin, TZ: "UTC" }, encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
-  const summary = JSON.parse(readFileSync(out, "utf8").replaceAll(home, "<home>"));
+  const summary = JSON.parse(readFileSync(out, "utf8").replaceAll(spelled(home), "<home>").replaceAll(home, "<home>"));
   assert.equal(typeof summary.generated, "number");
   summary.generated = 0;
   if (process.env.RECORD_SNAPSHOT_GOLDEN) writeFileSync(GOLDEN, JSON.stringify(summary, null, 1) + "\n");

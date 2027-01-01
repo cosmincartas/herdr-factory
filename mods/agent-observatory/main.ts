@@ -241,7 +241,7 @@ export default class AgentObservatory extends View {
         .flex().items_center().justify_center().child(icon))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(h_flex().gap(6).child(div().font_semibold().child(name + ": " + a.title)).child(div().text_color(t.muted).child(a.what)))
-        .child(div().text_size(11.5).text_color(t.muted).truncate().child(a.detail || "")))
+        .child(div().text_size(11.5).text_color(t.muted).truncate().child((a.detail || "") as string))) // Herdr's types take no list, which an old command can be: it is passed as it is
       .when(!!who, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(who)));
   }
 
