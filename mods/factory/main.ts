@@ -14,7 +14,7 @@ import type { AsyncContext, Context, Element, KeyEvent, Modifiers, NativeElement
 import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import type { Project, Repo, Repository, Source } from "./logic/projects.ts";
-import { addProject } from "./views/add-project.ts";
+import { AddProject } from "./views/add-project.ts";
 import { Configuration, CONFIGURATION } from "./views/configuration.ts";
 import { CONNECTIONS, Connections } from "./views/connections.ts";
 import type { Issue, Provider, Unit } from "../../shared/issues/contract.ts";
@@ -40,7 +40,7 @@ const ABOUT = "A project is one repository, its root workspace, and the places i
 
 /** What lies over the screen and takes its keys: Add a project or Start work. */
 type Dialog = {
-  key(e: KeyEvent, cx: Context): void; escape(cx: Context): void; submit?(cx: Context): void; draw(t: Theme): NativeElement;
+  key(e: KeyEvent, cx: Context): void; escape(cx: Context): void; draw(t: Theme): NativeElement;
   keyUp?(): void; // Start work's
   anyPage?: boolean; // it isn't the shown project's
 };
@@ -48,7 +48,7 @@ type Dialog = {
 type Choice = { error: string };
 type Loaded = ReturnType<Machines["at"]>;
 /** The screen's text fields (`fields`). */
-type FieldName = "name" | "github" | "jira" | "search" | "root" | "folder";
+type FieldName = "name" | "github" | "jira" | "search" | "root";
 
 /** The repositories the runs of a machine were made from. */
 const runRepos = (machine: string | null) => (runsNow() ?? []).filter((r) => (r.machine ?? null) === machine).map((r) => r.repo).filter(Boolean);
@@ -92,8 +92,7 @@ export default class Factory extends View {
     this.fields = {
       name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
       search: this.textField("search", "Search title, reference, label, person, status…"),
-      root: this.textField("root", "/home/you/code/app"), // Change… and the Add a project dialog: a folder of
-      folder: this.textField("folder", "/home/you/code/app"), // another machine
+      root: this.textField("root", "/home/you/code/app"), // Change…: a folder of another machine
     };
     this.connections = new Connections({ keyboard: this.keyboard, closed: () => this.closed,
       showing: () => !this.closed && this.page === CONNECTIONS, dismiss: () => this.dismiss() });
@@ -311,6 +310,18 @@ export default class Factory extends View {
 
   closeDialog(cx: Context) { this.dialog = null; this.leave(); cx.notify(); }
 
+  addProject(cx: Context) {
+    this.landing = false;
+    this.leave();
+    // Change…'s list stays, as a new one: a pick that git is still looking at is dropped.
+    if (this.choosing) this.choosing = { ...this.choosing };
+    const dialog: AddProject = new AddProject({ keyboard: this.keyboard, machines: this.machines, machine: this.machine(), showing: () => this.dialog === dialog,
+      close: (cx) => this.closeDialog(cx), sync: () => this.sync(),
+      added: (id, machine, cx) => { this.go(id, "setup"); cx.notify(); return this.syncIssues(cx, this.machines.at(machine)); } }); // go() closes the dialog
+    this.dialog = dialog;
+    cx.notify();
+  }
+
   /** `issue` null: a hunt for bugs. */
   startWork(project: Project, issue: Issue | null, cx: Context) {
     this.leave();
@@ -365,7 +376,6 @@ export default class Factory extends View {
   }
 
   submit(name: FieldName, cx: Context): void {
-    if (name === "folder") return this.dialog?.submit?.(cx);
     if (name === "root") return this.useTyped(cx);
     if (name === "search") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
@@ -490,7 +500,7 @@ export default class Factory extends View {
         .when(waiting > 0, (el) => el.child(filled(div().id("needs-count").flex_none().px(5).rounded(7).text_size(12).font_bold(), t).child(String(waiting)))))
       .child(h_flex().flex_none().px(8).pt(10).pb(2).items_center().justify_between()
         .child(heading(t, "Projects"))
-        .when(this.machines.open().length > 0, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => addProject(this, cx)))))
+        .when(this.machines.open().length > 0, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => this.addProject(cx)))))
       .when(far.length > 0, (el) => el.child(div().id("machine-here").flex_none().px(8).py(4).text_size(12).text_color(t.muted).child("This computer")))
       .children(this.projectRows(t, null))
       .children(far);
@@ -507,7 +517,7 @@ export default class Factory extends View {
   firstProject(t: Theme) {
     return v_flex().flex_none().gap(10).pb(10)
       .child(div().id("empty").flex_none().text_color(t.muted).child(ABOUT))
-      .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => addProject(this, cx), true)));
+      .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => this.addProject(cx), true)));
   }
 
   content(t: Theme, project: Project | null, runs: Entry[]): Element {

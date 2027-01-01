@@ -133,7 +133,7 @@ test("a login that jarvis needs opens in a terminal there", async () => {
 const saved = (s) => JSON.parse(s.w.jarvis.files.get(J(FILE))).projects;
 const LIB = repo("/home/j/lib", { origin: "git@github.com:own/lib" });
 const MORE = { ...FAR, open: ["/home/j/lib"], folders: { "/code/app": repo("/code/app"), "/home/j/lib": LIB, "/home/j/lib/src": LIB, "/plain": null } };
-const type = (s, field, text) => s.view.fields[field].set_value(text);
+const type = (s, field, text) => (field === "folder" ? s.view.dialog.input : s.view.fields[field]).set_value(text);
 
 test("the chosen machine, project and search stay while another page is shown, and over a dialog", async () => {
   const s = await open({ jarvis: { ...FAR, runs: [run("a")] }, runs: [run("b")] });
@@ -213,10 +213,10 @@ test("+ asks on which machine: a repository of a space there, or a typed path", 
 
 test("Enter in the typed path looks at it, and never adds the folder chosen before", async () => {
   const s = await open({ jarvis: MORE });
-  const enter = async () => { called(byId(s.draw(), "factory"), "on_key_down")[0]({ key: "enter", modifiers: {} }, s.cx); s.view.submit("folder", s.cx); await settle(); };
+  const enter = async () => { called(byId(s.draw(), "factory"), "on_key_down")[0]({ key: "enter", modifiers: {} }, s.cx); s.view.dialog.input.tell("submit", {}, s.cx); await settle(); };
   await s.tap("project-jarvis/app"); await s.tap("projects-add"); // on the page's machine
   await s.tap("choice-/home/j/lib");
-  s.view.keyboard.typing = s.view.fields.folder; type(s, "folder", "/plain"); await enter();
+  s.view.keyboard.typing = s.view.dialog.input; type(s, "folder", "/plain"); await enter();
   assert.match(s.text("add-error"), /isn't in a git repository/);
   assert.equal(saved(s).length, 1);
   type(s, "folder", "/home/j/lib"); await enter();

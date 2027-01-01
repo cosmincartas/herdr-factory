@@ -10,13 +10,14 @@ const { Configuration } = await import("../views/configuration.ts");
 const { Connections } = await import("../views/connections.ts");
 const { Dashboard, runsOf } = await import("../views/dashboard-tab.ts");
 const { StartWork } = await import("../views/start-work.ts");
+const { AddProject } = await import("../views/add-project.ts");
 const { Machines } = await import("../data/machines.ts");
 const { join } = await import("../../../shared/runs/store.ts");
 const { Keyboard } = await import("../views/ui.ts");
 
 const VIEWS = new URL("../views/", import.meta.url);
 // The views that still take the screen; the list only gets shorter.
-const TO_MOVE = ["add-project.ts", "issue-tab.ts", "setup.ts"];
+const TO_MOVE = ["issue-tab.ts", "setup.ts"];
 
 /** Whether a file imports main.ts, its type included, or takes the screen: as `view`, or typed `Factory`. */
 function takesScreen(name) {
@@ -200,4 +201,40 @@ test("Start work without the screen: the branch filter, Enter, the late focus, E
   page.info = { ...answer, root: { folder: "/code/app", problem: "It isn't in a git repository." } };
   await tap("start-setup");
   assert.deepEqual(did, ["setup"]);
+});
+
+test("Add a project without the screen: the machine, a typed folder, Enter, a dialog that is gone, Escape", async () => {
+  const w = world({ files: { [FILE]: file() }, folders: {}, jarvis: { files: { [FILE]: file() }, folders: { "/home/j/lib": repo("/home/j/lib") } } });
+  const cx = fakeCx(), keyboard = new Keyboard(cx.focus_handle()), machines = new Machines(), t = host.theme(), did = [];
+  await machines.at(null).store.read();
+  await machines.at("jarvis").store.read();
+  let showing = true;
+  const dialog = () => new AddProject({ keyboard, machines, machine: "jarvis", showing: () => showing,
+    close: () => did.push("close"), sync: () => did.push("sync"), added: async (id, machine) => { did.push("added", id, machine); } });
+  const page = dialog();
+  const $ = (id) => byId(page.draw(t), id);
+  assert.equal(page.machine, "jarvis");
+  assert.ok($("folder-field"));
+  page.input.focus();
+  assert.equal(keyboard.typing, page.input);
+  page.input.set_value("/home/j/lib");
+  page.key({ key: "enter" }, cx); // the field's own Enter looks at it
+  await settle();
+  assert.equal(says($("add-folder")), "No folder chosen");
+  page.input.tell("submit", {}, cx);
+  await settle();
+  assert.equal(says($("add-folder")), "/home/j/lib");
+  assert.notEqual(dialog().input, page.input);
+  assert.equal(dialog().input.value(), "", "a new dialog, an empty field");
+
+  showing = false;
+  await page.add(cx);
+  assert.deepEqual([did, w.jarvis.writes.length], [[], 0], "a dialog that is gone writes nothing");
+  page.adding = false;
+  showing = true;
+  page.key({ key: "enter" }, cx);
+  await settle();
+  assert.deepEqual(did.splice(0), ["added", "jarvis/lib", "jarvis"]);
+  page.escape(cx);
+  assert.deepEqual(did, ["close"]);
 });

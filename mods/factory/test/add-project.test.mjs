@@ -74,9 +74,11 @@ test("a valid folder shows its path and issue source; Add project makes it and o
   assert.equal(s.text("add-source"), "Issues will come from GitHub own/lib. You can change this in Setup.");
   assert.ok(!s.off("add-go-ahead"));
   assert.deepEqual(s.w.writes, []);
+  const fetches = () => s.w.commands.filter(([, script]) => script?.endsWith("issues.mjs")).length, before = fetches();
   await s.tap("add-go-ahead");
   assert.deepEqual(s.w.saved()[1], { id: "lib", name: "lib", root: "/code/lib", color: "ansi3", github: ["own/lib"], jira: [] });
   assert.ok(!s.shown() && byId(s.draw(), "page-project-lib") && byId(s.draw(), "setup"));
+  assert.ok(fetches() > before, "the new project's issues are fetched");
 });
 
 test("no GitHub remote: it says so and can still be added", async () => {
@@ -175,6 +177,14 @@ async function onProject() {
   await s.choose("/code/lib");
   return s;
 }
+
+test("an Add that finds the page's project gone falls back to the Dashboard under the dialog", async () => {
+  const s = await onProject();
+  elsewhere(s, project("other", { root: "/code/lib" }));
+  await s.tap("add-go-ahead");
+  assert.ok(s.shown() && s.text("add-error"));
+  assert.ok(byId(s.draw(), "past-runs"), "the page is the Dashboard");
+});
 
 test("from a project's page, a broken file at Add shows in the dialog and is not written", async () => {
   const s = await onProject();
