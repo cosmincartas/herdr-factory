@@ -14,7 +14,8 @@ test("views: none imports main.ts or names its class", () => {
     for (const [, spec] of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"']*)["']/g)) {
       assert.notEqual(new URL(spec, file).pathname.replace(/(\.[jt]s)?$/, ".ts"), main.pathname, `${file.pathname} imports ${spec}`);
     }
-    assert.doesNotMatch(text, /\bExplorer\b/, `${file.pathname} names the explorer`);
+    // The panel's name is what a person reads in an error, not the class.
+    assert.doesNotMatch(text.replaceAll('title: "Explorer"', ""), /\bExplorer\b/, `${file.pathname} names the explorer`);
   }
 });
 

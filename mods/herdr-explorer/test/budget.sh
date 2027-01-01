@@ -3,7 +3,7 @@
 #
 #   sh test/budget.sh SCENARIO
 #
-# Bundles test/budget/SCENARIO.js (it subclasses Explorer from main.ts and seeds state) with the
+# Bundles test/budget/SCENARIO.js (it subclasses Explorer from main.ts and seeds the state of its parts) with the
 # repository's Rolldown into main.js in a temp folder, puts link.js, mod.json and the icons beside it, then
 # runs `herdr-app check` on that folder: Herdr loads only JavaScript. It needs the root's packages
 # (npm ci) and never writes dist/. Prints what check printed and exits with its status: the

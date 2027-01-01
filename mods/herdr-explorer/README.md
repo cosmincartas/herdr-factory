@@ -181,9 +181,9 @@ At the top of `data/router.ts`:
 
 ## Development
 
-`main.ts` is the view and `link.ts` the link handler; `data/` reads and writes through Herdr, and
-`logic/` holds the pure rules of Find files and Search. The build makes `main.js`, `link.js` and
-`data/router.js`, which both import.
+`main.ts` is the view, `views/` its parts (the tree, Find files, Search, the edit row) and `link.ts` the link
+handler; `data/` reads and writes through Herdr, and `logic/` holds the pure rules of Find files and Search. The
+build makes `main.js`, `link.js` and `data/router.js`, which both import.
 
 The tests are Node's test runner, with `herdr`, `gpui-kit` and `gpui-base` mapped to the fakes in
 `shared/testing/`, so the real `Explorer` runs in Node (render included). Node 22.18 or later is
