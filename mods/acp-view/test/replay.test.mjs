@@ -2,32 +2,14 @@
 // through the real ACP adapter and through the SDK agent, both on the fake SDK. The view must end up with the same.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isDeepStrictEqual } from "node:util";
-import { readFile } from "node:fs/promises";
 import { makeWorld } from "./world.mjs";
-
-// The view's own reduction, imported as transcript.test.mjs does.
-const url = async (name, swap = (s) => s) => "data:text/javascript," + encodeURIComponent(swap(await readFile(new URL("../" + name, import.meta.url), "utf8")));
-const questions = await url("questions.js");
-const { Transcript } = await import(await url("transcript.js", (s) => s.replace('"./questions.js"', () => JSON.stringify(questions))));
-
-const recording = (await readFile(new URL("recordings/session.jsonl", import.meta.url), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
-
-// The items and, inside a subagent's card, its steps.
-const cards = (items) => items.flatMap((i) => [i, ...cards(i.children ?? [])]);
+import { BRIDGE_IN_TURN, SAME_FOR_BOTH, assertSame, named, received, recordedAnswers, recording, reduced } from "./both.mjs";
 
 // Every difference that stays. Each takes it out of both, and anything else fails the test.
 const DIFFERENCES = [
-  { why: "the SDK agent's cards carry no _meta but a subagent's parent, which is all the view reads there",
-    drop: (seen) => cards(seen.items).forEach((item) => {
-      const parentToolUseId = item._meta?.claudeCode?.parentToolUseId;
-      delete item._meta;
-      if (parentToolUseId) item._meta = { claudeCode: { parentToolUseId } };
-    }) },
+  ...SAME_FOR_BOTH,
   { why: "the SDK agent's id of a compaction card starts with compact-; the view draws no id",
     drop: (seen) => seen.items.filter((i) => i.title === "Compact conversation").forEach((i) => (i.toolCallId = i.toolCallId.replace(/^compact-/, ""))) },
-  { why: "mcp, remote-control and plugin are the adapter's own commands, not Claude Code's",
-    drop: (seen) => (seen.commands = seen.commands.filter((c) => !["mcp", "remote-control", "plugin"].includes(c.name))) },
   { why: "the adapter names the model and the turn's origin in the usage's _meta, which the view does not read",
     drop: (seen) => delete seen.usage._meta },
 ];
@@ -35,8 +17,8 @@ const DIFFERENCES = [
 // the session's title, which only the adapter reports.
 
 async function play(kind) {
-  const sdkAnswers = Object.fromEntries(recording.filter((l) => l.answer).map((l) => [l.answer, { value: l.value }]));
-  const w = await makeWorld(kind === "adapter" ? { realAdapter: true, sdkAnswers } : { factory: { acpViewAgent: "sdk" }, sdkAnswers });
+  const agent = kind === "adapter" ? { realAdapter: true } : { factory: { acpViewAgent: "sdk" } };
+  const w = await makeWorld({ ...agent, sdkAnswers: recordedAnswers, replace: BRIDGE_IN_TURN });
   try {
     const view = await w.view();
     const hello = await view.next("hello");
@@ -56,7 +38,7 @@ async function play(kind) {
       if (frames.length) await w.sdk.frame(...frames);
       frames = [];
     };
-    const got = () => view.frames.map((f) => JSON.parse(f)).flatMap((m) => (m.t === "hello" ? m.history : [m]));
+    const got = () => received(view);
     // What the view has of Claude's text, and what the frames so far said.
     const heard = () => got().filter((m) => m.update?.sessionUpdate === "agent_message_chunk").map((m) => m.update.content.text).join("");
     let said = "";
@@ -117,27 +99,7 @@ async function play(kind) {
       }
     }
     await settled();
-    // The adapter learns the kinds of the commands later; they may have come before the view connected, too.
-    const listed = (m) => m.t === "update" && m.update.sessionUpdate === "available_commands_update" && m.update.availableCommands.every((c) => c.kind);
-    await view.seen((m) => (m.t === "hello" ? m.history.some(listed) : listed(m)), "the commands");
-
-    const transcript = new Transcript();
-    for (const frame of view.frames) {
-      const message = JSON.parse(frame);
-      if (message.t === "hello") message.history.forEach((m) => transcript.apply(m));
-      else transcript.apply(message);
-    }
-    const { items, plan, usage, cost, mode, config, commands, suggestion } = transcript;
-    // Ids of requests by their order; times, the folder and the session are each run's own.
-    const ids = new Map();
-    const text = JSON.stringify({ items, plan, usage, cost, mode, config, commands, suggestion, results }, (key, value) => {
-      if (key === "ms") return 0;
-      if (key === "id" && ["permission", "question"].some((k) => String(value).length && items.some((i) => i.kind === k && i.id === value))) {
-        return ids.get(value) ?? ids.set(value, "request " + (ids.size + 1)).get(value);
-      }
-      return value;
-    });
-    return { seen: JSON.parse(text.replaceAll(w.cwd, "{{CWD}}").replaceAll(sessionId, "{{SESSION}}")), wire: got() };
+    return { seen: await reduced(view, { cwd: w.cwd, sessionId }, { results }), wire: got() };
   } finally {
     await w.stop();
   }
@@ -145,16 +107,10 @@ async function play(kind) {
 
 test("a recorded session gives the view the same through the adapter and through the SDK agent", async () => {
   const [{ seen: adapter }, { seen: sdk, wire }] = [await play("adapter"), await play("sdk")];
-  for (const { drop } of DIFFERENCES) {
-    drop(adapter);
-    drop(sdk);
-  }
-  const differ = Object.keys(adapter).filter((key) => !isDeepStrictEqual(sdk[key], adapter[key]));
-  for (const key of differ) assert.deepStrictEqual(sdk[key], adapter[key], key + " (all that differ: " + differ + ")");
+  assertSame(adapter, sdk, DIFFERENCES);
 
   // And the recording holds what it is there for: edits, a picture, a failed tool, a subagent's nested steps, a command in
   // the background, a compaction, permissions and a question.
-  const named = (items) => items.filter((i) => i.kind === "tool").map((i) => [i.name ?? i.title, i.status, ...(i.children ? [named(i.children)] : [])]);
   const done = (name) => [name, "completed"];
   assert.deepEqual(named(sdk.items), [done("Write"), done("Edit"), done("Bash"), done("Read"), ["Read", "failed"], done("AskUserQuestion"),
     ["Agent", "completed", [done("Bash"), done("Read")]], done("Bash"), done("Compact conversation")]);

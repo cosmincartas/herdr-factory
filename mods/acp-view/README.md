@@ -198,8 +198,8 @@ another machine that machine's setting counts. The bridge log says which agent i
 
 The view and the wire are the same, and so is what it shows: the same cards (a subagent's steps inside its card, and
 **Compact conversation** for `/compact` and for a compaction Claude Code starts itself), permission options, questions,
-modes, config options and commands. `test/replay.test.mjs` plays one recorded session through both agents and fails on
-any difference it does not list. Without the adapter there are no `mcp`, `remote-control` and `plugin` commands and no
+modes, config options and commands. `test/replay.test.mjs` plays one recorded session through both agents, and
+`test/resume.test.mjs` resumes it through both; each fails on any difference it does not list. Without the adapter there are no `mcp`, `remote-control` and `plugin` commands and no
 session title.
 
 - **Resume:** the earlier messages come from the transcript, also those from before a compaction, and the session keeps
@@ -316,7 +316,7 @@ changing one, restart Herdr (the terminals keep running).
 - Packages: in `dist/mods/acp-view/`, where Herdr runs the bridge from (a build keeps them), `bridge/node_modules` is a link to `bridge/.packages/<time>-<pid>/node_modules`, a folder that one `npm ci` made (`bridge/packages.sh`, run at every start). An old folder stays while a bridge runs from it and goes at the next start after that. The SDK agent's Claude has no path of the bridge in its command line, so its bridge keeps a waiting shell that names the folder (`bridge/packages-hold.mjs`) while it runs. A failed install shows npm's reason in the pane, which tries again every few seconds; the full output is `bridge/.packages/npm.log`. To start over by hand, close the Claude (ACP) panes and remove `bridge/node_modules` and `bridge/.packages`.
 - Claude Code: the bridge's agent runs your installed `claude` (`CLAUDE_CODE_EXECUTABLE` if set,
   else `claude` on `PATH`, else `~/.local/bin/claude`), so it updates with `claude update`.
-  Without one, the adapter uses the CLI bundled with its SDK. The adapter needs Claude
+  Without one, both agents use the CLI bundled with the SDK. The adapter needs Claude
   Code 2.1.327 or newer; an older installed one fails the session at start (set
   `CLAUDE_CODE_EXECUTABLE` to point elsewhere). The bridge log names the CLI it chose.
 
@@ -353,6 +353,8 @@ at its top how a test drives it). What stands in for the agent is a file replace
   and through the SDK agent; what the view makes of both is compared. `record-session.mjs` makes the recordings anew
   (also `recordings/resumed.json`, the same session as a resume reads it): run it by hand, with a logged-in `claude` (it
   costs a few cents), and read the files before committing them.
+- `resume.test.mjs`: `recordings/resumed.json` resumed through the real adapter and through the SDK agent, compared the
+  same way; also a second view, and a second bridge. `both.mjs` has what it shares with `replay.test.mjs`.
 - `real-adapter.test.mjs`: the installed adapter, copied into the world (`realAdapter`), on the fake SDK.
 - `bridge.test.mjs`: `acp-agent.mjs` is replaced by `fake-agent.mjs`. The test says what the agent does and checks each
   call the bridge made, with its arguments, and each frame a view got.
