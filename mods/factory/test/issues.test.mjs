@@ -1,7 +1,7 @@
 // The rules of the Issues tab, without a screen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { age, counts, emptyText, issuesOf, isWeb, known, matches, ordered, problems, signature, stale, statusOf, unitsOf, unknownMe } from "../issues.js";
+import { age, counts, emptyText, issuesOf, isWeb, known, matches, ordered, problems, signature, stale, statusOf, unitsOf, unknownMe } from "../logic/issues.ts";
 
 const issue = (ref, more) => ({ key: "github:" + ref, provider: "github", ref, title: ref, status: "Open", category: "todo", labels: [], assignees: [], updated: 1, assignedToMe: false, ...more });
 const unit = (provider, name, issues, more) => ({ id: `${provider}:${name}`, provider, name, fetched: 1000, truncated: false, error: null, limit: 100, issues, ...more });

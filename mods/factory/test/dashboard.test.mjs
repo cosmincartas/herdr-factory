@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { FILE, file, hold, host, project, repo, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.js");
+const { default: Factory } = await import("../main.ts");
 
 const NOW = Date.now(), MIN = 60e3, HOUR = 60 * MIN;
 const STAGES = (at = "working") => [{ id: "prepare", state: "done", started: 1, ended: 2, text: "Ready" }, { id: "review", state: at, started: 2, ended: null, text: null }, { id: "deliver", state: "waiting", started: null, ended: null, text: null }];
@@ -54,9 +54,9 @@ async function open({ runs = [], terminals = [], projects = [project("app"), pro
   /** What the board and each column were told to scroll to, from now on. */
   const scrolls = () => {
     const seen = [];
-    view.runPairScroll.scroll_to_item = (i) => seen.push(["pair", i]);
-    view.runBoardScroll.scroll_to_item = (i) => seen.push(["board", i]);
-    for (const [id, handle] of Object.entries(view.runScrolls)) handle.scroll_to_item = (i) => seen.push([id, i]);
+    view.dashboard.pairScroll.scroll_to_item = (i) => seen.push(["pair", i]);
+    view.dashboard.boardScroll.scroll_to_item = (i) => seen.push(["board", i]);
+    for (const [id, handle] of Object.entries(view.dashboard.scrolls)) handle.scroll_to_item = (i) => seen.push([id, i]);
     return seen;
   };
   /** The board's column was laid out this wide. */
@@ -380,7 +380,7 @@ test("a runbook's button has the newest run's title, else its name; one that no 
   assert.deepEqual(s.ids(/^runbook:/).map(s.text), ["docs", "New title"]);
   await s.tap("runbook:docs");
   await s.relist(runs.slice(0, 2));
-  assert.equal(s.view.runFilters.runbook, null);
+  assert.equal(s.view.dashboard.filters.runbook, null);
   assert.deepEqual(s.board().ready, ["d", "e"]);
   await s.relist(runs);
   assert.deepEqual(s.board().ready, ["d", "e", "g"], "it doesn't come back chosen");
@@ -483,7 +483,7 @@ test("details close when the run's title or project name no longer has the searc
   await s.tap("card-d");
   await rename("Shop");
   assert.equal(s.$("run-detail"), null);
-  assert.equal(s.view.runSelected, null);
+  assert.equal(s.view.dashboard.selected, null);
   await rename("app");
   assert.ok(s.$("card-d"));
   assert.equal(s.$("run-detail"), null);
@@ -508,7 +508,7 @@ test("details close when a git lookup that ends moves the run out of Other folde
   release();
   await settle();
   assert.equal(s.$("run-detail"), null);
-  assert.equal(s.view.runSelected, null);
+  assert.equal(s.view.dashboard.selected, null);
 });
 
 test("a removed project is no longer chosen, also when a new one gets its id; Other folders stays", async () => {
@@ -575,10 +575,10 @@ test("keys: / searches, Escape closes the details, the search, then the screen",
   const s = await open(MIXED());
   await s.key("j");
   await s.key("/");
-  assert.equal(s.view.editing, "runs");
+  assert.equal(s.view.keyboard.typing, s.view.dashboard.search);
   await s.key("j");
   assert.equal(s.selected(), "Title b", "the field has the keys");
-  s.view.leave();
+  s.view.keyboard.leave();
   await s.find("title");
   await s.escape();
   assert.equal(s.selected(), null);
@@ -676,4 +676,73 @@ test("From an issue…: a run selected or a filter used before git has answered 
     await s.view.openHere(s.cx);
     assert.equal(s.view.page, null);
   }
+});
+
+test("Escape on the Dashboard, one step at a time: the open choice, the field, the details, the search's text, the screen", async () => {
+  const s = await open(MIXED());
+  const escape = async () => { called(s.$("factory"), "on_action")[1]({}, s.cx); await settle(); };
+  const chosen = () => called(s.$("run-projects"), "open")[0];
+  const inField = () => called(all(s.$("run-search-field")).find((x) => x.fake.tag === "input"), "border_color")[0] === "<accent>";
+  await s.key("j");
+  await s.find("title");
+  s.search().focus();
+  called(s.$("run-projects"), "on_open_change")[0](true, s.cx);
+  await escape();
+  assert.deepEqual([chosen(), inField(), s.search().value(), s.selected(), s.did], [false, true, "title", "Title b", []], "the choice");
+  await escape();
+  assert.deepEqual([inField(), s.search().value(), s.selected(), s.did], [false, "", "Title b", []], "the field");
+  await s.find("title");
+  await escape();
+  assert.deepEqual([s.search().value(), s.selected(), s.did], ["title", null, []], "the details");
+  await escape();
+  assert.deepEqual([s.search().value(), s.did], ["", []], "the search's text");
+  await escape();
+  assert.deepEqual(s.did, ["close"]);
+});
+
+test("while a project's page is shown: a runbook no run has and a removed project are let go, and the menu counts a new list", async () => {
+  const runs = [done("d", HOUR), done("g", HOUR, { runbook: "docs", runbookTitle: "Docs" })];
+  const s = await open({ runs });
+  const write = async (...projects) => { s.w.files.set(FILE, file(...projects)); await s.every(10000); };
+  await s.tap("runbook:docs");
+  await s.choose("run-project:lib");
+  await s.tap("project-app");
+  await s.relist(runs.slice(0, 1));
+  await s.relist(runs);
+  await write(project("app"));
+  await write(project("app"), project("lib"));
+  assert.equal(s.$("needs-count"), null);
+  await s.relist([asks("a"), ...runs]);
+  assert.equal(s.text("needs-count"), "1");
+  assert.ok(s.$("page-project-app"));
+  await s.tap("nav-dashboard");
+  assert.match(s.text("run-project"), /All projects/);
+  assert.deepEqual(s.board().ready, ["d", "g"], "no runbook is chosen");
+});
+
+test("a dialog keeps the Dashboard's selection; another page lets the selection and the open list go, not the runbook or the read report", async () => {
+  const read = [];
+  const s = await open({ runs: [done("d", HOUR, { reportAt: 1 }), done("g", HOUR, { runbook: "docs", runbookTitle: "Docs" })], files: { "/runs/d/report.md": "Report of d" },
+    before: () => {
+      const real = host.readTextFile;
+      host.readTextFile = (path) => { if (path.startsWith("/runs/")) read.push(path); return real(path); };
+    } });
+  const chosen = (id) => s.$(id).fake.calls.filter(([k]) => k === "bg").at(-1)[1] === "<selected>";
+  const listOpen = () => called(s.$("run-projects"), "open")[0];
+  await s.tap("runbook:bug");
+  await s.tap("card-d");
+  const detail = called(s.$("run-detail"), "track_scroll")[0];
+  detail.set_offset(70);
+  await s.tap("projects-add");
+  await s.tap("add-cancel");
+  assert.deepEqual([s.selected(), called(s.$("run-detail"), "track_scroll")[0] === detail, detail.offset().y], ["Title d", true, 70]);
+  called(s.$("run-projects"), "on_open_change")[0](true, s.cx);
+  assert.equal(listOpen(), true);
+  await s.tap("project-app");
+  await s.tap("nav-dashboard");
+  assert.deepEqual([s.selected(), listOpen(), chosen("runbook:bug"), s.board().ready], [null, false, true, ["d"]]);
+  await s.tap("card-d");
+  assert.ok(s.text("run-detail").includes("Report of d"));
+  assert.deepEqual(read, ["/runs/d/report.md"], "the report isn't read again");
+  assert.deepEqual([called(s.$("run-detail"), "track_scroll")[0] === detail, detail.offset().y], [true, 0], "the details start at the top");
 });

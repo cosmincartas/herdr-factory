@@ -65,7 +65,9 @@ types/              Herdr's own types
 - A small mod stays flat: `main.ts`, `link.ts` if it handles links, and maybe one more file.
 - Herdr runs `main`, `views/`, `data/` and `logic/` in QuickJS, without Node. Only `helper/` runs in Node.
 - A page gets the callbacks and data it needs, never the whole screen. `RunDetail` in `shared/runs/detail.ts` is
-  the example.
+  the example. In `mods/factory` every page and dialog is a class in `views/`: `main.ts` builds it with one object
+  (`Deps`, typed in its file), and it owns its state, scroll positions, keys and text fields, which the screen's one
+  `Keyboard` (`views/ui.ts`) makes. `test/pages.test.mjs` fails when a view imports `main.ts` or takes the screen.
 - Code moves to `shared/` when a second mod uses it, not before.
 - `herdr` gets no wrapper: tests replace it at import.
 - A type lives in the file that owns it, and isn't exported when only that file uses it. What a helper and a view exchange,
@@ -90,14 +92,14 @@ view reads there, and the two sides don't import each other (`test/interface.tes
 `mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
 **Today**: `mods/runs` (`main.ts`, `views/`, `logic/`), `mods/subagents` (`main.ts`, `views/`, `data/`, `logic/`),
-`mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins) and
+`mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins),
 `mods/herdr-explorer` (`main.ts`, `link.ts`; `views/`: the tree, Find files, Search and the edit row, and what they share;
 `data/`: listing, search, file operations, preview, the router;
-`logic/`: Find files and Search's pure rules) are TypeScript in the target layout. So are `agent-observatory` and
+`logic/`: Find files and Search's pure rules) and `mods/factory` (`main.ts`, `views/`, `data/`, `logic/`) are TypeScript in the target layout. So are `agent-observatory` and
 `agent-usage` (`main.ts`, `helper/`), and the flat `port-forward` (`main.ts`, `link.ts`, `forward.ts`), `md-preview` and
-`herdr-tui-prefix` (`main.ts`). `acp-view`, `factory` and the four clones are flat JavaScript with a `main.js`
+`herdr-tui-prefix` (`main.ts`). `acp-view` and the four clones are flat JavaScript with a `main.js`
 (and `link.js` in `acp-view`). `shared/` is TypeScript:
-`shared/runs/` (`contract.ts`: what `runs.ts` prints; `machine.ts`, `state.ts`, `store.ts`,
+`shared/runs/` (`contract.ts`: what `runs.ts` prints; `condition.ts`: what a run looks like now, without Herdr for `logic/` and exported by `state.ts` too; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/observatory/contract.ts` and `shared/usage/contract.ts` (what the helpers of
 `agent-observatory` and `agent-usage` write), `shared/issues/contract.ts` (what `issues.mjs` and `connections.mjs` of `mods/issues` print and write),
 `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/` (the

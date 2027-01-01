@@ -1,7 +1,7 @@
 // The rules of the projects: the file, the changes and their refusals, the warning.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { add, addSource, COLORS, fillOf, githubOf, mainGithub, mismatch, parse, remotesFrom, remove, removeSource, rename, repoFrom, serialize, setRoot } from "../projects.js";
+import { add, addSource, COLORS, fillOf, githubOf, mainGithub, mismatch, parse, remotesFrom, remove, removeSource, rename, repoFrom, serialize, setRoot } from "../logic/projects.ts";
 
 const repo = (folder, remotes = [], common = folder + "/.git") => ({ key: common, folder, name: folder.split("/").pop(), remotes });
 const at = (url, name = "origin") => ({ name, url });

@@ -1,7 +1,9 @@
 // Other machines that Herdr is connected to (`hc machine ls`): how this computer names what is on them, and where
 // things are there. A machine is its name, or null for this computer.
 
-import type { exec as Exec } from "herdr";
+// No import from Herdr, also not a type: mods/factory's logic/ reaches this file through condition.ts.
+/** Herdr's `exec`, as far as this file calls it. */
+type Exec = (command: string, args: string[], options: { on: string; timeout: number }) => Promise<{ code: number; stdout: string }>;
 
 /** Where things are on another machine: what runs node there, its PATH, the app's folder and the home folder. */
 export type Place = { node: string; path: string; app: string; home: string };
@@ -17,7 +19,7 @@ export const idOn = <T extends string | null | undefined>(machine: string | null
 const PLACE = 'n=$(command -v node) && command -v hc >/dev/null && printf "\\n@herdr-factory\\n%s\\n%s\\n%s\\n%s\\n" "$n" "$PATH" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}" "$HOME"';
 
 /** Asks another machine where things are: { node, path, app, home }. Its login shell can know what its PATH lacks. `exec`: Herdr's. */
-export async function askPlace(exec: typeof Exec, machine: string): Promise<Place> {
+export async function askPlace(exec: Exec, machine: string): Promise<Place> {
   let why = "", answered = false;
   for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {
     const r = await exec(shell, [flags, PLACE], { on: machine, timeout: 15000 }).catch((e: Error) => { why ||= e.message; return null; });
