@@ -18,7 +18,7 @@ import { filled, machineChip, mark, openTerminal, reviewButton, stageBar } from 
 import { goThere } from "./start-work.ts";
 import { field, square } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
-import { button, choice, errorLine, heading, stop } from "../../../shared/ui/elements.ts";
+import { button, choice, errorLine, heading, quiet, stop } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
 import { clamp } from "../../../shared/ui/text.ts";
 
@@ -328,7 +328,7 @@ export class Dashboard {
       .child(heading(t, `${name} ${runs.length}`).id("head-" + id).flex_none().pt(4).pb(6))
       .child(holdWheel(v_flex().id("cards-" + id).flex_1().min_h(0).gap(8).pb(12).overflow_y_scrollbar().track_scroll(this.scrolls[id])
         .children(cards.map((e) => this.card(t, e, open, now)))
-        .when(!runs.length, (el) => el.child(div().id("none-" + id).flex_none().text_size(12).text_color(t.muted).child(filtered ? "Nothing matches." : none)))
+        .when(!runs.length, (el) => el.child(quiet(t, filtered ? "Nothing matches." : none).id("none-" + id).flex_none().text_size(12)))
         .when(runs.length > cards.length, (el) => el.child(h_flex().flex_none().justify_center()
           .child(button("show-all", `Show all ${runs.length}`, (_e, cx) => { this.all = true; cx.notify(); }, t)))), upOrDown));
   }
@@ -364,7 +364,7 @@ export class Dashboard {
       project: project === null ? null : this.d.machines.projects().find((p) => p.id === project)?.name ?? "other folders",
       runbook: runbook === null ? null : runbooksOf(all).find(([id]) => id === runbook)[1],
     });
-    const why = empty ? div().id("run-empty").flex_none().py(8).text_color(t.muted).child(empty) : null;
+    const why = empty ? quiet(t, empty).id("run-empty").flex_none().py(8) : null;
     const filtered = machine !== null || project !== null || runbook !== null || !!words.trim();
     // Without any run there is no board: the offer and the line that says why fill its place and scroll.
     const notes = [offer, why].filter(Boolean);

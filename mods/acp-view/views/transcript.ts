@@ -17,7 +17,7 @@ import type { Segment } from "../logic/segments.ts";
 import type { Group, Row } from "../logic/groups.ts";
 import type { BannerItem, ChunkItem, PermissionItem, QuestionItem, ToolItem, Transcript, TurnItem } from "../logic/transcript.ts";
 import type { Block, Command, FromView, Render, ToolContent, ToView } from "../../../shared/acp/contract.ts";
-import { CLEAR, errorText } from "../../../shared/ui/elements.ts";
+import { CLEAR, errorText, quiet } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
 import { elapsed, firstLine, oneLine, plural, tokens } from "../../../shared/ui/text.ts";
 
@@ -186,7 +186,7 @@ export class TranscriptView {
       .child(div().w(10).flex_shrink_0().font_semibold().text_color(color).child(mark))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().font_medium().child(it.title))
-        .when(Boolean(it.description), (el) => el.child(div().text_color(t.muted).child(it.description))));
+        .when(Boolean(it.description), (el) => el.child(quiet(t, it.description))));
   }
 
   // `commands`: the ones to highlight where the text names them.
@@ -392,7 +392,7 @@ export class TranscriptView {
         .child(div().text_color(answered ? t.accent : t.blocked).font_semibold().child("?"))
         .child(div().font_semibold().child(answered ? "Claude asked" : "Claude asks"))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(it.fields.length > 1 ? `${it.fields.length} questions` : it.message)));
-    if (!answered) return card.child(div().text_size(12).text_color(t.muted).child("Answer it below, above the message box."));
+    if (!answered) return card.child(quiet(t, "Answer it below, above the message box.").text_size(12));
     return card.children(answerLines(it.fields, it.answer).map((l, j) => h_flex().id(`qa-${i}-${j}`).gap(8).text_size(12)
       .when(Boolean(l.title), (el) => el.child(div().flex_shrink_0().max_w(320).truncate().text_color(t.muted).child(l.title)))
       .child(div().flex_1().min_w(0).text_color(it.answer.action === "accept" ? t.foreground : t.dim).child(l.text))));

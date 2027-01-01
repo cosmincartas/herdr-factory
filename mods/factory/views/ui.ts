@@ -6,7 +6,7 @@ import type { ClickEvent, Context, FocusHandle, NativeElement } from "gpui-kit";
 import { h_flex, v_flex, InputState, Switch } from "gpui-base";
 import { fillOf } from "../logic/projects.ts";
 import type { Project, Repository } from "../logic/projects.ts";
-import { button, errorLine, textField, tilde, stop } from "../../../shared/ui/elements.ts";
+import { button, errorLine, quiet, textField, tilde, stop } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
 
 type Click = (e: ClickEvent, cx: Context) => void;
@@ -101,6 +101,6 @@ export function choiceList(t: Theme, { title, busy, error, onCancel, ...folders 
     .child(h_flex().flex_none().px(10).pb(4).items_center().justify_between()
       .child(div().text_size(15).font_semibold().child(title)).child(button("choices-cancel", "Cancel", onCancel, t)))
     .children(folderRows(t, folders))
-    .when(busy, (el) => el.child(div().px(10).pt(4).text_size(12).text_color(t.muted).child("Checking…")))
+    .when(busy, (el) => el.child(quiet(t, "Checking…").px(10).pt(4).text_size(12)))
     .when(!!error, (el) => el.child(errorLine(t, error).id("choices-error").px(10).pt(4).text_size(12)));
 }

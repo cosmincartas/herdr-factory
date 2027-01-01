@@ -53,6 +53,11 @@ test("messageOf: an Error's message, anything else written out", () => {
   assert.deepEqual([new Error("boom"), "boom", { message: "m" }, 42].map(messageOf), ["boom", "boom", "m", "42"]);
 });
 
+test("messageOf named: an Error with its name, and still never undefined or null", () => {
+  const thrown = [new Error("boom"), new TypeError("bad"), "Error: boom", undefined, null, Object.create(null)];
+  assert.deepEqual(thrown.map((e) => messageOf(e, { named: true })), ["Error: boom", "TypeError: bad", "Error: boom", "failed", "failed", "failed"]);
+});
+
 test("messageOf never throws and never says undefined or null", () => {
   const odd = [undefined, null, "undefined", "null", { message: "undefined" }, Object.create(null), { get message() { throw new Error("no"); } }];
   assert.deepEqual(odd.map(messageOf), odd.map(() => "failed"));

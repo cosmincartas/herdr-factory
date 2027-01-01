@@ -6,7 +6,7 @@ import type { ClickEvent, Context, FocusHandle, KeyEvent } from "gpui-kit";
 import type { TextareaState as Textbox } from "gpui-base";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { md, LARGE } from "./ui.ts";
-import { button, errorText } from "../../../shared/ui/elements.ts";
+import { button, errorText, quiet } from "../../../shared/ui/elements.ts";
 import { clamp } from "../../../shared/ui/text.ts";
 import { initialPicks, pick, formContent, missing } from "../logic/questions.ts";
 import type { Field, Picks } from "../logic/questions.ts";
@@ -197,7 +197,7 @@ export class QuestionForm {
     return v_flex().id(`askf-${q.id}-${j}`).gap(6)
       .when(Boolean(f.title) && !several, (el) => el.child(h_flex().child(div().px(6).py(1).rounded(4).bg(t.raised).text_size(12).text_color(t.muted).child(f.title + (f.required ? " *" : "")))))
       .when(Boolean(question), (el) => el.child(div().font_medium().child(question + (several && f.required ? " *" : ""))))
-      .when(f.kind === "multi", (el) => el.child(div().text_size(12).text_color(t.muted).child("Pick any that apply.")))
+      .when(f.kind === "multi", (el) => el.child(quiet(t, "Pick any that apply.").text_size(12)))
       .children(f.options.map((o, k) => h_flex().id(`asko-${j}-${k}`).px(8).py(5).gap(8).rounded(6).items_start().cursor_pointer()
         .when(on(o), (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))

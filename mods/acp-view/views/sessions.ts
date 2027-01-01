@@ -46,7 +46,7 @@ export class Sessions {
     this.picker = { state: "loading", list: [] };
     cx.notify();
     cx.spawn(async (cx) => {
-      const r: { code: number; stdout?: string; stderr: string } = await this.d.list().catch((e) => ({ code: 1, stderr: String(e) }));
+      const r: { code: number; stdout?: string; stderr: string } = await this.d.list().catch((e) => ({ code: 1, stderr: messageOf(e, { named: true }) }));
       if (!this.picker) return;
       try {
         if (r.code !== 0) throw new Error((r.stderr || "could not list sessions").trim());

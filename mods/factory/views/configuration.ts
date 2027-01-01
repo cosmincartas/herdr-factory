@@ -10,7 +10,7 @@ import { record } from "../../../shared/runs/contract.ts";
 import type { GateSettings } from "../../../shared/runs/contract.ts";
 import { command } from "../../../shared/runs/store.ts";
 import { setting, settings, toggle } from "./ui.ts";
-import { errorLine } from "../../../shared/ui/elements.ts";
+import { errorLine, quiet } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
 import { messageOf } from "../../../shared/ui/text.ts";
 
@@ -108,7 +108,7 @@ export class Configuration {
 
   draw(t: Theme): NativeElement {
     const { data } = this;
-    const line = (id: string, text: string) => div().id(id).flex_none().text_size(12).text_color(t.muted).child(text);
+    const line = (id: string, text: string) => quiet(t, text).id(id).flex_none().text_size(12);
     const failed = (id: string, text: string) => errorLine(t, text).id(id).flex_none().text_size(12);
     const row = (r: Gated, g: Gate) => {
       const on = this.on(r.name, g);

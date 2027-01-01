@@ -80,7 +80,7 @@ export class RunView {
     const text = this.read.stages?.[s.id], { stages, problem } = this.read;
     if (text) return markdown(`runbook-${r.id}-${s.id}`, text);
     return problem ? errorLine(t, problem).text_size(12)
-      : div().text_size(12).text_color(t.muted).child(stages === undefined ? "Loading…" : "The runbook's text wasn't kept for this run.");
+      : quiet(t, stages === undefined ? "Loading…" : "The runbook's text wasn't kept for this run.").text_size(12);
   }
 
   agent(t: Theme, x: Terminal, name: string) {

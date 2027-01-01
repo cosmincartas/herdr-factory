@@ -7,7 +7,7 @@ import type { ExecResult, FolderWatch } from "herdr";
 import type { AsyncContext, Context } from "gpui-kit";
 import { farList, listedRuns } from "./contract.ts";
 import type { Answer, FarList, Run } from "./contract.ts";
-import { messageOf } from "../ui/text.ts";
+import { messageOf, outputOf } from "../ui/text.ts";
 import { askPlace } from "./machine.ts";
 import type { Place } from "./machine.ts";
 import { bareOf, currentStage, machineOf, runFrom, settled, toEnd, toTell } from "./state.ts";
@@ -155,7 +155,7 @@ const HELPER = "mods/runs/helper/runs.mjs";
 const absent = (r: ExecResult, file: string) => r.code !== 0 && r.stderr.includes("Cannot find module") && r.stderr.includes(file);
 /** A failed command's own words, or what they mean when another machine has another version. */
 function failure(machine: string | null, r: ExecResult) {
-  const said = (r.stderr || r.stdout).trim().slice(0, 400);
+  const said = outputOf(r, { max: 400 });
   if (machine && absent(r, HELPER)) return `herdr-factory isn't installed on ${machine}`;
   if (machine && /^(there is no option|usage: runs\.mjs)/.test(said)) return `${machine} has an older herdr-factory: update it there`;
   return said || "runs.mjs failed";

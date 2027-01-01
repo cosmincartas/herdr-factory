@@ -21,7 +21,7 @@ type Click = (e: ClickEvent, cx: Context) => unknown;
  * `primary`: the main action. `off`: disabled, faded and without a click. `large`: the higher, bordered button of a
  * conversation. `passPress`: the press goes on to what is behind, which can take the keyboard from a text field with it.
  */
-export type Look = { primary?: boolean; off?: boolean; large?: boolean; passPress?: boolean };
+type Look = { primary?: boolean; off?: boolean; large?: boolean; passPress?: boolean };
 
 export function button(id: string, text: string, onClick: Click, t: Theme, { primary = false, off = false, large = false, passPress = false }: Look = {}): NativeElement {
   const shape = large

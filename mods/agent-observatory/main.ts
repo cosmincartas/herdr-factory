@@ -7,7 +7,7 @@ import type { AsyncContext, Color, Context, FocusHandle, NativeElement } from "g
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, home, nextCommand, props, run, settings, theme, watchFolder } from "herdr";
 import type { Alert, Kind, Segment, Session, Summary } from "../../shared/observatory/contract.ts";
-import { button, quiet, stop } from "../../shared/ui/elements.ts";
+import { badge, button, choice, quiet, stop } from "../../shared/ui/elements.ts";
 import type { Theme } from "../../shared/ui/elements.ts";
 import { ago, elapsed, messageOf, outputOf, tokens } from "../../shared/ui/text.ts";
 
@@ -97,7 +97,7 @@ export default class AgentObservatory extends View {
 
   // Read with cat, not readTextFile: that stops at 1 MiB, and a 90-day snapshot is larger (exec allows 8 MiB).
   async load() {
-    const r = await exec("cat", [this.file]).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }));
+    const r = await exec("cat", [this.file]).catch((e) => ({ code: -1, stdout: "", stderr: messageOf(e, { named: true }) }));
     if (r.code === 0 && r.stdout) {
       // The helper writes a temp file and renames it, so a failed parse means a bad file, not one mid-write.
       try { const data: Summary = JSON.parse(r.stdout); this.data = data; this.byId = Object.fromEntries(data.sessions.map((s) => [s.id, s])); }
@@ -117,7 +117,7 @@ export default class AgentObservatory extends View {
       const days = this.days ?? DEFAULT_DAYS;
       const max = PERIODS.find(([d]) => d === days)?.[2] ?? 150;
       const r = node
-        ? await exec(node, [this.helper, "--days", String(days), "--max", String(max), "--out", this.file], { timeout: 300000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }))
+        ? await exec(node, [this.helper, "--days", String(days), "--max", String(max), "--out", this.file], { timeout: 300000 }).catch((e) => ({ code: -1, stdout: "", stderr: messageOf(e, { named: true }) }))
         : { code: -1, stdout: "", stderr: "node not found on PATH or in your login shell" };
       if (r.code) this.error = "Snapshot failed: " + outputOf(r, { max: 300 });
       await this.load();
@@ -227,7 +227,7 @@ export default class AgentObservatory extends View {
       .child(div().flex_none().w(18).h(18).rounded(9).bg(color || t.raised).text_color(color ? "#0b0b0b" : t.foreground).text_size(11).font_semibold()
         .flex().items_center().justify_center().child(icon))
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(h_flex().gap(6).child(div().font_semibold().child(name + ": " + a.title)).child(div().text_color(t.muted).child(a.what)))
+        .child(h_flex().gap(6).child(div().font_semibold().child(name + ": " + a.title)).child(quiet(t, a.what)))
         .child(div().text_size(11.5).text_color(t.muted).truncate().child((a.detail || "") as string))) // Herdr's types take no list, which an old command can be: it is passed as it is
       .when(!!who, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(who)));
   }
@@ -284,7 +284,7 @@ export default class AgentObservatory extends View {
     const col = (w: number, el: NativeElement | string) => div().w(w).flex_none().child(el);
     return v_flex().gap(14)
       .child(v_flex().child(div().text_size(40).font_semibold().child(elapsed(all.active, FINE)))
-        .child(div().text_color(t.muted).child("active agent time · " + ss.length + " sessions · " + rows.length + " worktrees · " + periodLabel(this.data.days).toLowerCase())))
+        .child(quiet(t, "active agent time · " + ss.length + " sessions · " + rows.length + " worktrees · " + periodLabel(this.data.days).toLowerCase())))
       .child(h_flex().gap(10).flex_wrap()
         .child(this.tile(t, "Model time", elapsed(all.model, FINE), pct(all.model, all.active) + " of active"))
         .child(this.tile(t, "Tool time", elapsed(all.tool, FINE), pct(all.tool, all.active) + " of active"))
@@ -301,7 +301,7 @@ export default class AgentObservatory extends View {
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.open(xs[0].id, cx))
           .child(v_flex().flex_1().min_w(0).child(div().font_semibold().truncate().child(g))
             .child(div().text_size(11.5).text_color(t.muted).truncate().child([...new Set(xs.map((s) => s.branch).filter(Boolean))].join(", ") || "–")))
-          .child(col(150, h_flex().gap(4).children([...new Set(xs.map((s) => s.harness))].map((h) => div().px(6).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child(h)))))
+          .child(col(150, h_flex().gap(4).children([...new Set(xs.map((s) => s.harness))].map((h) => badge(t, h).px(6).py(0).flex_initial()))))
           .child(col(60, String(xs.length))).child(col(80, elapsed(a.active, FINE)))
           .child(div().w(220).flex_none().child(this.split("wts" + i, a)))
           .child(col(80, elapsed(a.idle, FINE))).child(col(60, money(a.cost))).child(col(50, a.alerts ? String(a.alerts) : "")))));
@@ -320,10 +320,8 @@ export default class AgentObservatory extends View {
     for (const r of rows) { busy.push([r.c, r.c]); const s = r.key && this.byId[r.key]; if (s) { for (const [a, b] of s.segs) busy.push([a, b]); busy.push([r.c, s.start]); } }
     const ax = this.axis(busy, t0, t1);
     const picker = h_flex().gap(6).flex_wrap().children(trees.map((tr, i) =>
-      div().id("tr" + i).px(10).py(4).rounded(6).text_size(12).cursor_pointer()
-        .bg(i === this.treeIdx ? t.selected : t.raised).text_color(i === this.treeIdx ? t.foreground : t.muted)
-        .on_click((_e, cx) => { this.treeIdx = i; cx.notify(); })
-        .child(tr.root + " · " + (tr.title || "").slice(0, 40) + " · " + clock(tr.c))));
+      choice("tr" + i, tr.root + " · " + (tr.title || "").slice(0, 40) + " · " + clock(tr.c), i === this.treeIdx,
+        (_e, cx) => { this.treeIdx = i; cx.notify(); }, t, { passPress: true }).flex_initial()));
     const lines = rows.map((r, i) => {
       const s = r.key && this.byId[r.key];
       const segs = s ? s.segs.map(([a, b, k]): [...Segment, string] => [a, b, k, r.t + " · " + KIND[k] + " " + elapsed(b - a, FINE)]) : [];
@@ -356,8 +354,8 @@ export default class AgentObservatory extends View {
         .bg(x.id === s.id ? t.selected : t.background).hover((st) => st.bg(t.hover))
         .on_click((_e, cx) => { this.cur = x.id; cx.notify(); })
         .child(h_flex().gap(6).text_size(12)
-          .child(div().font_semibold().child(x.harness)).child(div().text_color(t.muted).child(x.id.slice(0, 8) + (x.terminal ? " · " + x.terminal : "")))
-          .child(div().flex_1()).child(div().text_color(t.muted).child(elapsed(x.st.active, FINE))))
+          .child(div().font_semibold().child(x.harness)).child(quiet(t, x.id.slice(0, 8) + (x.terminal ? " · " + x.terminal : "")))
+          .child(div().flex_1()).child(quiet(t, elapsed(x.st.active, FINE))))
         .child(div().text_size(11.5).text_color(t.muted).truncate().child(x.group + " · " + (x.title || "–")))
         .child(this.split("sls" + i, x.st, 4))));
     // turn strip: idle gaps over 60 s become fixed breaks

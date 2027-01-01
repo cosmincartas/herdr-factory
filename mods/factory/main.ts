@@ -31,7 +31,7 @@ import { filled, machineChip } from "../../shared/runs/ui.ts";
 import { Setup } from "./views/setup.ts";
 import { StartWork } from "./views/start-work.ts";
 import { Keyboard, square } from "./views/ui.ts";
-import { button, errorLine, heading, stop } from "../../shared/ui/elements.ts";
+import { button, errorLine, heading, quiet, stop } from "../../shared/ui/elements.ts";
 import type { Theme } from "../../shared/ui/elements.ts";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
@@ -298,9 +298,9 @@ export default class Factory extends View {
   /** The other machines' projects, each under its machine's name. */
   farRows(t: Theme) {
     return this.machines.others().flatMap((name) => {
-      const rows = this.projectRows(t, name), quiet = (id: string, text: string) => div().id(id).flex_none().px(8).py(4).text_size(12).text_color(t.muted).child(text);
-      return [quiet("machine-" + name, name + (reached(name) ? "" : " · not reached")).pt(10),
-        ...(rows.length || !this.machines.at(name).store.loaded ? rows : [quiet("machine-empty-" + name, "No projects yet.")])];
+      const rows = this.projectRows(t, name), line = (id: string, text: string) => quiet(t, text).id(id).flex_none().px(8).py(4).text_size(12);
+      return [line("machine-" + name, name + (reached(name) ? "" : " · not reached")).pt(10),
+        ...(rows.length || !this.machines.at(name).store.loaded ? rows : [line("machine-empty-" + name, "No projects yet.")])];
     });
   }
 

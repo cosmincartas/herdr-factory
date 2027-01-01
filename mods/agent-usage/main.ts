@@ -95,7 +95,7 @@ export default class AgentUsage extends View {
     cx.notify();
     const node = await this.nodePath();
     const r = node
-      ? await exec(node, [this.helper, "--out", this.file], { timeout: 60000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }))
+      ? await exec(node, [this.helper, "--out", this.file], { timeout: 60000 }).catch((e) => ({ code: -1, stdout: "", stderr: messageOf(e, { named: true }) }))
       : { code: -1, stdout: "", stderr: "node not found on PATH or in your login shell" };
     if (r.code) this.error = "Refresh failed: " + outputOf(r, { max: 300 });
     await this.load();

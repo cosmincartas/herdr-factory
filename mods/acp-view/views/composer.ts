@@ -7,7 +7,7 @@ import type { ScrollHandle as Scroll, TextareaState as Textbox } from "gpui-base
 import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { exec, appHome, notify } from "herdr";
 import { newId, LARGE } from "./ui.ts";
-import { button, wash } from "../../../shared/ui/elements.ts";
+import { button, quiet, wash } from "../../../shared/ui/elements.ts";
 import { baseOf, messageOf, oneLine } from "../../../shared/ui/text.ts";
 import { slashMatches, completion, commandRanges, kindLabel } from "../logic/slash.ts";
 import type { Transcript } from "../logic/transcript.ts";
@@ -261,6 +261,6 @@ export class Composer {
           .when(Boolean(c.input?.hint), (el) => el.child(div().flex_shrink_0().max_w(200).truncate().text_color(t.dim).child(c.input.hint)))
           .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(c.description ?? ""))
           .when(Boolean(kindLabel(c)), (el) => el.child(div().flex_shrink_0().text_size(11).text_color(c.kind === "claude" ? t.dim : t.accent).child(kindLabel(c)))))))
-      .child(div().px(4).text_size(12).text_color(t.muted).child("↑↓ choose · Tab complete · Enter run · Esc close"));
+      .child(quiet(t, "↑↓ choose · Tab complete · Enter run · Esc close").px(4).text_size(12));
   }
 }

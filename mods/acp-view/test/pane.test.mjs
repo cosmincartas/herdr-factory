@@ -36,6 +36,17 @@ test("a new tab in a space of jarvis: the session is there, in the folder there"
   assert.deepEqual(w.scripts, [["sessions.mjs", ["/code/app", "40"]]]);
 });
 
+test("a list of sessions that can't be had says what was thrown, never \"undefined\"", async () => {
+  const w = await open({ id: "p", cwd: "/code/app", adoptTab: true }, [pane("t1")]);
+  await hello(w);
+  for (const [thrown, said] of [[new Error("boom"), "Error: boom"], ["no node", "no node"], [undefined, "failed"], [null, "failed"], [Object.create(null), "failed"]]) {
+    w.link.script = () => Promise.reject(thrown);
+    w.view.sessions.togglePicker(w.cx); await settle();
+    assert.equal(says(byId(w.draw(), "sessions")).split("\n").at(-1), said);
+    w.view.sessions.togglePicker(w.cx);
+  }
+});
+
 test("without a folder it is the home folder there, once the bridge says which", async () => {
   const w = await open({ id: "p", cwd: null, machine: "jarvis", adoptTab: true }, [pane("jarvis/t1")]);
   assert.equal(w.link.o.cwd, null);

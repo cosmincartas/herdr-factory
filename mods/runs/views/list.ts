@@ -9,7 +9,7 @@ import { condition, refOf, titleOf } from "../../../shared/runs/state.ts";
 import type { Terminal } from "../../../shared/runs/state.ts";
 import { listTerminals, runsError, runsNow } from "../../../shared/runs/store.ts";
 import { mark, stateText } from "../../../shared/runs/ui.ts";
-import { button, errorLine, stop } from "../../../shared/ui/elements.ts";
+import { button, errorLine, quiet, stop } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** What the page shows and does. `shown`: the run whose details are beside the list, as it is when asked. */
@@ -34,7 +34,7 @@ export function drawPastRuns(t: Theme, page: Page): NativeElement {
   const all = listTerminals(), list = runsNow() ?? [], loading = !runsNow(), error = detail.stopper.error(shown()) || runsError(shown()?.machine);
   const failure = errorLine(t, error).flex_none().px(16).py(6).text_size(12).bg(t.raised);
   const side = (r: Run | undefined): NativeElement => div().id("detail").flex_1().min_w(0).min_h(0).bg(t.background).overflow_y_scrollbar()
-    .child(r ? detail.draw(t, r, all) : div().p(20).text_color(t.muted).child(loading ? "Loading…" : "No run selected."));
+    .child(r ? detail.draw(t, r, all) : quiet(t, loading ? "Loading…" : "No run selected.").p(20));
   return root.bg(t.surface)
     .child(h_flex().flex_none().gap(12).items_center().px(16).py(10).border_b(1).border_color(t.border)
       .child(div().flex_1().font_semibold().text_size(15).child("Past runs"))
@@ -42,6 +42,6 @@ export function drawPastRuns(t: Theme, page: Page): NativeElement {
     .when(!!error, (el) => el.child(failure))
     .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", stop)
       .child(v_flex().id("list").w(340).flex_none().min_h(0).border_r(1).border_color(t.border).overflow_y_scrollbar()
-        .children(list.length ? list.map((r) => row(t, r, all, page)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one from a project's issue in the Factory.")]))
+        .children(list.length ? list.map((r) => row(t, r, all, page)) : [quiet(t, loading ? "Loading…" : "No runs yet. Start one from a project's issue in the Factory.").p(16)]))
       .child(side(shown())));
 }

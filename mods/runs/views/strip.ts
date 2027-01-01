@@ -14,6 +14,7 @@ import { listTerminals, runsError, selectedStage } from "../../../shared/runs/st
 import { Stopper, activeRun, answerButton, filled, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
 import { button, errorLine, stop } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
+import { oneLine } from "../../../shared/ui/text.ts";
 
 const GOING: readonly RunStatus[] = ["running", "needs-you"];
 
@@ -61,7 +62,7 @@ export class StripView {
         .child(div().flex_1().min_w(0).truncate().font_medium().child(titleOf(r)))
         .when(ask, (el) => el.child(h_flex().flex_none().gap(3).children(stages(false))))
         // An error goes with Stop, where it is read: the question's row stays the question's.
-        .child(error ? div().id("strip-error").flex_initial().min_w(0).text_size(12).tooltip(error).child(errorLine(t, error.replace(/\s+/g, " "), true))
+        .child(error ? div().id("strip-error").flex_initial().min_w(0).text_size(12).tooltip(error).child(errorLine(t, oneLine(error), true))
           : div().flex_initial().min_w(0).truncate().text_size(12).text_color(c.kind === "failed" ? t.foreground : t.muted).child(about))
         .when(hidden, (el) => el.child(button("lead", "Orchestrator", () => openTerminal(lead.address), t).py(2).tooltip("Open the orchestrator's terminal")))
         .when(!over && c.kind !== "away", (el) => el.child(this.stopper.button(r, t).py(2))))
@@ -69,7 +70,7 @@ export class StripView {
         ? filled(h_flex().h(26).flex_none().gap(8).items_center(), t).px(8).rounded(6)
           .child(div().id("strip-says").flex_1().min_w(120).cursor_pointer()
             .tooltip("Open the Run tab").on_mouse_down("left", stop).on_click(openRunTab)
-            .child(div().truncate().text_size(15).child(c.text.replace(/\s+/g, " "))))
+            .child(div().truncate().text_size(15).child(oneLine(c.text))))
           .when(!!answer, (el) => el.child(answer.py(2)))
         : h_flex().h(26).flex_none().gap(6).items_center().children(stages(true)));
   }

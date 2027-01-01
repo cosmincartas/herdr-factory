@@ -5,7 +5,7 @@ import type { Project } from "./projects.ts";
 import { condition, currentStage, duration, refOf, titleOf } from "../../../shared/runs/condition.ts";
 import type { Condition, Terminal } from "../../../shared/runs/condition.ts";
 import type { Run } from "../../../shared/runs/contract.ts";
-import { ago, folderName, hasWords } from "../../../shared/ui/text.ts";
+import { ago, baseOf, hasWords } from "../../../shared/ui/text.ts";
 
 /** A column of the board. */
 type Group = "needs" | "working" | "ready" | "ended";
@@ -37,7 +37,7 @@ export function projectOf(run: Run, all: Project[], keyOf: KeyOf) {
 }
 
 /** The name of a repository that is no project's. A bare one's folder is .bare inside it. */
-const repoName = (path: string | undefined) => folderName(path?.replace(/\/\.(bare|git)\/?$/, "") ?? "");
+const repoName = (path: string | undefined) => baseOf(path?.replace(/\/\.(bare|git)\/?$/, "").replace(/\/+$/, "") ?? "");
 
 /** Done with commits to push, which only a runbook with a "deliver" stage makes, and still there to push from. */
 const ready = (run: Run, c: Condition) => c.kind === "done" && !run.gone && run.stages.some((s) => s.id === "deliver");

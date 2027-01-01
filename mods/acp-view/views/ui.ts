@@ -9,7 +9,7 @@ import { settings, shared } from "herdr";
 import { fence, diffRanges } from "../logic/segments.ts";
 import { clamp } from "../../../shared/ui/text.ts";
 import { tilde, wash } from "../../../shared/ui/elements.ts";
-import type { Look, Theme } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 export const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 // Sizes the header's Aa chip goes through, for Claude's replies and your messages
@@ -81,7 +81,7 @@ export function meter(width: number, part: number, color: Color, t: Theme) {
 }
 
 // How the buttons of the conversation look. Their press goes on to the pane, which takes the keyboard.
-export const LARGE: Look = { large: true, passPress: true };
+export const LARGE = { large: true, passPress: true };
 
 // A warning below the header, in full.
 export const band = (id: string, text: string, t: Theme) => div().id(id).flex_shrink_0().px(12).py(4).bg(t.raised).border_b_1().border_color(t.border).text_size(12).text_color(t.blocked).child(text);

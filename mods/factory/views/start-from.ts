@@ -8,7 +8,7 @@ import type { InputState } from "gpui-base";
 import type { Branch, ProjectOptions } from "../../../shared/runs/contract.ts";
 import { field } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
-import { heading, stop } from "../../../shared/ui/elements.ts";
+import { heading, quiet, stop } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
 import { ago, clamp } from "../../../shared/ui/text.ts";
 
@@ -142,7 +142,7 @@ export class StartFrom {
       .child(div().flex_none().text_size(12).text_color(t.muted).child(b.kind))
       .child(div().flex_none().w(64).text_size(12).text_color(t.muted).child(b.at > 0 ? ago(b.at * 1000) : ""));
     const area = div().id("from-list").relative().flex_initial().h(ROW_H * ROWS).min_h(ROW_H * 2).on_mouse_down("left", stop);
-    if (!rows.length) return area.child(div().id("from-none").px(8).text_color(t.muted).child("No matching branches."));
+    if (!rows.length) return area.child(quiet(t, "No matching branches.").id("from-none").px(8));
     return area
       .child(v_virtual_list("from-rows", rows.length, ROW_H, (i) => rows[i].ref, (range) => rows.slice(range.start, range.end).map((b, n) => row(b, range.start + n)))
         .size_full().track_scroll(this.scroll)

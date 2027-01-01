@@ -2,6 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, focused, hc, nextCommand, props, run, theme } from "herdr";
 import type { AsyncContext, Context, FocusHandle, KeyEvent, Modifiers } from "gpui-kit";
+import { quiet } from "../../shared/ui/elements.ts";
 import type { Theme } from "../../shared/ui/elements.ts";
 
 /** What a key does: one command, or several in order. */
@@ -115,7 +116,7 @@ export default class HerdrTuiPrefix extends View {
       .w_full().min_h(0).p(14).gap(7).bg(t.popover).text_color(t.foreground).text_size(12)
       .child(h_flex().items_center().justify_between()
         .child(div().font_semibold().text_size(14).child("Ctrl+B · choose one action"))
-        .child(div().text_color(t.muted).child("Esc cancels · Ctrl+B sends ^B")))
+        .child(quiet(t, "Esc cancels · Ctrl+B sends ^B")))
       .child(v_flex().gap(2).children(ACTIONS.map((action) =>
         h_flex().h(21).flex_none().items_center().gap(12)
           .child(div().w(76).text_color(t.accent).font_semibold().child(action.key))

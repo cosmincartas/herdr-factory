@@ -31,10 +31,10 @@ export function tokens(n: number | null | undefined, { exact = false } = {}): st
 /** "1 file", "2 files". `shown`: the number as it is written, when not as it is. */
 export const plural = (n: number, one: string, many = one + "s", shown: string | number = n): string => `${shown} ${n === 1 ? one : many}`;
 
-/** What was thrown, as text: an Error's message, anything else written out. Never throws. */
-export function messageOf(e: unknown): string {
+/** What was thrown, as text: an Error's message, anything else written out. `named`: an Error with its name, as in "Error: boom". Never throws. */
+export function messageOf(e: unknown, { named = false } = {}): string {
   try {
-    const said = (e as { message?: unknown } | null | undefined)?.message ?? e;
+    const said = named ? e : (e as { message?: unknown } | null | undefined)?.message ?? e;
     if (said !== null && said !== undefined) {
       const text = String(said);
       if (text !== "undefined" && text !== "null") return text;

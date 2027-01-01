@@ -13,7 +13,7 @@ import { record } from "../../../shared/runs/contract.ts";
 import { nodePath } from "../../../shared/runs/store.ts";
 import { field } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
-import { button, errorLine, heading, stop } from "../../../shared/ui/elements.ts";
+import { button, errorLine, heading, quiet, stop } from "../../../shared/ui/elements.ts";
 import type { Theme } from "../../../shared/ui/elements.ts";
 import { messageOf, quote } from "../../../shared/ui/text.ts";
 
@@ -266,7 +266,7 @@ export class Connections {
 
 // ---------- drawing ----------
 
-const line = (t: Theme, text: string, color: Color = t.muted) => div().flex_none().text_size(12).text_color(color).child(text);
+const line = (t: Theme, text: string, color?: Color) => quiet(t, text).flex_none().text_size(12).when(!!color, (el) => el.text_color(color));
 const failed = (t: Theme, text: string) => errorLine(t, text).flex_none().text_size(12);
 
 function source(c: Connection) {

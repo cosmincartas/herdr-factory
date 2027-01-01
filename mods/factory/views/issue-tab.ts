@@ -213,7 +213,7 @@ export class Issues {
   }
 
   details(t: Theme, project: Project, x: Issue | undefined) {
-    if (!x) return div().p(16).text_color(t.muted).child("Select an issue to read it.");
+    if (!x) return quiet(t, "Select an issue to read it.").p(16);
     const facts = [["Status", statusOf(x)], ["Type", x.type], ["Priority", x.priority], ["Assignee", x.assignees?.join(", ")],
       ["Labels", x.labels?.join(", ")], ["Updated", x.updated && ago(x.updated)]].filter(([, value]) => value);
     return v_flex().p(16).gap(12)
@@ -232,7 +232,7 @@ export class Issues {
   draw(t: Theme, project: Project): NativeElement {
     const tab = v_flex().id("issues").flex_1().min_h(0).pt(14);
     if (!sourced(project)) return tab.gap(10)
-      .child(div().id("no-source").flex_none().text_color(t.muted).child("This project has no issue source yet. Add a GitHub repository or a Jira project in Setup."))
+      .child(quiet(t, "This project has no issue source yet. Add a GitHub repository or a Jira project in Setup.").id("no-source").flex_none())
       .child(h_flex().flex_none().child(button("issues-setup", "Open Setup", (_e, cx) => this.d.setup(cx), t, { primary: true })));
     const { data, loaded, refreshing } = this.at().issues;
     const { units, all, found, rows, left } = this.listed(project);
@@ -244,7 +244,7 @@ export class Issues {
       .child(h_flex().flex_1().min_h(0).items_stretch().border_t(1).border_color(t.border)
         .child(v_flex().w(380).flex_none().min_h(0).border_r(1).border_color(t.border)
           .child(v_flex().id("issue-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.listScroll)
-            .children(rows.length ? rows.map((x) => this.row(t, x)) : [div().id("issue-empty").p(16).text_color(t.muted).child(empty)]))
+            .children(rows.length ? rows.map((x) => this.row(t, x)) : [quiet(t, empty).id("issue-empty").p(16)]))
           .when(found.length > rows.length, (el) => el.child(div().id("issue-cap").flex_none().px(10).py(6).text_size(12).text_color(t.muted)
             .child(`Showing ${rows.length} of ${found.length}: narrow the search or the filters.`))))
         .child(div().id("issue-detail").flex_1().min_w(0).min_h(0).overflow_y_scrollbar().track_scroll(this.detailScroll)

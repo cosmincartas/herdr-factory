@@ -19,7 +19,7 @@ import { exec, hc, appHome, home, readTextFile, spaces, terminals } from "herdr"
 import type { ExecResult } from "herdr";
 import { askPlace, bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import type { Place } from "../../shared/runs/machine.ts";
-import { messageOf } from "../../shared/ui/text.ts";
+import { messageOf, outputOf } from "../../shared/ui/text.ts";
 import type { Store } from "./data/store.ts";
 import type { BridgeInfo, Closing, FromView, RelayInfo, ToView } from "../../shared/acp/contract.ts";
 
@@ -233,7 +233,7 @@ export class Link {
     }
     const run = ["run", "--bg", "--json", "--no-parent", "--cwd", cwd, ...labels, "--"];
     const r = this.machine ? await this.exec("hc", [...run, "env", `PATH=${path}`, ...argv]) : await hc([...run, ...argv]);
-    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "the bridge did not start");
+    if (r.code !== 0) throw new Error(outputOf(r, { fallback: "the bridge did not start" }));
     try { this.store.set("bridge-terminal", idOn(this.machine, JSON.parse(r.stdout).address ?? null)); } catch {}
     return info;
   }
@@ -248,7 +248,7 @@ export class Link {
     const node = await prepare(exec, state, dir);
     const r = await hc(["run", "--bg", "--json", "--no-parent", "--label", `acp-view.relay=${this.machine}`, "--",
       node, `${dir}/relay.mjs`, "--machine", this.machine as string, "--bridge", this.info as string, "--app-home", appHome(), "--info", info, "--log", log]);
-    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "the relay did not start");
+    if (r.code !== 0) throw new Error(outputOf(r, { fallback: "the relay did not start" }));
     let addr;
     try { addr = await this.waitFor(info, cx, null); }
     catch (e) { await exec("rm", ["-f", info]).catch(() => {}); throw e; } // it says only why, and each try makes one
