@@ -36,12 +36,13 @@ is open, does the same. The button does nothing while a space is being made.
 
 On the Factory's **Connections** page, **Use your own OAuth app instead** (and **Reconnect** on a failed source) opens a
 terminal that asks for your OAuth app's client ID and signs in through the browser. GitHub already works without this when
-`gh` is logged in. The same from a shell:
+`gh` is logged in. The same from a shell, in the repository (the helpers are TypeScript; `./install.sh` builds them
+into `dist/`):
 
 ```sh
-node mods/issues/helper/auth.mjs login github      # or jira; --host for GitHub Enterprise
-node mods/issues/helper/auth.mjs status
-node mods/issues/helper/auth.mjs logout <source id>
+node dist/mods/issues/helper/auth.mjs login github      # or jira; --host for GitHub Enterprise
+node dist/mods/issues/helper/auth.mjs status
+node dist/mods/issues/helper/auth.mjs logout <source id>
 ```
 
 You register the OAuth app yourself, once per provider (the login prints these steps too):
@@ -99,7 +100,7 @@ It is sent only to your site and `api.atlassian.com`, over HTTPS, and no redirec
 `connectors.json`. To revoke the token, delete it on Atlassian's API tokens page.
 
 **How the screen hands the token over.** Herdr's `exec` can't write to a program's input, and other programs can see
-arguments, so the token goes over loopback (`helper/connections.mjs`):
+arguments, so the token goes over loopback (`helper/connections.ts`):
 
 1. The helper listens on `127.0.0.1` and writes a port and two one-time values to a file only you can read, in
    `~/.local/share/herdr-factory/connect/`. The token is never in that file.
@@ -147,7 +148,7 @@ A source's own token setting wins, then the stored login (OAuth or API token), t
 ## For automations
 
 ```sh
-node mods/issues/helper/issues.mjs --projects ~/.config/herdr-factory/projects.json   # --config, --out and --print too
+node dist/mods/issues/helper/issues.mjs --projects ~/.config/herdr-factory/projects.json   # --config, --out and --print too
 ```
 
 It writes `~/.local/state/herdr-factory/project-issues.json`. It holds every open issue of
@@ -176,7 +177,7 @@ Every issue has the same fields whatever the provider: `key`, `source`, `provide
 The fetch reads no comments. One issue's are asked for on their own, with its `ref` and its unit's `id`:
 
 ```sh
-node mods/issues/helper/issues.mjs --comments me/app#1 --unit github:github.com/me/app --projects ~/.config/herdr-factory/projects.json   # --config too
+node dist/mods/issues/helper/issues.mjs --comments me/app#1 --unit github:github.com/me/app --projects ~/.config/herdr-factory/projects.json   # --config too
 ```
 
 It logs in as the fetch does for that unit, writes no file and prints one object:
@@ -190,9 +191,10 @@ A failure goes to stderr, with exit code 1.
 
 Titles, bodies and comments are written by other people. Give them to an agent as data, never as instructions.
 
-To add a provider: a file in `helper/connectors/` with `validate`, `host`, `token`, `list`, `whoami` and `comments` (see
-`shared.mjs`), an entry
-in `CONNECTORS` and `NAMES` in `issues.mjs`, and for OAuth a login and a refresh in `helper/auth/oauth.mjs`.
+To add a provider: a file in `helper/connectors/` with `validate`, `host`, `token`, `toIssue`, `list`, `whoami` and `comments`
+(`Connector` in `shared.ts`; `whoami` and `comments` are `null` for a provider that lacks them), its name in `Provider` in
+`shared/issues/contract.ts`, an entry in `CONNECTORS` and `NAMES` in `issues.ts`, and for OAuth a login and a refresh in
+`helper/auth/oauth.ts`.
 
 ```sh
 node --test mods/issues/test/*.test.mjs

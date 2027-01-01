@@ -22,7 +22,7 @@ const SKIP = /^test\/|(^|\/)(\.[^/]*|README\.md|jsconfig\.json|gpui-kit\.d\.ts|[
 const STAGED = /^\..*\.tmp$/;
 // A .ts file is only copied from these folders, which other programs run. Anywhere else it is source of the bundle.
 const RUNS_AS_IS = /^(bin|bridge|helper|hooks)\//;
-const TYPED_HELPER = /^helper\/[^/]+\.ts$/;
+const TYPED_HELPER = /^helper\/.+\.ts$/;
 
 // Only a missing folder or file is nothing: any other error (no right, I/O) must not look like "the source is gone".
 const missing = (e) => e.code === "ENOENT" || e.code === "ENOTDIR";
@@ -51,12 +51,12 @@ const herdrOnly = { name: "herdr-only", resolveId(source, importer) {
 } };
 
 /**
- * A helper as any Node runs it: without its types, its imports of the helpers beside it by their .mjs names. One file
+ * A helper as any Node runs it: without its types, its imports of the .ts files of its mod's helper/ by their .mjs names. One file
  * stays one file, never bundled: each runs its main when it is the file that was started.
  * amaro is what Node strips types with, which Node 22.12 can't yet: each type becomes blanks, so comments and lines
  * stay as they are. (Rolldown's transform writes the code anew and loses comments.)
  */
-function stripped(path) {
+function stripped(path, helpers) {
   const shown = relative(root, path);
   let code;
   // It throws plain objects, without the file's name.
@@ -71,11 +71,12 @@ function stripped(path) {
   for (const { start, end } of places) {
     const [, , from] = /^(["'`])([./].*\.ts)\1$/.exec(code.slice(start, end)) ?? [];
     if (!from) continue;
-    const beside = /^\.\/([^/]+)\.ts$/.exec(from)?.[1];
-    if (!beside || !present(join(dirname(path), beside + ".ts"))) {
-      throw new Error(shown + " imports " + from + ": at runtime a helper may import only the .ts files of its own helper/ folder (import type is fine)");
+    // From the file's own folder, so the path means the same in dist/. An absolute one wouldn't.
+    const to = /^\.\.?\//.test(from) && join(dirname(path), from);
+    if (!to || !to.startsWith(helpers + "/") || !present(to)) {
+      throw new Error(shown + " imports " + from + ": at runtime a helper may import only the .ts files of its own helper/ folder, by a relative path (import type is fine)");
     }
-    out = out.slice(0, start + 1) + "./" + beside + ".mjs" + out.slice(end - 1);
+    out = out.slice(0, start + 1) + from.slice(0, -3) + ".mjs" + out.slice(end - 1);
   }
   return Buffer.from(out);
 }
@@ -115,7 +116,7 @@ async function plan(name) {
     if (rel.endsWith(".ts") && !RUNS_AS_IS.test(rel)) continue; // also one that is only imported for its types
     const typed = TYPED_HELPER.test(rel), to = typed ? rel.slice(0, -3) + ".mjs" : rel;
     if (files.has(to)) throw new Error(name + ": " + to + " is both built and copied");
-    files.set(to, { data: typed ? stripped(path) : readFileSync(path), mode: statSync(path).mode & 0o777 });
+    files.set(to, { data: typed ? stripped(path, join(dir, "helper")) : readFileSync(path), mode: statSync(path).mode & 0o777 });
   }
   return files;
 }

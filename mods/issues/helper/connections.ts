@@ -12,15 +12,29 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import type { Server } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addSource } from "./auth.mjs";
-import { connection } from "./auth/oauth.mjs";
-import { createStore } from "./auth/store.mjs";
-import { DEFAULT_JQL } from "./connectors/jira.mjs";
-import { baseUrl, message } from "./connectors/shared.mjs";
-import { CONFIG, CONNECTORS, connectionKey, parseConfig, readConfig } from "./issues.mjs";
+import { addSource } from "./auth.ts";
+import { connection } from "./auth/oauth.ts";
+import type { Atlassian } from "./auth/oauth.ts";
+import { createStore, readLogin } from "./auth/store.ts";
+import type { Store } from "./auth/store.ts";
+import { DEFAULT_JQL } from "./connectors/jira.ts";
+import { baseUrl, fields, message, required, spread, text } from "./connectors/shared.ts";
+import type { Login } from "./connectors/shared.ts";
+import { CONFIG, CONNECTORS, connectionKey, parseConfig, readConfig, valid } from "./issues.ts";
+import type { Connectors, Valid } from "./issues.ts";
+import type { Connected, Connection, ConnectionsAnswer, ErrorKind, Removed, Status, Where } from "../../../shared/issues/contract.ts";
+
+/** A source of a connection the page lists. */
+type Listable = Valid & { provider: Connection["provider"] };
+type Fetch = typeof fetch;
+/** What the mod hands over. */
+type Handed = { site: string; email: string; token: string };
+type Deps = { fetch: Fetch; store: Store; config: string; dir: string; connectors: Connectors; at?: Atlassian; timeouts: typeof TIMEOUTS };
+type State = Pick<Connection, "state" | "detail" | "account">;
 
 const GATEWAY = "https://api.atlassian.com";
 const DIR = join(homedir(), ".local/share/herdr-factory/connect");
@@ -31,10 +45,9 @@ const TIMEOUTS = { token: 30e3, total: 110e3, call: 20e3, keyring: 30e3, hold: 2
 const MAX_BODY = 16 * 1024, STALE_MS = 60e3;
 const SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
 
-const TEXT = {
+const TEXT: Partial<Record<ErrorKind, string>> = {
   handoff: "The token didn't reach the helper. Try again.",
   input: "Enter the site, your Atlassian email and an API token.",
-  address: "Enter the site as an https address, such as https://acme.atlassian.net.",
   configured: "This site has tokenCommand or tokenEnv in connectors.json. Remove that setting to use this form.",
   network: "Couldn't reach Atlassian. Check your network and try again.",
   site: "There is no Jira Cloud site at that address. Check it.",
@@ -43,20 +56,24 @@ const TEXT = {
   access: "This account may not use Jira on this site.",
   busy: "Atlassian is busy or has a problem. Try again later.",
 };
-const fail = (error, text = TEXT[error]) => { throw Object.assign(new Error(text), { error }); };
-const basic = (email, token) => "Basic " + Buffer.from(email + ":" + token).toString("base64");
+class Failure extends Error {
+  declare error: ErrorKind;
+  constructor(error: ErrorKind, text: string | undefined) { super(text); this.error = error; }
+}
+const fail: (error: ErrorKind, text?: string) => never = (error, text = TEXT[error]) => { throw new Failure(error, text); };
+const basic = (email: string | null | undefined, token: string) => "Basic " + Buffer.from(email + ":" + token).toString("base64");
 // null only for what isn't JSON: a body that breaks off or times out still throws.
-const json = async (r) => { const text = await r.text(); try { return JSON.parse(text); } catch { return null; } };
-const busy = (status) => status === 429 || status >= 500;
+const json = async (r: Response): Promise<unknown> => { const text = await r.text(); try { return JSON.parse(text); } catch { return null; } };
+const busy = (status: number) => status === 429 || status >= 500;
 
-async function sources(config) {
-  try { return parseConfig(await readConfig(config)).filter((s) => !s.invalid); }
+async function sources(config: string) {
+  try { return parseConfig(await readConfig(config)).filter(valid); }
   catch { return fail("internal", "Couldn't read connectors.json. Fix it and try again."); }
 }
 
 /** The only way the Jira token leaves: HTTPS, to its own site or Atlassian's gateway, no redirect. */
-function sender(fetch, site) {
-  return (url, authorization, signal) => {
+function sender(fetch: Fetch, site: string) {
+  return (url: string, authorization: string, signal: AbortSignal) => {
     const u = new URL(url);
     if (u.protocol !== "https:" || (u.origin !== new URL(site).origin && u.origin !== GATEWAY)) throw new Error("the token may not go to " + u.origin);
     return fetch(u, { headers: { Accept: "application/json", "User-Agent": "herdr-issues", Authorization: authorization }, redirect: "manual", signal });
@@ -65,12 +82,16 @@ function sender(fetch, site) {
 
 // ---- connect ----
 
+const UNSAVED = "Couldn't save the token. Check the keyring and try again.";
+
 /** Waits on loopback for the mod to hand over { site, email, token }. */
-async function handoff(id, dir, ms) {
+const handed = (body: unknown): body is Handed => ["site", "email", "token"].every((k) => typeof fields(body)[k] === "string");
+
+async function handoff(id: string, dir: string, ms: number): Promise<Handed> {
   const ask = randomBytes(32).toString("base64url"), proof = randomBytes(32).toString("base64url");
   const file = join(dir, id + ".json");
-  const same = (a) => { const x = Buffer.from(a), y = Buffer.from(ask); return x.length === y.length && timingSafeEqual(x, y); };
-  let server, timer, stop;
+  const same = (a: string) => { const x = Buffer.from(a), y = Buffer.from(ask); return x.length === y.length && timingSafeEqual(x, y); };
+  let server: Server | undefined, timer: NodeJS.Timeout | undefined, stop: (() => void) | undefined;
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700);
@@ -78,27 +99,27 @@ async function handoff(id, dir, ms) {
       const path = join(dir, name);
       if (await stat(path).then((s) => Date.now() - s.mtimeMs > STALE_MS, () => false)) await rm(path, { force: true });
     }
-    return await new Promise((resolve, reject) => {
-      let port, taken = false;
+    return await new Promise<Handed>((resolve, reject) => {
+      let port = 0, taken = false;
       server = createServer((req, res) => {
         const h = req.headers;
         const no = () => { res.writeHead(404, { Connection: "close" }); res.end(); };
         // Anything odd is ignored, not fatal: stopping would free the port for someone else.
         // Origin means a web page; the others mean a proxy.
-        if (h.host !== "127.0.0.1:" + port || ["origin", "via", "forwarded", "x-forwarded-for"].some((k) => k in h) || !same(h["x-herdr-ask"] ?? "")) return no();
+        if (h.host !== "127.0.0.1:" + port || ["origin", "via", "forwarded", "x-forwarded-for"].some((k) => k in h) || !same(String(h["x-herdr-ask"] ?? ""))) return no();
         if (req.method === "GET" && req.url === "/ready") {
           res.writeHead(200, { "Content-Type": "text/plain", Connection: "close" });
           return res.end(proof);
         }
         if (req.method !== "POST" || req.url !== "/token" || !/^application\/json\b/.test(h["content-type"] ?? "")) return no();
-        const chunks = [];
+        const chunks: Buffer[] = [];
         let size = 0;
         req.on("error", () => {});
-        req.on("data", (d) => { if ((size += d.length) > MAX_BODY) req.destroy(); else chunks.push(d); });
+        req.on("data", (d: Buffer) => { if ((size += d.length) > MAX_BODY) req.destroy(); else chunks.push(d); });
         req.on("end", () => {
-          let body;
+          let body: unknown;
           try { body = JSON.parse(Buffer.concat(chunks).toString()); } catch {}
-          if (taken || size > MAX_BODY || !["site", "email", "token"].every((k) => typeof body?.[k] === "string")) return no();
+          if (taken || size > MAX_BODY || !handed(body)) return no();
           taken = true;
           res.on("close", () => resolve(body));
           res.writeHead(202, { "Content-Type": "application/json", Connection: "close" });
@@ -107,7 +128,8 @@ async function handoff(id, dir, ms) {
       });
       server.on("error", reject);
       server.listen(0, "127.0.0.1", async () => {
-        port = server.address().port;
+        const at = server?.address();
+        if (typeof at === "object" && at) port = at.port;
         try {
           await writeFile(file + ".tmp", JSON.stringify({ port, ask, proof }), { mode: 0o600, flag: "wx" });
           await rename(file + ".tmp", file);
@@ -128,37 +150,39 @@ async function handoff(id, dir, ms) {
 }
 
 /** Only the site counts: a full page address may be pasted. */
-function siteOf(typed) {
-  let u;
-  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : "https://" + typed); } catch { fail("input", TEXT.address); }
-  if (u.protocol !== "https:" || u.username || u.password) fail("input", TEXT.address);
+const ADDRESS = "Enter the site as an https address, such as https://acme.atlassian.net.";
+
+function siteOf(typed: string): string {
+  let u: URL;
+  try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : "https://" + typed); } catch { return fail("input", ADDRESS); }
+  if (u.protocol !== "https:" || u.username || u.password) fail("input", ADDRESS);
   return u.origin;
 }
 
 /** Asks Atlassian whether the login works → { account, cloudId? }, the cloud ID only if the gateway is needed. */
-async function check({ fetch, site, email, token, until, call }) {
+async function check({ fetch, site, email, token, until, call }: { fetch: Fetch; site: string; email: string; token: string; until: number; call: number }) {
   const signal = () => AbortSignal.timeout(Math.max(1, Math.min(call, until - Date.now())));
-  const reach = (request) => request().catch(() => fail("network"));
-  const body = (r) => reach(() => json(r));
-  const open = (url) => fetch(url, { headers: { Accept: "application/json", "User-Agent": "herdr-issues" }, redirect: "manual", signal: signal() });
+  const reach = <T>(request: () => Promise<T>): Promise<T> => request().catch(() => fail("network"));
+  const body = (r: Response) => reach(() => json(r));
+  const open = (url: string) => fetch(url, { headers: { Accept: "application/json", "User-Agent": "herdr-issues" }, redirect: "manual", signal: signal() });
   const send = sender(fetch, site);
-  const signed = (url) => reach(async () => send(url, basic(email, token), signal()));
+  const signed = (url: string) => reach(async () => send(url, basic(email, token), signal()));
 
   // Without the login first: a wrong site or no network must not see the token.
-  let info;
+  let info: Response;
   try { info = await open(site + "/_edge/tenant_info"); }
-  catch { await reach(() => open(GATEWAY + "/")); fail("site"); }
+  catch { await reach(() => open(GATEWAY + "/")); return fail("site"); }
   if (busy(info.status)) fail("busy");
-  const cloudId = info.status === 200 ? (await body(info))?.cloudId : null;
+  const cloudId = info.status === 200 ? fields(await body(info)).cloudId : null;
   if (typeof cloudId !== "string" || !/^[\w-]+$/.test(cloudId)) fail("site");
 
   // Never proven by search: Atlassian answers that 200 to a bad login.
-  const account = async (r) => {
-    const me = await body(r);
-    if (!me?.accountId) fail("internal", "Atlassian sent an answer that couldn't be read. Try again.");
-    return me.displayName ?? me.emailAddress ?? null;
+  const account = async (r: Response) => {
+    const me = fields(await body(r));
+    if (!me.accountId) fail("internal", "Atlassian sent an answer that couldn't be read. Try again.");
+    return text(me.displayName) ?? text(me.emailAddress);
   };
-  const other = (r) => {
+  const other = (r: Response) => {
     if (busy(r.status)) fail("busy");
     fail("internal", `Atlassian answered HTTP ${r.status}. Try again.`);
   };
@@ -172,8 +196,8 @@ async function check({ fetch, site, email, token, until, call }) {
   const base = GATEWAY + "/ex/jira/" + cloudId + "/rest/api/3";
   const me = await signed(base + "/myself");
   if (me.status === 401 || me.status === 403) {
-    const why = await body(me);
-    fail(/scope/i.test([why?.message, ...(why?.errorMessages ?? [])].join(" ")) ? "scope" : "rejected");
+    const why = fields(await body(me));
+    fail(/scope/i.test([why.message, ...spread(why.errorMessages ?? [])].join(" ")) ? "scope" : "rejected");
   }
   if (me.status !== 200) other(me);
   const name = await account(me);
@@ -183,8 +207,8 @@ async function check({ fetch, site, email, token, until, call }) {
   return { account: name, cloudId };
 }
 
-async function connect(id, { fetch, store, config, dir, timeouts }, secrets) {
-  if (!/^[0-9a-f]{32}$/.test(id ?? "")) fail("handoff");
+async function connect(id: string | undefined, { fetch, store, config, dir, timeouts }: Deps, secrets: string[]): Promise<Connected> {
+  if (!id || !/^[0-9a-f]{32}$/.test(id)) fail("handoff");
   // Everything up to the keyring is over by saveBy, so the answer comes within the total.
   const saveBy = Date.now() + timeouts.total - timeouts.keyring;
   const left = () => Math.max(0, saveBy - Date.now());
@@ -198,7 +222,7 @@ async function connect(id, { fetch, store, config, dir, timeouts }, secrets) {
   const { account, cloudId } = await check({ fetch, site, email, token, until: saveBy, call: timeouts.call });
 
   const entry = { provider: "jira", kind: "token", host: site, email, token, ...(cloudId ? { cloudId } : {}) };
-  let saved, sourceAdded;
+  let saved: Where | undefined, sourceAdded: boolean;
   try {
     // Locks in one order: the config's (addSource's), then the site's, then the file's (save's).
     sourceAdded = await addSource("jira", site, config, {
@@ -210,29 +234,30 @@ async function connect(id, { fetch, store, config, dir, timeouts }, secrets) {
     });
   } catch (e) {
     if (saved) fail("internal", "The token is saved, but connectors.json couldn't be written.");
-    if (e.started) fail("internal", "Couldn't save the token completely. Check the keyring and credentials.json, then connect again.");
-    fail("internal", e.code === "late" ? "Connecting took too long, so nothing was saved. Try again." : "Couldn't save the token. Check the keyring and try again.");
+    if (fields(e).started) fail("internal", "Couldn't save the token completely. Check the keyring and credentials.json, then connect again.");
+    return fail("internal", fields(e).code === "late" ? "Connecting took too long, so nothing was saved. Try again." : UNSAVED);
   }
+  if (!saved) return fail("internal", UNSAVED); // addSource has run `before`, which saves
   return { ok: true, key, site, kind: "token", account, gateway: !!cloudId, saved, sourceAdded };
 }
 
 // ---- status ----
 
-const state = (name, detail = null, account = null) => ({ state: name, detail, account });
+const state = (name: Connection["state"], detail: string | null = null, account: Connection["account"] = null): State => ({ state: name, detail, account });
 const redirected = () => state("unchecked", "The site redirects. Check its address.");
-const answered = (r) => state("unchecked", `The server answered HTTP ${r.status}.`);
+const answered = (r: Response) => state("unchecked", `The server answered HTTP ${r.status}.`);
 
-async function checkGithub(s, token, { fetch }, signal) {
+async function checkGithub(s: Valid, token: string, { fetch }: Deps, signal: AbortSignal) {
   const host = baseUrl(s.host ?? "https://github.com", "host");
   const api = host === "https://github.com" ? "https://api.github.com" : host + "/api/v3";
   const r = await fetch(api + "/user", { headers: { Accept: "application/vnd.github+json", "User-Agent": "herdr-issues", Authorization: "Bearer " + token }, redirect: "manual", signal });
-  if (r.status === 200) return state("works", null, (await json(r))?.login ?? null);
+  if (r.status === 200) return state("works", null, text(fields(await json(r)).login));
   if (r.status === 401) return state("rejected", "GitHub rejected this login.");
   // 403 is a rate limit, or a working token that may not read the user (an app's installation token).
   return answered(r);
 }
 
-async function checkJira(s, { token, oauth, email, cloudId }, { fetch }, signal) {
+async function checkJira(s: Valid, { token, oauth, email, cloudId }: Login, { fetch }: Deps, signal: AbortSignal) {
   const site = baseUrl(s.site, "site"), send = sender(fetch, site);
   const rejected = state("rejected", "Atlassian rejected this login.");
   if (oauth) {
@@ -241,13 +266,14 @@ async function checkJira(s, { token, oauth, email, cloudId }, { fetch }, signal)
     if (r.status === 401 || r.status === 403) return rejected;
     const list = r.status === 200 ? await json(r) : null;
     if (!Array.isArray(list)) return answered(r);
-    return list.some((x) => x.id === cloudId) ? state("works") : state("rejected", "This login no longer has access to this site.");
+    return list.some((x: unknown) => required(x).id === cloudId) ? state("works") : state("rejected", "This login no longer has access to this site.");
   }
   const base = (cloudId ? GATEWAY + "/ex/jira/" + cloudId : site) + "/rest/api/3";
   const r = await send(base + "/myself", basic(email, token), signal);
   if (r.status === 200) {
     const me = await json(r);
-    return me?.accountId ? state("works", null, me.displayName ?? me.emailAddress ?? null) : answered(r);
+    const { accountId, displayName, emailAddress } = fields(me);
+    return accountId ? state("works", null, text(displayName) ?? text(emailAddress)) : answered(r);
   }
   if (r.status >= 300 && r.status < 400) return redirected();
   if (r.status !== 401 && r.status !== 403) return answered(r);
@@ -259,18 +285,21 @@ async function checkJira(s, { token, oauth, email, cloudId }, { fetch }, signal)
 }
 
 /** One connection, checked the way collect() would log in for this source. */
-async function look(key, s, item, deps, signal) {
+async function look(key: string, s: Listable, item: Connection, deps: Deps, signal: AbortSignal): Promise<State> {
   const c = deps.connectors[s.provider];
   const explicit = s.tokenCommand || s.tokenEnv;
   const env = s.provider === "jira" ? ["JIRA_API_TOKEN"] : c.host(s) === "github.com" ? ["GH_TOKEN", "GITHUB_TOKEN"] : ["GH_ENTERPRISE_TOKEN"];
-  let login;
+  let login: Login;
   try {
-    let saved = explicit ? null : await deps.store.load(key);
+    let saved = explicit ? null : readLogin(await deps.store.load(key));
     if (saved) {
-      Object.assign(item, { source: saved.kind === "token" ? "token" : "oauth", removable: true, email: saved.email ?? null });
+      item.source = saved.kind === "token" ? "token" : "oauth";
+      item.removable = true;
+      item.email = saved.email ?? null;
       saved = await connection(deps.store, key, deps.at);
-      login = saved.kind === "token" ? { token: saved.token, email: saved.email, cloudId: saved.cloudId ?? s.cloudId }
-        : { oauth: true, token: saved.accessToken, cloudId: saved.cloudId };
+      if (!saved) throw new Error("the stored login is gone");
+      login = saved.kind === "token" ? { token: saved.token ?? "", email: saved.email, cloudId: saved.cloudId ?? s.cloudId }
+        : { oauth: true, token: saved.accessToken ?? "", cloudId: saved.cloudId };
     } else {
       const fromEnv = env.some((k) => process.env[k]);
       item.source = explicit ? "config" : fromEnv ? "env" : null;
@@ -285,22 +314,24 @@ async function look(key, s, item, deps, signal) {
     return state("unchecked", text.slice(0, 240));
   }
   try { return await (s.provider === "github" ? checkGithub(s, login.token, deps, signal) : checkJira(s, login, deps, signal)); }
-  catch (e) { return state("unchecked", e?.name === "TimeoutError" ? "The check timed out." : "Couldn't reach the server."); }
+  catch (e) { return state("unchecked", fields(e).name === "TimeoutError" ? "The check timed out." : "Couldn't reach the server."); }
 }
 
-async function status(deps) {
-  const mine = new Map(); // one per login; a source that uses the stored login speaks for it
+const listable = (s: Valid): s is Listable => s.provider === "github" || s.provider === "jira";
+
+async function status(deps: Deps): Promise<Status> {
+  const mine = new Map<string, Listable>(); // one per login; a source that uses the stored login speaks for it
   for (const s of await sources(deps.config)) {
-    if (s.provider !== "github" && s.provider !== "jira") continue;
+    if (!listable(s)) continue;
     const key = connectionKey(s), seen = mine.get(key);
     if (!seen || ((seen.tokenCommand || seen.tokenEnv) && !s.tokenCommand && !s.tokenEnv)) mine.set(key, s);
   }
   const connections = await Promise.all([...mine].map(async ([key, s]) => {
-    const item = { key, provider: s.provider, site: new URL((s.provider === "jira" ? s.site : s.host) ?? "https://github.com").origin,
+    const item: Connection = { key, provider: s.provider, site: new URL((s.provider === "jira" ? s.site : s.host) ?? "https://github.com").origin,
       source: null, state: "none", account: null, email: null, detail: null, removable: false };
     const controller = new AbortController();
-    let timer;
-    const late = new Promise((resolve) => { timer = setTimeout(() => { controller.abort(); resolve(state("unchecked", "The check timed out.")); }, deps.timeouts.call); });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<State>((resolve) => { timer = setTimeout(() => { controller.abort(); resolve(state("unchecked", "The check timed out.")); }, deps.timeouts.call); });
     const result = await Promise.race([look(key, s, item, deps, controller.signal), late]);
     clearTimeout(timer);
     return { ...item, ...result };
@@ -310,8 +341,8 @@ async function status(deps) {
 
 // ---- remove ----
 
-async function remove(key, { store }) {
-  if (!/^(github|gitlab|jira):[\w.:-]+$/.test(key ?? "")) fail("input", "That isn't a connection.");
+async function remove(key: string | undefined, { store }: Deps): Promise<Removed> {
+  if (!key || !/^(github|gitlab|jira):[\w.:-]+$/.test(key)) fail("input", "That isn't a connection.");
   try {
     return await store.lock(key, async () => {
       const had = await store.load(key).then(Boolean, () => true);
@@ -319,24 +350,26 @@ async function remove(key, { store }) {
       return { ok: true, removed: had };
     });
   } catch (e) {
-    return fail(e.code === "keyring" ? "keyring" : "internal", e.code === "keyring" ? "The keyring couldn't delete this login. Unlock it and try again." : "Couldn't remove this login. Try again.");
+    const keyring = fields(e).code === "keyring";
+    return fail(keyring ? "keyring" : "internal", keyring ? "The keyring couldn't delete this login. Unlock it and try again." : "Couldn't remove this login. Try again.");
   }
 }
 
 /** Prints the one line and returns the exit code. The deps are for tests. */
-export async function run(argv, { fetch = globalThis.fetch, store = createStore(), config = CONFIG, dir = DIR, connectors = CONNECTORS, at, timeouts, write = (s) => process.stdout.write(s) } = {}) {
-  const deps = { fetch, store, config, dir, connectors, at, timeouts: { ...TIMEOUTS, ...timeouts } };
+export async function run(argv: string[], { fetch = globalThis.fetch, store = createStore(), config = CONFIG, dir = DIR, connectors = CONNECTORS, at, timeouts, write = (s) => process.stdout.write(s) }:
+  Partial<Omit<Deps, "timeouts">> & { timeouts?: Partial<typeof TIMEOUTS>; write?: (s: string) => unknown } = {}): Promise<number> {
+  const deps: Deps = { fetch, store, config, dir, connectors, at, timeouts: { ...TIMEOUTS, ...timeouts } };
   const [command, ...rest] = argv;
-  const secrets = [];
-  let out;
+  const secrets: string[] = [];
+  let out: ConnectionsAnswer;
   try {
     out = command === "status" && !rest.length ? await status(deps)
       : command === "connect" && rest[0] === "--rendezvous" && rest.length === 2 ? await connect(rest[1], deps, secrets)
       : command === "remove" && rest.length === 1 ? await remove(rest[0], deps)
       : fail("input", "Unknown command.");
-  } catch (e) { out = { ok: false, error: e.error ?? "internal", message: e.error ? e.message : "Something went wrong. Try again." }; }
+  } catch (e) { out = e instanceof Failure ? { ok: false, error: e.error, message: e.message } : { ok: false, error: "internal", message: "Something went wrong. Try again." }; }
   // No server answer or typed field may echo the token.
-  write(JSON.stringify(out, (_k, v) => (typeof v === "string" ? secrets.reduce((text, x) => (x.length < 8 ? text : text.replaceAll(x, "…")), v) : v)) + "\n");
+  write(JSON.stringify(out, (_k, v: unknown) => (typeof v === "string" ? secrets.reduce((text, x) => (x.length < 8 ? text : text.replaceAll(x, "…")), v) : v)) + "\n");
   return out.ok ? 0 : 1;
 }
 

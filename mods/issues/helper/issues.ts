@@ -14,53 +14,82 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connection } from "./auth/oauth.mjs";
-import { createStore } from "./auth/store.mjs";
-import * as github from "./connectors/github.mjs";
-import * as gitlab from "./connectors/gitlab.mjs";
-import * as jira from "./connectors/jira.mjs";
-import { DEFAULT_LIMIT, getJson, message } from "./connectors/shared.mjs";
+import { connection } from "./auth/oauth.ts";
+import { createStore } from "./auth/store.ts";
+import type { Store } from "./auth/store.ts";
+import * as github from "./connectors/github.ts";
+import * as gitlab from "./connectors/gitlab.ts";
+import * as jira from "./connectors/jira.ts";
+import { DEFAULT_LIMIT, fields, getJson, isObject, message, setting } from "./connectors/shared.ts";
+import type { Connector, Fields, Login, Source } from "./connectors/shared.ts";
+import type { Comments, ProjectIssues, Provider } from "../../../shared/issues/contract.ts";
 
-export const CONNECTORS = { github, gitlab, jira };
-export const NAMES = { github: "GitHub", gitlab: "GitLab", jira: "Jira" };
+export type Valid = Source & { name: string; invalid?: undefined };
+/** A source as parseConfig leaves it. One with `invalid`, what is wrong with it, is only named. */
+export type Configured = Valid | { id: string; name: string; invalid: string };
+export const valid = (s: Configured): s is Valid => !s.invalid;
+/** Every provider's connector. Projects only come from GitHub and Jira, which both have comments. */
+export type Connectors = Record<Provider, Connector> & Record<"github" | "jira", { comments: NonNullable<Connector["comments"]> }>;
+
+export const CONNECTORS: Connectors = { github, gitlab, jira };
+export const NAMES: Record<Provider, string> = { github: "GitHub", gitlab: "GitLab", jira: "Jira" };
+/** The names by any word: what names no provider has none. */
+const named: Record<string, string> = NAMES;
 export const CONFIG = join(homedir(), ".config/herdr-factory/connectors.json");
 // Without a config file, gh's login is enough to show something.
 const DEFAULT_CONFIG = { sources: [{ id: "github", provider: "github" }] };
 
 /** The stored connection a source uses: one per provider and address. */
-export const connectionKey = (s) => s.provider + ":" + CONNECTORS[s.provider].host(s);
+export const connectionKey = (s: Source) => s.provider + ":" + CONNECTORS[s.provider].host(s);
+const isProvider = (name: string): name is Provider => Object.hasOwn(CONNECTORS, name);
+
+const optional = (x: unknown) => setting(x) ?? undefined;
+const texts = (x: unknown) => (Array.isArray(x) ? x.map(String) : undefined);
+/** The settings of a source that its connector has taken, as the types that the connectors read. */
+const settings = (s: Fields) => ({
+  host: optional(s.host), site: optional(s.site), email: optional(s.email), cloudId: optional(s.cloudId), tokenEnv: optional(s.tokenEnv),
+  tokenCommand: texts(s.tokenCommand), repos: texts(s.repos), projects: texts(s.projects), query: optional(s.query), jql: optional(s.jql),
+  params: isObject(s.params) ? s.params : undefined,
+});
 
 /** The config's sources with defaults filled in. A bad source gets `invalid`, so the others still load. */
-export function parseConfig(config) {
-  if (!Array.isArray(config?.sources)) throw new Error('the config needs a "sources" list');
-  const ids = new Set();
-  return config.sources.map((raw, i) => {
-    const s = { ...raw, id: String(raw?.id ?? raw?.provider ?? "source-" + (i + 1)) };
-    s.name = String(s.name ?? (s.id === s.provider ? NAMES[s.provider] ?? s.id : s.id));
-    s.limit ??= DEFAULT_LIMIT;
-    try {
-      if (!Object.hasOwn(CONNECTORS, s.provider)) throw new Error(`unknown provider "${s.provider}": use github, gitlab or jira`);
-      if (ids.has(s.id)) throw new Error(`the id "${s.id}" is used twice`);
-      if (!Number.isInteger(s.limit) || s.limit < 1 || s.limit > 1000) throw new Error('"limit" must be 1 to 1000');
-      if ("token" in s) throw new Error('don\'t put a token in this file: use "tokenCommand" or "tokenEnv"');
-      if (s.tokenCommand != null && !(Array.isArray(s.tokenCommand) && s.tokenCommand.length && s.tokenCommand.every((x) => typeof x === "string"))) throw new Error('"tokenCommand" must be a list: ["program", "argument"]');
-      CONNECTORS[s.provider].validate(s);
-    } catch (e) { s.invalid = message(e); }
+export function parseConfig(config: unknown): Configured[] {
+  const { sources } = fields(config);
+  if (!Array.isArray(sources)) throw new Error('the config needs a "sources" list');
+  const ids = new Set<string>();
+  return sources.map((raw: unknown, i): Configured => {
+    const s = fields(raw);
+    let id = String(s.id ?? s.provider ?? "source-" + (i + 1));
+    const name = String(s.name ?? (id === s.provider ? named[id] ?? id : id));
     // Kept apart from the source it repeats, so its error can't replace that one's issues.
-    if (ids.has(s.id)) s.id += "-" + (i + 1);
-    ids.add(s.id);
-    return s;
+    const taken = () => {
+      if (ids.has(id)) id += "-" + (i + 1);
+      ids.add(id);
+      return id;
+    };
+    try {
+      const provider = String(s.provider), limit = s.limit ?? DEFAULT_LIMIT;
+      if (!isProvider(provider)) throw new Error(`unknown provider "${s.provider}": use github, gitlab or jira`);
+      if (ids.has(id)) throw new Error(`the id "${id}" is used twice`);
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('"limit" must be 1 to 1000');
+      if ("token" in s) throw new Error('don\'t put a token in this file: use "tokenCommand" or "tokenEnv"');
+      if (s.tokenCommand != null && !(Array.isArray(s.tokenCommand) && s.tokenCommand.length && s.tokenCommand.every((x: unknown) => typeof x === "string"))) throw new Error('"tokenCommand" must be a list: ["program", "argument"]');
+      CONNECTORS[provider].validate(s);
+      if (s.invalid) return { id: taken(), name, invalid: String(s.invalid) };
+      return { ...settings(s), id: taken(), name, provider, limit };
+    } catch (e) { return { id: taken(), name, invalid: message(e) }; }
   });
 }
 
-export function explain(e) {
-  if (e?.status === 401) return "Login rejected (401): connect again or check the token" + (e.message.includes(": ") ? ". " + e.message : "");
-  if (e?.status === 429) return "Rate limited (429): try again later";
+export function explain(e: unknown): string {
+  const { status, message: said } = fields(e);
+  if (status === 401) return "Login rejected (401): connect again or check the token" + (String(said).includes(": ") ? ". " + said : "");
+  if (status === 429) return "Rate limited (429): try again later";
   return message(e);
 }
 
 /** An unused source id: the provider's name, else the address. */
-export function freeId(sources, provider, host) {
+export function freeId(sources: { id: string }[], provider: string, host: string): string {
   const ids = new Set(sources.map((s) => s.id));
   const wanted = ids.has(provider) ? new URL(host).host : provider;
   let id = wanted;
@@ -69,18 +98,19 @@ export function freeId(sources, provider, host) {
 }
 
 /** What `list` logs in with: the source's own token setting wins, then the stored login, then the provider's usual one. */
-export async function signIn(source, connector, store) {
+export async function signIn(source: Source, connector: Pick<Connector, "token">, store: Store): Promise<Login> {
   const saved = source.tokenCommand || source.tokenEnv ? null : await connection(store, connectionKey(source));
   if (!saved) return { token: await connector.token(source) };
-  return saved.kind === "token" ? { token: saved.token, email: saved.email, cloudId: saved.cloudId }
-    : { oauth: true, token: saved.accessToken, cloudId: saved.cloudId };
+  return saved.kind === "token" ? { token: saved.token ?? "", email: saved.email, cloudId: saved.cloudId }
+    : { oauth: true, token: saved.accessToken ?? "", cloudId: saved.cloudId };
 }
 
 /** Asks every source at once → [{ name, count, error }]: what a login prints. */
-export function collect(sources, { get = getJson, connectors = CONNECTORS, store = createStore() } = {}) {
+export function collect(sources: Configured[],
+  { get = getJson, connectors = CONNECTORS, store = createStore() }: { get?: typeof getJson; connectors?: Connectors; store?: Store } = {}) {
   return Promise.all(sources.map(async (s) => {
     try {
-      if (s.invalid) throw new Error(s.invalid);
+      if (!valid(s)) throw new Error(s.invalid);
       const c = connectors[s.provider];
       const { issues } = await c.list(s, { ...(await signIn(s, c, store)), get });
       return { name: s.name, count: new Set(issues.map((x) => x.key)).size, error: null };
@@ -88,15 +118,15 @@ export function collect(sources, { get = getJson, connectors = CONNECTORS, store
   }));
 }
 
-export async function readConfig(path) {
-  let text;
+export async function readConfig(path: string): Promise<unknown> {
+  let text: string;
   try { text = await readFile(path, "utf8"); }
-  catch (e) { if (e.code === "ENOENT") return DEFAULT_CONFIG; throw e; }
+  catch (e) { if (fields(e).code === "ENOENT") return DEFAULT_CONFIG; throw e; }
   try { return JSON.parse(text); }
-  catch (e) { throw new Error(`${path} is not valid JSON: ${e.message}`); }
+  catch (e) { throw new Error(`${path} is not valid JSON: ${fields(e).message}`); }
 }
 
-export async function writeWhole(out, data) {
+export async function writeWhole(out: string, data: ProjectIssues) {
   await mkdir(dirname(out), { recursive: true, mode: 0o700 });
   const tmp = out + ".tmp-" + process.pid;
   try {
@@ -107,18 +137,18 @@ export async function writeWhole(out, data) {
 
 async function main() {
   const argv = process.argv.slice(2);
-  const arg = (k, fallback) => { const i = argv.indexOf(k); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
+  const arg = <T extends string | null | undefined>(k: string, fallback: T) => { const i = argv.indexOf(k); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
   const config = arg("--config", CONFIG);
-  const print = (data) => process.stdout.write(JSON.stringify(data, null, 2) + "\n");
+  const print = (data: ProjectIssues | Comments) => process.stdout.write(JSON.stringify(data, null, 2) + "\n");
   if (argv.includes("--comments")) {
     const projects = arg("--projects", null), unit = arg("--unit", null);
     if (!projects || !unit) throw new Error("--comments needs --unit and --projects");
-    const { issueComments } = await import("./projects.mjs");
+    const { issueComments } = await import("./projects.ts");
     print(await issueComments({ projects, unit, ref: arg("--comments", ""), config }));
   } else {
     const projects = arg("--projects", null);
     if (!projects) throw new Error("--projects needs the path of projects.json");
-    const { projectIssues, refreshProjects } = await import("./projects.mjs"); // it imports this file
+    const { projectIssues, refreshProjects } = await import("./projects.ts"); // it imports this file
     if (argv.includes("--print")) print(await projectIssues({ projects, config }));
     else await refreshProjects({ projects, config, out: arg("--out", undefined) });
   }

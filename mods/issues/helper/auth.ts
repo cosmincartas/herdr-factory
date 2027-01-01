@@ -16,14 +16,19 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { LOGIN, REDIRECT } from "./auth/oauth.mjs";
-import { createStore } from "./auth/store.mjs";
-import { baseUrl, message } from "./connectors/shared.mjs";
-import { CONFIG, CONNECTORS, NAMES, connectionKey, freeId, collect, parseConfig, readConfig } from "./issues.mjs";
+import { LOGIN, REDIRECT } from "./auth/oauth.ts";
+import { createStore, readLogin } from "./auth/store.ts";
+import type { Store } from "./auth/store.ts";
+import { baseUrl, fields, list, message } from "./connectors/shared.ts";
+import { CONFIG, NAMES, connectionKey, freeId, collect, parseConfig, readConfig, valid } from "./issues.ts";
+import type { Valid } from "./issues.ts";
+import type { Provider } from "../../../shared/issues/contract.ts";
 
-const HOSTS = { github: "https://github.com", gitlab: "https://gitlab.com" };
+/** Jira has no default: its site is asked. */
+const HOSTS: Partial<Record<Provider, string>> = { github: "https://github.com", gitlab: "https://gitlab.com" };
+const isProvider = (x: unknown): x is Provider => x === "github" || x === "gitlab" || x === "jira";
 
-const STEPS = {
+const STEPS: Record<Provider, (host: string) => string[]> = {
   github: (host) => [
     `1. Create a GitHub App: ${host}/settings/apps/new (for an organization: its Settings, Developer settings)`,
     "   Any name and homepage URL. Turn Webhook off and Enable Device Flow on.",
@@ -49,31 +54,33 @@ const STEPS = {
  * Adds a source for this provider and address unless one is there. Returns whether it did. Logins that
  * finish together take turns, so none drops another's source. `before` runs first, once it is our turn.
  */
-export const addSource = (provider, host, path = CONFIG, { store = createStore(), wait, before } = {}) =>
+export const addSource = (provider: Provider, host: string, path = CONFIG,
+  { store = createStore(), wait, before }: { store?: Store; wait?: number; before?: () => Promise<void> } = {}) =>
   store.lock("connectors", async () => { await before?.(); return append(provider, host, path); }, wait);
 
-async function append(provider, host, path) {
+async function append(provider: Provider, host: string, path: string) {
   const config = await readConfig(path); // without a file: GitHub through gh, which then stays
   const sources = parseConfig(config);
   const key = provider + ":" + new URL(host).host;
-  if (sources.some((s) => !s.invalid && connectionKey(s) === key)) return false;
+  if (sources.filter(valid).some((s) => connectionKey(s) === key)) return false;
   const id = freeId(sources, provider, host);
   const source = { id, provider, ...(provider === "jira" ? { site: host } : host === HOSTS[provider] ? {} : { host }) };
   await mkdir(dirname(path), { recursive: true });
   const tmp = path + ".tmp-" + process.pid;
-  await writeFile(tmp, JSON.stringify({ ...config, sources: [...config.sources, source] }, null, 2) + "\n");
+  const settings = fields(config); // parseConfig has seen its list
+  await writeFile(tmp, JSON.stringify({ ...settings, sources: [...list(settings.sources), source] }, null, 2) + "\n");
   await rename(tmp, path);
   return true;
 }
 
 function prompter() {
   let hidden = false;
-  const output = new Writable({ write(chunk, _enc, done) { if (!hidden) process.stdout.write(chunk); done(); } });
+  const output = new Writable({ write(chunk: Buffer | string, _enc, done) { if (!hidden) process.stdout.write(chunk); done(); } });
   const rl = createInterface({ input: process.stdin, output, terminal: process.stdin.isTTY });
   rl.on("SIGINT", () => process.exit(130));
   return {
-    ask: async (q) => (await rl.question(q)).trim(),
-    secret: async (q) => {
+    ask: async (q: string) => (await rl.question(q)).trim(),
+    secret: async (q: string) => {
       process.stdout.write(q);
       hidden = true;
       try { return (await rl.question("")).trim(); } finally { hidden = false; process.stdout.write("\n"); }
@@ -82,14 +89,14 @@ function prompter() {
   };
 }
 
-function openBrowser(url) {
+function openBrowser(url: string) {
   console.log(`Opening ${url}\nIf no browser appears, open that address yourself.`);
   const cmd = process.platform === "darwin" ? "open" : "xdg-open";
-  return new Promise((resolve) => { execFile(cmd, [url], { timeout: 10000 }, () => resolve()); });
+  return new Promise<void>((resolve) => { execFile(cmd, [url], { timeout: 10000 }, () => resolve()); });
 }
 
-async function login(provider, hostArg, store) {
-  if (!Object.hasOwn(LOGIN, provider)) throw new Error("say which provider: github, gitlab or jira");
+async function login(provider: unknown, hostArg: string | null | undefined, store: Store) {
+  if (!isProvider(provider)) throw new Error("say which provider: github, gitlab or jira");
   const p = prompter();
   try {
     let answer = hostArg;
@@ -102,15 +109,15 @@ async function login(provider, hostArg, store) {
     // A Jira address is often pasted from a page: only the site counts.
     const host = provider === "jira" ? new URL(typed).origin : typed;
     const key = provider + ":" + new URL(host).host;
-    const saved = await store.load(key);
+    const saved = readLogin(await store.load(key));
     const old = saved?.kind === "token" ? null : saved; // an API token has no OAuth app to offer again
     if (!old) console.log(`\nYou need an OAuth app of your own, once:\n${STEPS[provider](host).join("\n")}\n`);
     const clientId = (await p.ask(old ? `Client ID [${old.clientId}]: ` : "Client ID: ")) || old?.clientId;
     if (!clientId) throw new Error("no client ID given");
-    let clientSecret;
+    let clientSecret: string | undefined;
     if (provider === "jira") {
       const kept = old?.clientId === clientId ? old.clientSecret : null;
-      clientSecret = (await p.secret(`Client secret (not shown)${kept ? " [keep]" : ""}: `)) || kept;
+      clientSecret = (await p.secret(`Client secret (not shown)${kept ? " [keep]" : ""}: `)) || kept || undefined;
       if (!clientSecret) throw new Error("no client secret given");
     }
     const app = { host, clientId, ...(clientSecret ? { clientSecret } : {}) };
@@ -132,13 +139,13 @@ async function main() {
   const sources = parseConfig(await readConfig(CONFIG));
   if (command === "status") {
     for (const s of sources) {
-      const explicit = s.tokenCommand || s.tokenEnv;
-      const c = s.invalid || explicit ? null : await store.load(connectionKey(s));
+      const explicit = valid(s) && (s.tokenCommand || s.tokenEnv);
+      const c = !valid(s) || explicit ? null : readLogin(await store.load(connectionKey(s)));
       console.log(`${s.id}: ` + (s.invalid ?? (explicit ? "uses its own token setting" : c ? `connected to ${c.host} with ${c.kind === "token" ? "an API token" : "OAuth"}` : "no stored login")));
     }
     return;
   }
-  const s = sources.find((x) => x.id === name && !x.invalid);
+  const s = sources.find((x): x is Valid => x.id === name && valid(x));
   if (!s) throw new Error(`no source "${name ?? ""}" in ${CONFIG}`);
   const key = connectionKey(s);
   await store.lock(key, () => store.remove(key));

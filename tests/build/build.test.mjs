@@ -80,20 +80,20 @@ test("build: an unknown import, a syntax error or a missing file fails it, names
   // A change that would build, in a mod that sorts before the broken one: a failed build writes none of it.
   await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n");
   const breaks = [
-    ["an unknown bare import", "mods/issues/main.js", 'import pad from "left-pad";\nglobalThis.pad = pad;\n', /left-pad/],
-    ["a Node module", "mods/issues/main.js", 'import fs from "node:fs";\nglobalThis.fs = fs;\n', /node:fs/],
-    ["a syntax error", "mods/issues/plain.js", "\nconst = ;\n", /mods\/issues\/plain\.js:\d+/],
-    ["a missing file", "mods/issues/main.js", 'import "./nope.js";\n', /nope\.js/],
+    ["an unknown bare import", "mods/issues/main.ts", 'import pad from "left-pad";\nglobalThis.pad = pad;\n', /left-pad/],
+    ["a Node module", "mods/issues/main.ts", 'import fs from "node:fs";\nglobalThis.fs = fs;\n', /node:fs/],
+    ["a syntax error", "mods/issues/views/plain.ts", "\nconst = ;\n", /mods\/issues\/views\/plain\.ts:\d+/],
+    ["a missing file", "mods/issues/main.ts", 'import "./nope.js";\n', /nope\.js/],
     // Rolldown would find it in node_modules and bundle it, with no warning.
-    ["a package that resolves", "mods/issues/main.js", 'import { exactRegex } from "@rolldown/pluginutils";\nglobalThis.re = exactRegex;\n', /@rolldown\/pluginutils/],
+    ["a package that resolves", "mods/issues/main.ts", 'import { exactRegex } from "@rolldown/pluginutils";\nglobalThis.re = exactRegex;\n', /@rolldown\/pluginutils/],
   ];
   for (const [what, file, add, said] of breaks) {
     const was = await read(c, file);
-    await writeFile(join(c.repo, file), file.endsWith("plain.js") ? was + add : add + was);
+    await writeFile(join(c.repo, file), file.endsWith("plain.ts") ? was + add : add + was);
     const r = build(c);
     assert.notEqual(r.status, 0, what);
     assert.match(r.stderr, said, what);
-    assert.match(r.stderr, /mods\/issues\/(main|plain)\.js/, what + " names the file");
+    assert.match(r.stderr, /mods\/issues\/(main|views\/plain)\.ts/, what + " names the file");
     assert.deepEqual(await tree(join(c.repo, "dist")), before, what + ": dist is as before");
     await writeFile(join(c.repo, file), was);
   }
@@ -373,6 +373,57 @@ test("build: a helper's import() with a template literal is renamed like any oth
     assert.match(failed.stderr, /log\.ts imports .*its own helper\/ folder/, spec);
     assert.deepEqual(await tree(join(c.repo, "dist")), before, spec);
   }
+});
+
+test("build: a helper in a subfolder of helper/ is written as .mjs too, its imports resolved from its own folder; no .ts reaches dist/", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, "mods/deep/helper", path);
+  await mkdir(at("a/b"), { recursive: true });
+  await writeFile(join(c.repo, "mods/deep/mod.json"), "{}\n");
+  await writeFile(at("top.ts"), 'import { low } from "./a/b/low.ts";\nexport const top: string = low + "top";\n');
+  await writeFile(at("a/mid.ts"), 'import { top } from "../top.ts";\nexport const mid: string = top;\nexport const later = () => import("./b/low.ts");\n');
+  await writeFile(at("a/b/low.ts"), 'export * from "../../a/b/base.ts";\n');
+  await writeFile(at("a/b/base.ts"), 'export const low: string = "low ";\n');
+  const r = build(c, "deep");
+  assert.equal(r.status, 0, r.stderr);
+  const dist = join(c.repo, "dist/mods/deep");
+  assert.deepEqual((await readdir(dist, { recursive: true })).filter((f) => f.includes(".")).sort(),
+    ["helper/a/b/base.mjs", "helper/a/b/low.mjs", "helper/a/mid.mjs", "helper/top.mjs", "mod.json"]);
+  assert.ok((await read(c, "dist/mods/deep/helper/a/b/low.mjs")).includes('from "../../a/b/base.mjs"'));
+  assert.equal((await import(pathToFileURL(join(dist, "helper/a/mid.mjs")))).mid, "low top");
+
+  const before = await tree(join(c.repo, "dist")), was = await read(c, "mods/deep/helper/a/mid.ts");
+  // Outside helper/: a folder of the mod, the repository's shared/, another mod's helper, an absolute path, and no such file.
+  await mkdir(join(c.repo, "mods/deep/logic"));
+  await writeFile(join(c.repo, "mods/deep/logic/x.ts"), "export const x = 1;\n");
+  for (const spec of ["../../logic/x.ts", "../../../../shared/issues/contract.ts", "../../../runs/helper/log.ts", at("top.ts"), "./nope.ts", "../nope/top.ts"]) {
+    await writeFile(at("a/mid.ts"), was + `import ${JSON.stringify(spec)};\n`);
+    const failed = build(c, "deep");
+    assert.notEqual(failed.status, 0, spec);
+    assert.ok(failed.stderr.includes("mods/deep/helper/a/mid.ts imports " + spec + ":"), failed.stderr);
+    assert.match(failed.stderr, /its own helper\/ folder/, spec);
+    assert.deepEqual(await tree(join(c.repo, "dist")), before, spec + ": dist is as before");
+  }
+});
+
+test("build: the issues helpers are one .mjs each; importing them runs no main, started through a link each runs its own", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist/mods/issues"), home = join(c.repo, "..", "home");
+  const files = (await readdir(dist, { recursive: true })).filter((f) => f.startsWith("helper/") && f.includes("."));
+  assert.deepEqual(files.sort(), ["auth.mjs", "auth/oauth.mjs", "auth/store.mjs", "connections.mjs", "connectors/adf.mjs", "connectors/github.mjs",
+    "connectors/gitlab.mjs", "connectors/jira.mjs", "connectors/shared.mjs", "issues.mjs", "projects.mjs"].map((f) => "helper/" + f));
+  assert.deepEqual((await readdir(dist, { recursive: true })).filter((f) => f.endsWith(".ts")), []);
+  const env = { HOME: home, PATH: home }; // no gh and no keyring of whoever runs the tests
+  // connections.mjs imports auth.mjs and issues.mjs: a main that ran would print here.
+  const imported = spawnSync(process.execPath, ["--input-type=module", "-e",
+    `await import(${JSON.stringify(String(pathToFileURL(join(dist, "helper/connections.mjs"))))});`], { env, encoding: "utf8" });
+  assert.deepEqual([imported.status, imported.stdout, imported.stderr], [0, "", ""]);
+  await symlink(dist, join(c.repo, "..", "linked"));
+  const started = (name, ...args) => {
+    const r = spawnSync(process.execPath, [join(c.repo, "..", "linked/helper", name + ".mjs"), ...args], { env, encoding: "utf8" });
+    return [r.status, r.stdout, r.stderr];
+  };
+  assert.deepEqual(started("issues"), [1, "", "--projects needs the path of projects.json\n"]);
+  assert.deepEqual(started("auth"), [1, "", "\nError: usage: auth.mjs login <github|gitlab|jira> [--host <address>] | status | logout <source id>\n"]);
+  assert.deepEqual(started("connections", "remove", "nothing"), [1, '{"ok":false,"error":"input","message":"That isn\'t a connection."}\n', ""]);
 });
 
 test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {
