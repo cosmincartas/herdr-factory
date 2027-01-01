@@ -87,7 +87,7 @@ function filterRow(view: Factory, t: Theme, all: Issue[]) {
     .children(SORTS.map(([id, name]) => choice(t, "sort-" + id, name, sort === id, (_e, cx) => filter(view, { sort: id }, cx))))
     .child(div().w(8).flex_none())
     .child(choice(t, "mine", "Assigned to me", mine, (_e, cx) => filter(view, { mine: !mine }, cx)))
-    .child(h_flex().flex_1().min_w(160).child(field(t, "search-field", view.fields.search, view.editing === "search")))
+    .child(h_flex().flex_1().min_w(160).child(field(t, "search-field", view.fields.search, view.keyboard.typing === view.fields.search)))
     .child(div().flex_none().text_size(12).text_color(t.muted).child(view.issues.data?.generated ? "updated " + age(view.issues.data.generated) : ""))
     .child(button(t, "issues-refresh", view.issues.refreshing ? "Refreshing…" : "Refresh", (_e, cx) => view.fetchIssues(cx)));
 }

@@ -42,9 +42,9 @@ const isOptions = (x: unknown): x is ProjectOptions => record(x) && record(x.roo
 const isStarted = (x: unknown): x is Required<Pick<Started, "viewer">> => record(x) && isViewer(x.viewer);
 
 /** Goes there, and closes the screen: it covers the space. */
-export function goThere(view: Factory, to: NonNullable<ReturnType<typeof goTo>>) {
+export function goThere(to: NonNullable<ReturnType<typeof goTo>>, dismiss: () => void) {
   run(to.name, to.args);
-  view.dismiss();
+  dismiss();
 }
 
 /** `issue` null: a hunt for bugs, on the branch that is picked. */
@@ -173,7 +173,7 @@ class StartWork {
     if (this.busy) return;
     if (!this.info?.going) return cx.spawn(async (cx) => this.start(cx));
     const to = this.there();
-    if (to) goThere(this.view, to);
+    if (to) goThere(to, () => this.view.dismiss());
   }
 
   render(t: Theme) {
@@ -212,7 +212,7 @@ class StartWork {
       .child(h_flex().flex_none().gap(8).justify_end()
         .child(button(t, "start-cancel", "Cancel", (_e, cx) => this.view.closeDialog(cx), false, this.busy))
         .child(button(t, "start-go-ahead", this.busy ? "Starting…" : (going ? "Start another" : "Start") + (machine ? ` on ${machine}` : ""), (_e, cx) => cx.spawn(async (cx) => this.start(cx)), !going, !this.ready()))
-        .when(!!to, (el) => el.child(button(t, "start-go", "Go to its space", () => goThere(this.view, to), true))));
+        .when(!!to, (el) => el.child(button(t, "start-go", "Go to its space", () => goThere(to, () => this.view.dismiss()), true))));
     // Over everything: a press or a scroll beside the panel ends here, and does nothing.
     return h_flex().id("start-backdrop").absolute().inset_0().p(24).items_center().justify_center().bg("#00000080").cursor_default()
       .on_mouse_down("left", stop).on_mouse_down("right", stop).on_mouse_down("middle", stop).on_scroll_wheel(stop)

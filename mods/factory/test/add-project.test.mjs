@@ -351,9 +351,9 @@ test("keys, a press and the wheel don't reach the page behind; the text field lo
   const before = s.focused;
   await s.tap("projects-add");
   assert.ok(s.focused > before);
-  assert.equal(s.view.editing, null);
+  assert.equal(s.view.keyboard.typing, null);
   const page = () => ({
-    selected: s.view.selected, editing: s.view.editing, startWork: !!byId(s.draw(), "start-work"), dialog: s.shown(),
+    selected: s.view.selected, editing: s.view.keyboard.typing, startWork: !!byId(s.draw(), "start-work"), dialog: s.shown(),
     ran: s.w.commands.filter(([c, script]) => c === "xdg-open" || script?.endsWith("issues.mjs")).length,
   });
   const still = page();

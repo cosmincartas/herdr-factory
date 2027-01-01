@@ -216,7 +216,7 @@ test("Enter in the typed path looks at it, and never adds the folder chosen befo
   const enter = async () => { called(byId(s.draw(), "factory"), "on_key_down")[0]({ key: "enter", modifiers: {} }, s.cx); s.view.submit("folder", s.cx); await settle(); };
   await s.tap("project-jarvis/app"); await s.tap("projects-add"); // on the page's machine
   await s.tap("choice-/home/j/lib");
-  s.view.editing = "folder"; type(s, "folder", "/plain"); await enter();
+  s.view.keyboard.typing = s.view.fields.folder; type(s, "folder", "/plain"); await enter();
   assert.match(s.text("add-error"), /isn't in a git repository/);
   assert.equal(saved(s).length, 1);
   type(s, "folder", "/home/j/lib"); await enter();

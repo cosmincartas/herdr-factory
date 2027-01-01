@@ -3,6 +3,7 @@
 // only the ids of another machine's projects say where they are (`jarvis/shop`).
 
 import { panes, spaces } from "herdr";
+import type { Repository } from "../logic/projects.ts";
 import { CommentStore, IssueStore } from "./issue-store.ts";
 import { placeOf } from "../../../shared/runs/state.ts";
 import { hasFactory, otherMachines, reached } from "../../../shared/runs/store.ts";
@@ -34,6 +35,12 @@ export class Machines {
   open() { return this.ready().filter((m) => m.store.loaded && !m.store.error); }
 
   projects() { return this.all().flatMap((m) => m.store.projects); }
+
+  /** The repositories of a machine's open spaces, by name. */
+  repos(machine: string | null) {
+    const { store, folders } = this.at(machine), found = folders.map((f) => store.seen.get(f)?.repo).filter((r): r is Repository => !!r);
+    return [...new Map(found.map((r) => [r.key, r])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
 }
 
 /** Where the open spaces of a machine are now. */

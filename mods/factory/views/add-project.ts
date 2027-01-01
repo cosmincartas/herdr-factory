@@ -152,7 +152,7 @@ class AddProject {
 
   /** A key without a modifier. A held Enter is one press; in the field it is for what was typed, see submit(). */
   key(e: KeyEvent, cx: Context) {
-    if (this.view.editing === "folder" && this.typed()) return;
+    if (this.view.keyboard.typing === this.view.fields.folder && this.typed()) return;
     if (e.key === "enter" && !e.is_held) cx.spawn(async (cx) => this.add(cx));
   }
 
@@ -177,7 +177,7 @@ class AddProject {
       .child(v_flex().flex_none().gap(6)
         .child(heading(t, "Folder"))
         .when(!!machine, (el) => el.child(chosen).child(v_flex().id("add-folders").max_h(200).overflow_y_scroll()
-          .children(folderRows(t, { machine, view, name: "folder", repos: view.openRepos(machine).filter((r) => !taken(this.store.projects, (root) => this.store.keyOf(root), r)),
+          .children(folderRows(t, { machine, input: view.fields.folder, typing: view.keyboard.typing === view.fields.folder, name: "folder", repos: view.machines.repos(machine).filter((r) => !taken(this.store.projects, (root) => this.store.keyOf(root), r)),
             onPick: (r, cx) => cx.spawn(async (cx) => this.use(r.folder, cx)), onTyped: (cx) => this.submit(cx) }))))
         .when(!machine, (el) => el.child(h_flex().gap(8).items_center()
           .child(chosen)

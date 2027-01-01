@@ -575,10 +575,10 @@ test("keys: / searches, Escape closes the details, the search, then the screen",
   const s = await open(MIXED());
   await s.key("j");
   await s.key("/");
-  assert.equal(s.view.editing, "runs");
+  assert.equal(s.view.keyboard.typing, s.view.fields.runs);
   await s.key("j");
   assert.equal(s.selected(), "Title b", "the field has the keys");
-  s.view.leave();
+  s.view.keyboard.leave();
   await s.find("title");
   await s.escape();
   assert.equal(s.selected(), null);

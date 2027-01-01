@@ -200,7 +200,7 @@ function filterBar(view: Factory, t: Theme, all: Entry[]) {
       .children(runbooksOf(all).map(([id, title]) => runbook(id, title, "runbook:" + id))))
     .when(machinesOf(view).length > 1, (el) => el.child(machineChoice(view, t)))
     .child(projectChoice(view, t, all))
-    .child(h_flex().w(220).flex_none().child(field(t, "run-search-field", view.fields.runs, view.editing === "runs")));
+    .child(h_flex().w(220).flex_none().child(field(t, "run-search-field", view.fields.runs, view.keyboard.typing === view.fields.runs)));
 }
 
 /** One bar per stage. */
@@ -214,7 +214,7 @@ const stopFailure = (view: Factory, t: Theme, run: Run) => {
 
 const goButton = (view: Factory, t: Theme, run: Run, open: SpaceInfo[]) => {
   const to = goTo(run, open);
-  return to ? button(t, "go-" + run.id, "Go to its space", () => goThere(view, to)) : null;
+  return to ? button(t, "go-" + run.id, "Go to its space", () => goThere(to, () => view.dismiss())) : null;
 };
 
 /** One run. One that needs the person stands out, with its question in full and Review at an approval gate, else Answer when a terminal waits. */

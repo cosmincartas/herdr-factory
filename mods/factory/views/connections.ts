@@ -237,7 +237,7 @@ function form(view: Factory, logins: Logins, t: Theme) {
   const replaced = (logins.list ?? []).filter((c) => c.provider === "jira" && c.source === "oauth").map((c) => c.site);
   const input = (name: "site" | "email" | "token", label: string) => h_flex().flex_none().gap(8).items_center()
     .child(div().w(80).flex_none().text_size(12).child(label))
-    .child(field(t, `${name}-field`, view.fields[name], view.editing === name));
+    .child(field(t, `${name}-field`, view.fields[name], view.keyboard.typing === view.fields[name]));
   const note = logins.connectNote;
   return v_flex().id("jira-form").flex_none().gap(8)
     .child(input("site", "Site"))

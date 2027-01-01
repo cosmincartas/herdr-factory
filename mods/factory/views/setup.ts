@@ -34,7 +34,7 @@ function sources(view: Factory, t: Theme, project: Project, [kind, title]: [Sour
       .child(div().flex_1().min_w(0).truncate().child(name))
       .child(button(t, `${kind}-remove-${name}`, "Remove", (_e, cx) => view.drop(kind, name, cx)))))
     .child(h_flex().flex_none().gap(8).items_center()
-      .child(field(t, `${kind}-field`, view.fields[kind], view.editing === kind))
+      .child(field(t, `${kind}-field`, view.fields[kind], view.keyboard.typing === view.fields[kind]))
       .child(button(t, `${kind}-add`, "Add", (_e, cx) => view.submit(kind, cx))));
 }
 
@@ -59,7 +59,7 @@ export function setup(view: Factory, t: Theme, project: Project) {
   const warn = warning(view, t, project);
   return v_flex().id("setup").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
     .child(section(t, "Name").child(h_flex().flex_none().gap(8).items_center()
-      .child(field(t, "name-field", view.fields.name, view.editing === "name"))
+      .child(field(t, "name-field", view.fields.name, view.keyboard.typing === view.fields.name))
       .child(button(t, "rename", "Rename", (_e, cx) => view.submit("name", cx)))))
     .child(root(view, t, project))
     .when(!!warn, (el) => el.child(warn))

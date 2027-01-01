@@ -130,7 +130,7 @@ test("keys: j, k and arrows move, o opens, r refreshes, / searches", async () =>
   await s.key("r");
   assert.deepEqual(s.runs(), [["/usr/bin/node", "/app/mods/issues/helper/issues.mjs", "--projects", FILE, "--out", ISSUES]]);
   await s.key("/");
-  assert.equal(s.view.editing, "search");
+  assert.equal(s.view.keyboard.typing, s.view.fields.search);
 });
 
 test("keys do nothing in a text field, with a modifier or on Setup", async () => {
@@ -155,7 +155,7 @@ test("Escape first clears the search, then closes; inside the field it does both
   s.search().focus();
   s.search().set_value("ann");
   s.escape();
-  assert.deepEqual([s.search().value(), s.view.editing, s.closed], ["", null, []]);
+  assert.deepEqual([s.search().value(), s.view.keyboard.typing, s.closed], ["", null, []]);
   s.escape();
   assert.deepEqual(s.closed, ["o1"]);
 });
@@ -246,7 +246,7 @@ test("Enter in the search only leaves it: the text stays, nothing is stored, the
   s.search().set_value("APP");
   s.search().tell("submit");
   await settle();
-  assert.deepEqual([s.search().value(), s.view.editing, s.w.writes, s.text("note")], ["APP", null, [], null]);
+  assert.deepEqual([s.search().value(), s.view.keyboard.typing, s.w.writes, s.text("note")], ["APP", null, [], null]);
   await s.key("j");
   assert.equal(s.view.selected, "jira:APP-2");
 });

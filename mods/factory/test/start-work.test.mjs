@@ -177,7 +177,7 @@ test("nothing reaches the screen behind: keys, a press and the wheel", async () 
   await s.key("s");
   for (const k of ["j", "k", "down", "/", "r", "o", "s"]) await s.key(k);
   for (const modifier of ["control", "alt", "platform", "shift"]) await s.key("enter", { [modifier]: true });
-  assert.deepEqual([s.view.selected, s.view.editing, s.starts(), s.sent("options").length], ["jira:APP-1", null, [], 1]);
+  assert.deepEqual([s.view.selected, s.view.keyboard.typing, s.starts(), s.sent("options").length], ["jira:APP-1", null, [], 1]);
   assert.deepEqual(s.w.commands.filter(([c, script]) => c === "xdg-open" || script?.endsWith("issues.mjs")), []);
   const backdrop = byId(s.draw(), "start-backdrop");
   assert.ok(called(backdrop, "absolute") && called(backdrop, "inset_0"));
@@ -351,14 +351,14 @@ test("Down opens the list on the selected branch, Up and Down move and wrap, Esc
   assert.equal(vlist(s), null);
   await s.key("down");
   assert.equal(s.view.dialog.from.at, 2);
-  assert.equal(s.view.editing, "from");
+  assert.equal(s.view.keyboard.typing, s.view.fields.from);
   await s.key("down");
   assert.equal(s.view.dialog.from.at, 0);
   await s.key("up");
   await s.key("up");
   assert.deepEqual([s.view.dialog.from.at, s.view.fromScroll.at], [1, 1]);
   await s.escape();
-  assert.deepEqual([vlist(s), s.view.editing, !!byId(s.draw(), "start-work")], [null, null, true]);
+  assert.deepEqual([vlist(s), s.view.keyboard.typing, !!byId(s.draw(), "start-work")], [null, null, true]);
   assert.match(s.text("start-from"), /^origin\/main/);
   await s.escape();
   assert.equal(byId(s.draw(), "start-work"), null);
@@ -464,12 +464,12 @@ test("the delayed focus of a list whose dialog was cancelled, also when opened a
   const late = async () => { for (const f of pending.splice(0)) f(); await settle(); };
   await s.key("down");
   await late();
-  assert.equal(s.view.editing, "from"); // while it is open, it does focus the field
+  assert.equal(s.view.keyboard.typing, s.view.fields.from); // while it is open, it does focus the field
   await s.escape();
   await s.key("down");
   await s.tap("start-cancel");
   await late();
-  assert.equal(s.view.editing, null);
+  assert.equal(s.view.keyboard.typing, null);
   await s.key("j");
   assert.equal(s.view.selected, "jira:APP-2");
   await s.key("s");
@@ -477,7 +477,7 @@ test("the delayed focus of a list whose dialog was cancelled, also when opened a
   await s.tap("start-cancel");
   await s.key("s");
   await late();
-  assert.equal(s.view.editing, null);
+  assert.equal(s.view.keyboard.typing, null);
   await s.key("down"); // the new dialog's list works
   assert.ok(vlist(s));
 });

@@ -10,7 +10,7 @@
 // anything else; in Start work, Escape closes its branch list (views/start-from.ts) first.
 
 import { View, div, svg } from "gpui-kit";
-import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, Modifiers, NativeElement, Task } from "gpui-kit";
+import type { AsyncContext, Context, Element, KeyEvent, Modifiers, NativeElement, Task } from "gpui-kit";
 import { h_flex, v_flex, InputState, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
 import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import type { Project, Repo, Repository, Source } from "./logic/projects.ts";
@@ -34,8 +34,7 @@ import type { Theme } from "../../shared/runs/ui.ts";
 import type { StartFrom } from "./views/start-from.ts";
 import { setup } from "./views/setup.ts";
 import { goThere, startWork } from "./views/start-work.ts";
-import { button, choiceList, square, stop, tilde } from "./views/ui.ts";
-import type { FieldName } from "./views/ui.ts";
+import { button, choiceList, Keyboard, square, stop, tilde } from "./views/ui.ts";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
 const TABS = [["issues", "Issues"], ["setup", "Setup"]];
@@ -50,6 +49,8 @@ type Dialog = {
 /** The Change… list: why the last choice was refused. */
 type Choice = { error: string };
 type Loaded = ReturnType<Machines["at"]>;
+/** The screen's text fields (`fields`). */
+type FieldName = "name" | "github" | "jira" | "search" | "runs" | "from" | "root" | "folder" | "site" | "email" | "token";
 
 const isLogin = (name: FieldName): name is "site" | "email" | "token" => LOGIN_FIELDS.includes(name);
 
@@ -58,12 +59,11 @@ const runRepos = (machine: string | null) => (runsNow() ?? []).filter((r) => (r.
 
 export default class Factory extends View {
   // declare: a field is a property only once it is assigned (init, mostly)
-  declare focus: FocusHandle;
+  declare keyboard: Keyboard;
   declare machines: Machines;
   declare page: string | null;
   declare tab: string;
   declare landing: boolean;
-  declare editing: FieldName | null;
   declare choosing: Choice | null;
   declare removing: boolean;
   declare note: { page: string | null; text: string } | null;
@@ -93,12 +93,11 @@ export default class Factory extends View {
   declare tick?: Task;
 
   init(_props: unknown, cx: AsyncContext) {
-    this.focus = cx.focus_handle();
+    this.keyboard = new Keyboard(cx.focus_handle());
     this.machines = new Machines();
     this.page = null; // a project's id, CONNECTIONS or CONFIGURATION; null: the Dashboard
     this.tab = "issues";
     this.landing = props()?.project === "here"; // the current space's project is still to be shown
-    this.editing = null; // the name (in `fields`) of the text field that has the keyboard
     this.choosing = null; // the open choice list of Change…: { error }
     this.removing = false; // the remove question is open
     this.note = null; // { page, text }: why the last action failed
@@ -134,13 +133,13 @@ export default class Factory extends View {
     this.runDetailScroll = ScrollHandle.new();
     this.runDetail = new RunDetail(
       (terminal) => this.answerRun(terminal),
-      (to) => goThere(this, to));
+      (to) => goThere(to, () => this.dismiss()));
     this.fields.runs.on("change", (_e, cx) => refilter(this, cx));
     this.fields.from.on("change", (_e, cx) => this.dialog?.from?.typed(this.fields.from.value(), cx));
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
     cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
     if (checking()) return;
-    this.focus.focus();
+    this.keyboard.root.focus();
     cx.spawn(async (cx) => this.refresh(cx, true));
     refresh(); // the Dashboard's runs, as in go()
     this.poll = cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible) cx.spawn(async (cx) => this.refresh(cx)); });
@@ -161,11 +160,7 @@ export default class Factory extends View {
   }
 
   textField(name: FieldName, placeholder: string) {
-    const state = InputState.new({ value: "", placeholder });
-    state.on("focus", (_e, cx) => { this.editing = name; cx.notify(); });
-    state.on("blur", (_e, cx) => { if (this.editing === name) this.editing = null; cx.notify(); });
-    state.on("submit", (_e, cx) => this.submit(name, cx));
-    return state;
+    return this.keyboard.input(placeholder, (cx) => this.submit(name, cx));
   }
 
   // ---------- what there is ----------
@@ -271,19 +266,10 @@ export default class Factory extends View {
     this.named = project.name;
   }
 
-  /** The repositories of a machine's open spaces, by name. */
-  openRepos(machine: string | null) {
-    const { store, folders } = this.machines.at(machine), found = folders.map((f) => store.seen.get(f)?.repo).filter(Boolean);
-    return [...new Map(found.map((r) => [r.key, r])).values()].sort((a, b) => a.name.localeCompare(b.name));
-  }
-
   // ---------- moving around ----------
 
   /** Takes the keyboard out of a text field: Escape then works on the screen. */
-  leave() {
-    this.editing = null;
-    this.focus.focus();
-  }
+  leave() { this.keyboard.leave(); }
 
   go(page: string | null, tab = "issues") {
     this.landing = false;
@@ -370,11 +356,10 @@ export default class Factory extends View {
   escape(cx: Context): void {
     if (this.dialog) return this.dialog.escape(cx);
     this.fields.token.set_value("");
+    const { typing } = this.keyboard;
     if (this.choiceOpen) this.choiceOpen = null;
-    else if (this.editing) {
-      this.fields[this.editing].set_value(this.editing === "name" ? this.project()?.name ?? "" : "");
-      this.leave();
-    } else if (this.choosing) return this.cancelChoice(cx);
+    else if (typing) this.keyboard.reset(typing, typing === this.fields.name ? this.project()?.name ?? "" : "");
+    else if (this.choosing) return this.cancelChoice(cx);
     else if (this.removing) return this.keepProject(cx);
     else if (this.page === null && this.runSelected) this.runSelected = null;
     else if (this.page === null && this.fields.runs.value()) this.fields.runs.set_value("");
@@ -389,7 +374,7 @@ export default class Factory extends View {
       if (!(m.control || m.alt || m.platform || m.shift)) this.dialog.key(e, cx);
       return;
     }
-    if (this.editing || this.choosing || this.removing) return;
+    if (this.keyboard.typing || this.choosing || this.removing) return;
     if (m.control || m.alt || m.platform || (m.shift && e.key !== "/")) return; // some layouts type / with shift
     if (project && this.tab === "issues") issueKey(this, project, e, cx);
     else if (this.page === null) runKey(this, e, cx);
@@ -494,8 +479,8 @@ export default class Factory extends View {
     const machine = this.machine();
     return choiceList(t, {
       title: "Change the root workspace",
-      machine, view: this, name: "root",
-      repos: this.openRepos(machine),
+      machine, input: this.fields.root, typing: this.keyboard.typing === this.fields.root, name: "root",
+      repos: this.machines.repos(machine),
       error: this.choosing.error,
       busy: this.picking,
       onPick: (repo, cx) => this.pick(repo, cx),
@@ -576,7 +561,7 @@ export default class Factory extends View {
     const feet: Record<string, string> = { [CONNECTIONS]: "connections", [CONFIGURATION]: "configuration" };
     const foot = feet[this.page]; // a page of the menu's foot
     return h_flex().id("factory").relative().size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
-      .track_focus(this.focus).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
+      .track_focus(this.keyboard.root).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => this.key(e, cx))
       .on_key_up(() => { if (this.dialog?.from) this.dialog.from.swallow = false; }) // the press is over
       .child(this.menu(t, needing(runs)))
