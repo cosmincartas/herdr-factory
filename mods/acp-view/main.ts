@@ -31,10 +31,11 @@ import { View, div, image } from "gpui-kit";
 import type { AsyncContext, ClickEvent, Color, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
 import type { ScrollHandle as Scroll, TextareaState as Textbox } from "gpui-base";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
-import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
+import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.ts";
 import { Copied, SPIN, PROSE_SIZES, newId, md, monoFont, prose, mono, diffText, wash, tinted, chip, meter, button, band, fmtK, shortPath } from "./views/ui.ts";
 import { CodeBlocks } from "./views/code-blocks.ts";
+import { Sessions } from "./views/sessions.ts";
 import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import { Store } from "./data/store.ts";
 import { Transcript } from "./logic/transcript.ts";
@@ -47,12 +48,10 @@ import type { Segment } from "./logic/segments.ts";
 import type { Group, Row } from "./logic/groups.ts";
 import type { Field, Picks } from "./logic/questions.ts";
 import type { BannerItem, ChunkItem, PermissionItem, QuestionItem, ToolItem, TurnItem } from "./logic/transcript.ts";
-import type { Answer, Block, Command, ListedSession, Render, ToolContent, ToView } from "../../shared/acp/contract.ts";
+import type { Answer, Block, Command, Render, ToolContent, ToView } from "../../shared/acp/contract.ts";
 
 /** A picture asked for with `render`, and its `asset` once it is there. */
 type Asset = { state: "pending" | "ok" | "error"; path?: string; width?: number; height?: number; error?: string };
-/** The Sessions list while it is open. */
-type Picker = { state: "loading" | "ok" | "error"; list?: ListedSession[]; error?: string };
 /** The open question's answers in progress. */
 type Ask = { id: string; picks: Picks; inputs: Map<string, Textbox>; active: number; error: string | null };
 /** A segment of HTML or Mermaid. */
@@ -84,7 +83,7 @@ export default class AcpView extends View {
   declare working: number;
   declare size: { width: number; height: number } | null;
   declare busy: boolean;
-  declare picker: Picker | null;
+  declare sessions: Sessions;
   declare menu: string | null;
   declare scroll: Scroll;
   declare focus: FocusHandle;
@@ -99,7 +98,6 @@ export default class AcpView extends View {
   declare input: Textbox;
   declare link?: Link;
   declare terminal?: string | null;
-  declare recorded?: string | null;
   declare copied: Copied;
 
   init(_props: unknown, cx: AsyncContext) {
@@ -119,7 +117,6 @@ export default class AcpView extends View {
     this.working = 0;
     this.size = null;
     this.busy = false;
-    this.picker = null;
     this.menu = null;
     this.scroll = ScrollHandle.new();
     this.focus = cx.focus_handle();
@@ -138,7 +135,9 @@ export default class AcpView extends View {
     this.cwd = st.get("cwd") ?? p.cwd ?? (this.machine() ? null : home());
     st.set("cwd", this.cwd);
     this.copied = new Copied();
-    this.codes = new CodeBlocks({ copied: this.copied, replaced: () => Boolean(this.picker) });
+    this.codes = new CodeBlocks({ copied: this.copied, replaced: () => this.sessions.shown });
+    this.sessions = new Sessions({ transcript: this.transcript, store: this.store, machine: () => this.machine(), connected: () => Boolean(this.link),
+      list: () => this.link.script("sessions.mjs", [this.cwd ?? "", "40"]), open: (id, cx) => this.switchTo(id, cx) });
 
     // No placeholder of its own: the composer draws it, or Claude's suggested next message.
     this.input = TextareaState.new({});
@@ -274,7 +273,7 @@ export default class AcpView extends View {
       return;
     }
     this.busy = true;
-    this.picker = null;
+    this.sessions.close();
     this.syncAsk(null);
     cx.notify();
     cx.spawn(async (cx) => {
@@ -287,40 +286,6 @@ export default class AcpView extends View {
       this.connect(cx);
       cx.notify();
     });
-  }
-
-  togglePicker(cx: Context) {
-    if (!this.link) return; // the tab isn't known yet, nor the machine
-    if (this.picker) { this.picker = null; cx.notify(); return; }
-    this.picker = { state: "loading", list: [] };
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const r: { code: number; stdout?: string; stderr: string } = await this.link.script("sessions.mjs", [this.cwd ?? "", "40"]).catch((e) => ({ code: 1, stderr: String(e) }));
-      if (!this.picker) return;
-      try {
-        if (r.code !== 0) throw new Error((r.stderr || "could not list sessions").trim());
-        this.picker = { state: "ok", list: JSON.parse(r.stdout) as ListedSession[] };
-      } catch (e) {
-        this.picker = { state: "error", error: String((e as Error).message ?? e) };
-      }
-      cx.notify();
-    });
-  }
-
-  // A live Claude terminal of the session's machine that last ran it, or null.
-  // `recorded`: its address there.
-  // Turns taken there and here at once would split the session.
-  terminalOf(session: string | null | undefined, recorded: string | null | undefined) {
-    if (!session || !recorded) return null;
-    recorded = idOn(this.machine(), recorded);
-    const live = terminals().some((t) => t.address === recorded && t.state === "live");
-    const claude = agents().find((a) => a.address === recorded)?.app === "claude-code";
-    return live && claude ? recorded : null;
-  }
-
-  lookUpTerminal(session: string | null | undefined, cx: Context) {
-    this.recorded = null;
-    if (session) cx.spawn(async (cx) => { this.recorded = await recordedTerminal(session, this.machine()); cx.notify(); });
   }
 
   // --- events from the bridge ---------------------------------------------------
@@ -337,7 +302,7 @@ export default class AcpView extends View {
         this.working = msg.working ?? 0;
         this.terminal = idOn(this.machine(), msg.terminal ?? null);
         if (!this.cwd) this.store.set("cwd", (this.cwd = msg.cwd));
-        this.lookUpTerminal(this.transcript.session?.sessionId, cx);
+        this.sessions.lookUpTerminal(this.transcript.session?.sessionId, cx);
         break;
       case "asset":
         this.assets.set(msg.key, msg.error ? { state: "error", error: msg.error } : { state: "ok", path: msg.path, width: msg.width, height: msg.height });
@@ -352,7 +317,7 @@ export default class AcpView extends View {
         break;
       case "session":
         this.transcript.apply(msg);
-        this.lookUpTerminal(msg.sessionId, cx);
+        this.sessions.lookUpTerminal(msg.sessionId, cx);
         this.reapplyConfig();
         break;
       default:
@@ -653,7 +618,7 @@ export default class AcpView extends View {
     // Herdr's types have theme() as strings, gpui-kit's want a Color.
     const t = theme() as Theme;
     const items = this.transcript.items;
-    const clash = this.clash(t);
+    const clash = this.sessions.clash(t);
     this.codes.startFrame();
     const list = rows(items);
     const view = v_flex().id("root").size_full().bg(t.background).text_color(t.foreground).text_size(13.5)
@@ -669,17 +634,17 @@ export default class AcpView extends View {
           if ((e.delta?.y ?? 0) > 0 && this.follow) { this.follow = false; cx.notify(); }
         })
         .px(22).pt(16).pb(10)
-        .children(this.picker ? [this.sessions(t)] : [
+        .children(this.sessions.shown ? [this.sessions.draw(t)] : [
           ...(items.length ? [] : [this.empty(t)]),
           ...list.map((it, i) => this.row(it, gapBefore(list[i - 1], it, (x) => x.kind === "tool" && this.isOpen(x)), t)),
           div().id("end").h(2),
         ]))
-      .when(!this.follow && !this.picker, (el) => el.child(h_flex().justify_center().pb(4)
+      .when(!this.follow && !this.sessions.shown, (el) => el.child(h_flex().justify_center().pb(4)
         .child(h_flex().id("jump").px(10).py(3).rounded(10).bg(t.raised).border_1().border_color(t.border).text_size(12).text_color(t.muted)
           .cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.follow = true; this.scrollToEnd(); cx.notify(); })
           .child("↓ Latest"))))
-      .when(Boolean(this.transcript.plan) && !this.picker, (el) => el.child(this.plan(this.transcript.plan, t)))
+      .when(Boolean(this.transcript.plan) && !this.sessions.shown, (el) => el.child(this.plan(this.transcript.plan, t)))
       .child(this.composer(t));
     this.codes.endFrame(cx);
     return view;
@@ -719,7 +684,7 @@ export default class AcpView extends View {
         setShared("acp-view.prose", PROSE_SIZES[(PROSE_SIZES.indexOf(prose().size) + 1) % PROSE_SIZES.length]);
         cx.notify();
       }, "Text size of the conversation, in every ACP pane"))
-      .child(chip("sessions", this.picker ? "✕ Sessions" : "Sessions", t, (_e, cx) => this.togglePicker(cx), "Resume an earlier session in this folder"))
+      .child(chip("sessions", this.sessions.shown ? "✕ Sessions" : "Sessions", t, (_e, cx) => this.sessions.togglePicker(cx), "Resume an earlier session in this folder"))
       .child(chip("new", "+ New", t, (_e, cx) => this.switchTo(null, cx), "Start a new session in this folder"));
   }
 
@@ -757,32 +722,6 @@ export default class AcpView extends View {
         })));
   }
 
-  // Earlier Claude Code sessions in this folder, newest first.
-  sessions(t: Theme) {
-    const pk = this.picker;
-    const current = this.store.get("session") ?? this.transcript.session?.sessionId;
-    const box = v_flex().id("sessions").w_full().gap(2)
-      .child(div().pb(6).text_size(12).text_color(t.dim).child("Resume a session in this folder"));
-    if (pk.state === "loading") return box.child(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Loading…"));
-    if (pk.state === "error") return box.child(div().text_size(12).text_color(t.blocked).child(pk.error));
-    if (!pk.list.length) return box.child(div().text_size(12).text_color(t.dim).child("No earlier sessions here."));
-    return box.children(pk.list.map((s) => {
-      const mine = s.id === current;
-      const term = this.terminalOf(s.id, s.terminal);
-      return h_flex().id(`ss-${s.id}`).px(10).py(6).gap(10).rounded(6).items_center().text_size(12.5)
-        .when(!mine, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.switchTo(s.id, cx)))
-        .child(div().flex_1().min_w(0).truncate().text_color(mine ? t.accent : t.foreground).child(s.title))
-        .when(Boolean(term), (el) => el.child(div().text_size(12).text_color(t.blocked).child(`open in ${term}`)))
-        .child(div().text_size(12).text_color(t.dim).child(mine ? "this pane" : ago(s.modified)));
-    }));
-  }
-
-  // Shown when this pane's session is also open in a live Claude terminal.
-  clash(t: Theme) {
-    const rec = this.terminalOf(this.transcript.session?.sessionId, this.recorded);
-    if (!rec) return null;
-    return band("clash", `This session is also open in ${rec}: don't take turns in both, the conversation would split.`, t);
-  }
 
   empty(t: Theme) {
     return v_flex().pt(40).gap(6).items_center().text_color(t.dim)
@@ -1303,27 +1242,10 @@ function mermaidColors(t: Theme) {
   return { bg: c(t.surface), fg: c(t.foreground), line: c(t.muted), accent: c(t.accent), muted: c(t.dim), surface: c(t.raised), border: c(t.border) };
 }
 
-// The hc terminal whose `claude` last recorded this session (hooks/session-start.sh), or null.
-async function recordedTerminal(session: string, machine: string | null) {
-  const find = 'cd "$HOME/.local/state/herdr-acp-view/terminals" 2>/dev/null && grep -l -F -- "$1" $(ls -t -- *.json 2>/dev/null) 2>/dev/null | head -n 1';
-  const r = await exec("sh", ["-c", find, "sh", session], { on: machine }).catch((): null => null);
-  const name = r?.stdout.trim();
-  return name ? name.replace(/\.json$/, "") : null;
-}
-
 // The tab of the props as this window names it. Another window that shows the same tab
 // (Herdr on that machine itself, say) made the pane, and has other names for machines.
 function shownTab(tab: string) {
   if (!tab) return null;
   const tabs = panes().filter((x) => x.mod === "acp-view").map((x) => x.tab);
   return tabs.includes(tab) ? tab : tabs.find((x) => bareOf(x) === bareOf(tab)) ?? tab;
-}
-
-function ago(ms: number) {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  if (s < 86400 * 30) return `${Math.round(s / 86400)} d ago`;
-  return new Date(ms).toISOString().slice(0, 10);
 }

@@ -30,9 +30,9 @@ test("a new tab in a space of jarvis: the session is there, in the folder there"
   await hello(w);
   assert.equal(w.view.terminal, "jarvis/t5");
   assert.match(says(byId(w.draw(), "header")), /jarvis:\/code\/app/);
-  w.view.lookUpTerminal("session", w.cx); await settle();
+  w.view.sessions.lookUpTerminal("session", w.cx); await settle();
   assert.equal(w.execs.at(-1)[2].on, "jarvis");
-  w.view.togglePicker(w.cx); await settle();
+  w.view.sessions.togglePicker(w.cx); await settle();
   assert.deepEqual(w.scripts, [["sessions.mjs", ["/code/app", "40"]]]);
 });
 
