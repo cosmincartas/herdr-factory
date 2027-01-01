@@ -217,9 +217,17 @@ export const filterEscalatingDefaultMode = (resolved) => resolved?.effective ?? 
 export const matchDeniedModels = (...args) => fn("matchDeniedModels", args, () => ({ denied: args[0].map((id) => (args[1] ?? []).some((entry) => id.includes(entry))), warnings: [] }));
 export const listSessions = (...args) => fn("listSessions", args, () => []);
 export const getSessionInfo = (...args) => fn("getSessionInfo", args, () => undefined);
-export const getSessionMessages = (...args) => fn("getSessionMessages", args, () => []);
+// With a store, the records it loads are what is read: told apart, and with those records in its place.
+export const getSessionMessages = async (id, options) => (options?.sessionStore
+  ? fn("getSessionMessagesFromStore", [id, await options.sessionStore.load()], () => [])
+  : fn("getSessionMessages", [id], () => []));
+export const listSubagents = (...args) => fn("listSubagents", args, () => []);
 export const getSubagentMessages = (...args) => fn("getSubagentMessages", args, () => []);
 export const deleteSession = (...args) => fn("deleteSession", args, () => undefined);
 export const forkSession = (...args) => fn("forkSession", args, () => ({ sessionId: "forked" }));
-export const importSessionToStore = (...args) => fn("importSessionToStore", args, () => undefined);
+// The answer is the records of the file.
+export const importSessionToStore = async (id, store, options) => {
+  const records = await fn("importSessionToStore", [id, options], () => []);
+  if (records?.length) await store.append({ sessionId: id }, records);
+};
 export const USAGE_LIMIT_ERROR_PREFIXES = [];

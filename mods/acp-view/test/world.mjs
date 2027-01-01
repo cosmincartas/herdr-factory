@@ -23,7 +23,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { cp, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, lstat, writeFile, chmod } from "node:fs/promises";
-import { realpathSync, existsSync } from "node:fs";
+import { realpathSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,8 @@ export const FAKE_ADAPTER = join(HERE, "fake-adapter.js");
 const FAKE_SDK = join(HERE, "fake-sdk.mjs");
 /** The methods of an agent (agent.mjs): both return exactly these. */
 export const AGENT_METHODS = ["start", "clear", "prompt", "stop", "permit", "answer", "setMode", "setConfig", "close"];
+/** The methods only an agent that needs them has. */
+export const OPTIONAL_METHODS = ["ownTurn", "clears", "switching", "workToCome"];
 // What the adapter's package needs besides what the bridge has itself.
 const OF_ADAPTER = ["@agentclientprotocol/sdk", "zod"];
 /** How long any wait takes before it gives up (ms). A bound, never a pause: every wait ends when what it waits for is there. */
@@ -450,6 +452,8 @@ async function check(w, modules, replaced, linked, realAdapter) {
 
 /** Ends what runs and removes the folder: the process group of the bridge is killed and waited for, the sockets are closed, each within LIMIT. */
 async function stop(w) {
+  // On a terminal the bridge has a session of its own under `script` and ignores the hangup, so it is killed by itself.
+  try { for (const pid of readFileSync(`/proc/${w.proc.pid}/task/${w.proc.pid}/children`, "utf8").split(" ").filter(Boolean)) process.kill(-pid, "SIGKILL"); } catch {}
   try { if (w.proc && w.proc.pid) process.kill(-w.proc.pid, "SIGKILL"); } catch {}
   for (const ws of [...w.views.map((v) => v.ws), ...w.strays]) try { ws.terminate(); } catch {}
   for (const p of w.peers) p.destroy();

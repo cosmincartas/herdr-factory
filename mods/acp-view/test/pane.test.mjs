@@ -87,3 +87,10 @@ test("why the pane can't connect is there in full", async () => {
   w.link.refused = true;
   assert.ok(byId(w.draw(), "chip-retry"));
 });
+
+test("a session that started late, with its message behind it, is the one the next start resumes", async () => {
+  const w = await open({ id: "p", cwd: "/code/app", adoptTab: true }, [pane("t1")]);
+  await hello(w, { history: [{ t: "error", text: "Could not start Claude" }] });
+  for (const ev of [{ t: "session", sessionId: "s-1", cwd: "/code/app", agent: {}, modes: null, models: null, configOptions: [] }, { t: "user", text: "first", images: [] }]) w.view.onEvent(ev, w.cx);
+  assert.equal(w.view.store.get("session"), "s-1");
+});

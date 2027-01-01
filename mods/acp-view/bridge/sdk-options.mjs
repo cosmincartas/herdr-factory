@@ -54,12 +54,13 @@ export function thinkingFromEnv(env) {
  * @param {Record<string, string | undefined>} input.env  The process's own: the SDK takes `env` as the whole environment.
  * @param {(input: object, toolUseID?: string) => Promise<object>} input.hook  One callback for every hook.
  */
-export function queryOptions({ cwd, sessionId, mode, allowBypass, claude, env, canUseTool, onElicitation, onUserDialog, hook, abortController, stderr }) {
+export function queryOptions({ cwd, sessionId, resume, mode, allowBypass, claude, env, canUseTool, onElicitation, onUserDialog, hook, abortController, stderr }) {
   const thinking = thinkingFromEnv(env);
   const hooks = [{ hooks: [hook] }];
   return {
     cwd,
-    sessionId,
+    // The one or the other: a new session under this id, or the transcript of an old one.
+    ...(resume ? { resume } : { sessionId }),
     systemPrompt: { type: "preset", preset: "claude_code" },
     tools: { type: "preset", preset: "claude_code" },
     settingSources: ["user", "project", "local"],

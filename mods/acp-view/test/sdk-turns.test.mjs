@@ -2,7 +2,9 @@
 // How each prompt ends, as the adapter ends it (result-end.js, the consumer and cancel of v1/acp-agent.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CANCELLED_CARD, createTurns, EXITED } from "../bridge/sdk-turns.mjs";
+import { CANCELLED_CARD, createTurns, STOP_MS } from "../bridge/sdk-turns.mjs";
+
+const GONE = "Claude Code ended unexpectedly";
 
 const echo = (uuid) => ({ type: "user", isReplay: true, uuid });
 const life = (command_uuid, state) => ({ type: "command_lifecycle", command_uuid, state });
@@ -134,13 +136,13 @@ test("a new run means every earlier idle has come", () => {
   assert.deepEqual(settled(turns.frame(idle)), [["b", "Claude ended the turn without a result."]]);
 });
 
-test("when Claude Code is gone, every prompt ends once", () => {
+test("when Claude Code is gone, every prompt ends once, with what is said about the end", () => {
   const turns = active("a", "b");
-  assert.deepEqual(settled(turns.ended()), [["a", EXITED], ["b", EXITED]]);
-  assert.deepEqual(turns.ended(), []);
+  assert.deepEqual(settled(turns.ended(GONE)), [["a", GONE], ["b", GONE]]);
+  assert.deepEqual(turns.ended(GONE), []);
   const stopped = active("a");
   stopped.stop();
-  assert.deepEqual(settled(stopped.ended()), [["a", "cancelled"]]);
+  assert.deepEqual(settled(stopped.ended(GONE)), [["a", "cancelled"]]);
 });
 
 test("stop without a turn settles nothing", () => {
@@ -202,7 +204,8 @@ test("a turn that ends well with calls that gave no result fails once, at its re
   const turns = active("a");
   turns.add("b");
   const handed = turns.frame(echo("b"), missing);
-  assert.deepEqual([handed[0], settled(handed)], [{ do: "close-turn", uuid: "a" }, [failed]]);
+  assert.deepEqual([handed[0], settled(handed)], [{ do: "close-turn", uuid: "a", failed: true }, [failed]]);
+  assert.deepEqual(active("a").frame(result("a"), missing)[0], { do: "close-turn", uuid: "a", failed: true });
   assert.deepEqual(settled(turns.frame(result("b"), missing)), [["b", "end_turn"]]);
   assert.deepEqual(settled(active("a").frame(result("a", { stop_reason: "max_tokens" }), missing)), [["a", "max_tokens"]]);
   const stopped = active("a");
@@ -302,8 +305,8 @@ test("a request is not new work while the stopped work may still run", () => {
   assert.equal(unended.dropping(), true);
 
   const waiting = createTurns();
-  waiting.frame(marked);
   waiting.add("a");
+  waiting.frame(marked);
   waiting.stop(); // Claude Code has not said that it dropped "a"
   waiting.frame(requesting());
   assert.equal(waiting.dropping(), true);
@@ -373,8 +376,8 @@ test("a request that serves a prompt sent since the stop is not work of Claude C
 
 test("a cancelled message that an earlier window left silent does not hold up a later one", () => {
   const turns = createTurns();
-  turns.frame(marked);
   turns.add("a");
+  turns.frame(marked);
   turns.stop(); // Claude Code drops "a", and says nothing about it
   turns.add("b");
   turns.frame(echo("b"));
@@ -382,4 +385,203 @@ test("a cancelled message that an earlier window left silent does not hold up a 
   turns.frame(result("b"));
   turns.frame(requesting());
   assert.equal(turns.dropping(), false);
+});
+
+// --- held prompts, and the turns Claude starts itself (probe P5, P6, P7) ------------------------------------------
+
+const requiresAction = { type: "system", subtype: "session_state_changed", state: "requires_action" };
+// The result of a turn Claude Code started itself: it names no prompt.
+const ownResult = (more = {}) => result(null, { origin: { kind: "task-notification" }, ...more });
+const sent = (effects) => effects.filter((e) => e.do === "send").map((e) => e.uuid);
+const works = (effects) => effects.filter((e) => e.do === "work").map((e) => e.work);
+const feed = (turns, ...frames) => frames.flatMap((f) => turns.frame(f));
+
+test("a prompt sent during a turn waits for its result, one at a time, and is no turn until it is sent", () => {
+  const turns = createTurns();
+  assert.deepEqual(sent(turns.add("a")), ["a"]);
+  assert.deepEqual(sent(turns.add("b")), []);
+  assert.deepEqual(sent(turns.add("c")), []);
+  assert.deepEqual(sent(feed(turns, running, echo("a"))), []);
+  assert.equal(turns.current(), "a");
+  const first = turns.frame(result("a"));
+  assert.deepEqual([settled(first), sent(first)], [[["a", "end_turn"]], ["b"]]);
+  assert.equal(turns.current(), "b");
+  turns.frame(echo("b"));
+  const second = turns.frame(result("b"));
+  assert.deepEqual([settled(second), sent(second)], [[["b", "end_turn"]], ["c"]]);
+  assert.deepEqual(settled(feed(turns, echo("c"), result("c"))), [["c", "end_turn"]]);
+});
+
+test("a result that names nothing is never a held prompt's", () => {
+  const turns = createTurns();
+  turns.add("a");
+  turns.add("b");
+  const out = turns.frame(result(null));
+  assert.deepEqual([settled(out), sent(out)], [[["a", "end_turn"]], ["b"]]);
+});
+
+test("the next held prompt goes out however the turn before it ends", () => {
+  for (const over of [result("a", { is_error: true, result: "API Error: 500" }), idle, life("a", "cancelled")]) {
+    const turns = createTurns();
+    turns.add("a");
+    turns.add("b");
+    if (over.type !== "command_lifecycle") turns.frame(echo("a"));
+    assert.deepEqual(sent(turns.frame(over)), ["b"], JSON.stringify(over));
+  }
+});
+
+test("stop cancels a held prompt, which Claude Code never saw", () => {
+  const turns = active("a");
+  turns.add("b");
+  assert.deepEqual(settled(turns.stop()), [["b", "cancelled"]]);
+  // Nothing of it is left to interrupt or to send.
+  assert.deepEqual(turns.frame(life("b", "started")), []);
+  const end = turns.frame(result("a"));
+  assert.deepEqual([settled(end), sent(end)], [[["a", "cancelled"]], []]);
+});
+
+test("a stopped turn that still waits for its result holds nothing back", () => {
+  const turns = active("a");
+  turns.stop();
+  assert.deepEqual(sent(turns.add("b")), ["b"]);
+});
+
+test("after a background command, Claude's own turn: idle, running, init, result, idle", () => {
+  const turns = createTurns();
+  turns.add("a");
+  assert.deepEqual(works(feed(turns, running, echo("a"))), []);
+  assert.deepEqual(works(turns.frame(result("a"))), ["background"]); // the idle trails the result
+  assert.deepEqual(works(turns.frame(idle)), ["none"]);
+  assert.deepEqual(works(turns.frame(running)), ["turn"]);
+  assert.deepEqual(works(turns.frame(init())), []);
+  assert.deepEqual(works(turns.frame(ownResult())), ["background"]);
+  assert.deepEqual(works(turns.frame(idle)), ["none"]);
+});
+
+test("a background agent holds the state: no turn until init, and a prompt goes at once", () => {
+  const turns = createTurns();
+  turns.add("a");
+  feed(turns, running, echo("a"));
+  assert.deepEqual(works(turns.frame(result("a"))), ["background"]);
+  assert.deepEqual(turns.frame({ ...init(), parent_tool_use_id: "t1" }), []);
+  assert.deepEqual(sent(turns.add("b")), ["b"]);
+  assert.deepEqual(works(feed(turns, echo("b"), result("b"))), ["none", "background"]);
+  assert.deepEqual(works(turns.frame(init())), ["turn"]);
+  assert.deepEqual(works(turns.frame(ownResult())), ["background"]);
+  assert.deepEqual(works(turns.frame(idle)), ["none"]);
+});
+
+test("a prompt sent during Claude's own turn goes out at its result", () => {
+  const turns = createTurns();
+  turns.frame(running);
+  assert.deepEqual(turns.add("b"), []);
+  assert.equal(turns.current(), null); // the calls of Claude's own turn are no prompt's
+  const out = turns.frame(ownResult());
+  assert.deepEqual([settled(out), sent(out), works(out)], [[], ["b"], ["none"]]);
+  assert.deepEqual(settled(feed(turns, idle, echo("b"), result("b"))), [["b", "end_turn"]]);
+});
+
+test("a follow-up that starts right after a prompt's result, with no state change, is a turn", () => {
+  const turns = createTurns();
+  turns.add("a");
+  feed(turns, running, echo("a"), result("a"));
+  assert.deepEqual(works(turns.frame(init())), ["turn"]);
+});
+
+test("the start of a prompt's own turn is no turn of Claude's own", () => {
+  const turns = createTurns();
+  turns.add("a");
+  assert.deepEqual(works(feed(turns, running, init(), echo("a"))), []);
+});
+
+test("running again after a wait for an answer is no new turn", () => {
+  const turns = createTurns();
+  turns.add("a");
+  feed(turns, running, echo("a"), result("a"));
+  // A background agent asks the person.
+  assert.deepEqual(works(feed(turns, requiresAction, running)), []);
+  assert.deepEqual(sent(turns.add("b")), ["b"]);
+});
+
+test("Claude's own turn never stays: an idle, a result and the process's end each end it", () => {
+  const owed = active("a");
+  owed.frame(result("a")); // its idle is still to come
+  assert.deepEqual(works(owed.frame(init())), ["turn"]);
+  assert.deepEqual(works(owed.frame(idle)), ["none"]);
+
+  const died = createTurns();
+  died.frame(running);
+  died.add("b");
+  const out = died.ended(GONE);
+  assert.deepEqual([settled(out), works(out)], [[["b", GONE]], ["none"]]);
+});
+
+test("a turn of Claude's own that ends with the process says so, once; not after a Stop", () => {
+  const own = createTurns();
+  own.frame(running);
+  assert.deepEqual(own.ended(GONE), [{ do: "work", work: "none", error: GONE }]);
+
+  const stopped = createTurns();
+  stopped.frame(running);
+  stopped.stop();
+  assert.deepEqual(stopped.ended(GONE).filter((e) => e.do === "work"), [{ do: "work", work: "none" }]);
+
+  // A background agent holds Claude Code, no turn runs: nothing to report.
+  const held = active("a");
+  held.frame(running);
+  held.frame(result("a")); // no idle after it: the state stays running
+  assert.deepEqual(held.ended(GONE).filter((e) => e.error !== undefined), []);
+});
+
+test("a stopped turn of Claude's own that gives neither a result nor idle does not hold a later message for ever", () => {
+  const turns = createTurns();
+  turns.frame(running);
+  const stop = turns.stop();
+  const arm = stop.find((e) => e.do === "arm");
+  assert.equal(arm?.ms, STOP_MS);
+  assert.deepEqual(turns.add("b"), []); // it may still run
+  const out = turns.overdue(arm.uuid);
+  assert.deepEqual(sent(out), ["b"]);
+  assert.deepEqual(out.filter((e) => e.do === "close-cards"), [{ do: "close-cards", text: CANCELLED_CARD }]);
+  assert.deepEqual(turns.overdue(arm.uuid), []);
+  turns.frame(echo("b"));
+  assert.deepEqual(settled(turns.frame(result("b"))), [["b", "end_turn"]]);
+
+  // With a result or an idle in time, the timer is taken back.
+  for (const over of [ownResult({ subtype: "error_during_execution", is_error: true, errors: ["aborted"] }), idle]) {
+    const ended = createTurns();
+    ended.frame(running);
+    const { uuid } = ended.stop().find((e) => e.do === "arm");
+    assert.deepEqual(ended.frame(over).filter((e) => e.do === "disarm"), [{ do: "disarm", uuid }]);
+    assert.deepEqual(ended.overdue(uuid), []);
+  }
+});
+
+test("an API error ends its turn with the plain text of its cause", () => {
+  const synthetic = { type: "assistant", message: { model: "<synthetic>", content: [] }, error: "billing_error", is_api_error_message: true };
+  const turns = active("a");
+  turns.frame(synthetic);
+  assert.deepEqual(settled(turns.frame(result("a", { is_error: true, result: "Credit balance is too low", api_error_status: 400 }))),
+    [["a", "The account has no credit left (Credit balance is too low). Add credit or log in with another account (/login in a terminal), then send your message again."]]);
+  // The word is of that result only.
+  turns.add("b");
+  turns.frame(echo("b"));
+  assert.deepEqual(settled(turns.frame(result("b", { is_error: true, result: "local" }))), [["b", "local"]]);
+
+  const own = createTurns();
+  own.frame(running);
+  own.frame(synthetic);
+  assert.match(own.frame(ownResult({ is_error: true, result: "Credit balance is too low" })).find((e) => e.error)?.error ?? "", /^The account has no credit left/);
+});
+
+test("a failure of Claude's own turn is said with its end, but not after a Stop", () => {
+  const failed = { is_error: true, result: "API Error: 500" };
+  const turns = createTurns();
+  turns.frame(running);
+  assert.deepEqual(turns.frame(ownResult(failed)), [{ do: "work", work: "background", error: "API Error: 500" }]);
+
+  const stopped = createTurns();
+  stopped.frame(running);
+  stopped.stop();
+  assert.deepEqual(stopped.frame(ownResult({ subtype: "error_during_execution", is_error: true, errors: ["aborted"] })).filter((e) => e.do !== "disarm"), [{ do: "work", work: "background" }]);
 });

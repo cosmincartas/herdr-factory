@@ -47,6 +47,13 @@ test("thinking from the environment", () => {
   assert.equal(thinkingFromEnv({ MAX_THINKING_TOKENS: "-1" }), undefined);
 });
 
+test("a session to resume is named as that, and has no new id", () => {
+  assert.equal(queryOptions({ env: {}, sessionId: "s" }).sessionId, "s");
+  const resumed = queryOptions({ env: {}, resume: "old" });
+  assert.equal(resumed.resume, "old");
+  assert.equal("sessionId" in resumed, false);
+});
+
 test("Claude Code runs like in the terminal", () => {
   const options = queryOptions({ cwd: "/w", sessionId: "s", mode: "auto", allowBypass: true, claude: "/usr/bin/claude", env: { HC_TERMINAL_ID: "t1" }, hook: () => {} });
   assert.deepEqual(options.settingSources, ["user", "project", "local"]);

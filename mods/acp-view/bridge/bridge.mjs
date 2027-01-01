@@ -84,29 +84,51 @@ const term = HC_ID && process.stdin.isTTY && process.stdout.isTTY
   : null;
 // Messages typed in while a turn runs (hc notes, reports): sent as the next turn.
 const queue = [];
+// What the agent does beyond the messages sent to it (its work event; see agent.mjs).
+let own = "none";
+// A view's message that waits for a start that is tried again counts too, so that the pane has its Stop.
+const busy = () => working + (own === "none" ? 0 : 1) + (!sessionId && startAgain && queue.some((m) => m.pane) ? 1 : 0);
+// Typed text waits for a turn, not for what only runs in the background.
+const inTurn = () => working > 0 || own === "turn" || !!agent.workToCome?.();
+// A failure hc has yet to say: what still runs may only be Claude Code about to say that it is idle.
+let unsaid = null;
 
 // Waiting on the person: a permission prompt or a question (form elicitation).
 const asking = () => permissions.size + questions.size;
 
 function typed(text) {
-  if (!sessionId || working || asking()) {
-    queue.push(text);
+  // It waits for the session, as all typed text does.
+  if (!sessionId && startAgain) startSession();
+  // Nothing overtakes what waits, whatever it waits for.
+  if (!sessionId || inTurn() || asking() || queue.length || (isClear(text) && (busy() || saving))) {
+    queue.push({ text });
     term?.show({ t: "queued", count: queue.length });
     return;
   }
   prompt({ text });
 }
 
-// The next turn from the queue, if it's time for one.
+// What can go from the queue now. Typed text waits for the end of a turn and goes joined. A view's message is there only
+// because there was no session to show it in, and goes as soon as there is one.
 function drain() {
-  if (!sessionId || working || asking() || !queue.length) return false;
-  // A queued /clear runs on its own; the messages after it go to the new session.
-  const at = queue.findIndex(isClear);
-  prompt({ text: queue.splice(0, at < 0 ? queue.length : Math.max(at, 1)).join("\n\n") });
-  return true;
+  let went = false;
+  while (sessionId && !clearing && queue.length) {
+    const first = queue[0];
+    if (!first.pane && (inTurn() || asking())) break;
+    if (!first.pane && isClear(first.text) && (busy() || saving)) break; // refused now, it would be lost
+    // A queued /clear runs on its own, and the messages after it go to the new session; so does a command of Claude
+    // Code's that the agent says must be a turn of its own.
+    const at = first.pane ? 1 : queue.findIndex((m) => m.pane || isClear(m.text) || !!agent.ownTurn?.(m.text));
+    const batch = queue.splice(0, at < 0 ? queue.length : Math.max(at, 1));
+    prompt(batch.length > 1 ? { text: batch.map((m) => m.text).join("\n\n") } : batch[0], { queued: true });
+    went = true;
+    // Its pictures are being saved, so its turn does not count yet: typed text behind it would overtake it.
+    if (first.images?.length && queue.length && !queue[0].pane) break;
+  }
+  return went;
 }
 
-// The 7501 word for where the session is now.
+// hc's word for where the session is now.
 function report() {
   if (!term) return;
   if (permissions.size) {
@@ -117,7 +139,16 @@ function report() {
     const title = [...questions.values()].at(-1);
     return term.status("blocked", { kind: "question", msg: title ?? "Claude has a question" });
   }
-  term.status(working ? "working" : "idle");
+  if (busy()) return term.status("working");
+  // A work event is still to come: where it ends is not known yet, and that event's turn here says it.
+  if (agent.workToCome?.()) return;
+  term.status(unsaid ? "error" : "idle", unsaid ? { msg: unsaid } : undefined);
+  unsaid = null;
+}
+
+// Something ended: what can go from the queue goes, else hc gets its word.
+function settle() {
+  if (!drain()) report();
 }
 
 // Live hc terminals this one started (Claude's subagents).
@@ -142,7 +173,7 @@ function liveChildren() {
 // --- the agent (see agent.mjs) ---------------------------------------------------------
 
 // Only the chosen agent is loaded: with the setting off, nothing of the SDK agent runs.
-const choice = chooseAgent({ resume: args.resume });
+const choice = chooseAgent();
 log("agent:", choice.kind, "(" + choice.why + ")");
 const load = () => import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");
 // The SDK agent's packages are held from before they are loaded (see packages-hold.mjs).
@@ -159,7 +190,7 @@ const questions = new Map();
  * @param {string} [from]  The session of an update.
  */
 function fromAgent(ev, from) {
-  onAgent(ev, from).catch((e) => log("handler failed", e));
+  return onAgent(ev, from).catch((e) => log("handler failed", e));
 }
 
 /**
@@ -191,7 +222,7 @@ async function onAgent(ev, from) {
       await p?.shown;
       if (permissions.delete(ev.id)) {
         emit(ev);
-        report();
+        settle();
       }
       return;
     }
@@ -203,28 +234,49 @@ async function onAgent(ev, from) {
     case "question_done":
       if (questions.delete(ev.id)) {
         emit(ev);
-        report();
+        settle();
       }
       return;
     case "session": {
       const old = sessionId;
+      const { error } = ev; // (the SDK agent, at the end of clear()) not part of the message to the views
+      delete ev.error;
       sessionId = ev.sessionId;
       mode = ev.modes?.currentModeId ?? null;
-      if (!clearing) {
-        emit(ev);
-        // Until now hc counts it as working (it never reported): sends wait for this.
-        report();
-        drain();
+      if (clearing) {
+        replaceSession(old, ev);
+        if (error) {
+          unsaid = error;
+          emit({ t: "error", text: error }); // behind "cleared", so that it is in the new history
+        }
+        endClear(old);
         return;
       }
-      closed.add(old);
-      history.length = 0;
-      lastUsage = null;
-      // Kept as the first event, so a view that connects later knows of it too.
-      emit({ t: "cleared" });
-      emit(ev);
-      term?.title("Claude ACP");
-      endClear(old);
+      // Without a clear(), another session is a new conversation that the agent's Claude started by itself.
+      if (old && old !== sessionId) {
+        renewals++;
+        replaceSession(old, ev);
+        emit({ t: "working", working: busy() });
+      } else emit(ev);
+      // Until now hc counts it as working (it never reported): sends wait for this. A view's message that waited for
+      // the session goes now, with no idle before it.
+      if (queue.some((m) => m.pane)) settle();
+      else {
+        report();
+        drain();
+      }
+      return;
+    }
+    case "work": {
+      const was = own;
+      own = ev.work;
+      if (ev.error) {
+        unsaid = ev.error;
+        emit({ t: "error", text: ev.error });
+      } else if (own === "turn") unsaid = null;
+      if (was !== own || ev.error) emit({ t: "working", working: busy() });
+      // Also after one that changes nothing: it can be the last that was to come.
+      if (sessionId) settle();
       return;
     }
     case "status":
@@ -236,6 +288,17 @@ async function onAgent(ev, from) {
       setTimeout(() => shutdown(0), 1500);
       return;
   }
+}
+
+// The conversation the views have gives way to the one of `ev`.
+function replaceSession(old, ev) {
+  closed.add(old);
+  history.length = 0;
+  lastUsage = null;
+  // Kept as the first event, so a view that connects later knows of it too.
+  emit({ t: "cleared" });
+  emit(ev);
+  term?.title("Claude ACP");
 }
 
 // --- transforming agent payloads for the view ------------------------------------
@@ -311,7 +374,13 @@ let clearing = null; // while a /clear is under way: a promise that endClear set
 let clearEnded = null; // settles it
 const early = []; // the new session's updates from before the switch to it
 const closed = new Set(); // sessions left by /clear: late updates are dropped
-const isClear = (text) => !ownClear && /^\/clear\s*$/.test(text ?? "");
+let renewals = 0; // sessions that took over without a /clear of the bridge's
+// /clear, and what the agent says is another name for it.
+const isClear = (text) => (!ownClear && /^\/clear\s*$/.test(text ?? "")) || !!agent.clears?.(text ?? "");
+
+let starting = null; // the start under way
+let startAgain = false; // the last start failed, and the agent says that it can start again
+let saving = 0; // messages whose pictures are being saved, their row not shown yet: no /clear starts meanwhile
 
 // The session message of the agent is where it begins (see onAgent).
 async function start() {
@@ -319,20 +388,41 @@ async function start() {
   await agent.start({ resume: args.resume });
 }
 
+function startSession() {
+  starting ??= start()
+    .catch((e) => {
+      log("start failed", e);
+      startAgain = !!e.again;
+      if (!startAgain) return emit({ t: "error", text: `Could not start Claude: ${e.message}` });
+      const waited = busy();
+      unsent();
+      if (waited) emit({ t: "working", working: busy() });
+      const text = `Could not start Claude: ${e.message.replace(/\.$/, "")}. Send a message to try again.`;
+      emit({ t: "error", text });
+      term?.status("error", { msg: text });
+    })
+    .finally(() => (starting = null));
+  return starting;
+}
+
 // /clear: a new session in the same agent, in place of the current one.
 // The bridge stays, and with it the hc address and the sub-agents. The old
 // session's transcript is kept, so the pane's Sessions list can resume it.
 // The switch to the new session is the agent's session message (see onAgent).
-async function clear() {
+async function clear(text) {
   const old = sessionId;
+  unsaid = null; // of what was before it
   working++;
-  emit({ t: "working", working });
+  emit({ t: "working", working: busy() });
   report();
   try {
-    await agent.clear({ mode: () => mode });
+    await agent.clear({ mode: () => mode, text });
   } catch (e) {
     log("/clear failed", e.message);
-    emit({ t: "error", text: `Could not clear the session: ${e.message}` });
+    if (e.again) unsent();
+    const said = `Could not clear the session: ${e.message}`;
+    emit({ t: "error", text: said });
+    if (e.failed) unsaid = said; // hc's error too
     endClear(old);
   }
 }
@@ -346,8 +436,8 @@ function endClear(old) {
     // After a failed /clear these are from a session that isn't used.
     for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
     working--;
-    emit({ t: "working", working });
-    if (!drain()) report();
+    emit({ t: "working", working: busy() });
+    settle();
   } finally {
     // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
     // Also after a throw, or it would wait for good.
@@ -355,59 +445,93 @@ function endClear(old) {
   }
 }
 
-async function prompt(msg) {
+const BUSY = "Claude is working. Stop the turn (or let it finish), then /clear.";
+const NOT_STARTED = "Claude has not started, so there is nothing to clear. Send a message to start it.";
+
+async function prompt(msg, { queued = false } = {}) {
+  // Asked anew after a wait, which can bring another session's commands.
+  const clears = () => isClear(msg.text) && !msg.images?.length;
+  // A view's message that can't be shown yet: a start is to be tried again, or the agent is on its way to a new
+  // conversation and would take the message there. It waits in the queue, in its place, and behind one that does.
+  // What the queue gives goes on: it would else go back behind the next.
+  if (msg.pane && !queued && (agent.switching?.() || (!sessionId && startAgain) || queue.some((m) => m.pane))) {
+    if (clears()) return void emit({ t: "notice", text: sessionId ? BUSY : NOT_STARTED });
+    queue.push(msg);
+    if (!sessionId) {
+      startSession();
+      emit({ t: "working", working: busy() });
+      report();
+    }
+    return;
+  }
   if (clearing) await clearing;
   if (!sessionId) return;
-  if (isClear(msg.text) && !msg.images?.length) {
-    if (working || asking()) {
-      emit({ t: "notice", text: "Claude is working. Stop the turn (or let it finish), then /clear." });
-      return;
-    }
+  if (clears()) {
+    if (busy() || asking() || saving) return void emit({ t: "notice", text: BUSY });
     clearing = new Promise((resolve) => (clearEnded = resolve));
-    return clear();
+    return clear(msg.text);
   }
   /** @type {import("./agent.mjs").PromptBlock[]} */
   const blocks = [];
   const shown = [];
-  for (const p of msg.images ?? []) {
-    try {
-      const data = typeof p === "string" ? await readFile(p) : Buffer.from(p.data, "base64"); // from relay.mjs: the file is on its machine
-      const a = await assets.save(data, p.name ?? p);
-      const mimeType = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[a.path.split(".").pop()];
-      if (!mimeType) throw new Error("only PNG, JPEG, GIF and WebP can be sent");
-      blocks.push({ type: "image", mimeType, data: data.toString("base64") });
-      shown.push(a);
-    } catch (e) {
-      emit({ t: "notice", text: `Could not attach ${p.name ?? p}: ${e.message}` });
+  saving++;
+  try {
+    for (const p of msg.images ?? []) {
+      try {
+        const data = typeof p === "string" ? await readFile(p) : Buffer.from(p.data, "base64"); // from relay.mjs: the file is on its machine
+        const a = await assets.save(data, p.name ?? p);
+        const mimeType = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[a.path.split(".").pop()];
+        if (!mimeType) throw new Error("only PNG, JPEG, GIF and WebP can be sent");
+        blocks.push({ type: "image", mimeType, data: data.toString("base64") });
+        shown.push(a);
+      } catch (e) {
+        emit({ t: "notice", text: `Could not attach ${p.name ?? p}: ${e.message}` });
+      }
     }
+  } finally {
+    saving--;
   }
   if (msg.text) blocks.push({ type: "text", text: msg.text });
-  if (!blocks.length) return;
+  if (!blocks.length) return void settle(); // nothing to send, and what waited for it goes on
   emit({ t: "user", text: msg.text ?? "", images: shown });
+  unsaid = null;
   working++;
-  emit({ t: "working", working });
+  emit({ t: "working", working: busy() });
   report();
   const started = Date.now();
+  const at = renewals;
   let failed = null;
   try {
-    const r = await agent.prompt(blocks);
-    emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
+    // A Stop came while it waited in the queue: shown, not sent.
+    const r = msg.stopped ? { stopReason: "cancelled" } : await agent.prompt(blocks);
+    // A turn that ran to its end and failed all the same, which the views show already.
+    if (r?.failed) failed = r.failed;
+    // Of a turn that started a new conversation the views have nothing left to end.
+    if (renewals === at) emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
   } catch (e) {
     failed = e.message;
-    emit({ t: "error", text: e.message });
+    if (e.again) unsent(); // before the text: what waited is shown above it
+    // One Error for several messages is shown once.
+    if (!(e.once && e.shown)) emit({ t: "error", text: e.message });
+    e.shown = true;
   } finally {
     working--;
-    emit({ t: "working", working });
+    emit({ t: "working", working: busy() });
+    if (failed && !working) unsaid = failed;
     // Messages that came in during the turn go next, without an idle in between.
-    if (!drain()) {
-      if (failed && !working && term) term.status("error", { msg: failed });
-      else report();
-    }
+    settle();
   }
+}
+
+// What waited for a Claude Code that could not be started fails with that one try: shown, not sent.
+function unsent() {
+  for (const m of queue.splice(0)) emit({ t: "user", text: m.text ?? "", images: [] });
 }
 
 // Stops the turn and turns down open permission prompts and questions (Stop, Esc, Ctrl+C).
 function cancel() {
+  // What a view sent and still waits in the queue is not sent; typed text stays.
+  for (const m of queue) if (m.pane) m.stopped = true;
   if (sessionId) agent.stop();
   for (const key of permissions.keys()) {
     agent.permit(key, null);
@@ -419,14 +543,14 @@ function cancel() {
     questions.delete(key);
     emit({ t: "question_done", id: key, action: "cancel" });
   }
-  report();
+  settle(); // typed text may have waited for a request that no turn's end follows
 }
 
 async function onClientMessage(ws, msg) {
   // Meant for the session the person will be in.
   if (clearing && (msg.t === "mode" || msg.t === "config")) await clearing;
   switch (msg.t) {
-    case "prompt": return prompt(msg);
+    case "prompt": return prompt({ text: msg.text, images: msg.images, pane: true });
     case "cancel": return cancel();
     case "permit": {
       const key = String(msg.id);
@@ -434,7 +558,7 @@ async function onClientMessage(ws, msg) {
       permissions.delete(key);
       agent.permit(key, msg.optionId);
       emit({ t: "permit_done", id: key, optionId: msg.optionId ?? null });
-      report();
+      settle();
       return;
     }
     // An answer to a question: accept with the form's content, decline (Skip) or cancel.
@@ -446,7 +570,7 @@ async function onClientMessage(ws, msg) {
       const content = action === "accept" && msg.content && typeof msg.content === "object" ? msg.content : undefined;
       agent.answer(key, action, content);
       emit({ t: "question_done", id: key, action, ...(content ? { content } : {}) });
-      report();
+      settle();
       return;
     }
     case "mode":
@@ -495,12 +619,14 @@ const armIdle = () => {
   if (clients.size === 0) idleTimer = setTimeout(async () => {
     // Never walk away from a running turn, an unanswered permission prompt,
     // or subagents (hc ends a terminal's children with it).
-    if (working || asking() || queue.length || (await liveChildren())) return armIdle();
+    if (busy() || asking() || queue.length || (await liveChildren())) return armIdle();
     if (clients.size) return;
     log("no view for", IDLE_MS, "ms; exiting");
     shutdown(0);
   }, IDLE_MS);
 };
+
+const hello = () => JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working: busy(), terminal: term ? HC_ID : null });
 
 wss.on("connection", (ws, req) => {
   const url = new URL(req.url ?? "/", "http://x");
@@ -518,7 +644,7 @@ wss.on("connection", (ws, req) => {
   clients.add(ws);
   log("view connected", ws.view ?? "(no id)", "views:", clients.size);
   armIdle();
-  ws.send(JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working, terminal: term ? HC_ID : null }));
+  ws.send(hello());
   ws.on("message", (data) => {
     let msg;
     try { msg = JSON.parse(String(data)); } catch { return; }
@@ -534,7 +660,7 @@ wss.on("connection", (ws, req) => {
       // timer, which waits for it (a pane hidden or closed mid-turn).
       closeTimer = setTimeout(async () => {
         if (clients.size) return;
-        if (working || asking() || queue.length) { log("view gone mid-turn; waiting for it"); return armIdle(); }
+        if (busy() || asking() || queue.length) { log("view gone mid-turn; waiting for it"); return armIdle(); }
         // App quit or a reload also closes the view: keep subagents alive.
         const kids = await liveChildren();
         if (kids) { log("view gone with", kids, "live subagents; waiting for them"); return armIdle(); }
@@ -557,7 +683,7 @@ wss.on("listening", async () => {
     term.print(`Claude over ACP, as hc terminal ${HC_ID}, in ${CWD}.\nThe rich view is the acp-view pane. Text typed or sent here (hc send ${HC_ID}) is a prompt; Esc stops a turn.`);
   }
   armIdle();
-  start().catch((e) => { log("start failed", e); emit({ t: "error", text: `Could not start Claude: ${e.message}` }); });
+  startSession();
 });
 
 let stopping = false;

@@ -2,9 +2,13 @@
 // cards are out and the task list. Mode, model and command changes are not here. The rules are those of the Claude
 // ACP adapter (Apache-2.0, Zed Industries).
 
-import { finalChange, planEntries, textContent, toolCard, toolResult } from "./sdk-tools.mjs";
+import { isApiError } from "./sdk-failures.mjs";
+import { finalChange, isAgentTool, planEntries, textContent, toolCard, toolResult } from "./sdk-tools.mjs";
 
 /** @typedef {import("./agent.mjs").AgentSessionUpdate} Update */
+
+/** The turn of a subagent's calls: no turn's end counts or closes them, their subagent's does. */
+export const SUBAGENT = Symbol("subagent");
 
 // The window Claude Code assumes for a model it does not know, until a result says the model's own.
 const DEFAULT_WINDOW = 1_000_000;
@@ -12,6 +16,7 @@ const DEFAULT_WINDOW = 1_000_000;
 const NARRATION_MS = 250;
 const NOT_RUN = "Claude stopped this tool call before it ran.";
 const NO_RESULT = "Claude ended the turn without returning a result for this tool.";
+const NOT_COMPACTED = "Compaction failed: the turn ended before it finished.";
 const RETRACTED = "Claude Code replaced the response that made this tool call, and stopped the call. If it had started, some of its effects may have happened.";
 
 const isToolUse = (block) => block.type === "tool_use" || block.type === "server_tool_use" || block.type === "mcp_tool_use";
@@ -127,8 +132,12 @@ function parsed(value, fits) {
 export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   // Every tool call of the session by id: { name, input, shown, open, ran, pinned, turn, over }. `turn`: the one that
   // opened it. `open`: its card waits for a result. `over`: "closed", ended for good without one, or "dropped", made by
-  // stopped work and never shown.
-  let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation;
+  // stopped work and never shown. `parent`: the call of the subagent that made it. A subagent's own call can have
+  // `background`: launched, its end comes as a notification of its task; `reported`: that end came.
+  // `compaction`: the card of the turn's last compaction, { id, open }.
+  let compaction, compactError;
+  const agents = new Map(); // a subagent's id -> the id of the call that launched it
+  let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation, retrying;
   const made = new Map(); // uuid of an assistant message -> the ids of its calls, for when Claude Code takes it back
   const windows = new Map(); // model -> the window its results reported
 
@@ -145,12 +154,16 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     expecting = false;
     noticed = new Set();
     made.clear();
+    agents.clear();
+    compaction = compactError = undefined;
     turnOver();
   }
   function turnOver() {
     delivered = false;
+    compactError = undefined;
     notices = [];
     explanation = undefined;
+    retrying = false;
   }
   reset();
 
@@ -261,30 +274,75 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     for (const block of blocks) {
       const id = block.tool_use_id;
       const call = calls.get(id);
-      if (!call || call.over) continue;
+      if (!call || call.over || call.reported) continue;
       call.open = false;
       const status = block.is_error ? "failed" : "completed";
       // A permission made a card for a tool that is the plan.
       if (isPlanTool(call.name)) {
         if (call.shown) out.push({ sessionUpdate: "tool_call_update", toolCallId: id, status, rawOutput: block.content });
-        if (isTaskTool(call.name) && !block.is_error && applyTask(call, [structured, block.content])) out.push(plan());
-      } else if (call.shown) out.push({ sessionUpdate: "tool_call_update", toolCallId: id, ...toolResult(call.name, call.input, block, structured) });
+        // A subagent's tasks are not the plan.
+        if (isTaskTool(call.name) && !block.is_error && call.turn !== SUBAGENT && applyTask(call, [structured, block.content])) out.push(plan());
+      } else if (call.shown) {
+        // The result of a subagent in the background says that it was launched, not that it ended.
+        call.background = isAgentTool(call.name) && !block.is_error && (call.background || structured?.isAsync === true);
+        out.push({ sessionUpdate: "tool_call_update", toolCallId: id, ...toolResult(call.name, call.input, block, structured), ...(call.background ? { status: "in_progress" } : {}) });
+        if (!call.background) out.push(...closeChildren(id, NO_RESULT));
+      }
       // A late hook needs the name only.
       call.input = undefined;
     }
     return out;
   }
 
+  // The calls of a subagent that still wait end with its card: nothing more comes for them.
+  const closeChildren = (parent, text) => [...calls]
+    .filter(([, call]) => call.parent === parent && call.open)
+    .flatMap(([id, call]) => close(id, call, call.ran ? text : NOT_RUN));
+
   function close(id, call, text) {
-    call.open = false;
+    call.open = call.background = false;
     call.over = "closed";
-    return { sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", content: [textContent(text)] };
+    return [{ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", content: [textContent(text)] }, ...closeChildren(id, text)];
+  }
+
+  /** The end of a subagent, as its task tells it: the card of a background one ends here, with the report. */
+  function taskEnded(msg) {
+    const id = msg.tool_use_id;
+    const call = calls.get(id);
+    // A foreground one's own result follows.
+    if (!call?.shown || call.over || !isAgentTool(call.name) || (call.open && !call.background)) return [];
+    call.open = call.background = false;
+    call.reported = true;
+    const report = msg.summary_is_report && msg.summary ? { content: [textContent(msg.summary)] } : {};
+    return [{ sessionUpdate: "tool_call_update", toolCallId: id, status: msg.status === "completed" ? "completed" : "failed", ...report }, ...closeChildren(id, NO_RESULT)];
+  }
+
+  function startCompaction(msg) {
+    // It says so again while it runs.
+    if (compaction?.open) return [];
+    compaction = { id: "compact-" + msg.uuid, open: true };
+    delivered = true;
+    return [{ sessionUpdate: "tool_call", toolCallId: compaction.id, title: "Compact conversation", kind: "think", status: "in_progress" }];
+  }
+
+  // A compaction can tell its end alone, and then again with its boundary.
+  function endCompaction(msg, status, text) {
+    const content = text ? { content: [textContent(text)] } : {};
+    if (!compaction) {
+      compaction = { id: "compact-" + msg.uuid, open: false };
+      delivered = true;
+      return [{ sessionUpdate: "tool_call", toolCallId: compaction.id, title: "Compact conversation", kind: "think", status, ...content }];
+    }
+    if (!compaction.open) return [];
+    compaction.open = false;
+    return [{ sessionUpdate: "tool_call_update", toolCallId: compaction.id, status, ...content }];
   }
 
   /** Ends every card that has no result, so none stays running. */
   function closeOpen(text) {
-    const out = [];
-    for (const [id, call] of calls) if (call.open) out.push(close(id, call, call.ran ? text : NOT_RUN));
+    const out = compaction?.open ? endCompaction(undefined, "failed", text) : [];
+    // A subagent comes before its calls, and closes them with itself.
+    for (const [id, call] of calls) if (call.open || call.background) out.push(...close(id, call, call.ran ? text : NOT_RUN));
     streamed = [];
     turnOver();
     return out;
@@ -304,13 +362,21 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   /** The ids of the calls of a turn that Claude Code ran and has given no result for. */
   const unfinished = (turn) => owed(turn).filter(([, call]) => call.ran).map(([id]) => id);
 
-  /** Ends the cards of a turn that has ended: none of them gets a result now. */
-  const closeTurn = (turn) => owed(turn).map(([id, call]) => close(id, call, call.ran ? NO_RESULT : NOT_RUN));
+  /**
+   * Ends the cards of a turn that has ended: none of them gets a result now. `failed`: the turn ended badly, and the
+   * cards that only ask end with it.
+   */
+  const closeTurn = (turn, failed = false) => [
+    ...(compaction?.open ? endCompaction(undefined, "failed", NOT_COMPACTED) : []),
+    ...[...calls]
+      .filter(([id, call]) => call.open && call.turn === turn && (failed || !isPermissionOnly(id, call.name)))
+      .flatMap(([id, call]) => close(id, call, call.ran ? NO_RESULT : NOT_RUN)),
+  ];
 
   /** Ends the cards of the calls that were streamed and never made: no later message completes them. */
   const closeAbandoned = () => [...calls]
     .filter(([id, call]) => call.open && !call.ran && typeof call.turn !== "symbol" && !isPermissionOnly(id, call.name))
-    .map(([id, call]) => close(id, call, NOT_RUN));
+    .flatMap(([id, call]) => close(id, call, NOT_RUN));
 
   /** A message of stopped work, which is not shown: its calls are not to run. */
   function drop(msg) {
@@ -333,7 +399,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     for (const uuid of uuids ?? []) {
       for (const id of made.get(uuid) ?? []) {
         const call = calls.get(id);
-        if (call?.open && !own.includes(id)) out.push(close(id, call, RETRACTED));
+        if (call?.open && !own.includes(id)) out.push(...close(id, call, RETRACTED));
       }
       made.delete(uuid);
     }
@@ -407,9 +473,17 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     }
   }
 
+  const saysCompactError = (content) => content?.length === 1 && content[0].text?.trim().replace(/^Error: /, "") === compactError.trim();
+
   // The complete message repeats what streamed: only what did not goes out, and all of it when nothing streamed.
   function assistant(msg) {
+    if (isApiError(msg)) return retract(msg.supersedes);
     const { message } = msg;
+    // Claude Code says a failed compaction once more as a message of its own.
+    if (compactError && saysCompactError(message.content)) {
+      compactError = undefined;
+      return [];
+    }
     if (message.model && message.model !== "<synthetic>") {
       usage = counts(message.usage);
       used = total(usage);
@@ -446,9 +520,34 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     return [...out, ...results(msg)];
   }
 
+  // A subagent's messages come whole, never streamed. Only its calls and their results show: its text, its usage,
+  // its model and its tasks are not Claude's.
+  function nested(msg) {
+    if (msg.type === "user") return results(msg);
+    const parent = calls.get(msg.parent_tool_use_id);
+    // Without the card of its subagent the view would take a call for Claude's own.
+    if (msg.type !== "assistant" || !parent?.shown) return [];
+    if (parent.over) {
+      drop(msg);
+      return [];
+    }
+    const uses = (Array.isArray(msg.message.content) ? msg.message.content : []).filter((b) => isToolUse(b) && !isPlanTool(b.name));
+    const ids = uses.map((b) => b.id);
+    const out = retract(msg.supersedes, ids);
+    if (msg.uuid && ids.length) made.set(msg.uuid, ids);
+    for (const block of uses) {
+      const call = entry(block.id, block.name, block.input, SUBAGENT);
+      call.parent = msg.parent_tool_use_id;
+      out.push(...toolUse(block));
+      call.turn = SUBAGENT;
+    }
+    return out;
+  }
+
   // `foreign`: not the result of the turn that runs, so it ends nothing of it.
   function result(msg, foreign) {
-    const out = [];
+    const out = compaction?.open ? endCompaction(msg, "failed", NOT_COMPACTED) : [];
+    compaction = undefined;
     // Auto mode's refusals of what it could not check set the error flag of a turn that ran to its end.
     const failed = msg.is_error && !(msg.terminal_reason === "completed" && msg.permission_denials?.some((d) => d.auto_mode_unchecked !== undefined));
     const ok = msg.subtype === "success" && !failed && msg.stop_reason !== "max_tokens" && msg.stop_reason !== "refusal";
@@ -489,6 +588,16 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
         const severity = msg.level === "warning" ? "warning" : "info";
         return [notice(severity, noticeText(msg.content, severity === "warning" ? "Claude reported a warning" : "Claude reported a notice"))];
       }
+      case "api_retry": {
+        // Two quick tries, as after a refused login, are not worth saying.
+        if (retrying || msg.attempt < 3) return [];
+        retrying = true;
+        const busy = msg.error_status === 429 || msg.error_status === 529 ? "Anthropic is busy" : "No answer from Anthropic yet";
+        return [notice("warning", {
+          title: `${busy}. Claude Code is trying again (attempt ${msg.attempt} of ${msg.max_retries}).`,
+          description: "It keeps trying for about three minutes. Stop ends the wait.",
+        })];
+      }
       case "model_refusal_fallback":
         return [...retract(msg.retracted_message_uuids), notice("warning", fallbackNotice(msg))];
       case "model_refusal_no_fallback":
@@ -502,7 +611,34 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
           content: [textContent("Permission denied: " + (msg.decision_reason ?? msg.message))],
         }];
       case "local_command_output":
+        // A failed compaction's card has said it already.
+        if (msg.content.trim() === compactError?.trim()) {
+          compactError = undefined;
+          return [];
+        }
         return [say(msg.content, msg.uuid)];
+      case "status":
+        if (msg.status === "compacting") return startCompaction(msg);
+        if (msg.compact_result === "success") return endCompaction(msg, "completed");
+        if (msg.compact_result !== "failed") return [];
+        compactError = msg.compact_error;
+        return endCompaction(msg, "failed", compactError && "Compaction failed: " + compactError);
+      case "compact_boundary": {
+        const out = endCompaction(msg, "completed");
+        // What the context held before is gone, and the next request says what it holds now.
+        usage = null;
+        used = msg.compact_metadata?.post_tokens ?? 0;
+        return [...out, { sessionUpdate: "usage_update", used, size }];
+      }
+      case "task_started": {
+        if (msg.task_type !== "local_agent") return [];
+        agents.set(msg.task_id, msg.tool_use_id);
+        const call = calls.get(msg.tool_use_id);
+        if (call && msg.is_backgrounded) call.background = true;
+        return [];
+      }
+      case "task_notification":
+        return taskEnded(msg);
       default:
         return [];
     }
@@ -510,8 +646,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
 
   /** The updates of one message of the SDK, in order. @returns {Update[]} */
   function message(msg, { foreign = false } = {}) {
-    // A subagent's own messages are not shown; a result still ends a card that a permission made.
-    if (msg.parent_tool_use_id) return msg.type === "user" ? results(msg) : [];
+    if (msg.parent_tool_use_id) return nested(msg);
     switch (msg.type) {
       case "stream_event":
         return stream(msg);
@@ -556,15 +691,29 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
 
   /**
    * The card that a permission or a question is about, sent before the request when it is not out yet. `preview` is
-   * the content the request shows: it stays until the result or the hook.
+   * the content the request shows: it stays until the result or the hook. `agentId`: the subagent that asks.
    * @returns {Update[]}
    */
-  function permissionCard(id, name, input, preview, turn) {
-    const call = entry(id, name, input, turn);
+  function permissionCard(id, name, input, preview, turn, agentId) {
+    const call = entry(id, name, input, agentId ? SUBAGENT : turn);
+    // The view places a card when it first sees it.
+    const parent = agents.get(agentId);
+    if (calls.get(parent)?.shown) call.parent = parent;
     call.ran = true;
     if (preview) call.pinned = true;
     return call.shown ? [] : [newCard(id, call, preview)];
   }
 
-  return { message, hook, permissionCard, endCard, unfinished, closeTurn, closeAbandoned, drop, refused, modelSwitched, closeOpen, promptSent, reset };
+  // The view's field for a subagent's call. Every update of such a call has it.
+  const stamped = (update) => {
+    const parent = calls.get(update.toolCallId)?.parent;
+    return parent ? { ...update, _meta: { claudeCode: { parentToolUseId: parent } } } : update;
+  };
+  const stamping = (fn) => (...args) => fn(...args).map(stamped);
+
+  return {
+    message: stamping(message), hook: stamping(hook), permissionCard: stamping(permissionCard), endCard: stamping(endCard),
+    closeTurn: stamping(closeTurn), closeAbandoned: stamping(closeAbandoned), closeOpen: stamping(closeOpen),
+    unfinished, drop, refused, modelSwitched, promptSent, reset,
+  };
 }

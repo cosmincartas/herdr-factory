@@ -2,7 +2,20 @@
 // What is expected here is what the view gets with the adapter (acceptance criteria A3, A4 and A7).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createTranslator } from "../bridge/sdk-messages.mjs";
+import { readFile } from "node:fs/promises";
+import { createTranslator, SUBAGENT } from "../bridge/sdk-messages.mjs";
+
+// The view's own reduction, imported as transcript.test.mjs does.
+const url = async (name, swap = (s) => s) => "data:text/javascript," + encodeURIComponent(swap(await readFile(new URL("../" + name, import.meta.url), "utf8")));
+const questions = await url("questions.js");
+const { Transcript } = await import(await url("transcript.js", (s) => s.replace('"./questions.js"', () => JSON.stringify(questions))));
+/** The cards as the view has them: [id, status, its steps]. */
+function cards(updates) {
+  const transcript = new Transcript();
+  for (const update of updates) transcript.apply({ t: "update", update });
+  const tree = (items) => items.filter((i) => i.kind === "tool").map((i) => [i.toolCallId, i.status, ...(i.children ? [tree(i.children)] : [])]);
+  return tree(transcript.items);
+}
 
 const cwd = "/w";
 const event = (e) => ({ type: "stream_event", parent_tool_use_id: null, uuid: "u", event: e });
@@ -141,12 +154,175 @@ test("a turn's end closes its cards without a result; a result alone closes none
   assert.deepEqual([closed.status, closed.content[0].content.text], ["failed", "Claude ended the turn without returning a result for this tool."]);
 });
 
-test("a subagent's own frames are not shown, but a result ends its permission card", () => {
+// Subagents, as claude 2.1.358 sends them without forwardSubagentText: complete messages that name the call they are
+// of, nothing streamed. task_id is the id of the subagent.
+const of = (parent, frame) => ({ ...frame, parent_tool_use_id: parent });
+const agent = (id, more = {}) => full([use(id, "Agent", { description: "Look", prompt: "Find it", ...more })]);
+const started = (task, id, background = false) => system("task_started", { task_id: task, tool_use_id: id, task_type: "local_agent", is_backgrounded: background });
+const launched = (id) => results([[id, [{ type: "text", text: "Async agent launched successfully." }]]], { isAsync: true, status: "async_launched" });
+const notified = (id, status, summary, report = true) => system("task_notification", { task_id: "x", tool_use_id: id, status, summary, ...(report ? { summary_is_report: true } : {}) });
+const parentOf = (u) => u._meta?.claudeCode?.parentToolUseId;
+const text = (card) => card.content[0].content.text;
+
+test("a subagent's calls are cards inside its card; its text, usage, model and plan are not Claude's", () => {
   const t = createTranslator({ cwd });
-  assert.deepEqual(run(t, { ...full([use("s1", "Bash", {}), { type: "text", text: "inner" }]), parent_tool_use_id: "agent" }), []);
-  assert.deepEqual(run(t, { ...textDelta("x"), parent_tool_use_id: "agent" }), []);
+  const before = run(t, agent("a"), started("task-a", "a"), start("m2", { ...zero, input_tokens: 7 }));
+  const inner = run(t,
+    of("a", { type: "user", message: { role: "user", content: [{ type: "text", text: "Find it" }] } }),
+    of("a", full([{ type: "text", text: "inner words" }, { type: "thinking", thinking: "inner thought" }, use("s1", "Read", { file_path: "/w/i" })], { id: "sub", model: "claude-small", usage: { ...zero, input_tokens: 999 } })),
+    of("a", results([["s1", "1\tx"]])),
+    of("a", full([use("s2", "TodoWrite", { todos: [{ content: "c", status: "pending" }] }), use("s3", "TaskCreate", { subject: "Inner" })])),
+    of("a", results([["s2", "ok"]])),
+    of("a", results([["s3", "Task #1 created successfully: Inner"]])),
+    of("a", textDelta("streamed")),
+  );
+  assert.deepEqual(inner.map((u) => [u.sessionUpdate, u.toolCallId, u.status, parentOf(u)]),
+    [["tool_call", "s1", "pending", "a"], ["tool_call_update", "s1", "completed", "a"]]);
+  // The context figure is still that of Claude's own last request.
+  assert.equal(run(t, result())[0].used, 7);
+  const after = run(t, results([["a", "raw"]], { status: "completed", content: [{ type: "text", text: "Report." }] }));
+  assert.deepEqual([after[0].status, text(after[0]), parentOf(after[0])], ["completed", "Report.", undefined]);
+  assert.deepEqual(cards([...before, ...inner, ...after]), [["a", "completed", [["s1", "completed"]]]]);
+});
+
+test("a subagent inside a subagent nests under its own call, and the PostToolUse diff is nested too", () => {
+  const t = createTranslator({ cwd });
+  const got = run(t, agent("a"), of("a", agent("b")), of("b", full([use("e", "Edit", { file_path: "/w/f", old_string: "a", new_string: "b" })])));
+  got.push(...t.hook({ hook_event_name: "PostToolUse", tool_name: "Edit", tool_use_id: "e", tool_response: { filePath: "/w/f", structuredPatch: [{ newStart: 1, lines: ["-a", "+b"] }] } }));
+  got.push(...run(t, of("b", results([["e", "ok"]])), of("a", results([["b", "B done"]])), results([["a", "A done"]])));
+  assert.deepEqual(got.filter((u) => u.toolCallId === "e").map(parentOf), ["b", "b", "b"]);
+  assert.deepEqual(cards(got), [["a", "completed", [["b", "completed", [["e", "completed"]]]]]]);
+});
+
+test("frames of a call that is not known give nothing; a result still ends a card that is out", () => {
+  const t = createTranslator({ cwd });
+  assert.deepEqual(run(t, of("gone", full([use("s1", "Bash", {}), { type: "text", text: "inner" }])), of("gone", textDelta("x"))), []);
   t.permissionCard("s2", "Bash", { command: "ls" });
-  assert.equal(run(t, results([["s2", "ok"]], undefined, "agent"))[0].status, "completed");
+  assert.equal(run(t, of("gone", results([["s2", "ok"]])))[0].status, "completed");
+});
+
+test("a turn's end neither counts nor closes a subagent's calls; its parent's result closes what still waits", () => {
+  const t = createTranslator({ cwd, currentTurn: () => "turn" });
+  run(t, agent("a"), of("a", agent("b")), of("b", full([use("deep", "Bash", {})])));
+  assert.deepEqual(t.unfinished("turn"), ["a"]);
+  assert.deepEqual(t.unfinished(SUBAGENT), ["b", "deep"]);
+  assert.deepEqual(t.closeAbandoned(), []);
+  const got = run(t, results([["a", "done"]]));
+  assert.deepEqual(got.map((u) => [u.toolCallId, u.status, parentOf(u)]),
+    [["a", "completed", undefined], ["b", "failed", "a"], ["deep", "failed", "b"]]);
+  assert.equal(text(got[1]), "Claude ended the turn without returning a result for this tool.");
+  assert.deepEqual(t.closeOpen("x"), []);
+});
+
+test("a turn closed over a running subagent closes its calls with it, and what it still sends may not run", () => {
+  const t = createTranslator({ cwd, currentTurn: () => "turn" });
+  run(t, agent("a"), of("a", full([use("s", "Bash", {})])));
+  assert.deepEqual(t.closeTurn("turn").map((u) => [u.toolCallId, u.status, parentOf(u)]), [["a", "failed", undefined], ["s", "failed", "a"]]);
+  assert.deepEqual(run(t, of("a", full([use("late", "Bash", {})]))), []);
+  assert.equal(t.refused("late"), true);
+});
+
+test("a subagent's permission card is nested from its first update", () => {
+  const t = createTranslator({ cwd });
+  const first = run(t, agent("a"), started("task-a", "a"));
+  const [card] = t.permissionCard("s", "Bash", { command: "ls" }, undefined, undefined, "task-a");
+  assert.equal(parentOf(card), "a");
+  assert.deepEqual(t.unfinished(SUBAGENT), ["s"]);
+  const got = run(t, of("a", full([use("s", "Bash", { command: "ls" })])), of("a", results([["s", "ok"]])));
+  assert.deepEqual(got.map(parentOf), ["a", "a"]);
+  assert.deepEqual(cards([...first, card, ...got]), [["a", "pending", [["s", "completed"]]]]);
+  // An id that no task has: the card is still there to answer at.
+  assert.equal(t.permissionCard("t", "Bash", {}, undefined, undefined, "nobody")[0].sessionUpdate, "tool_call");
+  // Denied by a rule: nested too.
+  t.permissionCard("u", "Bash", {}, undefined, undefined, "task-a");
+  assert.equal(parentOf(run(t, system("permission_denied", { tool_use_id: "u", message: "rule" }))[0]), "a");
+});
+
+test("a background subagent's card stays running after the launch, and ends with its report", () => {
+  const t = createTranslator({ cwd, currentTurn: () => "turn" });
+  const got = run(t, agent("a", { run_in_background: true }), started("task-a", "a", true), launched("a"));
+  assert.equal(got.at(-1).status, "in_progress");
+  assert.deepEqual(t.unfinished("turn"), []);
+  assert.deepEqual(t.closeTurn("turn"), []);
+  got.push(...run(t, result(), of("a", full([use("s", "Bash", {})])), of("a", results([["s", "inner"]]))));
+  // A command of the subagent's own ends with a notification too.
+  assert.deepEqual(run(t, notified("s", "completed", "sleep", false)), []);
+  const end = run(t, notified("a", "completed", "The whole report."));
+  assert.deepEqual(end.map((u) => [u.toolCallId, u.status, text(u)]), [["a", "completed", "The whole report."]]);
+  assert.deepEqual(cards([...got, ...end]), [["a", "completed", [["s", "completed"]]]]);
+  assert.deepEqual(t.closeOpen("x"), []);
+});
+
+test("a background subagent that failed or was stopped, also known from the task alone, and one still running at a stop", () => {
+  const t = createTranslator({ cwd });
+  // Several results in one message: no structured result says that it was a launch.
+  run(t, agent("a"), agent("b"), agent("c"), started("ta", "a", true), started("tb", "b", true), started("tc", "c", true));
+  assert.deepEqual(run(t, results([["a", "launched"], ["b", "launched"]])).map((u) => u.status), ["in_progress", "in_progress"]);
+  run(t, launched("c"), of("c", full([use("s", "Bash", {})])));
+  assert.deepEqual([...run(t, notified("a", "failed", "why", false)), ...run(t, notified("b", "stopped", "why", false))].map((u) => [u.status, u.content]),
+    [["failed", undefined], ["failed", undefined]]);
+  assert.deepEqual(t.closeOpen("stopped").map((u) => [u.toolCallId, u.status]), [["c", "failed"], ["s", "failed"]]);
+  assert.deepEqual(run(t, notified("c", "stopped", "late")), []);
+});
+
+test("a task's end that comes before the launch result, or before a foreground result, changes nothing twice", () => {
+  const t = createTranslator({ cwd });
+  run(t, agent("a"), started("ta", "a", true));
+  assert.equal(run(t, notified("a", "completed", "Fast."))[0].status, "completed");
+  assert.deepEqual(run(t, launched("a")), []);
+  run(t, agent("f"), started("tf", "f"));
+  assert.deepEqual(run(t, notified("f", "completed", "summary", false)), []);
+  assert.equal(run(t, results([["f", "done"]]))[0].status, "completed");
+});
+
+test("a resumed history's task end comes after the launch result, with no task and no structured result", () => {
+  const t = createTranslator({ cwd });
+  run(t, agent("a"), results([["a", "Async agent launched successfully."]]));
+  assert.deepEqual(run(t, notified("a", "completed", "From the history.")).map((u) => [u.status, text(u)]), [["completed", "From the history."]]);
+});
+
+// Compaction, as the adapter shows it to the view.
+const compacting = (uuid = "c1") => ({ ...system("status", { status: "compacting" }), uuid });
+const compacted = (outcome, more = {}) => system("status", { status: null, compact_result: outcome, ...more });
+const boundary = (post = 4394) => ({ ...system("compact_boundary", { compact_metadata: { trigger: "manual", pre_tokens: 21728, post_tokens: post } }), uuid: "b1" });
+
+test("compaction is a card that runs, then is done, and the context figure follows", () => {
+  const t = createTranslator({ cwd });
+  run(t, start("m1", { ...zero, input_tokens: 21000 }));
+  assert.deepEqual(run(t, compacting()), [{ sessionUpdate: "tool_call", toolCallId: "compact-c1", title: "Compact conversation", kind: "think", status: "in_progress" }]);
+  // It says so again while it runs.
+  assert.deepEqual(run(t, compacting("c2")), []);
+  assert.deepEqual(run(t, compacted("success")), [{ sessionUpdate: "tool_call_update", toolCallId: "compact-c1", status: "completed" }]);
+  assert.deepEqual(run(t, boundary()), [{ sessionUpdate: "usage_update", used: 4394, size: 1_000_000 }]);
+  // The summary is neither the person's nor Claude's words.
+  assert.deepEqual(run(t, { type: "user", parent_tool_use_id: null, isSynthetic: true, message: { role: "user", content: "This session is being continued…" } }), []);
+  const end = run(t, result({ result: "", usage: { ...zero } }));
+  assert.deepEqual(end.map((u) => [u.sessionUpdate, u.used]), [["usage_update", 4394]]);
+  // The next one is a card of its own, also an automatic one inside a turn.
+  assert.equal(run(t, compacting("c3"))[0].toolCallId, "compact-c3");
+});
+
+test("a compaction with only its boundary is a done card; a failed one says why, once", () => {
+  assert.deepEqual(play(boundary()).map((u) => [u.sessionUpdate, u.toolCallId, u.status, u.used]),
+    [["tool_call", "compact-b1", "completed", undefined], ["usage_update", undefined, undefined, 4394]]);
+  const t = createTranslator({ cwd });
+  const got = run(t, compacting(), compacted("failed", { compact_error: "too_few_groups" }));
+  assert.deepEqual([got[1].status, text(got[1])], ["failed", "Compaction failed: too_few_groups"]);
+  assert.deepEqual(run(t, system("local_command_output", { content: "too_few_groups" })), []);
+  assert.equal(said(run(t, system("local_command_output", { content: "too_few_groups" }))).length, 1);
+  // The next try in the same turn.
+  assert.equal(run(t, compacting("c2"))[0].toolCallId, "compact-c2");
+});
+
+test("a compaction card does not stay running: a result or a stop ends it, and the stopped one's late end is ignored", () => {
+  const ended = createTranslator({ cwd });
+  run(ended, compacting());
+  assert.deepEqual(run(ended, result()).filter((u) => u.toolCallId).map((u) => [u.toolCallId, u.status]), [["compact-c1", "failed"]]);
+  const stopped = createTranslator({ cwd });
+  run(stopped, compacting());
+  assert.deepEqual(stopped.closeOpen("Cancelled.").map((u) => [u.toolCallId, u.status, text(u)]), [["compact-c1", "failed", "Cancelled."]]);
+  assert.deepEqual(run(stopped, compacted("failed", { compact_error: "aborted" })), []);
+  assert.deepEqual(stopped.closeOpen("x"), []);
 });
 
 test("TodoWrite is the plan and no card, also when a permission made one", () => {
@@ -310,4 +486,30 @@ test("a call streamed by stopped work and completed after it is shown with its r
   t.drop(open(0, use("d", "Bash", {})));
   assert.deepEqual(run(t, full([use("d", "Bash", {})]), results([["d", "ok"]])).filter((u) => u.toolCallId).map((u) => u.status), ["pending", "completed"]);
   assert.equal(t.refused("d"), true);
+});
+
+test("Claude Code's own message about a failed request is not Claude's text: the result says it", () => {
+  const synthetic = { ...full([{ type: "text", text: "Credit balance is too low" }], { model: "<synthetic>" }), error: "billing_error", is_api_error_message: true };
+  assert.deepEqual(said(play(synthetic, result({ is_error: true, result: "Credit balance is too low", usage: { output_tokens: 0 } }))), []);
+});
+
+test("retries are said once a turn, from the third on, and what Anthropic answered picks the words", () => {
+  const retry = (attempt, error_status = null) => system("api_retry", { attempt, max_retries: 10, error_status, error: "unknown" });
+  const t = createTranslator({ cwd });
+  assert.deepEqual(run(t, retry(1), retry(2)), []);
+  const description = "It keeps trying for about three minutes. Stop ends the wait.";
+  assert.deepEqual(run(t, retry(3), retry(4), retry(10)),
+    [{ sessionUpdate: "notice", severity: "warning", title: "No answer from Anthropic yet. Claude Code is trying again (attempt 3 of 10).", description }]);
+  run(t, result());
+  for (const status of [429, 529]) {
+    assert.equal(run(t, retry(3, status))[0].title, "Anthropic is busy. Claude Code is trying again (attempt 3 of 10).", String(status));
+    run(t, result());
+  }
+});
+
+test("a turn that ended badly takes the cards that only ask with it, one that ended well leaves them", () => {
+  const t = createTranslator({ cwd, currentTurn: () => "a" });
+  run(t, full([use("net", "SandboxNetworkAccess", { host: "example.com" }), use("confirm_1", "AskUserQuestion", {})]));
+  assert.deepEqual(t.closeTurn("a"), []);
+  assert.deepEqual(t.closeTurn("a", true).map((u) => [u.toolCallId, u.status]), [["net", "failed"], ["confirm_1", "failed"]]);
 });

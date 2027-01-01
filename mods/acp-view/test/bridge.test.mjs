@@ -28,7 +28,7 @@ async function control() {
     if (m.ack !== undefined) acks.get(m.ack)?.();
     else if ("mode" in m) readers.shift()(m.mode);
     else {
-      calls.push({ name: m.call, n: m.n, args: m.args, ok: (value) => send({ op: "settle", id: m.n, ok: true, value }), fail: (message) => send({ op: "settle", id: m.n, ok: false, message }) });
+      calls.push({ name: m.call, n: m.n, args: m.args, ok: (value) => send({ op: "settle", id: m.n, ok: true, value }), fail: (message, again) => send({ op: "settle", id: m.n, ok: false, message, again }) });
       for (const w of [...waiting]) w();
     }
   };
@@ -82,7 +82,7 @@ function scene(name, opts, body) {
     const ctl = await control();
     let w;
     try {
-      w = await makeWorld({ replace: { "acp-agent.mjs": FAKE }, env: { FAKE_AGENT_PORT: String(ctl.port) }, args: opts.args ?? [] });
+      w = await makeWorld({ ...opts, replace: { "acp-agent.mjs": FAKE }, env: { FAKE_AGENT_PORT: String(ctl.port) } });
       await body(w, ctl);
       assert.ok(!w.claudeStarted(), "the stub of the real Claude was started");
     } catch (e) {
@@ -165,6 +165,40 @@ scene("start: an agent that cannot start is an error, and a message before a ses
   await asked(v, "k1");
   assert.deepEqual((await ctl.names()), ["start"]);
   assert.deepEqual(kinds(v), ["hello", "error", "asset"]);
+});
+
+const FAILED = "Could not start Claude: no Claude here. Send a message to try again.";
+
+scene("start: a failed one that can be tried again is started by the next message, which goes once the session is there", async (w, ctl) => {
+  const start = await ctl.call("start");
+  const v = await w.view();
+  await v.next("hello");
+  await start.fail("no Claude here.", true);
+  assert.equal((await v.next("error")).text, FAILED);
+  v.send({ t: "prompt", text: "anyone?", images: [] });
+  const second = await ctl.call("start", 2);
+  assert.deepEqual(await ctl.names(), ["start", "start"]);
+  await ctl.emit(session(w, "s1"));
+  await second.ok();
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "anyone?" }]]);
+  assert.equal((await v.next("user")).text, "anyone?");
+});
+
+scene("the terminal: a failed start says error, fails what waited for it, and typed text starts again and then goes", { pty: true, hc: true }, async (w, ctl) => {
+  const start = await ctl.call("start");
+  await start.fail("no Claude here", true);
+  await status(w, "error", FAILED);
+  w.type("one");
+  const second = await ctl.call("start", 2);
+  await second.fail("no Claude here", true);
+  await w.ttyUntil((tty) => tty.split("! Could not start Claude").length === 3, "the second error");
+  assert.deepEqual((await (await w.view("v2")).next("hello")).history.filter((e) => e.t === "user").map((e) => e.text), ["one"]);
+  w.type("two");
+  const third = await ctl.call("start", 3);
+  await ctl.emit(session(w, "s1"));
+  await third.ok();
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "two" }]]);
+  await status(w, "working");
 });
 
 scene("the agent's status and notice go on to the view, numbered", async (w, ctl) => {
@@ -337,6 +371,30 @@ scene("/clear: the agent's session event is the switch; the new session's early 
   assert.equal(hello.sessionId, "s2");
 });
 
+scene("a session event outside clear() is Claude Code's own new conversation: the pane starts it, and that turn has no end", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  const p = await turn(ctl, v, "/reset");
+  const mark = v.frames.length;
+  await ctl.emit(session(w, "s2"));
+  await v.next("session");
+  await v.next(working(1));
+  assert.deepEqual(kinds(v, mark), ["cleared", "session", "working"]);
+  await ctl.emit(said("late"), "s1");
+  await ctl.emit(said("fresh"), "s2");
+  assert.equal((await v.next("update")).update.content.text, "fresh");
+  await p.ok();
+  await v.next(working(0));
+  assert.ok(!v.frames.some((f) => f.includes("late")));
+  assert.ok(!kinds(v, mark).includes("turn_end"));
+  const v2 = await w.view("v2");
+  const hello = await v2.next("hello");
+  assert.deepEqual(hello.history.map((h) => h.t), ["cleared", "session", "update"]);
+  assert.equal(hello.sessionId, "s2");
+  const next = await turn(ctl, v, "after", 2);
+  await next.ok();
+  await v.next("turn_end");
+});
+
 scene("/clear that fails: an error, the old session goes on, what the new one said is dropped", async (w, ctl) => {
   const { v } = await up(w, ctl);
   v.send({ t: "prompt", text: "/clear", images: [] });
@@ -382,6 +440,20 @@ scene("/clear: a message that waits for it goes on also when what the new sessio
   await ctl.emit(session(w, "s2"));
   await clear.ok();
   assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "in the new one" }]]);
+});
+
+scene("/clear: a second one is judged after the first, by the new session's commands", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  const clear = await ctl.call("clear");
+  v.send({ t: "prompt", text: "/clear", images: [] });
+  await asked(v, "k1"); // the bridge holds the message
+  // The new session has a /clear of the person's own, which runs instead of the bridge's.
+  await ctl.emit({ t: "update", update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "clear", description: "mine" }] } }, "s2");
+  await ctl.emit(session(w, "s2"));
+  await clear.ok();
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "/clear" }]]);
+  assert.equal((await ctl.names()).filter((n) => n === "clear").length, 1);
 });
 
 scene("/clear while a turn runs is refused with a notice", async (w, ctl) => {
@@ -555,3 +627,135 @@ scene("a view that says shutdown ends the bridge, which closes the agent", async
   await ctl.call("close");
   assert.deepEqual(ctl.calls.map((c) => c.name), ["start", "close"]);
 });
+
+// --- what the agent does on its own (the work event) ------------------------------------------------------------
+
+const work = (kind, error) => ({ t: "work", work: kind, ...(error ? { error } : {}) });
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The hc status words (OSC 7501) the bridge wrote to its terminal. */
+const words = (tty) => [...tty.matchAll(/\x1b\]7501;([^\x07]*)\x07/g)].map(([, body]) => {
+  const f = Object.fromEntries(body.split(":").map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)]));
+  return { state: f.state, ...(f.msg ? { msg: Buffer.from(f.msg, "base64").toString() } : {}) };
+});
+/** Waits until the last status word is this one. */
+const status = (w, state, msg) => w.ttyUntil((tty) => { const last = words(tty).at(-1); return last?.state === state && (msg === undefined || last.msg === msg); }, "status " + state);
+
+scene("work of the agent's own counts as working, once, and /clear is refused meanwhile", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  for (const kind of ["turn", "background"]) {
+    const mark = v.frames.length;
+    await ctl.emit(work(kind));
+    await v.next(working(1));
+    await ctl.emit(work(kind)); // the same again says nothing
+    v.send({ t: "prompt", text: "/clear", images: [] });
+    assert.match((await v.next("notice")).text, /Claude is working/);
+    await ctl.emit(work("none"));
+    await v.next(working(0));
+    assert.deepEqual(kinds(v, mark), ["working", "notice", "working"]);
+  }
+  assert.ok(!(await ctl.names()).includes("clear"));
+});
+
+scene("a message during work of the agent's own goes to the agent and counts beside it", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  await ctl.emit(work("turn"));
+  await v.next(working(1));
+  v.send({ t: "prompt", text: "hi", images: [] });
+  await v.next(working(2));
+  const p = await ctl.call("prompt");
+  assert.equal((await (await w.view("v2")).next("hello")).working, 2);
+  await ctl.emit(work("none"));
+  await v.next(working(1));
+  await p.ok();
+  await v.next(working(0));
+});
+
+scene("a turn of the agent's own that failed is an error", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  await ctl.emit(work("turn"));
+  await ctl.emit(work("none", "Login expired"));
+  assert.equal((await v.next("error")).text, "Login expired");
+  await v.next(working(0));
+});
+
+scene("the terminal: hc says working, typed text waits for the agent's own turn and not for a background agent", { pty: true, hc: true }, async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  await status(w, "idle");
+  await ctl.emit(work("turn"));
+  await status(w, "working");
+  w.type("one");
+  w.type("two");
+  await w.ttyUntil((tty) => tty.includes("(queued: 2 messages for the next turn)"), "the queue");
+  assert.ok(!(await ctl.names()).includes("prompt"));
+  await ctl.emit(work("background"));
+  const first = await ctl.call("prompt");
+  assert.deepEqual(first.args, [[{ type: "text", text: "one\n\ntwo" }]]);
+  await first.ok();
+  await v.next("turn_end");
+  await status(w, "working"); // the background agent still runs
+  w.type("three");
+  const second = await ctl.call("prompt", 2);
+  await second.ok();
+  await v.next("turn_end");
+  await ctl.emit(work("none"));
+  await status(w, "idle");
+});
+
+scene("the terminal: a /clear that was queued keeps its place while a background agent runs", { pty: true, hc: true }, async (w, ctl) => {
+  await up(w, ctl);
+  await ctl.emit(work("turn"));
+  await status(w, "working");
+  w.type("/clear");
+  w.type("after");
+  await w.ttyUntil((tty) => tty.includes("(queued: 2 messages for the next turn)"), "the queue");
+  await ctl.emit(work("background"));
+  w.type("later");
+  await w.ttyUntil((tty) => tty.includes("(queued: 3 messages for the next turn)"), "the third");
+  assert.deepEqual((await ctl.names()), ["start"]);
+  await ctl.emit(work("none"));
+  const clear = await ctl.call("clear");
+  await ctl.emit(session(w, "s2"));
+  await clear.ok();
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "after\n\nlater" }]]);
+});
+
+scene("the terminal: a permission asked by a background agent does not hold typed text after its answer", { pty: true, hc: true }, async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  await ctl.emit(work("background"));
+  await ctl.emit(permission("7"));
+  await v.next("permission");
+  w.type("typed");
+  await w.ttyUntil((tty) => tty.includes("(queued: 1 message"), "the queue");
+  v.send({ t: "permit", id: "7", optionId: "allow" });
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "typed" }]]);
+});
+
+scene("the terminal: hc says error for a failed turn of the agent's own, and for a failed message once nothing runs", { pty: true, hc: true }, async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  await ctl.emit(work("turn"));
+  await ctl.emit(work("none", "no network"));
+  await status(w, "error", "no network");
+  // The idle of Claude Code trails its result: the failed turn's error waits for it.
+  const p = await turn(ctl, v, "go");
+  await ctl.emit(work("background"));
+  await p.fail("boom");
+  await v.next("error");
+  await status(w, "working");
+  await ctl.emit(work("none"));
+  await status(w, "error", "boom");
+});
+
+for (const [name, args, leave] of [
+  ["the idle timer", ["--idle-ms", "300"], (v) => v.close()],
+  ["a closing pane", ["--close-grace-ms", "200", "--idle-ms", "300"], async (v) => { v.send({ t: "closing" }); await asked(v, "closing"); await v.close(); }],
+]) {
+  scene(name + " does not end the bridge while the agent works on its own", { args }, async (w, ctl) => {
+    const { v } = await up(w, ctl);
+    await ctl.emit(work("background"));
+    await v.next(working(1));
+    await leave(v);
+    assert.equal(await Promise.race([w.ended, pause(1200).then(() => null)]), null, "the bridge ended while the agent worked");
+    await ctl.emit(work("none"));
+    await within(w.ended, "end of the bridge");
+  });
+}

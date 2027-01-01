@@ -28,11 +28,16 @@ const METHOD = ["a method of the adapter", /\b(?:session|elicitation|terminal)\/
 const INITIALIZE = ["the adapter's initialize", /\binitialize\b/]; // also a value of the SDK's options
 const EXTENSION = ["an extension of the protocol", /_claude\//];
 const RPC = ["JSON-RPC framing", /jsonrpc|JSON-RPC|-32601|\bnextId\b|"2\.0"/];
-const META = ["_meta", /_meta/];
+// The field, not the stored messages' `is_meta`.
+const META = ["_meta", /(?<![a-z])_meta/];
 const PACKAGE = ["the adapter's package", /claude-agent-acp|agentclientprotocol/];
 const PROTOCOL = [METHOD, INITIALIZE, EXTENSION, RPC, META, PACKAGE];
-/** What the file must not say. The view reads the option of a question's choice in _meta: sdk-questions.mjs writes it. */
-const banned = (name) => !SDK_SIDE.test(name) ? PROTOCOL : name === "sdk-questions.mjs" ? [METHOD, RPC, PACKAGE] : [METHOD, EXTENSION, RPC, META, PACKAGE];
+/**
+ * What the file must not say. The view reads two fields in _meta, and their writers may name it: the option of a
+ * question's choice (sdk-questions.mjs) and the subagent of a call (sdk-messages.mjs).
+ */
+const banned = (name) => !SDK_SIDE.test(name) ? PROTOCOL : name === "sdk-questions.mjs" ? [METHOD, RPC, PACKAGE]
+  : name === "sdk-messages.mjs" ? [METHOD, EXTENSION, RPC, PACKAGE] : [METHOD, EXTENSION, RPC, META, PACKAGE];
 
 async function sources(dir = BRIDGE) {
   const out = [];
@@ -73,7 +78,7 @@ const code = (text) => text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
 /** What a file imports: the names between quotes of import … from, import "…", import("…") and require("…"). */
 const imports = (text) => [...code(text).matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
 // No Node, no package: only each other.
-const PURE = /^(sdk-(options|turns|messages|model-match|tools|permissions|questions|session)|command-kinds)\.mjs$/;
+const PURE = /^(sdk-(options|turns|messages|history|model-match|tools|permissions|questions|session|failures)|command-kinds)\.mjs$/;
 
 test("neither agent's side imports the other, and the pure files import only each other", async () => {
   const all = (await shipped()).filter((f) => f.name.endsWith(".mjs"));

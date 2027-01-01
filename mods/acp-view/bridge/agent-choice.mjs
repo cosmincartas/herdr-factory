@@ -6,10 +6,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 /**
- * @param {{ resume?: string, home?: string, read?: (path: string, encoding: "utf8") => string }} options
+ * @param {{ home?: string, read?: (path: string, encoding: "utf8") => string }} [options]
  * @returns {{ kind: "adapter" | "sdk", why: string }}  `why` is for the log.
  */
-export function chooseAgent({ resume, home = homedir(), read = readFileSync }) {
+export function chooseAgent({ home = homedir(), read = readFileSync } = {}) {
   const file = join(home, ".config/herdr-factory/factory.json");
   const adapter = (why) => ({ kind: "adapter", why });
   let value;
@@ -21,6 +21,5 @@ export function chooseAgent({ resume, home = homedir(), read = readFileSync }) {
   if (value === undefined) return adapter("no acpViewAgent in " + file);
   if (value === "adapter") return adapter("acpViewAgent in " + file);
   if (value !== "sdk") return adapter("acpViewAgent in " + file + " is " + JSON.stringify(value) + ", which is not \"sdk\" or \"adapter\"");
-  // A conversation is resumed by the adapter only: the SDK agent would start a new one in its place.
-  return resume ? adapter("--resume, which the SDK agent cannot do") : { kind: "sdk", why: "acpViewAgent in " + file };
+  return { kind: "sdk", why: "acpViewAgent in " + file };
 }

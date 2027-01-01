@@ -10,7 +10,7 @@ const settings = (text) => (path) => {
   if (text === null) throw Object.assign(new Error("no such file"), { code: "ENOENT" });
   return text;
 };
-const choose = (text, resume) => chooseAgent({ home: "/home/me", read: settings(text), resume });
+const choose = (text) => chooseAgent({ home: "/home/me", read: settings(text) });
 
 test("only the string \"sdk\" chooses the SDK agent; anything else is the adapter, and the reason names it", () => {
   assert.equal(choose('{"acpViewAgent":"sdk"}').kind, "sdk");
@@ -20,12 +20,6 @@ test("only the string \"sdk\" chooses the SDK agent; anything else is the adapte
     assert.equal(got.kind, "adapter", String(text));
     assert.match(got.why, why, String(text));
   }
-});
-
-test("--resume uses the adapter, also with the setting on", () => {
-  const got = choose('{"acpViewAgent":"sdk"}', "0b2e");
-  assert.equal(got.kind, "adapter");
-  assert.match(got.why, /--resume/);
 });
 
 // --- the bridge -----------------------------------------------------------------------------------------------------
@@ -50,7 +44,7 @@ for (const [name, options, expected, line] of [
   ["without a setting", {}, "adapter", /agent: adapter \(no .*factory\.json\)/],
   ["with the setting on", { factory: { acpViewAgent: "sdk" } }, "sdk", /agent: sdk \(acpViewAgent in /],
   ["with a setting that can't be read", { factory: "{oops" }, "adapter", /agent: adapter \(can't read /],
-  ["with the setting on and --resume", { factory: { acpViewAgent: "sdk" }, args: ["--resume", "0b2e"] }, "adapter", /agent: adapter \(--resume/],
+  ["with the setting on and --resume", { factory: { acpViewAgent: "sdk" }, args: ["--resume", "0b2e"] }, "sdk", /agent: sdk \(acpViewAgent in /],
 ]) {
   test("the bridge " + name + " runs the " + expected + " agent and says so in its log", async (t) => {
     const got = await run(t, { replace, ...options });

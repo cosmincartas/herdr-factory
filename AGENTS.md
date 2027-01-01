@@ -79,12 +79,16 @@ types/              Herdr's own types
 
 In `mods/acp-view` the bridge talks to the agent only through `bridge/agent.mjs` (JSDoc, no code). It has two
 implementations, picked at the bridge's start by `bridge/agent-choice.mjs` (the adapter unless `factory.json` says
-`"acpViewAgent": "sdk"`). Of the SDK's side only `sdk-agent.mjs` has state and calls the SDK; its other files are pure, and
+`"acpViewAgent": "sdk"`). What only one of them needs is decided in it, or is an optional member of the interface that the
+other doesn't have: `bridge.mjs` never asks which runs, and a change for the SDK agent leaves the adapter's path, its timing
+too, as it was. Of the SDK's side only `sdk-agent.mjs` has state and calls the SDK; its other files are pure, and
 `test/replay.test.mjs` compares both agents on `test/recordings/session.jsonl`, which `test/record-session.mjs` records
-from a real, paid session (by hand only). `bridge/acp-agent.mjs` and `bridge/commands.mjs` are the adapter's side and the only source files of
+from a real, paid session (by hand only), with `test/recordings/resumed.json`, the same session as a resume reads it,
+which `test/resume.test.mjs` resumes through both. `bridge/acp-agent.mjs` and `bridge/commands.mjs` are the adapter's side and the only source files of
 `bridge/` that name ACP methods, JSON-RPC or the adapter's package; `bridge/sdk-*.mjs` are the SDK's side, of which only
-`sdk-questions.mjs` writes `_meta`, and the two sides don't import each other (`test/interface.test.mjs` searches the source
-files of `bridge/`; it leaves out the manifests `package.json` and `package-lock.json`, installed packages and hidden files).
+`sdk-questions.mjs` (a question's choice) and `sdk-messages.mjs` (the subagent of a call) write `_meta`, the fields the
+view reads there, and the two sides don't import each other (`test/interface.test.mjs` searches the source files of
+`bridge/`; it leaves out the manifests `package.json` and `package-lock.json`, installed packages and hidden files).
 `mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
 **Today**: `mods/runs` (`main.ts`, `views/`, `logic/`), `mods/subagents` (`main.ts`, `views/`, `data/`, `logic/`),
