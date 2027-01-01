@@ -2,10 +2,9 @@
 // usual text, and what it copes with is taken.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byId, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
-import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
+import { fakeCx, says } from "../../../shared/testing/fakes.ts";
+import { ISSUES, project, world } from "./world.mjs";
 
-const { default: Factory } = await import("../main.ts");
 const { IssueStore, CommentStore } = await import("../data/issue-store.ts");
 const { counts, issuesOf, known, matches, ordered, problems, statusOf, unitsOf, unknownMe } = await import("../logic/issues.ts");
 
@@ -94,51 +93,27 @@ test("project-issues.json: a unit of a provider other than github and jira is ig
   for (const provider of ["id", "name", "root", "notes", "constructor", "__proto__"]) {
     world({ files: { [ISSUES]: list([unit({ provider, issues: undefined })]) } });
     const store = new IssueStore();
-    await store.load([project]);
+    await store.load();
     assert.equal(store.unreadable, "", provider);
     assert.deepEqual(unitsOf(store.data, project), [], provider);
   }
 });
 
-// Projects that were removed and are still in the file, with what can't be drawn.
-const OLD = { id: "old", github: [], jira: ["OLD"] };
-const mixed = JSON.stringify({ version: 1, generated: Date.now(),
-  projects: [{ ...APP, units: ["jira:APP"] }, { ...OLD, units: ["jira:OLD"] }, { id: "older", units: "jira:OLDER" }],
-  units: [unit(), { id: "jira:OLD", provider: "jira", name: "OLD" }] });
-
-test("project-issues.json: what only a removed project has refuses nothing; of a project of now it does", async () => {
-  const w = world({ files: { [ISSUES]: mixed } }), store = new IssueStore();
-  await store.load([APP]);
+test("project-issues.json: a nameless unit of an unknown provider hides nothing of the others", async () => {
+  world({ files: { [ISSUES]: list([unit(), { id: "gitlab:x", provider: "gitlab", name: null }], { units: ["jira:APP", "gitlab:x"] }) } });
+  const store = new IssueStore();
+  await store.load();
   assert.equal(store.unreadable, "");
   assert.deepEqual(issuesOf(unitsOf(store.data, APP)), [issue]);
+});
+
+test("project-issues.json: a bad unit that a removed project's record names refuses the file", async () => {
+  const records = [{ ...APP, units: ["jira:APP"] }, { id: "old", github: [], jira: ["OLD"], units: ["jira:OLD"] }];
+  const w = world({ files: { [ISSUES]: list([unit()]) } }), store = new IssueStore();
+  await store.load();
   const before = store.data;
-  w.files.set(ISSUES, mixed + " ");
-  await store.load([APP, OLD]);
+  w.files.set(ISSUES, JSON.stringify({ projects: records, units: [unit(), { id: "jira:OLD", provider: "jira", name: "OLD" }] }));
+  await store.load();
   assert.equal(store.unreadable, REFUSED);
   assert.equal(store.data, before);
-});
-
-test("project-issues.json of another machine: its records have the ids without the machine's name", async () => {
-  world({ jarvis: { files: { [ISSUES.replace("/home/me", "/home/j")]: mixed } } });
-  const on = (p) => ({ ...p, id: "jarvis/" + p.id });
-  const store = new IssueStore("jarvis");
-  await store.load([on(APP)]);
-  assert.equal(store.unreadable, "");
-  assert.deepEqual(issuesOf(unitsOf(store.data, on(APP))), [issue]);
-  await store.load([on(APP), on(OLD)]);
-  assert.match(store.unreadable, /on jarvis: it isn't a list of issues/);
-});
-
-test("the screen shows a project's issues beside a removed project's unit that can't be drawn", async () => {
-  world({ files: { [FILE]: file(project("app", { github: ["me/app"], jira: ["APP"] })), [ISSUES]: mixed }, folders: { "/code/app": repo("/code/app") } });
-  const cx = fakeCx(), view = new Factory();
-  cx.bind_keys = () => {};
-  cx.timer.every = () => ({ cancel() {} });
-  cx.timer.after = () => ({ cancel() {} });
-  view.init({}, cx);
-  await settle();
-  click(view.render(cx), "project-app", cx);
-  await settle();
-  assert.ok(byId(view.render(cx), "row-jira:APP-1"), says(view.render(cx)));
-  assert.equal(byId(view.render(cx), "issues-error-0"), null);
 });

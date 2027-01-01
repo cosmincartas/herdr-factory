@@ -224,7 +224,7 @@ export default class Factory extends View {
   /** Shows what the issues file of a machine holds now, then fetches when that is too old. */
   async syncIssues(cx: Context, { store, issues }: Pick<Loaded, "store" | "issues"> = this.machines.at(this.machine())) {
     if (!store.loaded || store.error) return;
-    const changed = await issues.load(store.projects);
+    const changed = await issues.load();
     readComments(this, cx);
     if (changed || (this.page && this.tab === "issues")) cx.notify(); // the ages move on
     if (!store.error && !this.closed && issues.due(store.projects)) await issues.refresh(store.projects, () => this.redrawIssues(cx));

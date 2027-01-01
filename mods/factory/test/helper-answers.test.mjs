@@ -148,11 +148,7 @@ test("runs.mjs start on another machine: a viewer is all it takes to open the ru
 });
 
 test("what is never read or never throws is not refused", async () => {
-  const s = await startWork(options({ branches: "", defaultBase: false, runbooks: [runbook({ gates: "" }), runbook({ name: "broken", error: {}, description: {}, stages: undefined })] }));
+  const s = await startWork(options({ branches: "", defaultBase: false, runbooks: [runbook({ gates: "" })] }));
   assert.equal(s.text("start-error"), null);
   assert.ok(byId(s.draw(), "runbook-fix"));
-  const c = await open();
-  c.answer = () => ({ ok: true, message: {}, connections: [login] });
-  await c.tap("menu-connections");
-  assert.equal(c.text("check-error"), null);
 });

@@ -8,7 +8,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, home, readTextFile, run, spaces } from "herdr";
 import type Factory from "../main.ts";
 import { shown } from "../logic/issues.ts";
-import type { Connection, Rendezvous } from "../../../shared/issues/contract.ts";
+import type { Connected, Connection, ConnectionsAnswer, Failed, Rendezvous, Status } from "../../../shared/issues/contract.ts";
 import { record } from "../../../shared/runs/contract.ts";
 import { messageOf, nodePath } from "../../../shared/runs/store.ts";
 import { errorLine, heading } from "../../../shared/runs/ui.ts";
@@ -21,8 +21,12 @@ declare const crypto: { getRandomValues(bytes: Uint8Array): Uint8Array };
 export const CONNECTIONS = "@connections"; // a page; no project id has an @
 export const LOGIN_FIELDS = ["site", "email", "token"];
 const TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens";
-/** The line a run of connections.mjs printed, as far as the page reads it. */
-type Answer = { ok: boolean; message?: string; connections?: unknown; site?: unknown; saved?: unknown };
+/**
+ * The line a run of connections.mjs printed. Only `ok` and `message` are looked at when it is read (isAnswer): the other
+ * fields of the contract's answers stay unknown until they are checked.
+ */
+type Answer = Pick<ConnectionsAnswer, "ok"> & Partial<Pick<Failed, "message">>
+  & { [Field in Exclude<keyof Status | keyof Connected, "ok">]?: unknown };
 type Login = { site: string; email: string; token: string };
 
 const NO_ANSWER: Answer = { ok: false, message: "The helper gave no answer." };
@@ -31,8 +35,7 @@ const STATES: Record<string, string> = { works: "Connected.", rejected: "The log
 
 const parse = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
 
-// The message is drawn only when it failed.
-const isAnswer = (x: unknown): x is Answer => record(x) && typeof x.ok === "boolean" && (x.ok || shown(x.message));
+const isAnswer = (x: unknown): x is Answer => record(x) && typeof x.ok === "boolean" && shown(x.message);
 /** Whether the cards of status's connections can be drawn; a login of another provider is never drawn. */
 const isConnections = (x: unknown): x is Connection[] => Array.isArray(x) && x.every((c: unknown) => c !== null
   && (!record(c) || (c.provider !== "github" && c.provider !== "jira") || (typeof c.site === "string" && c.key !== undefined && [c.state, c.email, c.detail].every(shown))));

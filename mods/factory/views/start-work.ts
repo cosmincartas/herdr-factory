@@ -29,9 +29,9 @@ type StartIssue = Pick<Issue, "key" | "ref" | "title">;
 // What the dialog would throw on while drawing is refused; what an older or newer runs.mjs leaves out or adds, and the
 // dialog copes with, is taken as it is.
 const isText = (x: unknown) => typeof x === "string";
-// A runbook that can't be used shows its error, joined to a text, and neither its description nor its stages.
-const isRunbook = (r: unknown) => record(r) && [r.name, r.title, r.gatesError].every(shown)
-  && (!!r.error || (shown(r.description) && Array.isArray(r.stages))) && absentOr(r.folder, isText)
+// A runbook that can't be used shows its error and not its stages.
+const isRunbook = (r: unknown) => record(r) && [r.name, r.title, r.description, r.error, r.gatesError].every(shown)
+  && (!!r.error || Array.isArray(r.stages)) && absentOr(r.folder, isText)
   && (!r.gates || (Array.isArray(r.gates) && r.gates.every((g: unknown) => g !== null)));
 const isBranch = (b: unknown) => record(b) && isText(b.ref) && isText(b.name) && shown(b.kind);
 const isOptions = (x: unknown): x is ProjectOptions => record(x) && record(x.root) && shown(x.root.problem)
