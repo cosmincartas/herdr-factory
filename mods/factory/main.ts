@@ -11,13 +11,13 @@
 
 import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Context, Element, KeyEvent, Modifiers, NativeElement, Task } from "gpui-kit";
-import { h_flex, v_flex, InputState, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
+import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
 import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, theme, window } from "herdr";
 import type { Project, Repo, Repository, Source } from "./logic/projects.ts";
 import { addProject } from "./views/add-project.ts";
 import { Configuration, CONFIGURATION } from "./views/configuration.ts";
 import { CONNECTIONS, Connections } from "./views/connections.ts";
-import type { Provider, Unit } from "../../shared/issues/contract.ts";
+import type { Issue, Provider, Unit } from "../../shared/issues/contract.ts";
 import { needing } from "./logic/dashboard.ts";
 import type { Entry } from "./logic/dashboard.ts";
 import { Dashboard, runsOf } from "./views/dashboard-tab.ts";
@@ -30,9 +30,8 @@ import { placeOf } from "../../shared/runs/state.ts";
 import { join, reached, refresh, runsNow } from "../../shared/runs/store.ts";
 import { errorLine, filled, heading, machineChip } from "../../shared/runs/ui.ts";
 import type { Theme } from "../../shared/runs/ui.ts";
-import type { StartFrom } from "./views/start-from.ts";
 import { setup } from "./views/setup.ts";
-import { startWork } from "./views/start-work.ts";
+import { StartWork } from "./views/start-work.ts";
 import { button, choiceList, Keyboard, square, stop, tilde } from "./views/ui.ts";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
@@ -41,15 +40,15 @@ const ABOUT = "A project is one repository, its root workspace, and the places i
 
 /** What lies over the screen and takes its keys: Add a project or Start work. */
 type Dialog = {
-  key(e: KeyEvent, cx: Context): void; escape(cx: Context): void; submit?(cx: Context): void; render(t: Theme): NativeElement;
-  from?: StartFrom; // Start work's
+  key(e: KeyEvent, cx: Context): void; escape(cx: Context): void; submit?(cx: Context): void; draw(t: Theme): NativeElement;
+  keyUp?(): void; // Start work's
   anyPage?: boolean; // it isn't the shown project's
 };
 /** The Change… list: why the last choice was refused. */
 type Choice = { error: string };
 type Loaded = ReturnType<Machines["at"]>;
 /** The screen's text fields (`fields`). */
-type FieldName = "name" | "github" | "jira" | "search" | "from" | "root" | "folder";
+type FieldName = "name" | "github" | "jira" | "search" | "root" | "folder";
 
 /** The repositories the runs of a machine were made from. */
 const runRepos = (machine: string | null) => (runsNow() ?? []).filter((r) => (r.machine ?? null) === machine).map((r) => r.repo).filter(Boolean);
@@ -74,7 +73,6 @@ export default class Factory extends View {
   declare filters: { provider: Provider | null; sort: string; mine: boolean };
   declare selected: string | null;
   declare dialog: Dialog | null;
-  declare fromScroll: VirtualListScrollHandle;
   declare listScroll: ScrollHandle;
   declare detailScroll: ScrollHandle;
   declare poll?: Task;
@@ -94,7 +92,6 @@ export default class Factory extends View {
     this.fields = {
       name: this.textField("name", "Name"), github: this.textField("github", "owner/repo"), jira: this.textField("jira", "KEY"),
       search: this.textField("search", "Search title, reference, label, person, status…"),
-      from: this.textField("from", "Filter branches"), // the Start work dialog's list
       root: this.textField("root", "/home/you/code/app"), // Change… and the Add a project dialog: a folder of
       folder: this.textField("folder", "/home/you/code/app"), // another machine
     };
@@ -105,13 +102,11 @@ export default class Factory extends View {
     this.filters = { provider: null, sort: "recent", mine: false };
     this.selected = null; // the selected issue's key
     this.dialog = null; // the open dialog: Add a project or Start work
-    this.fromScroll = VirtualListScrollHandle.new(); // the Start work dialog's branch list
     this.listScroll = ScrollHandle.new();
     this.detailScroll = ScrollHandle.new();
     this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
     this.dashboard = new Dashboard({ keyboard: this.keyboard, machines: this.machines,
       showing: () => !this.closed && this.page === null, stay: () => { this.landing = false; }, dismiss: () => this.dismiss() });
-    this.fields.from.on("change", (_e, cx) => this.dialog?.from?.typed(this.fields.from.value(), cx));
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
     cx.bind_keys([{ keystroke: "escape", action: "factory_escape", context: "Factory" }]);
     if (checking()) return;
@@ -316,6 +311,16 @@ export default class Factory extends View {
 
   closeDialog(cx: Context) { this.dialog = null; this.leave(); cx.notify(); }
 
+  /** `issue` null: a hunt for bugs. */
+  startWork(project: Project, issue: Issue | null, cx: Context) {
+    this.leave();
+    const dialog: StartWork = new StartWork({ keyboard: this.keyboard, project, issue, showing: () => this.dialog === dialog,
+      close: (cx) => this.closeDialog(cx), setup: (cx) => this.showTab("setup", cx), dismiss: () => this.dismiss() });
+    this.dialog = dialog;
+    cx.spawn(async (cx) => dialog.load(cx));
+    cx.notify();
+  }
+
   /** Escape: closes the dialog's list, or the dialog unless it is starting or saving; else an open choice; else leaves the text field, the choice list or the remove question, closes a run's details or clears the search; else closes the screen. */
   escape(cx: Context): void {
     if (this.dialog) return this.dialog.escape(cx);
@@ -360,7 +365,7 @@ export default class Factory extends View {
   }
 
   submit(name: FieldName, cx: Context): void {
-    if (name === "from" || name === "folder") return this.dialog?.submit?.(cx);
+    if (name === "folder") return this.dialog?.submit?.(cx);
     if (name === "root") return this.useTyped(cx);
     if (name === "search") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
     const id = this.page, field = this.fields[name], text = field.value();
@@ -525,7 +530,7 @@ export default class Factory extends View {
     return h_flex().id("factory").relative().size_full().items_stretch().bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.keyboard.root).key_context("Factory").on_action("factory_escape", (_e, cx) => this.escape(cx))
       .on_key_down((e, cx) => this.key(e, cx))
-      .on_key_up(() => { if (this.dialog?.from) this.dialog.from.swallow = false; }) // the press is over
+      .on_key_up(() => this.dialog?.keyUp?.())
       .child(this.menu(t, needing(runs)))
       .child(v_flex().id(project ? `page-project-${project.id}` : foot ? "page-" + foot : "page-dashboard").flex_1().min_w(0).min_h(0).px(20)
         .child(h_flex().h(46).flex_none().gap(12).items_center()
@@ -533,13 +538,13 @@ export default class Factory extends View {
           .when(!!project?.machine, (el) => el.child(machineChip(t, project.machine)))
           .when(!!project, (el) => el.children(TABS.map(tab)))
           .child(div().flex_1())
-          .when(!!project, (el) => el.child(button(t, "hunt", "Hunt for bugs…", (_e, cx) => startWork(this, project, null, cx), false, !reached(project.machine))))
+          .when(!!project, (el) => el.child(button(t, "hunt", "Hunt for bugs…", (_e, cx) => this.startWork(project, null, cx), false, !reached(project.machine))))
           .when(this.page === null, (el) => el.child(button(t, "past-runs", "Past runs…", () => this.pastRuns())))
           .child(h_flex().id("close").size(28).mr(-8).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
             .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click(() => this.dismiss()).child(svg("mods/factory-tabs/win-close.svg").size(16))))
         .when(!!note, (el) => el.child(errorLine(t, note).id("note").flex_none().pt(8)))
         .child(this.content(t, project, runs)))
-      .when(!!this.dialog, (el) => el.child(this.dialog.render(t)));
+      .when(!!this.dialog, (el) => el.child(this.dialog.draw(t)));
   }
 }

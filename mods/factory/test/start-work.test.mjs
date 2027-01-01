@@ -71,8 +71,10 @@ test("the button and s open it; s does nothing with no issue, in the search or w
   await s.key("s");
   assert.ok(byId(s.draw(), "start-work"));
   await s.escape();
+  s.view.fields.search.focus();
   await s.tap("issue-start");
   assert.ok(byId(s.draw(), "start-work"));
+  assert.equal(s.view.keyboard.typing, null, "the dialog takes the keyboard from the search");
   assert.deepEqual(s.sent("options"), Array(2).fill(["--issue", "jira:APP-1", "--root", "/code/app"]));
 });
 
@@ -304,12 +306,12 @@ const withBranches = (more) => options({ branches: [LOCAL, RELEASE, MAIN], defau
 const vlist = (s) => all(s.draw()).find((x) => x.fake.tag === "vlist") ?? null;
 /** The rows the list builds for `start`…`end`, as text. */
 const rows = (s, start = 0, end = vlist(s).fake.args[1]) => vlist(s).fake.args[4]({ start, end }).map((r) => says(r).replaceAll("\n", " "));
-const type = async (s, text) => { s.view.fields.from.set_value(text); await settle(); };
+const type = async (s, text) => { s.view.dialog.from.input.set_value(text); await settle(); };
 /** Enter in the filter field: the field's submit and the key on the screen, in either order. */
 async function enterInFilter(s, order) {
   for (const what of order) {
     if (what === "key") await s.key("enter");
-    else { s.view.fields.from.tell("submit"); await settle(); }
+    else { s.view.dialog.from.input.tell("submit"); await settle(); }
   }
 }
 async function dialog(answer = withBranches()) {
@@ -351,12 +353,12 @@ test("Down opens the list on the selected branch, Up and Down move and wrap, Esc
   assert.equal(vlist(s), null);
   await s.key("down");
   assert.equal(s.view.dialog.from.at, 2);
-  assert.equal(s.view.keyboard.typing, s.view.fields.from);
+  assert.equal(s.view.keyboard.typing, s.view.dialog.from.input);
   await s.key("down");
   assert.equal(s.view.dialog.from.at, 0);
   await s.key("up");
   await s.key("up");
-  assert.deepEqual([s.view.dialog.from.at, s.view.fromScroll.at], [1, 1]);
+  assert.deepEqual([s.view.dialog.from.at, s.view.dialog.from.scroll.at], [1, 1]);
   await s.escape();
   assert.deepEqual([vlist(s), s.view.keyboard.typing, !!byId(s.draw(), "start-work")], [null, null, true]);
   assert.match(s.text("start-from"), /^origin\/main/);
@@ -444,10 +446,10 @@ test("hundreds of long branches: only the rows asked for are built, and the high
   const s = await dialog(withBranches({ branches: [...many, MAIN] }));
   await s.tap("start-from");
   assert.deepEqual(vlist(s).fake.args.slice(0, 3), ["from-rows", 601, 24]);
-  assert.equal(s.view.fromScroll.at, 600);
+  assert.equal(s.view.dialog.from.scroll.at, 600);
   assert.equal(rows(s, 100, 106).length, 6);
   await s.key("down");
-  assert.equal(s.view.fromScroll.at, 0);
+  assert.equal(s.view.dialog.from.scroll.at, 0);
   const name = all(vlist(s).fake.args[4]({ start: 0, end: 1 })[0]).find((x) => says(x) === many[0].name && called(x, "truncate"));
   assert.ok(name, "a row's name is truncated");
   await s.key("enter");
@@ -464,7 +466,7 @@ test("the delayed focus of a list whose dialog was cancelled, also when opened a
   const late = async () => { for (const f of pending.splice(0)) f(); await settle(); };
   await s.key("down");
   await late();
-  assert.equal(s.view.keyboard.typing, s.view.fields.from); // while it is open, it does focus the field
+  assert.equal(s.view.keyboard.typing, s.view.dialog.from.input); // while it is open, it does focus the field
   await s.escape();
   await s.key("down");
   await s.tap("start-cancel");

@@ -9,13 +9,14 @@ import { FILE, file, host, project, repo, world } from "./world.mjs";
 const { Configuration } = await import("../views/configuration.ts");
 const { Connections } = await import("../views/connections.ts");
 const { Dashboard, runsOf } = await import("../views/dashboard-tab.ts");
+const { StartWork } = await import("../views/start-work.ts");
 const { Machines } = await import("../data/machines.ts");
 const { join } = await import("../../../shared/runs/store.ts");
 const { Keyboard } = await import("../views/ui.ts");
 
 const VIEWS = new URL("../views/", import.meta.url);
 // The views that still take the screen; the list only gets shorter.
-const TO_MOVE = ["add-project.ts", "issue-tab.ts", "setup.ts", "start-from.ts", "start-work.ts"];
+const TO_MOVE = ["add-project.ts", "issue-tab.ts", "setup.ts"];
 
 /** Whether a file imports main.ts, its type included, or takes the screen: as `view`, or typed `Factory`. */
 function takesScreen(name) {
@@ -151,4 +152,52 @@ test("the Dashboard without the screen: runs load, Answer closes the screen, a f
   page.select("a", cx);
   page.left();
   assert.deepEqual([page.selected, page.all, page.choice], [null, false, null]);
+});
+
+test("Start work without the screen: the branch filter, Enter, the late focus, Escape, Open Setup, the start", async () => {
+  const w = world(), cx = fakeCx(), keyboard = new Keyboard(cx.focus_handle()), t = host.theme(), did = [], late = [];
+  cx.timer.after = (_ms, f) => { late.push(f); return { cancel() {} }; };
+  const main = { ref: "refs/remotes/origin/main", name: "origin/main", kind: "remote", at: 1 }, topic = { ref: "refs/heads/topic", name: "topic", kind: "local", at: 1 };
+  const answer = { root: { folder: "/code/app", problem: null }, missing: [], going: null, suggested: "hunt", branches: [topic, main], defaultBase: { ref: main.ref, name: main.name },
+    runbooks: [{ name: "hunt", title: "Hunt", description: "d", stages: ["look"], error: null, branch: "hunt/1", folder: "/trees/hunt-1" }] };
+  w.helper = (args) => ({ stdout: JSON.stringify(args[1] === "options" ? answer : { id: "r2", worktree: "/trees/hunt-1", space: "sp2", stages: [] }) });
+  let showing = true;
+  const page = new StartWork({ keyboard, project: project("app"), issue: null, showing: () => showing,
+    close: () => did.push("close"), setup: () => did.push("setup"), dismiss: () => did.push("dismiss") });
+  await page.load(cx);
+  const $ = (id) => byId(page.draw(t), id);
+  const tap = async (id) => { click(page.draw(t), id, cx); await settle(); };
+  assert.ok($("start-work"));
+  page.key({ key: "down" }, cx);
+  assert.equal(keyboard.typing, page.from.input);
+  page.from.input.set_value("top");
+  page.from.input.tell("submit", {}, cx);
+  assert.deepEqual([page.from.open, page.from.picked, keyboard.typing], [false, topic, null]);
+  page.key({ key: "enter" }, cx); // the same press
+  await settle();
+  assert.equal(w.commands.filter((c) => c[2] === "start").length, 0);
+  page.keyUp();
+
+  page.key({ key: "down" }, cx);
+  page.escape(cx);
+  assert.deepEqual([page.from.open, did], [false, []]);
+  showing = false;
+  page.from.open = true;
+  for (const focus of late.splice(0)) focus();
+  assert.equal(keyboard.typing, null, "a dialog that is gone takes no keyboard");
+  page.from.open = false;
+  showing = true;
+  page.escape(cx);
+  assert.deepEqual(did.splice(0), ["close"]);
+  await tap("start-cancel");
+  assert.deepEqual(did.splice(0), ["close"]);
+
+  page.key({ key: "enter" }, cx);
+  await settle();
+  assert.equal(w.commands.find((c) => c[2] === "start").includes(topic.ref), true);
+  assert.deepEqual(did.splice(0), ["dismiss"]);
+  page.busy = false;
+  page.info = { ...answer, root: { folder: "/code/app", problem: "It isn't in a git repository." } };
+  await tap("start-setup");
+  assert.deepEqual(did, ["setup"]);
 });

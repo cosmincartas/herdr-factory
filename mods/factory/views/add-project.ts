@@ -161,7 +161,7 @@ class AddProject {
     if (!this.writing) this.view.closeDialog(cx);
   }
 
-  render(t: Theme) {
+  draw(t: Theme) {
     const checking = !!this.looking || this.adding;
     const github = this.repo && mainGithub(this.repo.remotes);
     // The one part that gives way: a long message scrolls, and the buttons stay.

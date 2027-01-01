@@ -1,16 +1,16 @@
 // The Start from field of the Start work dialog (start-work.ts): the branch a run starts from, and the
 // list under it to pick another. Nothing picked: the default of `runs.mjs options`, and no --base.
-// The list's filter field and scroll position are the screen's (main.ts).
 
 import { div } from "gpui-kit";
 import type { Context, NativeElement } from "gpui-kit";
-import { h_flex, v_virtual_list, Scrollbar } from "gpui-base";
-import type Factory from "../main.ts";
+import { h_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle } from "gpui-base";
+import type { InputState } from "gpui-base";
 import { age } from "../logic/issues.ts";
 import type { Branch, ProjectOptions } from "../../../shared/runs/contract.ts";
 import { heading } from "../../../shared/runs/ui.ts";
 import type { Theme } from "../../../shared/runs/ui.ts";
 import { field, stop } from "./ui.ts";
+import type { Keyboard } from "./ui.ts";
 
 const ROW_H = 24, ROWS = 6;
 
@@ -20,16 +20,28 @@ export function short(name: string) {
   return chars.length <= 60 ? name : chars.slice(0, 28).join("") + "…" + chars.slice(-28).join("");
 }
 
+/** What the field gets from the dialog. */
+type Deps = {
+  keyboard: Keyboard;
+  showing: () => boolean; // the dialog is still the open one
+  enter: (cx: Context) => void; // Enter in the filter field
+};
+
 export class StartFrom {
-  declare view: Factory;
+  declare d: Deps;
+  declare input: InputState; // the list's filter
+  declare scroll: VirtualListScrollHandle;
   declare picked: Branch | null;
   declare open: boolean;
   declare filter: string;
   declare at: number;
   declare swallow: boolean;
 
-  constructor(view: Factory) {
-    this.view = view;
+  constructor(d: Deps) {
+    this.d = d;
+    this.input = d.keyboard.input("Filter branches", (cx) => d.enter(cx));
+    this.input.on("change", (_e, cx) => this.typed(this.input.value(), cx));
+    this.scroll = VirtualListScrollHandle.new();
     this.picked = null; // { ref, name } of another branch than the default
     this.open = false;
     this.filter = "";
@@ -54,10 +66,10 @@ export class StartFrom {
     return rows;
   }
 
-  reveal() { this.view.fromScroll.scroll_to_item(this.at); }
+  reveal() { this.scroll.scroll_to_item(this.at); }
 
   show(info: ProjectOptions, cx: Context) {
-    const input = this.view.fields.from, current = this.current(info)?.ref;
+    const { input } = this, current = this.current(info)?.ref;
     this.open = true;
     this.swallow = false;
     this.filter = ""; // before set_value: its change is then no news, whenever it arrives
@@ -66,14 +78,14 @@ export class StartFrom {
     this.reveal();
     input.focus();
     // The field is only there after the next draw. A dialog that is gone by then takes no keyboard.
-    cx.timer.after(50, () => { if (this.open && this.view.dialog?.from === this) input.focus(); });
+    cx.timer.after(50, () => { if (this.open && this.d.showing()) input.focus(); });
     cx.notify();
   }
 
   /** The keyboard goes back to the screen: Enter and Escape work in the dialog. */
   close(cx: Context) {
     this.open = false;
-    this.view.leave();
+    this.d.keyboard.leave();
     cx.notify();
   }
 
@@ -106,7 +118,7 @@ export class StartFrom {
   }
 
   /** The label, the field and, when open, the filter and the list: children of the dialog's panel. */
-  render(t: Theme, info: ProjectOptions, busy: boolean) {
+  draw(t: Theme, info: ProjectOptions, busy: boolean): NativeElement[] {
     const current = this.current(info), isDefault = !current || current.ref === info.defaultBase?.ref;
     const mark = () => div().flex_none().text_size(12).text_color(t.muted).child("default");
     const box = h_flex().id("start-from").flex_none().h(30).px(8).gap(8).items_center().rounded(6).border(1).border_color(this.open ? t.accent : t.input).bg(t.background)
@@ -117,7 +129,7 @@ export class StartFrom {
       .child(div().flex_none().text_size(12).text_color(t.dim).child(this.open ? "▴" : "▾"));
     const label = heading(t, "Start from").flex_none();
     if (!this.open) return [label, box];
-    return [label, box, h_flex().flex_none().child(field(t, "from-filter", this.view.fields.from, true)), this.list(t, info)];
+    return [label, box, h_flex().flex_none().child(field(t, "from-filter", this.input, true)), this.list(t, info)];
   }
 
   /** A virtual list: only the rows on screen are built, however many branches there are. */
@@ -133,7 +145,7 @@ export class StartFrom {
     if (!rows.length) return area.child(div().id("from-none").px(8).text_color(t.muted).child("No matching branches."));
     return area
       .child(v_virtual_list("from-rows", rows.length, ROW_H, (i) => rows[i].ref, (range) => rows.slice(range.start, range.end).map((b, n) => row(b, range.start + n)))
-        .size_full().track_scroll(this.view.fromScroll)
+        .size_full().track_scroll(this.scroll)
         .on_item_click((ref, cx) => this.pick(info, rows.find((b) => b.ref === ref), cx)))
       .child(Scrollbar.vertical("from-rows").absolute().inset_0());
   }

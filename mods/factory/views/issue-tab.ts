@@ -11,7 +11,6 @@ import { reached, refresh } from "../../../shared/runs/store.ts";
 import type { Issue, Unit } from "../../../shared/issues/contract.ts";
 import { errorLine, heading, warnLine } from "../../../shared/runs/ui.ts";
 import type { Theme } from "../../../shared/runs/ui.ts";
-import { startWork } from "./start-work.ts";
 import { button, choice, field, stop } from "./ui.ts";
 
 const MAX_ROWS = 200; // a plain scroll area: past this, narrow the filters
@@ -73,7 +72,7 @@ export function issueKey(view: Factory, project: Project, e: KeyEvent, cx: Conte
   else if (e.key === "/") { view.fields.search.focus(); cx.stop_propagation(); }
   else if (e.key === "r") view.fetchIssues(cx);
   else if (e.key === "o" && at >= 0) open(view, rows[at].url, cx);
-  else if (e.key === "s" && at >= 0 && reached(project.machine)) startWork(view, project, rows[at], cx);
+  else if (e.key === "s" && at >= 0 && reached(project.machine)) view.startWork(project, rows[at], cx);
 }
 
 function filterRow(view: Factory, t: Theme, all: Issue[]) {
@@ -157,7 +156,7 @@ function details(view: Factory, t: Theme, project: Project, x: Issue | undefined
     .child(h_flex().gap(8).items_center()
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(x.ref))
       .when(isWeb(x.url), (el) => el.child(button(t, "issue-open", "Open in " + PROVIDERS[x.provider], (_e, cx) => open(view, x.url, cx))))
-      .child(button(t, "issue-start", "Start work…", (_e, cx) => startWork(view, project, x, cx), true, !reached(project.machine))))
+      .child(button(t, "issue-start", "Start work…", (_e, cx) => view.startWork(project, x, cx), true, !reached(project.machine))))
     .child(div().text_size(20).font_semibold().child(x.title))
     .child(v_flex().gap(2).text_size(12).children(facts.map(([name, value]) => h_flex().gap(8)
       .child(div().w(70).flex_none().text_color(t.muted).child(name))
