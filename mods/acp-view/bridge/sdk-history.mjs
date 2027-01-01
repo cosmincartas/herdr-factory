@@ -35,16 +35,22 @@ export function upTo(history, chain) {
 
 // --- what the session was in -----------------------------------------------------------------------------------------
 
-/** The permission mode of the person's last message that has one. */
+/**
+ * The permission mode of the last user message, whoever wrote it: the end of a background command can be the only record
+ * of a switch. A person's message without one ends the search, as an older one says nothing about the session now.
+ */
 export function lastMode(records) {
-  let mode, left = false;
-  for (const record of records) {
+  let left = false;
+  for (let i = records.length - 1; i >= 0; i--) {
+    const record = records[i];
     if (record.isSidechain) continue;
-    if (record.type === "user" && record.origin?.kind === "human" && record.permissionMode) [mode, left] = [record.permissionMode, false];
+    const mode = record.type === "user" ? record.permissionMode : undefined;
     // Leaving plan mode writes no message with the new mode.
-    else if (record.type === "attachment" && record.attachment?.type === "plan_mode_exit") left = true;
+    if (mode) return left && mode === "plan" ? undefined : mode;
+    if (record.type === "attachment" && record.attachment?.type === "plan_mode_exit") left = true;
+    else if (record.type === "user" && record.origin?.kind === "human") return undefined;
   }
-  return left && mode === "plan" ? undefined : mode;
+  return undefined;
 }
 
 /** The model of Claude's last answer that a model gave. */

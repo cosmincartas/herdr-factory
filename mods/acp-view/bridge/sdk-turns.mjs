@@ -2,18 +2,20 @@
 // no promises and no timers; it says what to do and the agent does it. Each prompt is settled once. Rules ported from the
 // ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
-import { apiFailure, isApiError } from "./sdk-failures.mjs";
+import { apiFailure, failedRequest, isApiError } from "./sdk-failures.mjs";
 
 /**
  * @typedef {{ do: "send", uuid: string }  The message goes to Claude Code now.
  *   | { do: "work", work: import("./agent.mjs").AgentWork["work"], error?: string }  See AgentWork.
  *   | { do: "resolve", uuid: string, outcome: import("./agent.mjs").TurnResult }
  *   | { do: "reject", uuid: string, error: Error }
+ *   | { do: "again", uuid: string }  Never sent, and Claude Code is gone: it goes to the next one.
  *   | { do: "interrupt", queued: boolean }  `queued`: also drop the messages Claude Code has not started.
  *   | { do: "arm", uuid: string, ms: number }
  *   | { do: "disarm", uuid: string }
  *   | { do: "close-cards", text: string }  All cards: the work was stopped.
- *   | { do: "close-turn", uuid: string }} Effect  The cards of a turn that ran to its end.
+ *   | { do: "close-turn", uuid: string | null, failed?: true }} Effect  The cards of a turn that ran to its end; null: of
+ *   Claude Code's own. `failed`: what they asked is taken back.
  */
 
 export const CANCELLED_CARD = "The turn was cancelled before this tool call returned a result.";
@@ -57,12 +59,13 @@ function ending(r, word) {
 }
 
 export function createTurns() {
-  /** @type {Map<string, { state: "held" | "queued" | "active", stopped: boolean }>} held: not sent yet. */
+  /** @type {Map<string, { state: "held" | "queued" | "active", stopped: boolean, awaited: boolean }>} held: not sent yet. */
   const turns = new Map();
   const doomed = new Set(); // cancelled before they started: Claude Code may still run them
   const passed = new Set(); // of those, the ones an idle has come after: no unnamed result is theirs
   let running = null; // stopped work that may still run: a doomed message, or a turn whose result was given up on
   let word; // the `error` of Claude Code's own message about the request that failed, until its result
+  let unwell; // what a compaction failed by, until a model answers or the turn ends
   let armed = false; // a turn of Claude's own was stopped and its timer runs
   let owed = 0; // idles that belong to results already seen
   // From a stop until a message sent since is taken up, or Claude Code's own new work: what comes is the stopped work's.
@@ -125,11 +128,13 @@ export function createTurns() {
     if (running === uuid) running = null;
   }
 
+  const closed = (uuid) => ({ do: "close-turn", uuid, failed: true });
+
   // A turn that ran to `end`. One that ended well must have a result for each call it made.
   function finish(uuid, end, usage, unfinished) {
     if (turns.get(uuid).stopped) return cancelled(uuid, usage);
-    if (end.error !== undefined) return settle(uuid, { do: "reject", uuid, error: new Error(end.error) });
-    const done = { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage } };
+    if (end.error !== undefined) return [closed(uuid), ...settle(uuid, { do: "reject", uuid, error: new Error(end.error) })];
+    const done = { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage, ...(end.failed ? { failed: end.failed } : {}) } };
     if (end.stopReason !== "end_turn") return settle(uuid, done);
     const missing = unfinished(uuid);
     return [{ do: "close-turn", uuid }, ...settle(uuid, missing.length
@@ -193,7 +198,8 @@ export function createTurns() {
     if (uuids.some((u) => !turns.get(u).stopped)) resume();
     const out = uuids.length ? handOff(uuids[0], unfinished) : [];
     const usage = usageOf(msg.usage);
-    const end = ending(msg, word);
+    const end = { ...ending(msg, word), failed: unwell };
+    unwell = undefined;
     return out.concat(uuids.flatMap((uuid) => finish(uuid, end, usage, unfinished)));
   }
 
@@ -229,26 +235,31 @@ export function createTurns() {
       // Also a new turn, but not after a wait for an answer, which a background agent can have without one.
       if (msg.state === "running" && before !== "running" && before !== "requires_action") auto ||= !sent().length;
       if (msg.state !== "idle") return [];
+      // Stopped work of Claude's own that gives no result: this idle is its end.
+      const own = auto && armed ? [closed(null)] : [];
       auto = false;
       if (owed > 0) {
         owed--;
-        return [];
+        return own;
       }
       running = null; // nothing runs
       busy = false;
       for (const u of doomed) passed.add(u);
-      return active().flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid)
-        : settle(uuid, { do: "reject", uuid, error: new Error("Claude ended the turn without a result.") })));
+      return [...own, ...active().flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid)
+        : [closed(uuid), ...settle(uuid, { do: "reject", uuid, error: new Error("Claude ended the turn without a result.") })]))];
     }
     return [];
   }
 
   return {
-    /** A message to send: now, or once what runs has its result. @returns {Effect[]} */
-    add(uuid) {
+    /**
+     * A message to send: now, or once what runs has its result. `awaited`: once it is with Claude Code, a stop waits
+     * for what it did with it. @returns {Effect[]}
+     */
+    add(uuid, { awaited = false } = {}) {
       // Never before one that already waits.
       const held = inFlight() || [...turns.values()].some((t) => t.state === "held");
-      turns.set(uuid, { state: held ? "held" : "queued", stopped: false });
+      turns.set(uuid, { state: held ? "held" : "queued", stopped: false, awaited });
       return held ? [] : [{ do: "send", uuid }];
     },
 
@@ -269,6 +280,8 @@ export function createTurns() {
     frame(msg, unfinished = () => []) {
       if (msg.parent_tool_use_id) return [];
       if (isApiError(msg)) word = msg.error;
+      if (msg.type === "system" && msg.compact_result === "failed" && failedRequest(msg.compact_error)) unwell = msg.compact_error;
+      else if (msg.type === "assistant" && msg.message?.model !== "<synthetic>") unwell = undefined;
       const own = msg.type === "result" && auto;
       const quiet = window || running !== null; // stopped work: its failure is the stop's
       if (msg.type === "result") auto = false;
@@ -287,7 +300,7 @@ export function createTurns() {
       for (const uuid of turns.keys()) stoppedPrompts.add(uuid);
       const out = [];
       for (const [uuid, turn] of [...turns]) {
-        if (turn.state !== "active") {
+        if (turn.state !== "active" && !(turn.awaited && turn.state === "queued")) {
           // Claude Code never saw a held one.
           if (turn.state === "queued") doom(uuid);
           out.push(...cancelled(uuid));
@@ -322,20 +335,27 @@ export function createTurns() {
       }
       if (!turns.get(uuid)?.stopped) return [];
       running = uuid; // until Claude Code says that it is over, or takes up other work
-      return [...cancelled(uuid), ...work()];
+      state = "idle"; // taken as over, or it would count as work in the background for good
+      return [...cancelled(uuid), ...release(), ...work()];
     },
 
-    /** Claude Code is gone. `text`: what every message that is left is told. @returns {Effect[]} */
-    ended(text) {
-      // A turn of Claude's own has no message to tell it to; of stopped work there is nothing to tell.
-      const untold = auto && !sent().length && !window && running === null;
+    /**
+     * Claude Code is gone. `text`: what every message it had is told. `between`: what to say when it ended by itself and
+     * no turn ran; with it, the messages it never got go to the next one. @returns {Effect[]}
+     */
+    ended(text, between) {
+      // With no message to tell it to, it is said by itself; of stopped work there is nothing to tell.
+      const quiet = sent().length || armed || running !== null || (auto && window);
+      const untold = quiet ? undefined : auto ? text : between;
+      const again = between === undefined ? [] : [...turns].filter(([, t]) => t.state === "held").map(([uuid]) => ({ do: "again", uuid }));
+      for (const { uuid } of again) turns.delete(uuid);
       const error = new Error(text);
       doomed.clear();
       running = null;
       auto = false;
       state = null;
       const out = [...turns].flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid) : settle(uuid, { do: "reject", uuid, error })));
-      return [...out, ...disarmOwn(), ...work(untold ? text : undefined)];
+      return [...out, ...disarmOwn(), ...work(untold), ...again];
     },
 
     /** True while stopped work is known to run, or its result is awaited. */

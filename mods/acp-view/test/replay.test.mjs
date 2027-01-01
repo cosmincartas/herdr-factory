@@ -17,8 +17,8 @@ const DIFFERENCES = [
 // the session's title, which only the adapter reports.
 
 async function play(kind) {
-  const agent = kind === "adapter" ? { realAdapter: true } : { factory: { acpViewAgent: "sdk" } };
-  const w = await makeWorld({ ...agent, sdkAnswers: recordedAnswers, replace: BRIDGE_IN_TURN });
+  const agent = kind === "adapter" ? { realAdapter: true, replace: BRIDGE_IN_TURN } : { factory: { acpViewAgent: "sdk" } };
+  const w = await makeWorld({ ...agent, sdkAnswers: recordedAnswers });
   try {
     const view = await w.view();
     const hello = await view.next("hello");

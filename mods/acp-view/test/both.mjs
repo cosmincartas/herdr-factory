@@ -14,14 +14,14 @@ export const recording = (await readFile(new URL("recordings/session.jsonl", imp
 export const recordedAnswers = Object.fromEntries(recording.filter((l) => l.answer).map((l) => [l.answer, { value: l.value }]));
 
 // The bridge handles the agent's events side by side, and one with a diff or a picture takes it longer than the next one.
-// So what an agent sends close together can reach the view out of order (a card left pending, text before the call it
-// follows), each time another way under load. These tests compare the agents, so the copy's bridge can take one event
-// after the other instead.
+// So what the adapter sends close together can reach the view out of order (a card left pending, text before the call it
+// follows), each time another way under load. These tests compare the agents, so the adapter's copy of the bridge takes
+// one event after the other instead. The SDK agent runs on the bridge as it is: it gives one event after the other itself.
 const bridge = await readFile(new URL("../bridge/bridge.mjs", import.meta.url), "utf8");
 const SIDE_BY_SIDE = 'return onAgent(ev, from).catch((e) => log("handler failed", e));';
 assert.ok(bridge.includes(SIDE_BY_SIDE), "bridge.mjs no longer has the line the tests replace");
 const IN_TURN = 'return (globalThis.handled = Promise.resolve(globalThis.handled).then(() => onAgent(ev, from)).catch((e) => log("handler failed", e)));';
-/** For makeWorld's replace. */
+/** For makeWorld's replace, of the adapter. */
 export const BRIDGE_IN_TURN = { "bridge.mjs": { text: bridge.replace(SIDE_BY_SIDE, () => IN_TURN) } };
 
 /** The items and, inside a subagent's card, its steps. */

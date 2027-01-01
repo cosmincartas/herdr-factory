@@ -160,6 +160,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
   function turnOver() {
     delivered = false;
+    compactError = undefined;
     notices = [];
     explanation = undefined;
     retrying = false;
@@ -362,7 +363,10 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   const unfinished = (turn) => owed(turn).filter(([, call]) => call.ran).map(([id]) => id);
 
   /** Ends the cards of a turn that has ended: none of them gets a result now. */
-  const closeTurn = (turn) => owed(turn).flatMap(([id, call]) => close(id, call, call.ran ? NO_RESULT : NOT_RUN));
+  const closeTurn = (turn) => [
+    ...(compaction?.open ? endCompaction(undefined, "failed", NOT_COMPACTED) : []),
+    ...owed(turn).flatMap(([id, call]) => close(id, call, call.ran ? NO_RESULT : NOT_RUN)),
+  ];
 
   /** Ends the cards of the calls that were streamed and never made: no later message completes them. */
   const closeAbandoned = () => [...calls]
@@ -464,10 +468,17 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     }
   }
 
+  const saysCompactError = (content) => content?.length === 1 && content[0].text?.trim().replace(/^Error: /, "") === compactError.trim();
+
   // The complete message repeats what streamed: only what did not goes out, and all of it when nothing streamed.
   function assistant(msg) {
     if (isApiError(msg)) return retract(msg.supersedes);
     const { message } = msg;
+    // Claude Code says a failed compaction once more as a message of its own.
+    if (compactError && saysCompactError(message.content)) {
+      compactError = undefined;
+      return [];
+    }
     if (message.model && message.model !== "<synthetic>") {
       usage = counts(message.usage);
       used = total(usage);

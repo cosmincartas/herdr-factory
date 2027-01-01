@@ -39,6 +39,7 @@
  *   can start another process for the session (the SDK agent) sends none: its next prompt() does that.
  * question_done (action "cancel"), permit_done (optionId null): the agent withdrew a request the person has not
  *   answered. Never for one the bridge answered itself; the bridge ignores one it has none of.
+ *   An agent withdraws what was asked in a conversation before the session event of the next one.
  *
  * @typedef {Object} AgentWork  What Claude Code does beyond the messages the bridge sent. Said at every change.
  * @property {"work"} t
@@ -46,7 +47,8 @@
  *   turn: a turn Claude Code started itself runs (after a background command or agent ended): messages wait for its end.
  *   background: no turn runs, but Claude Code says it is not idle (a background agent holds it). none: neither, or a
  *   message of the bridge's is under way, which the bridge counts itself.
- * @property {string} [error]  With the end of a turn of its own that failed: what to show.
+ * @property {string} [error]  What to show when something failed that no message of the bridge's says: a turn of its own,
+ *   or a process that ended between turns. It is hc's error too.
  *
  * @typedef {Object} AgentUpdate  An update of the session. Its session comes with it (see Emit).
  * @property {"update"} t
@@ -70,8 +72,8 @@
  * Called as things happen, never before the call that causes it has returned; the events of one incoming message in the order
  * of its content. An update comes with the session it is from, always: the bridge drops the updates of a session that clear()
  * left, and holds those of the next one until clear() has made it. The bridge may keep and change the event object.
- * The bridge returns a promise of having taken the event. An agent awaits it where the order across events counts and
- * the bridge makes them ready at different speeds: a transcript, before its session event.
+ * The bridge returns a promise of having taken the event. It handles them side by side, and one with a picture or a diff
+ * takes it longer than the one behind it: an agent whose events' order counts gives each after the one before is taken.
  *
  * @typedef {Object} AgentOptions
  * @property {string} cwd  The folder of the session.
@@ -81,7 +83,8 @@
  *
  * @typedef {{ type: "text", text: string } | { type: "image", mimeType: string, data: string }} PromptBlock  `data` is base64.
  *
- * @typedef {{ stopReason?: string, usage?: object | null } | null | undefined} TurnResult  As the contract's turn_end has them.
+ * @typedef {{ stopReason?: string, usage?: object | null, failed?: string } | null | undefined} TurnResult  `stopReason` and
+ *   `usage` as the contract's turn_end has them. `failed`: the turn failed and what it showed says why; for hc.
  *
  * @typedef {Object} Agent
  * @property {(options: { resume?: string }) => Promise<void>} start
@@ -94,12 +97,14 @@
  *   when it offers that mode, read as late as possible: the session event says which it is in. Until the session event,
  *   prompt, stop, permit, answer, setMode and setConfig mean the old session, while the new one's updates already come.
  *   The agent has asked to end the old session before it emits, so what the bridge sends then goes to the new one. Resolves after
- *   the session event. Rejects when no new session could be made: the old one is the current one still.
+ *   the session event. Rejects when no new session could be made: the old one is the current one still. An Error with
+ *   `failed: true` is hc's error too.
  *   As with start(), an update that was read together with the failed reply may reach the bridge before the rejection.
  * @property {(blocks: PromptBlock[]) => Promise<TurnResult>} prompt
  *   Sends a message. Resolves when its turn is over, also a stopped one (stopReason "cancelled"). May be called while a
  *   turn runs (the SDK agent then sends it after that turn). Rejects when the turn failed or the agent ended. The
- *   message of the Error is shown as it is: it says what happened and what to do.
+ *   message of the Error is shown as it is: it says what happened and what to do. Several messages can be rejected with
+ *   one Error: with `once: true` on it, its text is shown once.
  * @property {() => void} stop
  *   Stops what runs in the current session. Answers no request: the bridge does that. Harmless without a turn.
  * @property {(id: string, optionId: string | null | undefined) => void} permit
@@ -114,6 +119,12 @@
  *   options, since one changes another (nothing when the agent does not say). Rejects when refused.
  * @property {() => void} close
  *   Ends the agent. Does not throw. An exit event may follow.
+ * @property {(text: string) => boolean} [ownTurn]  (The SDK agent.) True for a text that must be a turn of its own, as one
+ *   that starts with a command of Claude Code's: the terminal's queue joins it with nothing.
+ * @property {() => Promise<void> | null} [switching]  (The SDK agent.) While a message that starts a new conversation is
+ *   under way: a promise of its end. A message of a view waits for it, so that it shows in the new one.
+ * @property {() => boolean} [workToCome]  (The SDK agent.) True while a work event is on its way to the bridge: typed text
+ *   waits for what it says.
  */
 
 export {};

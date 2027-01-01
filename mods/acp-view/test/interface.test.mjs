@@ -78,7 +78,7 @@ const code = (text) => text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
 /** What a file imports: the names between quotes of import … from, import "…", import("…") and require("…"). */
 const imports = (text) => [...code(text).matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
 // No Node, no package: only each other.
-const PURE = /^(sdk-(options|turns|messages|model-match|tools|permissions|questions|session|failures)|command-kinds)\.mjs$/;
+const PURE = /^(sdk-(options|turns|messages|history|model-match|tools|permissions|questions|session|failures)|command-kinds)\.mjs$/;
 
 test("neither agent's side imports the other, and the pure files import only each other", async () => {
   const all = (await shipped()).filter((f) => f.name.endsWith(".mjs"));

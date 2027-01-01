@@ -28,6 +28,9 @@ const ABORTED = "Tool use aborted";
 const GONE = "Claude Code has ended. Send a message to start it again.";
 const DIED_CARD = "Claude Code ended unexpectedly before this tool call returned a result.";
 const CLEARED_CARD = "The conversation was cleared before this tool call returned a result.";
+// Claude Code's own commands that its list need not name, and those of them that start a new conversation.
+const NEW_CONVERSATION = ["clear", "reset", "new"];
+const OWN_TURN = [...NEW_CONVERSATION, "compact", "context"];
 
 // An Error's message without the SDK's own opening words.
 const reason = (e) => e.message.replace(/^Claude Code returned an error result: /, "");
@@ -87,6 +90,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
   let switching = null; // while clear() runs: the session it leaves
   const left = new Set(); // sessions left for a new one, which nothing moves back to
   let version = ""; // of Claude Code, as the session says it
+  let taken = Promise.resolve(); // the bridge has taken all it was given
+  let coming = 0; // work events it has not taken yet
+  let reset = null; // while a message that starts a new conversation is under way: settles at its end
   /** A control request, which a dead process may never answer. */
   const control = (promise) => Promise.race([promise, cli.dead]);
 
@@ -102,7 +108,16 @@ export function createAgent({ cwd, emit, log, stderr }) {
   let autoWarningDue = false;
   let changes = Promise.resolve(); // the last change of mode, model or another option that was asked for
 
-  const update = (u) => emit({ t: "update", update: u }, sessionId);
+  // One event after the other: the bridge is longer with a picture or a diff than with the one behind it.
+  function give(event, from) {
+    const work = event.t === "work";
+    if (work) coming++;
+    return (taken = taken.then(() => {
+      if (work) coming--;
+      return emit(event, from);
+    }).catch((e) => log("the bridge did not take an event", e.message)));
+  }
+  const update = (u) => give({ t: "update", update: u }, sessionId);
   const updates = (list) => list.forEach(update);
   const modelRow = () => state.models.find((m) => m.value === state.model);
   const offered = (mode) => state.modes.availableModes.some((m) => m.id === mode);
@@ -208,6 +223,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   // --- the turns ---------------------------------------------------------------------------------------------------
 
+  // After the turn's updates are through the bridge, so none comes after the turn's end.
+  const afterUpdates = (end) => taken.then(() => setImmediate(end));
+
   function run(effects) {
     for (const effect of effects) {
       switch (effect.do) {
@@ -216,17 +234,19 @@ export function createAgent({ cwd, emit, log, stderr }) {
           const prompt = prompts.get(effect.uuid);
           prompts.delete(effect.uuid);
           if (!prompt) break;
-          // After the turn's updates are through the bridge, so none comes after the turn's end.
-          setImmediate(() => (effect.do === "resolve" ? prompt.resolve(effect.outcome) : prompt.reject(effect.error)));
+          afterUpdates(() => (effect.do === "resolve" ? prompt.resolve(effect.outcome) : prompt.reject(effect.error)));
           break;
         }
         case "send":
-          cli.input.push(prompts.get(effect.uuid).message);
+          // The conversation may be another one than when the message was given.
+          cli.input.push({ ...prompts.get(effect.uuid).message, session_id: sessionId });
           // After prompt() has returned; a held message's suggestion is spent when it goes.
           queueMicrotask(() => updates(translator.promptSent()));
           break;
         case "work":
-          emit({ t: "work", work: effect.work, ...(effect.error === undefined ? {} : { error: effect.error }) });
+          // A turn of Claude's own that failed: nothing gives what it left running a result.
+          if (effect.error !== undefined) closeTurn(null, true);
+          give({ t: "work", work: effect.work, ...(effect.error === undefined ? {} : { error: effect.error }) });
           break;
         case "interrupt":
           cli.q.interrupt(effect.queued ? { cancelQueued: true } : undefined).catch((e) => log("interrupt failed", e.message));
@@ -247,7 +267,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
           updates(translator.closeOpen(effect.text));
           break;
         case "close-turn":
-          updates(translator.closeTurn(effect.uuid));
+          closeTurn(effect.uuid, effect.failed);
           break;
       }
     }
@@ -255,17 +275,29 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   // --- what waits for the person -----------------------------------------------------------------------------------
 
+  /** Takes back what waits; with `which`, only those requests. */
+  function withdraw(which = () => true) {
+    for (const request of [...open.values()]) if (which(request)) request.withdraw();
+  }
+
+  // `failed`: the turn ended badly, so what its calls asked is not to be answered any more.
+  function closeTurn(turn, failed) {
+    updates(translator.closeTurn(turn));
+    if (failed) withdraw((request) => request.call && translator.refused(request.call));
+  }
+
   /** Resolves with the answer, or with null when Claude Code or the agent withdrew the request. */
   function ask(kind, signal, event) {
     const id = kind + ++requests;
     return new Promise((resolve) => {
       const withdraw = () => {
         if (!open.delete(id)) return;
-        emit(kind === "p" ? { t: "permit_done", id, optionId: null } : { t: "question_done", id, action: "cancel" });
+        give(kind === "p" ? { t: "permit_done", id, optionId: null } : { t: "question_done", id, action: "cancel" });
         resolve(null);
       };
       open.set(id, {
         kind,
+        call: event.toolCallId ?? event.toolCall?.toolCallId,
         withdraw,
         settle: (answer) => {
           signal?.removeEventListener("abort", withdraw);
@@ -273,7 +305,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
         },
       });
       signal?.addEventListener("abort", withdraw, { once: true });
-      emit({ id, ...event });
+      give({ id, ...event });
     });
   }
 
@@ -286,6 +318,11 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   // `of`: the process that asks. One that has ended gets no answer, also with another one running.
   const over = (signal, of = cli) => closed || !!of.gone || !!signal?.aborted;
+  // What a tool asks belongs to one Claude Code and to one conversation: gets a test of whether they are still there.
+  function asker(signal) {
+    const of = cli, conversation = sessionId;
+    return { of, expired: () => over(signal, of) || sessionId !== conversation };
+  }
 
   // Claude Code asks and runs nothing for these, so no result ends their card. A request that goes away without an
   // answer ends it too, except at a stop: the stopped run's result closes it, with the other cards.
@@ -293,7 +330,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
   const dropCard = (toolCallId) => cli.turns.dropping() || endCard(toolCallId, false);
 
   async function askQuestions(toolInput, { toolUseID, signal, agentID }) {
-    const of = cli;
+    const { expired } = asker(signal);
     updates(translator.permissionCard(toolUseID, "AskUserQuestion", toolInput, undefined, undefined, agentID));
     const confirm = toolUseID.startsWith("confirm_");
     const form = questionForm(toolInput);
@@ -304,7 +341,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     let allowed = null;
     try {
       const reply = await ask("q", signal, { t: "question", toolCallId: toolUseID, ...form });
-      if (!reply || over(signal, of)) throw new Error(ABORTED);
+      if (!reply || expired()) throw new Error(ABORTED);
       const result = questionResult(toolInput, reply.action, reply.content, { reportUnanswered });
       allowed = result.behavior === "allow";
       return result;
@@ -317,20 +354,20 @@ export function createAgent({ cwd, emit, log, stderr }) {
   async function canUseTool(name, toolInput, asked) {
     const { signal, toolUseID } = asked;
     const stopped = { behavior: "deny", message: "The user cancelled this prompt.", toolUseID };
-    const of = cli;
+    const { of, expired } = asker(signal);
     if (closed || of.gone) return { behavior: "deny", message: "Session not found" };
     if (signal?.aborted) throw new Error(ABORTED);
     // Claude Code asks on another channel than its messages come on: after a stop, read what is there first, which may
     // show that the call is of a prompt sent since, or of stopped work.
     if (of.turns.dropping()) await new Promise(setImmediate);
-    if (over(signal, of)) throw new Error(ABORTED);
+    if (expired()) throw new Error(ABORTED);
     const barred = () => of.turns.dropping() || translator.refused(toolUseID);
     if (barred()) return stopped;
     if (name === "AskUserQuestion") return askQuestions(toolInput, asked);
     const card = toolCard(name, toolInput, { cwd });
     const preview = name === "Write" ? await writePreview(toolInput, cwd, readRegular) : undefined;
-    // The preview was read from the disk: a stop may have come meanwhile.
-    if (over(signal, of)) throw new Error(ABORTED);
+    // The preview was read from the disk: a stop or another conversation may have come meanwhile.
+    if (expired()) throw new Error(ABORTED);
     if (barred()) return stopped;
     const request = permissionRequest(name, toolInput, asked, {
       cwd,
@@ -343,7 +380,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     let reply, result;
     try {
       reply = await ask("p", signal, { t: "permission", toolCall: request.toolCall, options: request.options });
-      if (!reply?.optionId || over(signal, of)) throw new Error(ABORTED);
+      if (!reply?.optionId || expired()) throw new Error(ABORTED);
       // A stop or the turn's end may have come while the person answered.
       result = barred() ? stopped : request.decide(reply.optionId, { auto: modeForModel("auto", modelRow()) });
     } finally {
@@ -417,18 +454,21 @@ export function createAgent({ cwd, emit, log, stderr }) {
     }
   }
 
+  /** Resolves when the bridge has it. */
   function announce() {
-    emit({
+    const told = give({
       t: "session", sessionId, cwd, agent: { name: "claude-agent-sdk", title: "Claude Agent", version },
       modes: state.modes, models: null, configOptions: options(),
     });
     // After the caller has returned.
     setImmediate(publishCommands);
+    return told;
   }
 
   // Claude Code started a new conversation: a /clear, or work of its own such as leaving plan mode with a clear context.
   function moved(id) {
     updates(translator.closeOpen(CLEARED_CARD)); // still of the old session
+    withdraw(); // its requests too
     left.add(sessionId);
     sessionId = id;
     resumable = false;
@@ -439,6 +479,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   function handle(msg) {
     const { turns } = cli;
+    // A late frame of a conversation that was left says nothing about this one. What names a message of ours counts.
+    if (left.has(msg.session_id) && !prompts.has(msg.type === "command_lifecycle" ? msg.command_uuid : msg.uuid)) return;
     // A new id comes with these two; `conversation_reset` names another one.
     const names = msg.type === "result" || (msg.type === "system" && msg.subtype === "init");
     if (names && state && !msg.parent_tool_use_id && msg.session_id && msg.session_id !== sessionId && !left.has(msg.session_id)) moved(msg.session_id);
@@ -468,7 +510,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
   function drop(part, error) {
     part.gone ??= error;
     part.die(part.gone);
-    for (const request of [...open.values()]) request.withdraw();
+    withdraw();
     part.input.end();
     try { part.q?.close(); } catch (e) { log("close failed", e.message); }
     part.abortController.abort();
@@ -488,9 +530,13 @@ export function createAgent({ cwd, emit, log, stderr }) {
   // What waited for a process that has ended is told.
   function ended(part) {
     updates(translator.closeOpen(part.turns.stopping() ? CANCELLED_CARD : DIED_CARD));
-    run(part.turns.ended(died(part.gone.message)));
+    // Before the turns end: nothing is asked any more when the bridge hears of them and takes the next message.
+    withdraw();
+    const effects = part.turns.ended(died(part.gone.message), died(part.gone.message, false));
+    run(effects.filter((e) => e.do !== "again"));
     for (const timer of timers.values()) clearTimeout(timer);
-    for (const request of [...open.values()]) request.withdraw();
+    const unsent = effects.filter((e) => e.do === "again").map((e) => e.uuid);
+    if (unsent.length) resend(unsent).catch((e) => log("could not send what waited", e.message));
   }
 
   function take(msg) {
@@ -523,6 +569,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   /** Starts `cli`'s process. `session`: { sessionId } of a new session, or { resume } of one with a transcript. */
   function spawn(session, mode) {
+    if (closed) throw new Error("the session is closed");
     const claude = installedClaude();
     log("claude cli:", claude ?? "(bundled with the SDK)");
     cli.q = query({
@@ -597,6 +644,36 @@ export function createAgent({ cwd, emit, log, stderr }) {
       })
       .finally(() => (restarting = null));
     return restarting;
+  }
+
+  // The next Claude Code for this session. One Error for all that wait for it: its text is to show once.
+  async function restarted() {
+    try {
+      await restart();
+    } catch (e) {
+      throw (e.told ??= Object.assign(new Error(`Claude Code could not be started again: ${reason(e).replace(/\.$/, "")}. Send a message to try again.`), { once: true }));
+    }
+  }
+
+  // What waited when Claude Code ended was never sent: it goes to the next one, before what is given after it.
+  async function resend(uuids) {
+    const before = stops;
+    let error;
+    try {
+      await restarted();
+      if (cli.gone) throw Object.assign(new Error(died(cli.gone.message)), { once: true });
+    } catch (e) {
+      error = e;
+    }
+    for (const uuid of uuids) {
+      const prompt = prompts.get(uuid);
+      if (!error && !closed && stops === before) {
+        run(cli.turns.add(uuid, prompt.options));
+        continue;
+      }
+      prompts.delete(uuid);
+      afterUpdates(() => (error ? prompt.reject(error) : prompt.resolve({ stopReason: "cancelled" })));
+    }
   }
 
   // --- the start ---------------------------------------------------------------------------------------------------
@@ -746,18 +823,20 @@ export function createAgent({ cwd, emit, log, stderr }) {
     version = init.claude_code_version ?? "";
     // Nothing fails the start from here on: a second try would show the transcript twice. Each update is waited for, so
     // the session cannot overtake it.
-    if (stored) for (const u of transcript(stored)) await update(u);
+    if (stored) for (const u of transcript(stored)) if (!closed) await update(u);
     if (closed) return;
     const part = cli;
     started = part.up = true;
     resumable = !!session.resume;
-    if (notice) emit(notice);
-    announce();
+    if (notice) give(notice);
+    const told = announce();
     const held = part.held ?? [];
     part.held = null;
+    // Before the bridge has the session: it then knows of a turn of Claude's own before it sends what was typed.
     held.forEach(take);
     if (part.gone) ended(part);
     else if (stored) showContext(part);
+    await told;
   }
 
   async function attempt(session, stored, notice) {
@@ -775,14 +854,10 @@ export function createAgent({ cwd, emit, log, stderr }) {
   }
 
   // A message for Claude Code: now, or after the turn that runs.
-  async function send(content) {
+  async function send(content, options) {
     if (cli.gone || !cli.up) {
       const before = stops;
-      try {
-        await restart();
-      } catch (e) {
-        throw new Error(`Claude Code could not be started again: ${reason(e).replace(/\.$/, "")}. Send a message to try again.`);
-      }
+      await restarted();
       if (closed) throw new Error("the session is closed");
       if (cli.gone) throw new Error(died(cli.gone.message));
       if (stops !== before) return { stopReason: "cancelled" };
@@ -790,8 +865,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
     const uuid = randomUUID();
     // Typed by a person, which some of Claude Code's trust checks ask for.
     const message = { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId, uuid, origin: { kind: "human" } };
-    const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject, message }));
-    run(cli.turns.add(uuid));
+    const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject, message, options }));
+    run(cli.turns.add(uuid, options));
     queueMicrotask(() => {
       if (autoWarningDue) {
         warnAuto(autoWarningDue);
@@ -801,12 +876,21 @@ export function createAgent({ cwd, emit, log, stderr }) {
     return turn;
   }
 
+  /** The name of the command of Claude Code's own that a text starts with; the person's own of a name takes its place. */
+  function claudeCommand(text) {
+    const name = /^\/(\S+)/.exec(text ?? "")?.[1];
+    if (!name) return undefined;
+    const row = commandList.find((c) => c.name === name) ?? commandList.find((c) => c.aliases?.includes(name));
+    return (row ? row.builtin : OWN_TURN.includes(name)) ? name : undefined;
+  }
+
   return {
     async start({ resume } = {}) {
       let notice;
       if (resume) {
-        emit({ t: "status", text: "Loading the previous session…" });
+        give({ t: "status", text: "Loading the previous session…" });
         const stored = await readStored(resume);
+        if (closed) return;
         try {
           return await attempt({ resume }, stored);
         } catch (e) {
@@ -827,25 +911,29 @@ export function createAgent({ cwd, emit, log, stderr }) {
     async clear({ mode }) {
       const old = sessionId;
       switching = old;
+      let outcome, failure, told;
       try {
-        let outcome, failure;
         try {
-          outcome = await send([{ type: "text", text: "/clear" }]);
+          outcome = await send([{ type: "text", text: "/clear" }], { awaited: true });
         } catch (e) {
           failure = e;
         }
         // With a new session there, what became of the turn no longer counts.
         if (sessionId === old) {
-          throw failure ?? new Error(outcome?.stopReason === "cancelled" ? "it was stopped before it ran" : "Claude Code did not start a new conversation");
+          if (failure) throw Object.assign(failure, { failed: true });
+          throw new Error(outcome?.stopReason === "cancelled" ? "it was stopped before it ran" : "Claude Code did not start a new conversation");
         }
         const want = mode();
         if (want && want !== state.modes.currentModeId && offered(want)) {
           await inOrder(() => selectMode(want)).catch((e) => log("could not keep the mode after /clear", e.message));
         }
-        announce();
+        told = announce();
+        // Claude Code ended after it had started the new conversation: that is the one, and the end is said in it.
+        if (failure && cli.gone) give({ t: "work", work: "none", error: failure.message });
       } finally {
         switching = null;
       }
+      await told;
     },
 
     async prompt(blocks) {
@@ -858,14 +946,27 @@ export function createAgent({ cwd, emit, log, stderr }) {
         first = false;
         return { type: "text", text };
       });
-      return send(content);
+      const turn = send(content);
+      if (NEW_CONVERSATION.includes(claudeCommand(blocks.find((b) => b.type === "text")?.text))) {
+        const pending = (reset = new Promise((done) => {
+          const over = () => setImmediate(() => {
+            if (reset === pending) reset = null;
+            done();
+          });
+          turn.then(over, over);
+        }));
+      }
+      return turn;
     },
+
+    ownTurn: (text) => claudeCommand(text) !== undefined,
+    switching: () => reset,
+    workToCome: () => coming > 0,
 
     stop() {
       stops++;
       if (!cli.q || cli.gone || closed) return;
-      // The work it leaves is said after stop() has returned, as agent.mjs has it for every event.
-      for (const effect of cli.turns.stop()) effect.do === "work" ? queueMicrotask(() => run([effect])) : run([effect]);
+      run(cli.turns.stop());
     },
 
     permit: (id, optionId) => answered("p", id, { optionId }),

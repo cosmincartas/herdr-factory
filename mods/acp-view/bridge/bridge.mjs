@@ -88,7 +88,7 @@ const queue = [];
 let own = "none";
 const busy = () => working + (own === "none" ? 0 : 1);
 // Typed text waits for a turn, not for what only runs in the background.
-const inTurn = () => working > 0 || own === "turn";
+const inTurn = () => working > 0 || own === "turn" || !!agent.workToCome?.();
 // A failure hc has yet to say: what still runs may only be Claude Code about to say that it is idle.
 let unsaid = null;
 
@@ -99,7 +99,7 @@ function typed(text) {
   // It waits for the session, as all typed text does.
   if (!sessionId && startAgain) startSession();
   // Behind a /clear that waits, nothing overtakes it.
-  if (!sessionId || inTurn() || asking() || (own !== "none" && queue.length)) {
+  if (!sessionId || inTurn() || asking() || (own !== "none" && queue.length) || (isClear(text) && busy())) {
     queue.push(text);
     term?.show({ t: "queued", count: queue.length });
     return;
@@ -111,8 +111,9 @@ function typed(text) {
 function drain() {
   if (!sessionId || inTurn() || asking() || !queue.length) return false;
   if (isClear(queue[0]) && busy()) return false; // refused now, it would be lost
-  // A queued /clear runs on its own; the messages after it go to the new session.
-  const at = queue.findIndex(isClear);
+  // A queued /clear runs on its own, and the messages after it go to the new session; so does a command of Claude
+  // Code's that the agent says must be a turn of its own.
+  const at = queue.findIndex((text) => isClear(text) || !!agent.ownTurn?.(text));
   prompt({ text: queue.splice(0, at < 0 ? queue.length : Math.max(at, 1)).join("\n\n") });
   return true;
 }
@@ -241,7 +242,10 @@ async function onAgent(ev, from) {
         renewals++;
         replaceSession(old, ev);
         emit({ t: "working", working: busy() });
-      } else emit(ev);
+      } else {
+        emit(ev);
+        if (waiting.size) putBehind(waiting);
+      }
       // Until now hc counts it as working (it never reported): sends wait for this.
       report();
       drain();
@@ -270,6 +274,14 @@ async function onAgent(ev, from) {
       setTimeout(() => shutdown(0), 1500);
       return;
   }
+}
+
+// Messages shown while there was no session come after the transcript that the session brought: the views start over.
+function putBehind(rows) {
+  const from = history.findIndex((ev) => rows.has(ev));
+  if (from < 0 || !history.slice(from).some((ev) => ev.update?.sessionUpdate === "user_message_chunk")) return;
+  history.splice(0, history.length, ...history.filter((ev) => !rows.has(ev)), ...rows);
+  for (const ws of clients) ws.send(hello());
 }
 
 // The conversation the views have gives way to the one of `ev`.
@@ -361,6 +373,8 @@ const isClear = (text) => !ownClear && /^\/clear\s*$/.test(text ?? "");
 
 let starting = null; // the start under way
 let startAgain = false; // the last start failed, and the agent says that it can start again
+const waiting = new Set(); // the views' rows of the messages that wait for such a start
+let stops = 0; // the Stops so far
 
 // The session message of the agent is where it begins (see onAgent).
 async function start() {
@@ -388,6 +402,7 @@ function startSession() {
 // The switch to the new session is the agent's session message (see onAgent).
 async function clear() {
   const old = sessionId;
+  unsaid = null; // of what was before it
   working++;
   emit({ t: "working", working: busy() });
   report();
@@ -395,7 +410,9 @@ async function clear() {
     await agent.clear({ mode: () => mode });
   } catch (e) {
     log("/clear failed", e.message);
-    emit({ t: "error", text: `Could not clear the session: ${e.message}` });
+    const text = `Could not clear the session: ${e.message}`;
+    emit({ t: "error", text });
+    if (e.failed) unsaid = text; // hc's error too
     endClear(old);
   }
 }
@@ -410,7 +427,10 @@ function endClear(old) {
     for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
     working--;
     emit({ t: "working", working: busy() });
-    if (!drain()) report();
+    if (!drain()) {
+      if (unsaid && !busy()) reportFailure();
+      else report();
+    }
   } finally {
     // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
     // Also after a throw, or it would wait for good.
@@ -420,9 +440,19 @@ function endClear(old) {
 
 async function prompt(msg) {
   if (clearing) await clearing;
-  if (!sessionId && startAgain) await startSession();
-  if (!sessionId) return;
+  // Behind a message that starts a new conversation: it is shown and sent in that one.
+  let stopped = false;
+  for (let gate; (gate = agent.switching?.()); ) {
+    const at = stops;
+    await gate;
+    stopped ||= stops !== at;
+  }
+  // After a failed start, a message shows at once and waits for the next try.
+  const early = !sessionId && startAgain;
+  if (!sessionId && !early) return;
   if (isClear(msg.text) && !msg.images?.length) {
+    if (early) await startSession();
+    if (!sessionId) return;
     if (busy() || asking()) {
       emit({ t: "notice", text: "Claude is working. Stop the turn (or let it finish), then /clear." });
       return;
@@ -447,21 +477,39 @@ async function prompt(msg) {
   }
   if (msg.text) blocks.push({ type: "text", text: msg.text });
   if (!blocks.length) return;
-  emit({ t: "user", text: msg.text ?? "", images: shown });
+  const row = { t: "user", text: msg.text ?? "", images: shown };
+  emit(row);
   unsaid = null;
   working++;
   emit({ t: "working", working: busy() });
+  if (early) {
+    const at = stops;
+    waiting.add(row);
+    await startSession();
+    waiting.delete(row);
+    stopped ||= stops !== at;
+    // The failed start has said why, to hc too; the message stays shown.
+    if (!sessionId) {
+      working--;
+      emit({ t: "working", working: busy() });
+      return;
+    }
+  }
   report();
   const started = Date.now();
   const at = renewals;
   let failed = null;
   try {
-    const r = await agent.prompt(blocks);
+    const r = stopped ? { stopReason: "cancelled" } : await agent.prompt(blocks);
+    // A turn that ran to its end and failed all the same, which the views show already.
+    if (r?.failed) failed = r.failed;
     // Of a turn that started a new conversation the views have nothing left to end.
     if (renewals === at) emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
   } catch (e) {
     failed = e.message;
-    emit({ t: "error", text: e.message });
+    // One Error for several messages is shown once.
+    if (!(e.once && e.shown)) emit({ t: "error", text: e.message });
+    e.shown = true;
   } finally {
     working--;
     emit({ t: "working", working: busy() });
@@ -476,6 +524,7 @@ async function prompt(msg) {
 
 // Stops the turn and turns down open permission prompts and questions (Stop, Esc, Ctrl+C).
 function cancel() {
+  stops++;
   if (sessionId) agent.stop();
   for (const key of permissions.keys()) {
     agent.permit(key, null);
@@ -570,6 +619,8 @@ const armIdle = () => {
   }, IDLE_MS);
 };
 
+const hello = () => JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working: busy(), terminal: term ? HC_ID : null });
+
 wss.on("connection", (ws, req) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (url.searchParams.get("token") !== token) { ws.close(1008, "bad token"); return; }
@@ -586,7 +637,7 @@ wss.on("connection", (ws, req) => {
   clients.add(ws);
   log("view connected", ws.view ?? "(no id)", "views:", clients.size);
   armIdle();
-  ws.send(JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working: busy(), terminal: term ? HC_ID : null }));
+  ws.send(hello());
   ws.on("message", (data) => {
     let msg;
     try { msg = JSON.parse(String(data)); } catch { return; }

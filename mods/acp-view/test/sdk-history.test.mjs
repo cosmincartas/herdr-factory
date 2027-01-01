@@ -132,10 +132,17 @@ test("the history before a compaction ends where the chain ends, else the chain 
   assert.deepEqual(upTo([user("a", "1")], chain), chain);
 });
 
-test("the mode of a session is that of the person's last message that has one", () => {
+test("the mode of a session is that of its last user message, whoever wrote it, as the adapter reads it", () => {
   const prompt = (permissionMode, more = {}) => ({ type: "user", origin: { kind: "human" }, permissionMode, ...more });
   const left = { type: "attachment", attachment: { type: "plan_mode_exit" } };
-  assert.equal(lastMode([prompt("acceptEdits"), prompt("default"), { type: "user", origin: { kind: "task-notification" }, permissionMode: "auto" }, prompt(undefined)]), "default");
+  const ended = (permissionMode) => ({ type: "user", origin: { kind: "task-notification" }, permissionMode });
+  assert.equal(lastMode([prompt("acceptEdits"), prompt("default")]), "default");
+  // A switch to Manual while a background command ran is on the record of its end alone.
+  assert.equal(lastMode([prompt("bypassPermissions"), ended("default")]), "default");
+  assert.equal(lastMode([prompt("default"), ended("acceptEdits")]), "acceptEdits");
+  // The person's last message has none: an earlier one says nothing about the session now.
+  assert.equal(lastMode([prompt("bypassPermissions"), prompt(undefined)]), undefined);
+  assert.equal(lastMode([prompt("acceptEdits"), { ...ended("auto"), isSidechain: true }]), "acceptEdits");
   assert.equal(lastMode([prompt("plan"), left]), undefined);
   assert.equal(lastMode([left, prompt("plan")]), "plan");
   assert.equal(lastMode([{ type: "assistant" }]), undefined);

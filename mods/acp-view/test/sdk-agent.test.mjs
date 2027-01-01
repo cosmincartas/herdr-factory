@@ -5,36 +5,11 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { userInfo } from "node:os";
-import { AGENT_METHODS, BRIDGE, makeWorld, until } from "./world.mjs";
+import { AGENT_METHODS, BRIDGE, OPTIONAL_METHODS, makeWorld, until } from "./world.mjs";
+import { NEW, card, cleared, count, echo, end, ends, errors, heard, init, messages, ownResult, pushes, result, said, start, state, system, texts,
+  toolResult, toolUse, turn, updates, usage, workingNow } from "./sdk-world.mjs";
 
-const usage = { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-const echo = (push) => ({ ...push, isReplay: true });
-const result = (push, more = {}) => ({ type: "result", subtype: "success", is_error: false, result: "", stop_reason: "end_turn", usage, total_cost_usd: 0.01, modelUsage: {}, permission_denials: [], user_message_uuid: push.uuid, ...more });
 const aborted = (push) => result(push, { subtype: "error_during_execution", is_error: true, errors: ["aborted"], terminal_reason: "aborted_tools" });
-const system = (subtype, more) => ({ type: "system", subtype, ...more });
-const toolUse = (id, name, input) => ({ type: "assistant", message: { id: "msg_" + id, model: "claude-opus-5-6", content: [{ type: "tool_use", id, name, input }], usage }, uuid: "u-" + id });
-const said = (text, id = "msg_t") => ({ type: "assistant", message: { id, model: "claude-opus-5-6", content: [{ type: "text", text }], usage }, uuid: "u-" + id });
-const toolResult = (id, content) => ({ type: "user", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] } });
-const messages = (view) => view.frames.map((f) => JSON.parse(f)).flatMap((m) => (m.t === "hello" ? m.history : [m]));
-const updates = (view, kind) => messages(view).filter((m) => m.t === "update" && m.update.sessionUpdate === kind).map((m) => m.update);
-const card = (view, id) => Object.assign({}, ...messages(view).filter((m) => m.update?.toolCallId === id).map((m) => m.update));
-
-async function start(t, options = {}) {
-  const w = await makeWorld({ factory: { acpViewAgent: "sdk" }, ...options });
-  t.after(() => w.stop());
-  const view = await w.view();
-  const hello = await view.next("hello");
-  const session = hello.history.find((m) => m.t === "session") ?? (await view.next("session"));
-  return { w, view, session, query: await w.sdk.query() };
-}
-/** A prompt whose turn has started. */
-async function turn(w, view, text = "go", n = 1) {
-  view.send({ t: "prompt", text });
-  const push = await w.sdk.pushed(n);
-  await w.sdk.frame(echo(push));
-  return push;
-}
-const end = (view) => view.next((m) => m.t === "turn_end" || m.t === "error", "end of a turn");
 
 test("starts Claude Code as installed, with HC_TERMINAL_ID, and says which agent", async (t) => {
   const { w, view, session, query } = await start(t, { env: { HC_TERMINAL_ID: "term-7" } });
@@ -54,7 +29,7 @@ test("has the methods of agent.mjs", async () => {
   const source = await readFile(join(BRIDGE, "sdk-agent.mjs"), "utf8");
   const body = source.slice(source.lastIndexOf("  return {\n"));
   const names = [...body.matchAll(/^    (?:async )?([a-zA-Z]+)(?:\(|:|,)/gm)].map((m) => m[1]);
-  assert.deepEqual(names.sort(), [...AGENT_METHODS].sort());
+  assert.deepEqual(names.sort(), [...AGENT_METHODS, ...OPTIONAL_METHODS].sort());
 });
 
 for (const [name, setup, message] of [
@@ -82,9 +57,10 @@ test("a claude that dies before it answers fails the start instead of hanging", 
 });
 
 const died = (how) => `Claude Code ended unexpectedly (${how}) in the middle of this turn. The conversation is saved: send a message to go on in it.`;
-const ends = (view) => messages(view).filter((m) => m.t === "turn_end" || m.t === "error").map((m) => m.stopReason ?? m.text);
 /** The query that got the nth message. */
 const pushedTo = (w, n) => w.sdk.calls.filter((c) => c.called === "push")[n - 1].q;
+/** What is said when claude ends and no turn runs. */
+const gone = (view) => view.next((m) => m.t === "error" && m.text === "Claude Code ended unexpectedly (exit code 1). The conversation is saved: send a message to go on in it.", "the end of claude");
 /** The next message after claude ended: a new query that resumes, and its turn. */
 async function goOn(w, view, sessionId, n) {
   view.send({ t: "prompt", text: "go on" });
@@ -125,7 +101,7 @@ test("a claude killed in a turn ends it once with plain words, and the next mess
   assert.ok(w.running());
 });
 
-test("a kill while a question is open, text streams and a message waits settles each once", async (t) => {
+test("a kill while a question is open, text streams and a message waits settles each once, and the message goes on", async (t) => {
   const { w, view, session } = await start(t);
   await turn(w, view, "one");
   view.send({ t: "prompt", text: "two" });
@@ -138,22 +114,24 @@ test("a kill while a question is open, text streams and a message waits settles 
   await w.sdk.crash("Claude Code process exited with code 137");
   await assert.rejects(question.returned, /aborted/);
   await end(view);
+  const two = await w.sdk.pushed(2);
+  assert.deepEqual([two.message.content[0].text, two.session_id, pushedTo(w, 2)], ["two", session.sessionId, 2]);
+  await w.sdk.frame(echo(two), result(two));
   await end(view);
-  assert.deepEqual(ends(view), [died("exit code 137"), died("exit code 137")]);
+  assert.deepEqual(ends(view), [died("exit code 137"), "end_turn"]);
   assert.equal(card(view, "toolu_q").status, "failed");
   assert.equal(messages(view).filter((m) => m.t === "question_done").length, 1);
-  await goOn(w, view, session.sessionId, 2);
-  assert.equal(ends(view).length, 3);
 });
 
-test("a claude that ends between turns is started again by the next message, without a word", async (t) => {
+test("a claude that ends between turns says so, and the next message starts it again", async (t) => {
   const { w, view, session } = await start(t);
   const push = await turn(w, view);
   await w.sdk.frame(result(push));
   await end(view);
   await w.sdk.crash("Claude Code process exited with code 1");
+  await gone(view);
   await goOn(w, view, session.sessionId, 2);
-  assert.deepEqual(ends(view), ["end_turn", "end_turn"]);
+  assert.equal(ends(view).length, 3);
 });
 
 test("a restart that fails says why, and the next message tries again", async (t) => {
@@ -163,6 +141,7 @@ test("a restart that fails says why, and the next message tries again", async (t
   await end(view);
   await w.sdk.answer("getSettings", { errors: [{ file: "/h/s.json", path: "", message: "Invalid JSON" }] });
   await w.sdk.crash("Claude Code process exited with code 1");
+  await gone(view);
   view.send({ t: "prompt", text: "anyone?" });
   assert.match((await end(view)).text, /^Claude Code could not be started again: Claude Code skipped \/h\/s\.json .*would not apply.*Send a message to try again\.$/);
   await w.sdk.answer("getSettings", { effective: {}, sources: [], applied: {} });
@@ -181,6 +160,7 @@ test("Stop while claude is started again drops the message that waits for it", a
   await w.sdk.frame(result(push));
   await end(view);
   await w.sdk.crash("Claude Code process exited with code 1");
+  await gone(view);
   await w.sdk.hold("getSettings");
   view.send({ t: "prompt", text: "no, wait" });
   await w.sdk.called("getSettings", 2);
@@ -197,6 +177,7 @@ test("a session that never got an answer is started under its id when there is n
   const { w, view, session } = await start(t);
   await w.sdk.fail("initializationResult", `Claude Code returned an error result: No conversation found with session ID: x`);
   await w.sdk.crash("Claude Code process exited with code 1");
+  await gone(view);
   view.send({ t: "prompt", text: "hello" });
   assert.equal((await w.sdk.query(2)).options.resume, session.sessionId);
   assert.equal((await w.sdk.query(3)).options.sessionId, session.sessionId);
@@ -499,15 +480,7 @@ test("images and MCP commands reach Claude as it reads them", async (t) => {
 
 // --- /clear: Claude Code's own, in the stream ------------------------------------------------------------------------
 
-const NEW = "11111111-2222-3333-4444-555555555555";
-const init = (sessionId, more = {}) => system("init", { session_id: sessionId, capabilities: [], permissionMode: "auto", ...more });
-/** What Claude Code sends for a /clear (probe p4-clear-plain). */
-const cleared = (w, push, sessionId = NEW, more = {}) => w.sdk.frame(
-  { type: "conversation_reset", new_conversation_id: "not-the-id", session_id: push.session_id },
-  init(sessionId, more), echo(push), result(push, { session_id: sessionId }));
 const sessions = (view) => messages(view).filter((m) => m.t === "session").map((m) => m.sessionId);
-const errors = (view) => messages(view).filter((m) => m.t === "error").map((m) => m.text);
-const texts = (view, kind = "agent_message_chunk") => updates(view, kind).map((u) => u.content.text);
 const notCleared = async (w, view, why, pushes) => {
   await view.seen((m) => m.t === "error", "the error");
   assert.equal(errors(view).at(-1), "Could not clear the session: " + why);
@@ -553,8 +526,10 @@ test("a /clear that gives no new session says so, and the old one goes on", asyn
 test("a /clear that is stopped before it ran says so", async (t) => {
   const { w, view } = await start(t);
   view.send({ t: "prompt", text: "/clear" });
-  await w.sdk.pushed();
+  const push = await w.sdk.pushed();
   view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  await w.sdk.frame({ type: "command_lifecycle", command_uuid: push.uuid, state: "cancelled" });
   await notCleared(w, view, "it was stopped before it ran", 2);
 });
 
@@ -767,6 +742,7 @@ test("a resumed session whose claude ends is resumed again, never started anew u
   await sessionOf(view);
   await w.sdk.crash("Claude Code process exited with code 1");
   await w.sdk.fail("initializationResult", "No conversation found with session ID: " + OLD);
+  await gone(view);
   view.send({ t: "prompt", text: "go on" });
   assert.match((await end(view)).text, /could not be started again/);
   assert.equal((await w.sdk.query(2)).options.resume, OLD);
@@ -892,14 +868,6 @@ test("Claude dying while a switch of model waits publishes nothing more", async 
 
 // --- messages during a turn, and the turns Claude starts itself -----------------------------------------------------
 
-const state = (s) => system("session_state_changed", { state: s });
-const pushes = (w) => w.sdk.calls.filter((c) => c.called === "push").length;
-const workingNow = (view) => messages(view).concat(view.frames.map((f) => JSON.parse(f))).filter((m) => m.t === "working").at(-1)?.working;
-/** What Claude Code sends when a turn it started itself is over: a result that names no message. */
-const ownResult = (more = {}) => { const { user_message_uuid, ...rest } = result({}, { origin: { kind: "task-notification" }, ...more }); return rest; };
-const count = (view, t) => messages(view).filter((m) => m.t === t).length;
-/** The view has what Claude Code said, so the agent has read everything before it. */
-const heard = async (w, view, text) => { await w.sdk.frame(said(text, "msg_" + text)); await view.seen((m) => m.update?.content?.text === text, text); };
 
 test("a message sent during a turn waits for its result, and both are answered once", async (t) => {
   const { w, view } = await start(t);

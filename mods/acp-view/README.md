@@ -206,15 +206,20 @@ session title.
   its id and its file. As with the adapter, a compaction's summary shows as your message. Unlike with the adapter, a
   subagent's steps are in its card. A session that can't be resumed gives a notice and a new one.
 - **`/clear`:** Claude Code's other names for it, `/reset` and `/new`, start a new session too. A command that runs in the
-  background survives it, and reports into the new conversation.
+  background survives it, and reports into the new conversation. What the old conversation still asks is withdrawn at the
+  switch. A message you send behind one of these shows, and goes, in the new conversation once it is there. Typed into
+  the terminal while only a subagent works, `/clear` keeps its place in the queue.
 - **Claude's own turns:** when a background command or subagent ends, Claude may go on by itself. The header says
   Working and hc `working` until it is done, **Stop** ends it, and `/clear` and the timers above count it as a turn.
   Such a turn has no line under it (duration, tokens, **Copy**), and the pane sends no notification that it finished.
 - **Messages during a turn** wait and go one at a time, each a turn of its own. The adapter hands them to Claude Code at
-  once.
+  once. What is typed into the terminal is still joined, but for a command of Claude Code's own (`/clear`, `/reset`,
+  `/new`, `/compact`, `/context` and the others), which goes by itself.
 - **Failures:** not logged in, an expired login, a usage limit or no network ends the turn with what happened and what to
-  do, and a notice says when Claude Code keeps trying. When `claude` itself ends, the bridge stays, and your next message
-  starts it again in the same conversation.
+  do, also when it makes a compaction fail, and a notice says when Claude Code keeps trying. When `claude` itself ends, in
+  a turn or between turns, the pane says so, the bridge stays, and `claude` is started again in the same conversation: by
+  your next message, or at once for one that still waited. After a start that failed, your message shows and goes when
+  the next try succeeds; **Stop** drops it.
 
 What the SDK agent does is ported from `@agentclientprotocol/claude-agent-acp` 0.119.2 (Apache-2.0, Zed Industries), so a
 new adapter version does not reach it. Left out of that adapter's handling:
@@ -235,6 +240,14 @@ new adapter version does not reach it. Left out of that adapter's handling:
 - **Commands:** `/mcp`, `/plugin`, `/remote-control`, the adapter's Markdown for `/usage`, text beside a local command's
   output in a user message.
 - **Old Claude Code:** the accounting for versions whose results don't name their message. Use 2.1.327 or newer.
+
+As with the adapter:
+
+- The steps of a subagent's own subagent show only after a resume.
+- `hc send <terminal> /clear` from an agent's terminal arrives as the agent's message and clears nothing.
+- A mode or model picked after your last message is not kept by a resume.
+- After a resume, a background subagent that was stopped shows as completed, with Claude Code's note as its text.
+- A message sent from the pane while Claude is first starting is not kept; one typed into the terminal is.
 
 Where it differs on purpose, it asks or allows less than the adapter:
 
@@ -324,7 +337,7 @@ changing one, restart Herdr (the terminals keep running).
 
 The bridge knows its agent only through `bridge/agent.mjs`, which is JSDoc and no code: start or resume a session, send a
 message, stop, answer a permission or a question, change mode, model and effort, clear, close, and the events that come
-back. It has two implementations, and `bridge/agent-choice.mjs` picks one at the bridge's start; only that one is loaded.
+back. A few members are optional, for what only one agent needs, so the bridge never asks which one runs. It has two implementations, and `bridge/agent-choice.mjs` picks one at the bridge's start; only that one is loaded.
 `bridge/acp-agent.mjs`, with `bridge/commands.mjs`, is the adapter's side: the adapter's process, JSON-RPC, the ACP method
 names, `_meta` and the adapter's environment. `bridge/sdk-agent.mjs` and the other `bridge/sdk-*.mjs` files are the SDK's
 side, which imports nothing of the adapter's (only `sdk-questions.mjs` and `sdk-messages.mjs` write `_meta`, the fields
@@ -347,10 +360,13 @@ The tests run the real `bridge.mjs` as a process in a temporary copy of `bridge/
 at its top how a test drives it). What stands in for the agent is a file replaced in the copy, so shipped code has no switch for it:
 - `agent-choice.test.mjs`: the setting, `--resume`, and the agent the bridge loads for them.
 - `sdk-agent.test.mjs`: the bridge with the setting on, on the fake SDK: what a view gets and what Claude Code is answered.
+  `sdk-conversation.test.mjs`: the same for what belongs to which conversation and `claude`, and for the order of things
+  that come close together. `sdk-world.mjs` has what the two share.
   The other `sdk-*.test.mjs` call the pure files.
 - `replay.test.mjs`: `recordings/session.jsonl`, a real session's messages at the SDK's boundary (edits, a picture, a
   failed tool, a subagent, a command in the background, a compaction, permissions, a question), through the real adapter
-  and through the SDK agent; what the view makes of both is compared. `record-session.mjs` makes the recordings anew
+  and through the SDK agent; what the view makes of both is compared. The adapter's copy of the bridge takes one event
+  after the other, which the SDK agent does itself. `record-session.mjs` makes the recordings anew
   (also `recordings/resumed.json`, the same session as a resume reads it): run it by hand, with a logged-in `claude` (it
   costs a few cents), and read the files before committing them.
 - `resume.test.mjs`: `recordings/resumed.json` resumed through the real adapter and through the SDK agent, compared the

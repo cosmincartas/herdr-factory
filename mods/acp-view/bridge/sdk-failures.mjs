@@ -32,10 +32,14 @@ export function apiFailure(result, word) {
   }
 }
 
-/** Claude Code ended in a turn. `message`: of the Error the SDK threw. */
-export function died(message) {
+/** True when a compaction's `compact_error` tells of a request that failed, and not of nothing to compact or a Stop. */
+export const failedRequest = (error) =>
+  !/aborted/i.test(error ?? "") && /API Error|authenticat|not logged in|usage limit|hit your .{0,30}limit|overloaded|connection/i.test(error ?? "");
+
+/** Claude Code ended by itself. `message`: of the Error the SDK threw. `inTurn`: while a turn ran. */
+export function died(message, inTurn = true) {
   const signal = /signal (SIG[A-Z0-9]+)/.exec(message)?.[1];
   const code = /exited with code (\d+)/.exec(message)?.[1];
   const how = signal ? ` (signal ${signal})` : code !== undefined ? ` (exit code ${code})` : "";
-  return `Claude Code ended unexpectedly${how} in the middle of this turn. The conversation is saved: send a message to go on in it.`;
+  return `Claude Code ended unexpectedly${how}${inTurn ? " in the middle of this turn" : ""}. The conversation is saved: send a message to go on in it.`;
 }
