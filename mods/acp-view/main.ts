@@ -29,15 +29,16 @@
 
 import { View, div, image } from "gpui-kit";
 import type { AsyncContext, ClickEvent, Color, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
-import type { EditorState as Code, ScrollHandle as Scroll, TextareaState as Textbox } from "gpui-base";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, ScrollHandle, Popover } from "gpui-base";
+import type { ScrollHandle as Scroll, TextareaState as Textbox } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.ts";
 import { Copied, SPIN, PROSE_SIZES, newId, md, monoFont, prose, mono, diffText, wash, tinted, chip, meter, button, band, fmtK, shortPath } from "./views/ui.ts";
+import { CodeBlocks } from "./views/code-blocks.ts";
 import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import { Store } from "./data/store.ts";
 import { Transcript } from "./logic/transcript.ts";
-import { segments, hashKey, fence, editorLanguage } from "./logic/segments.ts";
+import { segments, hashKey, fence } from "./logic/segments.ts";
 import { slashMatches, completion, commandRanges, kindLabel } from "./logic/slash.ts";
 import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "./logic/groups.ts";
 import { initialPicks, pick, formContent, missing, answerLines } from "./logic/questions.ts";
@@ -50,15 +51,12 @@ import type { Answer, Block, Command, ListedSession, Render, ToolContent, ToView
 
 /** A picture asked for with `render`, and its `asset` once it is there. */
 type Asset = { state: "pending" | "ok" | "error"; path?: string; width?: number; height?: number; error?: string };
-/** What a code block's editor is made from. */
-type Wanted = { src: string; lang: string; look: string };
 /** The Sessions list while it is open. */
 type Picker = { state: "loading" | "ok" | "error"; list?: ListedSession[]; error?: string };
 /** The open question's answers in progress. */
 type Ask = { id: string; picks: Picks; inputs: Map<string, Textbox>; active: number; error: string | null };
-/** A segment of HTML or Mermaid, and one of code. */
+/** A segment of HTML or Mermaid. */
 type Drawn = Extract<Segment, { kind: "mermaid" | "html" }>;
-type Fenced = Extract<Segment, { kind: "code" }>;
 
 const SLASH_KEYS = [
   ["up", "acp_slash_up"], ["ctrl-p", "acp_slash_up"],
@@ -78,9 +76,7 @@ export default class AcpView extends View {
   declare store: Store;
   declare transcript: Transcript;
   declare assets: Map<string, Asset>;
-  declare codes: Map<string, Wanted & { state: Code }>;
-  declare codesSeen: Set<string>;
-  declare codesWanted: Map<string, Wanted>;
+  declare codes: CodeBlocks;
   declare toggled: Set<string>;
   declare attachments: string[];
   declare pasting: Promise<void> | null;
@@ -116,10 +112,6 @@ export default class AcpView extends View {
     this.store = new Store();
     this.transcript = new Transcript();
     this.assets = new Map();
-    // Code blocks' editors by block id: { state, src, lang, look }; see codeBlock.
-    this.codes = new Map();
-    this.codesSeen = new Set();
-    this.codesWanted = new Map();
     this.toggled = new Set();
     this.attachments = [];
     this.pasting = null;
@@ -146,6 +138,7 @@ export default class AcpView extends View {
     this.cwd = st.get("cwd") ?? p.cwd ?? (this.machine() ? null : home());
     st.set("cwd", this.cwd);
     this.copied = new Copied();
+    this.codes = new CodeBlocks({ copied: this.copied, replaced: () => Boolean(this.picker) });
 
     // No placeholder of its own: the composer draws it, or Claude's suggested next message.
     this.input = TextareaState.new({});
@@ -661,7 +654,7 @@ export default class AcpView extends View {
     const t = theme() as Theme;
     const items = this.transcript.items;
     const clash = this.clash(t);
-    this.codesSeen.clear();
+    this.codes.startFrame();
     const list = rows(items);
     const view = v_flex().id("root").size_full().bg(t.background).text_color(t.foreground).text_size(13.5)
       .track_focus(this.focus)
@@ -688,7 +681,7 @@ export default class AcpView extends View {
           .child("↓ Latest"))))
       .when(Boolean(this.transcript.plan) && !this.picker, (el) => el.child(this.plan(this.transcript.plan, t)))
       .child(this.composer(t));
-    if (this.codesWanted.size) cx.timer.after(0, (cx) => this.makeCodes(cx));
+    this.codes.endFrame(cx);
     return view;
   }
 
@@ -881,7 +874,7 @@ export default class AcpView extends View {
         .child(a.state === "error" ? `[image ${s.alt || s.src}: ${a.error}]` : `Loading ${s.alt || s.src}…`);
     }
     if (s.kind === "html") return this.htmlBlock(s, id, t);
-    if (s.kind === "code") return this.codeBlock(s, id, t);
+    if (s.kind === "code") return this.codes.draw(s, id, t);
     // mermaid
     const box = (inner: Element) => v_flex().id(`mm-${id}`).w_full().p(8).rounded(8).bg(t.surface).border_1().border_color(t.border).gap(4)
       .child(div().text_size(12).text_color(t.dim).child("mermaid"))
@@ -893,67 +886,6 @@ export default class AcpView extends View {
       .child(div().text_size(12).text_color(t.blocked).child(`Could not draw this diagram: ${a.error}`))
       .child(mono(`mms-${id}`, fence("", s.src))));
     return box(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Drawing diagram…"));
-  }
-
-  // A fenced block: its language, Copy, and the code. TextView can't color code,
-  // so a finished block is a read-only editor; until makeCodes has made that
-  // (one frame), and while the block is being written, it's plain text in the
-  // same place. A diff is TextView's, with tinted lines.
-  codeBlock(s: Fenced, id: string, t: Theme) {
-    const uid = `code-${id}`;
-    if (/^(diff|patch)$/.test(s.lang)) return div().w_full().pl(s.indent * 8).child(diffText(uid, s.src, t));
-    const copied = this.copied.is(uid);
-    const code = s.closed ? this.editor(uid, s, t) : null;
-    const { size, line } = codeSize();
-    const height = s.src.split("\n").length * line;
-    return v_flex().id(uid).w_full().pl(s.indent * 8).child(
-      v_flex().w_full().rounded(8).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
-        .child(h_flex().h(28).pl(12).pr(6).items_center().text_size(12).line_height("18px").text_color(t.muted)
-          .child(div().flex_1().child(s.lang || "text"))
-          .when(s.closed, (el) => el.child(div().id(`${uid}-copy`).px(6).rounded(4).cursor_pointer()
-            .text_color(copied ? t.done : t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => this.copied.copy(uid, s.src, cx))
-            .child(copied ? "✓ Copied" : "Copy"))))
-        // An editor scrolls past its last line, by half its height or three
-        // lines, and would keep the wheel for that. Taller than it needs and
-        // clipped to the code, it has nothing to scroll: the transcript does.
-        .child(!code
-          ? div().w_full().pl(12).pr(8).pb(10).when(s.closed, (el) => el.h(height + 10).overflow_hidden())
-            .font_family(monoFont()).text_size(size).line_height(`${line}px`).child(s.src)
-          : div().w_full().h(height + 10).pl(7).overflow_hidden().child(div().w_full().h(height * 2 + line * 4).line_height(`${line}px`)
-            .child(Editor.new(code).font_family(monoFont()).text_size(size).size_full()))));
-  }
-
-  // The editor for a block, or null until there is one. States can't be made
-  // while drawing, so a new block (or a new theme or size) asks for one here.
-  editor(uid: string, s: Fenced, t: Theme) {
-    const look = [monoFont(), codeSize().size, t.foreground, t.muted, t.ansi1, t.ansi2, t.ansi3, t.ansi4, t.ansi5, t.ansi6].join();
-    const have = this.codes.get(uid);
-    this.codesSeen.add(uid);
-    if (!have || have.look !== look || have.src !== s.src || have.lang !== s.lang) this.codesWanted.set(uid, { src: s.src, lang: s.lang, look });
-    return have?.src === s.src ? have.state : null;
-  }
-
-  // Makes the editors the last frame asked for, and lets go of those it didn't draw.
-  makeCodes(cx: Context) {
-    if (!this.codesWanted.size) return;
-    const t = theme();
-    for (const [uid, w] of this.codesWanted) {
-      this.codes.get(uid)?.state.release();
-      this.codes.set(uid, { ...w, state: EditorState.new({
-        language: editorLanguage(w.lang), value: w.src, readonly: true, line_numbers: false, folding: false,
-        font_family: monoFont(), font_size: codeSize().size,
-        syntax: {
-          keyword: t.ansi5, string: t.ansi2, comment: t.muted, function: t.ansi4, type: t.ansi3, number: t.ansi1,
-          constant: t.ansi6, boolean: t.ansi1, variable: t.foreground, operator: t.muted, punctuation: t.muted, "string.escape": t.ansi6,
-        },
-      }) });
-    }
-    this.codesWanted.clear();
-    if (!this.picker) for (const [uid, c] of this.codes) {
-      if (!this.codesSeen.has(uid)) { c.state.release(); this.codes.delete(uid); }
-    }
-    cx.notify();
   }
 
   // ```html: drawn as native HTML text (structure, no CSS or scripts). Source
@@ -1327,11 +1259,6 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 // Takes the content for a list, which the agent need not send (a string would throw here).
 const hasDiff = (it: ToolItem) => ((it.content ?? []) as ToolContent[]).some((c) => c.type === "diff");
-
-function codeSize() {
-  const size = prose().size - 2;
-  return { size, line: Math.round(size * 1.55) };
-}
 
 // Sets an element's text up for reading. Herdr's own Geist has one weight, so
 // bold and italic look like the rest in it; fonts/ has the same face with both.
