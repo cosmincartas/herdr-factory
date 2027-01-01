@@ -2,6 +2,7 @@
 // herdr-core takes each value as written (no YAML quoting) and the name from the
 // file's name.
 
+import { oneLine } from "../../../shared/ui/text.ts";
 import { HARNESSES } from "./command.ts";
 
 // { head: lines, gap: blank lines before the instructions, body }, or null.
@@ -18,7 +19,7 @@ export function writeTemplate(text: string | null | undefined, keys: Record<stri
   const t = (text && parseTemplate(text)) || { head: [], gap: "\n", body: "" };
   const head = [...t.head];
   for (const [key, value] of Object.entries(keys)) {
-    const line = key + ": " + value.replace(/\s+/g, " ").trim();
+    const line = key + ": " + oneLine(value);
     const at = head.findIndex((l) => l.slice(0, l.indexOf(":")).trim() === key);
     if (at >= 0) head[at] = line;
     else head.push(line);

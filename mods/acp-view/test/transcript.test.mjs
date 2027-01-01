@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Transcript } from "../logic/transcript.ts";
-import { rows, gapBefore, groupTitle, diffStat, duration, turnTokens } from "../logic/groups.ts";
+import { rows, gapBefore, groupTitle, diffStat, turnTokens } from "../logic/groups.ts";
+import { elapsed } from "../../../shared/ui/text.ts";
 import { segments, fence, diffRanges, editorLanguage } from "../logic/segments.ts";
 
 const update = (u) => ({ t: "update", update: u });
@@ -92,8 +93,8 @@ test("notices become banners", () => {
   assert.deepEqual({ ...t.items[0], uid: 0 }, { kind: "banner", severity: "warning", title: "T", description: "D", uid: 0 });
 });
 
-test("duration and turnTokens", () => {
-  assert.deepEqual([300, 48000, 84000, 3780000].map(duration), ["<1s", "48s", "1m 24s", "1h 03m"]);
+test("elapsed and turnTokens", () => {
+  assert.deepEqual([300, 48000, 84000, 3780000].map((ms) => elapsed(ms)), ["<1s", "48s", "1m 24s", "1h 03m"]);
   assert.deepEqual(turnTokens({ inputTokens: 10, cachedReadTokens: 80, cachedWriteTokens: 10, outputTokens: 5 }), { input: 100, output: 5, cached: 80 });
   assert.equal(turnTokens({ inputTokens: 0, outputTokens: 0 }), null);
   assert.equal(turnTokens(null), null);

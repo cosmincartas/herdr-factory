@@ -1,7 +1,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, focused, hc, nextCommand, props, run, theme } from "herdr";
-import type { AsyncContext, Color, Context, FocusHandle, KeyEvent, Modifiers } from "gpui-kit";
+import type { AsyncContext, Context, FocusHandle, KeyEvent, Modifiers } from "gpui-kit";
+import type { Theme } from "../../shared/ui/elements.ts";
 
 /** What a key does: one command, or several in order. */
 type Action = { key: string; label: string } & (
@@ -52,9 +53,6 @@ function normalizeKey(event: KeyEvent) {
   if (typeof event.key_char === "string" && event.key_char.length === 1) return event.key_char;
   return event.key;
 }
-
-/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
-type Theme = Record<string, Color>;
 
 export default class HerdrTuiPrefix extends View {
   // declare: a field is a property only once it is assigned (init, mostly)

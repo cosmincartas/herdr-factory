@@ -8,8 +8,10 @@ import type { Entry, Mark } from "../data/listing.ts";
 import { isMarkdown } from "../data/preview.ts";
 import { LIST_PAD, NEW_ROW, RowList, nodeRow } from "./list.ts";
 import type { Keyboard, Row } from "./list.ts";
-import { ROW_H, folderAt, message, note, parentOf, placeKey } from "./ui.ts";
-import type { Open, Place, Theme } from "./ui.ts";
+import { dirOf, messageOf } from "../../../shared/ui/text.ts";
+import { ROW_H, folderAt, note, parentOf, placeKey } from "./ui.ts";
+import type { Open, Place } from "./ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** Where a name is being typed, for its row. */
 type Editing = { kind: "new"; parent: string } | { kind: "rename"; path: string };
@@ -35,9 +37,6 @@ type TreeDeps = {
 
 /** How many folders one refresh lists at once (remote spaces list slower). */
 const LIST_PARALLEL = 8;
-
-/** The folder holding `path`; unlike parentOf, "/top.js" sits in "/" and not in "". */
-const dirOf = (path: string) => { const at = path.lastIndexOf("/"); return at > 0 ? path.slice(0, at) : at === 0 ? "/" : ""; };
 
 /** Lists these folders (relative to `root`, "" for the root) at most LIST_PARALLEL at a time.
  *  Resolves with { entries: Map rel -> entries, failed: [rel], error }; the root's failure rejects
@@ -167,7 +166,7 @@ export class Tree {
         const git = top ? await gitMarks(top, on) : { marks: {}, dirty: new Set<string>() };
         if (this.d.place.gen !== gen) return;
         this.marks = git.marks; this.dirty = git.dirty;
-      } catch (e) { if (this.d.place.gen === gen) this.error = message(e); }
+      } catch (e) { if (this.d.place.gen === gen) this.error = messageOf(e); }
       finally {
         if (this.d.place.gen === gen) {
           this.loading = false;
@@ -183,7 +182,7 @@ export class Tree {
     try {
       const list = await listFolder(rel ? `${this.d.place.root}/${rel}` : this.d.place.root, this.d.place.on);
       if (this.d.place.gen === gen && (rel === "" || this.open.has(rel))) { this.entries.set(rel, list); this.invalidateRows(); }
-    } catch (e) { if (this.d.place.gen === gen) this.error = message(e); }
+    } catch (e) { if (this.d.place.gen === gen) this.error = messageOf(e); }
   }
 
   toggle(rel: string, cx: Context) {
@@ -253,9 +252,9 @@ export class Tree {
       // listing keeps the ancestors that did list: a refresh may already have the root, and the
       // file can still be shown and scrolled to.
       const listed = await listFolders(root, on, missing, () => this.d.place.gen !== gen,
-        (dir, e) => { if (this.d.place.gen === gen) this.error = message(e); }, true);
+        (dir, e) => { if (this.d.place.gen === gen) this.error = messageOf(e); }, true);
       if (this.d.place.gen !== gen) return;  // the root moved on, and its refresh owns the tree now
-      if (listed.error) this.error = message(listed.error);
+      if (listed.error) this.error = messageOf(listed.error);
       for (const [dir, list] of listed.entries) if (dir === "" || this.open.has(dir)) this.entries.set(dir, list);
     }
     this.invalidateRows();
@@ -295,7 +294,7 @@ export class Tree {
     const listed = await listFolders(root, on, [...folders], () => this.d.place.gen !== gen,
       dir => { if (this.d.place.gen === gen && this.open.delete(dir)) this.invalidateRows(); }, true);
     if (this.d.place.gen !== gen) return;
-    if (listed.error) this.error = message(listed.error);
+    if (listed.error) this.error = messageOf(listed.error);
     for (const [dir, entries] of listed.entries) if (dir === "" || this.open.has(dir)) this.entries.set(dir, entries);
     this.invalidateRows();
     if (show !== null) {
@@ -360,7 +359,7 @@ export class Tree {
     const rows = this.rows(), text = this.listNote();
     const first = active && !rows.some(r => r.path === this.cursor);  // no cursor: the top row is it
     return v_flex().id("herdr-explorer-tree").flex_1().min_h(0)
-      .when(Boolean(text), el => el.child(note(text, t, this.error ? t.ansi1 : null)))
+      .when(Boolean(text), el => el.child(note(text, t, this.error ? t.blocked : null)))
       .child(this.rowList(rows, t, active, first));
   }
 

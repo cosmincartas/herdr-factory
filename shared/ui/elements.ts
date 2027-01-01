@@ -10,6 +10,9 @@ import { isWeb } from "./text.ts";
 /** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
 export type Theme = Record<string, Color>;
 
+/** No colour, for a border or a background that is only sometimes there. */
+export const CLEAR = "#00000000";
+
 /** For on_mouse_down: a press on a control isn't a press on what is behind it. */
 export const stop = (_e: unknown, cx: Context) => cx.stop_propagation();
 

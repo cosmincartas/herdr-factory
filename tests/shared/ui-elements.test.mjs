@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { all, called, calls, host, resetHost, says } from "../../shared/testing/fakes.ts";
 
 resetHost(); // before the import: it makes the fake elements' world
-const { badge, browse, button, choice, errorLine, errorText, heading, markdown, quiet, stop, textField, tilde, warnLine, wash } = await import("../../shared/ui/elements.ts");
+const { CLEAR, badge, browse, button, choice, errorLine, errorText, heading, markdown, quiet, stop, textField, tilde, warnLine, wash } = await import("../../shared/ui/elements.ts");
 
 const T = new Proxy({}, { get: (_t, k) => `<${String(k)}>` });
 // What the app keeps of a style: the value set last.
@@ -139,3 +139,5 @@ test("markdown: no raw HTML, and a link goes where it is told, by default to the
   called(markdown("m", "x", (url, cx) => went.push([url, cx])), "on_link_click")[0]("b", "cx");
   assert.deepEqual(went, [["b", "cx"]]);
 });
+
+test("CLEAR is a colour that shows nothing", () => assert.match(CLEAR, /^#[0-9a-f]{6}00$/i));

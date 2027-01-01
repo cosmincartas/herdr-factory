@@ -6,8 +6,11 @@ import { h_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle } from "gpui
 import type { Mark } from "../data/listing.ts";
 import { isMarkdown } from "../data/preview.ts";
 import type { Range } from "../logic/search.ts";
-import { CLEAR, ICON, ROW_H, clamp, spans } from "./ui.ts";
-import type { InputName, Place, Theme } from "./ui.ts";
+import { clamp } from "../../../shared/ui/text.ts";
+import { CLEAR } from "../../../shared/ui/elements.ts";
+import { ICON, ROW_H, spans } from "./ui.ts";
+import type { InputName, Place } from "./ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** A row of the tree or of the Find files matches. */
 export type Row = { path: string; name: string; depth: number; dir: boolean; edit?: boolean; hits?: Range[] };

@@ -19,6 +19,7 @@ import { exec, hc, appHome, home, readTextFile, spaces, terminals } from "herdr"
 import type { ExecResult } from "herdr";
 import { askPlace, bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import type { Place } from "../../shared/runs/machine.ts";
+import { messageOf } from "../../shared/ui/text.ts";
 import type { Store } from "./data/store.ts";
 import type { BridgeInfo, Closing, FromView, RelayInfo, ToView } from "../../shared/acp/contract.ts";
 
@@ -36,7 +37,7 @@ type LinkOptions = {
 };
 
 const STATE = ".local/state/herdr-acp-view", BRIDGE = "mods/acp-view/bridge";
-const reason = (e: unknown) => String((e as Error | null | undefined)?.message ?? e ?? "failed").replace(/^Error: /, "");
+const reason = (e: unknown) => messageOf(e).replace(/^Error: /, "");
 
 export class Link {
   declare store: Store;

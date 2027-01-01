@@ -6,6 +6,8 @@ import type { Context } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, agents, terminals } from "herdr";
 import { SPIN, band } from "./ui.ts";
+import { errorText } from "../../../shared/ui/elements.ts";
+import { ago, messageOf } from "../../../shared/ui/text.ts";
 import { idOn } from "../../../shared/runs/machine.ts";
 import type { Store } from "../data/store.ts";
 import type { Transcript } from "../logic/transcript.ts";
@@ -50,7 +52,7 @@ export class Sessions {
         if (r.code !== 0) throw new Error((r.stderr || "could not list sessions").trim());
         this.picker = { state: "ok", list: JSON.parse(r.stdout) as ListedSession[] };
       } catch (e) {
-        this.picker = { state: "error", error: String((e as Error).message ?? e) };
+        this.picker = { state: "error", error: messageOf(e) };
       }
       cx.notify();
     });
@@ -79,7 +81,7 @@ export class Sessions {
     const box = v_flex().id("sessions").w_full().gap(2)
       .child(div().pb(6).text_size(12).text_color(t.dim).child("Resume a session in this folder"));
     if (pk.state === "loading") return box.child(h_flex().gap(6).text_size(12).text_color(t.dim).child(div().frames(SPIN, 90).child(SPIN[0])).child("Loading…"));
-    if (pk.state === "error") return box.child(div().text_size(12).text_color(t.blocked).child(pk.error));
+    if (pk.state === "error") return box.child(errorText(t, pk.error).text_size(12));
     if (!pk.list.length) return box.child(div().text_size(12).text_color(t.dim).child("No earlier sessions here."));
     return box.children(pk.list.map((s) => {
       const mine = s.id === current;
@@ -88,7 +90,7 @@ export class Sessions {
         .when(!mine, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.d.open(s.id, cx)))
         .child(div().flex_1().min_w(0).truncate().text_color(mine ? t.accent : t.foreground).child(s.title))
         .when(Boolean(term), (el) => el.child(div().text_size(12).text_color(t.blocked).child(`open in ${term}`)))
-        .child(div().text_size(12).text_color(t.dim).child(mine ? "this pane" : ago(s.modified)));
+        .child(div().text_size(12).text_color(t.dim).child(mine ? "this pane" : ago(s.modified, { dateAfter: 30 * 86400e3 })));
     }));
   }
 
@@ -108,11 +110,3 @@ async function recordedTerminal(session: string, machine: string | null) {
   return name ? name.replace(/\.json$/, "") : null;
 }
 
-function ago(ms: number) {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  if (s < 86400 * 30) return `${Math.round(s / 86400)} d ago`;
-  return new Date(ms).toISOString().slice(0, 10);
-}

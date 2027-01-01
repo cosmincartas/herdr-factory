@@ -9,8 +9,11 @@ import { searchContent } from "../data/search.ts";
 import type { Match, Range, SearchResults } from "../logic/search.ts";
 import { LIST_PAD, RowList } from "./list.ts";
 import type { Keyboard } from "./list.ts";
-import { ICON, alpha, clamp, clearButton, field, iconButton, message, note, parentOf, spans, spinner, textInput } from "./ui.ts";
-import type { Open, Place, Theme } from "./ui.ts";
+import { errorText, wash } from "../../../shared/ui/elements.ts";
+import { baseOf, clamp, messageOf, plural } from "../../../shared/ui/text.ts";
+import { ICON, clearButton, field, iconButton, note, parentOf, spans, spinner, textInput } from "./ui.ts";
+import type { Open, Place } from "./ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 type FileRow = { kind: "file"; key: string; path: string; count: number };
 type MatchRow = { kind: "match"; key: string; path: string } & Match;
@@ -18,7 +21,6 @@ type ResultRow = FileRow | MatchRow;
 type Options = { caseSensitive: boolean; wholeWord: boolean; regex: boolean; details: boolean };
 type SearchDeps = { place: Readonly<Place>; keyboard: Keyboard; open: Open };
 
-const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 /** Content search waits this long after the last keystroke. */
 const SEARCH_DEBOUNCE = 200;
 /** A search result's two fixed heights (Task 4's spike): a file row is 6 px above a 22 px row, a
@@ -94,7 +96,7 @@ export class Search {
       try {
         const results = await searchContent(root, on, query, opts);
         if (seq === this.seq) { this.replaceResults(results); this.ssel = 0; this.collapsed = new Set(); this.list.scroll.scroll_to_item(0); }
-      } catch (e) { if (seq === this.seq) { this.replaceResults(null); this.searchError = message(e); } }
+      } catch (e) { if (seq === this.seq) { this.replaceResults(null); this.searchError = messageOf(e); } }
       finally {
         if (this.searchAgain) { this.searchAgain = false; this.runSearch(cx); return; }
         this.searching = false;
@@ -195,12 +197,12 @@ export class Search {
     const body: NativeElement[] = [];
     const res = this.results, rows = this.resultRows();
     if (!this.searchError && res && (rows.length || res.truncated)) {
-      const n = (count: number, one: string) => `${count.toLocaleString()} ${one}${count === 1 ? "" : "s"}`;
+      const n = (count: number, one: string) => plural(count, one, undefined, count.toLocaleString());
       body.push(div().flex_none().px(8).py(4).text_size(11).text_color(t.muted).border_b(1).border_color(t.border)
         .child(`${n(res.total, "result")} in ${n(res.files.length, "file")}${res.truncated ? " (results truncated)" : ""}`));
     }
     body.push(v_flex().id("herdr-explorer-results").flex_1().min_h(0)
-      .when(Boolean(this.searchError), el => el.child(div().p(8).text_size(12).text_color(t.ansi1).child(this.searchError)))
+      .when(Boolean(this.searchError), el => el.child(errorText(t, this.searchError).p(8).text_size(12)))
       .when(!this.searchError && res && !res.total, el => el.child(note("No results", t)))
       .when(!this.searchError && rows.length > 0, el => el.child(this.resultList(rows, t, active))));
     return body;
@@ -241,7 +243,7 @@ export class Search {
         .child(h_flex().flex_1().min_w(0).items_center().overflow_hidden().text_size(12)
           .child(div().flex_none().text_color(t.foreground).child(baseOf(r.path)))
           .when(Boolean(dir), el => el.child(div().ml(6).min_w(0).truncate().text_size(11).text_color(t.muted).child(dir))))
-        .child(div().flex_none().px(6).rounded(999).bg(alpha(t.hover, 0.8)).text_size(10).text_color(t.muted).child(String(r.count))));
+        .child(div().flex_none().px(6).rounded(999).bg(wash(t.hover, 0.8) ?? t.hover).text_size(10).text_color(t.muted).child(String(r.count))));
     }
     // Like Orca: the indent goes, and at most 26 characters before the match stay.
     const first = r.ranges[0]?.[0] ?? 0;

@@ -82,3 +82,10 @@ test("a session that started late, with its message behind it, is the one the ne
   for (const ev of [{ t: "session", sessionId: "s-1", cwd: "/code/app", agent: {}, modes: null, models: null, configOptions: [] }, { t: "user", text: "first", images: [] }]) w.view.onEvent(ev, w.cx);
   assert.equal(w.view.store.get("session"), "s-1");
 });
+
+test("a path in the session's folder is relative, one below the home folder starts with ~, any other stays whole", async () => {
+  const { shortPath } = await import("../views/ui.ts");
+  resetHost();
+  assert.deepEqual(["/code/app/a.js", "/home/me/a.js", "/home/me", "/home/me2/a.js", undefined].map((p) => shortPath(p, "/code/app")),
+    ["a.js", "~/a.js", "~", "/home/me2/a.js", ""]);
+});
