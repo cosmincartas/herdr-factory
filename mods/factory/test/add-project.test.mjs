@@ -357,13 +357,13 @@ test("keys, a press and the wheel don't reach the page behind; the text field lo
   await s.tap("project-app");
   await s.key("j");
   await s.key("j"); // the middle row: up and down both have somewhere to go
-  s.view.fields.search.focus();
+  s.view.issues.search.focus();
   const before = s.focused;
   await s.tap("projects-add");
   assert.ok(s.focused > before);
   assert.equal(s.view.keyboard.typing, null);
   const page = () => ({
-    selected: s.view.selected, editing: s.view.keyboard.typing, startWork: !!byId(s.draw(), "start-work"), dialog: s.shown(),
+    selected: s.view.issues.selected, editing: s.view.keyboard.typing, startWork: !!byId(s.draw(), "start-work"), dialog: s.shown(),
     ran: s.w.commands.filter(([c, script]) => c === "xdg-open" || script?.endsWith("issues.mjs")).length,
   });
   const still = page();

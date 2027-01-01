@@ -107,6 +107,9 @@ test("jarvis can't be reached: its last state stays, and nothing can be started 
   s.w.jarvis.layout = "unavailable";
   assert.deepEqual([s.off("issue-start"), s.off("hunt")], [true, true]);
   assert.match(s.text("issues-away"), /Can't reach jarvis\. The issues are from just now, and Start work is off until it is back\.\nTry again/);
+  s.w.files.set(FILE, file(project("app"), project("late")));
+  await s.tap("issues-again");
+  assert.ok(byId(s.draw(), "project-late"), "Try again reads the projects again");
   assert.match(s.text("factory-menu"), /\njarvis · not reached\n/);
   await s.tap("nav-dashboard");
   assert.match(s.text("card-jarvis/a"), /Can't reach jarvis\. Last seen 0 s ago, in fix\. The run may still be going\./);

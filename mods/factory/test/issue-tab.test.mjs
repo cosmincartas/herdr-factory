@@ -40,7 +40,7 @@ async function open(text = cache(usual()), { helper, more, projects = [APP, LIB,
   const escape = () => called(byId(draw(), "factory"), "on_action")[1]({}, cx);
   const tick = async () => { cx.timers[0][1](cx); await settle(); };
   const rows = () => all(draw()).map((x) => called(x, "id")?.[0]).filter((id) => id?.startsWith("row-")).map((id) => id.slice(4));
-  const search = () => view.fields.search;
+  const search = () => view.issues.search;
   const runs = () => w.commands.filter(([, script]) => script?.endsWith("issues.mjs"));
   const opened = () => w.commands.filter(([c]) => c === "xdg-open").map(([, url]) => url);
   await tap("project-app");
@@ -116,7 +116,7 @@ test("an address that isn't a web page has no button and no key", async () => {
 
 test("keys: j, k and arrows move, o opens, r refreshes, / searches", async () => {
   const s = await open();
-  const at = () => s.view.selected;
+  const at = () => s.view.issues.selected;
   await s.key("j");
   assert.equal(at(), "jira:APP-2");
   await s.key("down");
@@ -130,14 +130,14 @@ test("keys: j, k and arrows move, o opens, r refreshes, / searches", async () =>
   await s.key("r");
   assert.deepEqual(s.runs(), [["/usr/bin/node", "/app/mods/issues/helper/issues.mjs", "--projects", FILE, "--out", ISSUES]]);
   await s.key("/");
-  assert.equal(s.view.keyboard.typing, s.view.fields.search);
+  assert.equal(s.view.keyboard.typing, s.view.issues.search);
 });
 
 test("keys do nothing in a text field, with a modifier or on Setup", async () => {
   const s = await open();
   const nothing = async (why, modifiers) => {
     for (const k of ["j", "down", "o", "r"]) await s.key(k, modifiers);
-    assert.deepEqual([s.view.selected, s.runs(), s.opened()], [null, [], []], why);
+    assert.deepEqual([s.view.issues.selected, s.runs(), s.opened()], [null, [], []], why);
   };
   for (const modifier of ["control", "alt", "platform", "shift"]) await nothing(modifier, { [modifier]: true });
   s.search().focus();
@@ -149,14 +149,16 @@ test("keys do nothing in a text field, with a modifier or on Setup", async () =>
 
 test("Escape first clears the search, then closes; inside the field it does both at once", async () => {
   const s = await open();
+  /** How often an Escape redraws the screen. */
+  const escape = () => { const before = s.cx.redraws; s.escape(); return s.cx.redraws - before; };
   s.search().set_value("ann");
-  s.escape();
+  assert.equal(escape(), 1);
   assert.deepEqual([s.search().value(), s.closed], ["", []]);
   s.search().focus();
   s.search().set_value("ann");
-  s.escape();
+  assert.equal(escape(), 1);
   assert.deepEqual([s.search().value(), s.view.keyboard.typing, s.closed], ["", null, []]);
-  s.escape();
+  assert.equal(escape(), 0, "a screen that goes isn't redrawn");
   assert.deepEqual(s.closed, ["o1"]);
 });
 
@@ -165,7 +167,7 @@ test("another project starts without the search and the selection", async () => 
   await s.key("j");
   s.search().set_value("APP");
   await s.tap("project-lib");
-  assert.deepEqual([s.search().value(), s.view.selected], ["", null]);
+  assert.deepEqual([s.search().value(), s.view.issues.selected], ["", null]);
 });
 
 test("the cache shows while the helper still runs; only one run at a time", async () => {
@@ -248,7 +250,7 @@ test("Enter in the search only leaves it: the text stays, nothing is stored, the
   await settle();
   assert.deepEqual([s.search().value(), s.view.keyboard.typing, s.w.writes, s.text("note")], ["APP", null, [], null]);
   await s.key("j");
-  assert.equal(s.view.selected, "jira:APP-2");
+  assert.equal(s.view.issues.selected, "jira:APP-2");
 });
 
 test("a cache over 1 MiB is read", async () => {

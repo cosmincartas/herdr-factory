@@ -11,17 +11,17 @@
 
 import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Context, Element, KeyEvent, Modifiers, NativeElement, Task } from "gpui-kit";
-import { h_flex, v_flex, InputState, ScrollHandle } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, panes, props, spaces, theme, window } from "herdr";
 import type { Project } from "./logic/projects.ts";
 import { AddProject } from "./views/add-project.ts";
 import { Configuration, CONFIGURATION } from "./views/configuration.ts";
 import { CONNECTIONS, Connections } from "./views/connections.ts";
-import type { Issue, Provider, Unit } from "../../shared/issues/contract.ts";
+import type { Issue } from "../../shared/issues/contract.ts";
 import { needing } from "./logic/dashboard.ts";
 import type { Entry } from "./logic/dashboard.ts";
 import { Dashboard, runsOf } from "./views/dashboard-tab.ts";
-import { issueKey, issueTab, readComments } from "./views/issue-tab.ts";
+import { Issues } from "./views/issue-tab.ts";
 import { counts } from "./logic/issues.ts";
 import { Machines, openFolders } from "./data/machines.ts";
 import { placeOf } from "../../shared/runs/state.ts";
@@ -43,8 +43,6 @@ type Dialog = {
   anyPage?: boolean; // it isn't the shown project's
 };
 type Loaded = ReturnType<Machines["at"]>;
-/** The screen's text fields (`fields`). */
-type FieldName = "search";
 
 /** The repositories the runs of a machine were made from. */
 const runRepos = (machine: string | null) => (runsNow() ?? []).filter((r) => (r.machine ?? null) === machine).map((r) => r.repo).filter(Boolean);
@@ -56,17 +54,13 @@ export default class Factory extends View {
   declare page: string | null;
   declare tab: string;
   declare landing: boolean;
-  declare fields: Record<FieldName, InputState>;
   declare dashboard: Dashboard;
+  declare issues: Issues;
   declare setup: Setup;
   declare connections: Connections;
   declare configuration: Configuration;
   declare closed: boolean;
-  declare filters: { provider: Provider | null; sort: string; mine: boolean };
-  declare selected: string | null;
   declare dialog: Dialog | null;
-  declare listScroll: ScrollHandle;
-  declare detailScroll: ScrollHandle;
   declare poll?: Task;
   declare tick?: Task;
 
@@ -76,22 +70,16 @@ export default class Factory extends View {
     this.page = null; // a project's id, CONNECTIONS or CONFIGURATION; null: the Dashboard
     this.tab = "issues";
     this.landing = props()?.project === "here"; // the current space's project is still to be shown
-    this.fields = {
-      // Enter: nothing to store, the keys go to the list.
-      search: this.keyboard.input("Search title, reference, label, person, status…", (cx) => { this.leave(); cx.notify(); }),
-    };
+    this.issues = new Issues({ keyboard: this.keyboard, machines: this.machines, project: () => this.project(),
+      showing: () => !this.closed && this.tab === "issues", refresh: (cx) => this.refresh(cx), start: (project, issue, cx) => this.startWork(project, issue, cx),
+      setup: (cx) => this.showTab("setup", cx), dismiss: () => this.dismiss() });
     this.setup = new Setup({ keyboard: this.keyboard, machines: this.machines, page: () => this.page, project: () => this.project(),
       sync: () => this.sync(), issues: (cx, m) => this.syncIssues(cx, m) });
     this.connections = new Connections({ keyboard: this.keyboard, closed: () => this.closed,
       showing: () => !this.closed && this.page === CONNECTIONS, dismiss: () => this.dismiss() });
     this.configuration = new Configuration({ closed: () => this.closed });
     this.closed = false;
-    this.filters = { provider: null, sort: "recent", mine: false };
-    this.selected = null; // the selected issue's key
     this.dialog = null; // the open dialog: Add a project or Start work
-    this.listScroll = ScrollHandle.new();
-    this.detailScroll = ScrollHandle.new();
-    this.fields.search.on("change", (_e, cx) => { this.listScroll.scroll_to_item(0); cx.notify(); });
     this.dashboard = new Dashboard({ keyboard: this.keyboard, machines: this.machines,
       showing: () => !this.closed && this.page === null, stay: () => { this.landing = false; }, dismiss: () => this.dismiss() });
     // Herdr's dialog takes Escape before a key handler sees it: a binding of our own, deeper in, comes first.
@@ -122,9 +110,8 @@ export default class Factory extends View {
   /** The machine of the shown page's project; null: this computer. */
   machine() { return this.project()?.machine ?? null; }
 
-  /** That machine's projects, issues and comments. */
+  /** That machine's projects and comments. */
   get store() { return this.machines.at(this.machine()).store; }
-  get issues() { return this.machines.at(this.machine()).issues; }
   get comments() { return this.machines.at(this.machine()).comments; }
 
   /** Reads the projects again and has git look at the folders that are new, on every machine by itself: a connection can be slow. */
@@ -174,28 +161,15 @@ export default class Factory extends View {
   async syncIssues(cx: Context, { store, issues }: Pick<Loaded, "store" | "issues"> = this.machines.at(this.machine())) {
     if (!store.loaded || store.error) return;
     const changed = await issues.load();
-    readComments(this, cx);
+    this.issues.readComments(cx);
     if (changed || (this.page && this.tab === "issues")) cx.notify(); // the ages move on
     if (!store.error && !this.closed && issues.due(store.projects)) await issues.refresh(store.projects, () => this.redrawIssues(cx));
   }
 
   /** After the list was or is being fetched, or a tab was chosen: the open issue may have changed. */
   redrawIssues(cx: Context) {
-    readComments(this, cx);
+    this.issues.readComments(cx);
     cx.notify();
-  }
-
-  fetchIssues(cx: Context) {
-    const { store, issues } = this;
-    if (store.error || !reached(store.machine)) return;
-    cx.spawn(async (cx) => issues.refresh(store.projects, () => this.redrawIssues(cx)));
-  }
-
-  reconnect(unit: Unit, cx: Context) {
-    cx.spawn(async (cx) => {
-      if (await this.issues.reconnect(unit)) this.dismiss(); // the screen covers the terminal
-      else cx.notify();
-    });
   }
 
   project() { return this.machines.projects().find((p) => p.id === this.page) ?? null; }
@@ -212,20 +186,14 @@ export default class Factory extends View {
 
   // ---------- moving around ----------
 
-  /** Takes the keyboard out of a text field: Escape then works on the screen. */
-  leave() { this.keyboard.leave(); }
-
   go(page: string | null, tab = "issues") {
     this.landing = false;
-    this.leave();
+    this.keyboard.leave();
     if (page !== this.page) {
       this.setup.left();
-      this.fields.search.set_value("");
-      this.filters.provider = null;
-      this.selected = null;
+      this.issues.left();
       this.dashboard.left();
       this.comments.stop(); // the page's before this one
-      this.listScroll.scroll_to_item(0);
     }
     // The Dashboard loads: removing a worktree changes no file of its run, so the store doesn't see it by itself.
     if (page === null) refresh();
@@ -265,11 +233,11 @@ export default class Factory extends View {
     this.comments.stop();
   }
 
-  closeDialog(cx: Context) { this.dialog = null; this.leave(); cx.notify(); }
+  closeDialog(cx: Context) { this.dialog = null; this.keyboard.leave(); cx.notify(); }
 
   addProject(cx: Context) {
     this.landing = false;
-    this.leave();
+    this.keyboard.leave();
     this.setup.renew();
     const dialog: AddProject = new AddProject({ keyboard: this.keyboard, machines: this.machines, machine: this.machine(), showing: () => this.dialog === dialog,
       close: (cx) => this.closeDialog(cx), sync: () => this.sync(),
@@ -280,7 +248,7 @@ export default class Factory extends View {
 
   /** `issue` null: a hunt for bugs. */
   startWork(project: Project, issue: Issue | null, cx: Context) {
-    this.leave();
+    this.keyboard.leave();
     const dialog: StartWork = new StartWork({ keyboard: this.keyboard, project, issue, showing: () => this.dialog === dialog,
       close: (cx) => this.closeDialog(cx), setup: (cx) => this.showTab("setup", cx), dismiss: () => this.dismiss() });
     this.dialog = dialog;
@@ -292,24 +260,20 @@ export default class Factory extends View {
   escape(cx: Context): void {
     if (this.dialog) return this.dialog.escape(cx);
     this.connections.forgetToken();
-    if (this.dashboard.escape()) {} // its choice, its field, its details and its search
-    else if (this.setup.escape()) {} // its fields, the choice list and the remove question
-    else if (this.keyboard.reset(this.fields.search)) {} // out of the search field
-    else if (this.tab === "issues" && this.project() && this.fields.search.value()) this.fields.search.set_value("");
-    else if (this.connections.escape()) {} // its fields
-    else return this.dismiss();
-    cx.notify();
+    // The first page that has a step takes it.
+    if (this.dashboard.escape() || this.setup.escape() || this.issues.escape() || this.connections.escape()) cx.notify();
+    else this.dismiss();
   }
 
   key(e: KeyEvent, cx: Context) {
-    const project = this.project(), m: Partial<Modifiers> = e.modifiers ?? {};
+    const m: Partial<Modifiers> = e.modifiers ?? {};
     if (this.dialog) {
       if (!(m.control || m.alt || m.platform || m.shift)) this.dialog.key(e, cx);
       return;
     }
     if (this.keyboard.typing) return;
     if (m.control || m.alt || m.platform || (m.shift && e.key !== "/")) return; // some layouts type / with shift
-    if (project && this.tab === "issues") issueKey(this, project, e, cx);
+    if (this.project() && this.tab === "issues") this.issues.key(e, cx);
     else if (this.page === null) this.dashboard.key(e, cx);
   }
 
@@ -373,7 +337,7 @@ export default class Factory extends View {
     if (this.page === CONFIGURATION) return this.configuration.draw(t);
     if (!project) return this.dashboard.draw(t, runs, this.noProjects() ? this.firstProject(t) : null);
     if (this.tab === "setup") return this.setup.draw(t, project);
-    return issueTab(this, t, project);
+    return this.issues.draw(t, project);
   }
 
   render() {

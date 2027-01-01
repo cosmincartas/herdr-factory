@@ -61,17 +61,17 @@ const START = ["--issue", "jira:APP-1", "--runbook", "fix", "--root", "/code/app
 test("the button and s open it; s does nothing with no issue, in the search or with a modifier", async () => {
   const s = await open();
   for (const modifier of ["control", "alt", "platform", "shift"]) await s.key("s", { [modifier]: true });
-  s.view.fields.search.focus();
+  s.view.issues.search.focus();
   await s.key("s");
   await s.escape();
-  s.view.selected = null;
+  s.view.issues.selected = null;
   await s.key("s");
   assert.equal(byId(s.draw(), "start-work"), null);
   await s.key("j");
   await s.key("s");
   assert.ok(byId(s.draw(), "start-work"));
   await s.escape();
-  s.view.fields.search.focus();
+  s.view.issues.search.focus();
   await s.tap("issue-start");
   assert.ok(byId(s.draw(), "start-work"));
   assert.equal(s.view.keyboard.typing, null, "the dialog takes the keyboard from the search");
@@ -160,14 +160,14 @@ test("an answer after the screen closed closes nothing, also with the Factory op
 
 test("Escape closes only the dialog, and the keys of the tab work again", async () => {
   const s = await open();
-  s.view.fields.search.set_value("APP");
+  s.view.issues.search.set_value("APP");
   await s.key("s");
   const before = s.focused;
   await s.escape();
-  assert.deepEqual([byId(s.draw(), "start-work"), s.closed, s.view.selected, s.view.fields.search.value()], [null, [], "jira:APP-1", "APP"]);
+  assert.deepEqual([byId(s.draw(), "start-work"), s.closed, s.view.issues.selected, s.view.issues.search.value()], [null, [], "jira:APP-1", "APP"]);
   assert.ok(s.focused > before, "the screen has the keyboard");
   await s.key("j");
-  assert.equal(s.view.selected, "jira:APP-2");
+  assert.equal(s.view.issues.selected, "jira:APP-2");
   await s.key("s");
   assert.ok(byId(s.draw(), "start-work"));
   await s.tap("start-cancel");
@@ -179,7 +179,7 @@ test("nothing reaches the screen behind: keys, a press and the wheel", async () 
   await s.key("s");
   for (const k of ["j", "k", "down", "/", "r", "o", "s"]) await s.key(k);
   for (const modifier of ["control", "alt", "platform", "shift"]) await s.key("enter", { [modifier]: true });
-  assert.deepEqual([s.view.selected, s.view.keyboard.typing, s.starts(), s.sent("options").length], ["jira:APP-1", null, [], 1]);
+  assert.deepEqual([s.view.issues.selected, s.view.keyboard.typing, s.starts(), s.sent("options").length], ["jira:APP-1", null, [], 1]);
   assert.deepEqual(s.w.commands.filter(([c, script]) => c === "xdg-open" || script?.endsWith("issues.mjs")), []);
   const backdrop = byId(s.draw(), "start-backdrop");
   assert.ok(called(backdrop, "absolute") && called(backdrop, "inset_0"));
@@ -473,7 +473,7 @@ test("the delayed focus of a list whose dialog was cancelled, also when opened a
   await late();
   assert.equal(s.view.keyboard.typing, null);
   await s.key("j");
-  assert.equal(s.view.selected, "jira:APP-2");
+  assert.equal(s.view.issues.selected, "jira:APP-2");
   await s.key("s");
   await s.key("down");
   await s.tap("start-cancel");
@@ -522,7 +522,7 @@ const HUNTS = ["--runbook", "hunt", "--root", "/code/app", "--branch", "chore/hu
 
 test("Hunt for bugs… needs no issue: pick the branch, and Start sends it", async () => {
   const s = await open({ answer: HUNT });
-  s.view.selected = null;
+  s.view.issues.selected = null;
   await s.tap("hunt");
   assert.deepEqual(s.sent("options"), [["--runbook", "hunt", "--root", "/code/app"]]);
   assert.match(s.text("start-work"), /^Hunt for bugs\n/);

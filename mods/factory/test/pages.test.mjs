@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
-import { FILE, file, host, project, repo, world } from "./world.mjs";
+import { FILE, ISSUES, file, host, project, repo, world } from "./world.mjs";
 
 const { Configuration } = await import("../views/configuration.ts");
 const { Connections } = await import("../views/connections.ts");
@@ -12,13 +12,14 @@ const { Dashboard, runsOf } = await import("../views/dashboard-tab.ts");
 const { StartWork } = await import("../views/start-work.ts");
 const { AddProject } = await import("../views/add-project.ts");
 const { Setup } = await import("../views/setup.ts");
+const { Issues } = await import("../views/issue-tab.ts");
 const { Machines } = await import("../data/machines.ts");
 const { join } = await import("../../../shared/runs/store.ts");
 const { Keyboard } = await import("../views/ui.ts");
 
 const VIEWS = new URL("../views/", import.meta.url);
 // The views that still take the screen; the list only gets shorter.
-const TO_MOVE = ["issue-tab.ts"];
+const TO_MOVE = [];
 
 /** Whether a file imports main.ts, its type included, or takes the screen: as `view`, or typed `Factory`. */
 function takesScreen(name) {
@@ -308,4 +309,52 @@ test("the Setup page without the screen: rename, sources, a new root, a note, Re
   await machines.at(null).store.read();
   page.sync();
   assert.equal(page.choice, null, "a file that can't be read closes the choice list");
+});
+
+test("the Issues page without the screen: keys, Start work, the search, Escape, left, Open Setup", async () => {
+  const issue = (ref) => ({ key: "jira:" + ref, source: "jira", provider: "jira", ref, title: "Title " + ref, url: "https://x.test/" + ref,
+    status: "Open", category: "todo", type: null, priority: null, assignees: [], labels: [], updated: Date.now() - 3600e3, body: "", assignedToMe: false });
+  const cache = JSON.stringify({ version: 1, generated: Date.now(), projects: [{ id: "app", github: [], jira: ["APP"], units: ["jira:APP"] }],
+    units: [{ id: "jira:APP", provider: "jira", name: "APP", source: "jira", host: "https://jira.test", limit: 100, fetched: Date.now(), truncated: false, error: null, issues: [issue("APP-1"), issue("APP-2")] }] });
+  const w = world({ files: { [FILE]: file(project("app", { jira: ["APP"] }), project("bare")), [ISSUES]: cache } });
+  const cx = fakeCx(), keyboard = new Keyboard(cx.focus_handle()), machines = new Machines(), t = host.theme(), did = [];
+  cx.timer.after = () => ({ cancel() {} }); // the wait before an issue's comments are fetched
+  await machines.at(null).store.read();
+  await machines.at(null).issues.load();
+  let shown = "app", showing = true;
+  const page = new Issues({ keyboard, machines, project: () => machines.projects().find((p) => p.id === shown), showing: () => showing,
+    refresh: async () => {}, start: (p, x) => did.push(["start", p.id, x.ref]), setup: () => did.push("setup"), dismiss: () => did.push("dismiss") });
+  const draw = () => page.draw(t, machines.projects().find((p) => p.id === shown));
+  assert.ok(byId(draw(), "row-jira:APP-1"));
+  page.key({ key: "j" }, cx);
+  const first = page.selected;
+  page.key({ key: "s" }, cx);
+  assert.deepEqual(did.splice(0), [["start", "app", first.slice(5)]]);
+  click(draw(), "issue-start", cx);
+  assert.deepEqual(did.splice(0), [["start", "app", first.slice(5)]]);
+
+  click(draw(), "provider-jira", cx);
+  click(draw(), "sort-status", cx);
+  page.key({ key: "/" }, cx);
+  assert.equal(keyboard.typing, page.search);
+  page.search.set_value("APP");
+  const step = () => [page.escape(), keyboard.typing === page.search, page.search.value()];
+  assert.deepEqual(step(), [true, false, ""], "the field");
+  page.search.set_value("APP");
+  showing = false;
+  assert.deepEqual(step(), [false, false, "APP"], "another tab keeps the text");
+  showing = true;
+  assert.deepEqual(step(), [true, false, ""], "the search's text");
+  assert.equal(page.escape(), false);
+
+  page.search.set_value("APP");
+  let top = -1;
+  page.listScroll.scroll_to_item = (i) => { top = i; };
+  host.quietSet = true; // Herdr's set_value tells no "change": left() scrolls by itself
+  page.left();
+  assert.deepEqual([page.search.value(), page.filters.provider, page.selected, page.filters.sort, top], ["", null, null, "status", 0]);
+  host.quietSet = false;
+  shown = "bare";
+  click(draw(), "issues-setup", cx);
+  assert.deepEqual(did, ["setup"]);
 });
