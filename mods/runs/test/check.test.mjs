@@ -6,7 +6,8 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { listRuns, start } from "../helper/runs.ts";
+import { listRuns } from "../helper/state.ts";
+import { start } from "../helper/lifecycle.ts";
 import { ISSUE, flowing, git, world } from "./flowing.mjs";
 
 /** flowing, with the run's check script: → { code, out, err, event: the one it wrote or null }. */

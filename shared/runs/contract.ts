@@ -36,7 +36,7 @@ export type RunEvent =
     }>
   | Event<"stop">;
 
-/** A run as `list` has it. Optional: what an older version doesn't print (DEFAULTS in runs.ts), or only some runs have. */
+/** A run as `list` has it. Optional: what an older version doesn't print (DEFAULTS in state.ts), or only some runs have. */
 export type Run = {
   id: string; created: number; runbook: string; runbookTitle: string;
   status: RunStatus; text: string | null; ended: number | null;

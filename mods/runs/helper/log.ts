@@ -4,8 +4,9 @@ import { randomUUID } from "node:crypto";
 import { link, open, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isObject } from "./gates.ts";
-import type { RunEvent } from "../../../shared/runs/contract.ts";
-import type { Made } from "./runs.ts";
+import type { Run, RunEvent } from "../../../shared/runs/contract.ts";
+import type { Flow } from "./flow.ts";
+import type { Gate } from "./gates.ts";
 
 const LOCK_EVERY = 20, MUST_WAIT = 5000, MAY_WAIT = 2000; // a holder is done in milliseconds
 // Ends a line that was never finished. JSON has no such character as it is, so it can't be part of an event.
@@ -20,6 +21,15 @@ export type LogEvent =
   | { type: "launched"; at: number; text?: string; terminal: string | null; space: string | null; detached?: boolean };
 /** An event to write: `append` gives it the time. */
 export type NewEvent = LogEvent extends infer E ? (E extends LogEvent ? Omit<E, "at"> & { at?: number } : never) : never;
+
+/** run.json. Optional: what an older version didn't write, only some runs have, or (stages) a partial file lacks. */
+export type Made = {
+  id: string; created: number; runbook: string; runbookTitle: string; stages?: string[];
+  issue?: Run["issue"]; goal?: string | null;
+  repo: string; worktree: string; branch: string; base: string;
+  from?: string | null; startedFrom?: string | null; adopted?: boolean; existing?: Run["existing"];
+  gates?: Gate[]; machine?: string | null; flow?: Flow; stageInfo?: Record<string, string> | null;
+};
 
 // No field is checked: a partial run.json can still be stopped or noted. What needs one (stages) finds out itself.
 const isMade = (x: unknown): x is Made => isObject(x);

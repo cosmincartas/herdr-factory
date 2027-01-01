@@ -15,7 +15,7 @@ import { append, locked, readMade } from "./log.ts";
 import type { NewEvent } from "./log.ts";
 import { listed } from "./flow.ts";
 import { RECORDED_FILES, commitFacts, trackedChanges } from "./repos.ts";
-import { paths } from "./runs.ts";
+import { paths } from "./state.ts";
 
 const HEAD = 1 << 20, TAIL = 64 << 10, SHOWN = 4 << 10; // the output kept from its start and its end, and shown
 const PASSED = 512; // shown of one that passed: its summary. What the orchestrator reads stays in its context

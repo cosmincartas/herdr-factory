@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { begin, judge, nextMoves, open, questionId, step } from "../helper/flow.ts";
 import { loadRunbooks, parseRunbook } from "../helper/runbooks.ts";
-import { fold } from "../helper/runs.ts";
+import { fold } from "../helper/state.ts";
 
 const HEADS = {
   feature: `stages: prepare, scope, design, build, review, verify, deliver
