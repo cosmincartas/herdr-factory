@@ -3,15 +3,18 @@
 //   makeWorld({ replace, args, pty, hc, ... })
 //     1. makes a new folder: a copy of the bridge's source files (by name: bridge/*.mjs and package.json, never
 //        node_modules or .packages), a node_modules folder of its own with links to the safe packages (ws, diff,
-//        beautiful-mermaid, @resvg/resvg-js) and a fake of the adapter's package and of the SDK's;
+//        beautiful-mermaid, @resvg/resvg-js) and a fake of the adapter's package and of the SDK's (fake-sdk.mjs). With
+//        realAdapter, the adapter is a copy of the installed one instead, on the fake SDK;
 //     2. replaces what `replace` says (paths in the copy of bridge/: a file to take, or { text });
 //     3. checks the copy before anything starts: the adapter, the SDK and acp-agent.mjs (when there is one) resolve
 //        inside the copy, to the fakes or the replacements, and a link goes only to a safe package;
 //     4. starts the copy's bridge.mjs as a process, with an explicit environment: a temporary HOME and HERDR_APP_HOME, a
 //        small PATH, a CLAUDE_CODE_EXECUTABLE that fails, no HC_*, no credentials, no NODE_OPTIONS;
-//     5. gives a view client, the fake adapter's control, and ends and removes it all (also what failed).
+//     5. gives a view client, the control of the fakes, and ends and removes it all (also what failed).
 //
-// Nothing here starts the real Claude, the real adapter, hc or Herdr, and nothing here is shipped: the checkout's
+// factory is what the temporary HOME's factory.json holds (an object, or its text); sdkAnswers is in fake-sdk.mjs.
+//
+// Nothing here starts the real Claude (with realAdapter the adapter runs the stub), hc or Herdr, and nothing here is shipped: the checkout's
 // files are only read. bridge.test.mjs puts a fake agent in place of acp-agent.mjs (replace: { "acp-agent.mjs": ... });
 // acp-agent.test.mjs puts a driver in place of bridge.mjs; the fake packages are in every copy, to fail closed.
 
@@ -19,7 +22,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, lstat, writeFile, chmod } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, lstat, writeFile, chmod } from "node:fs/promises";
 import { realpathSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
@@ -28,6 +31,11 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const BRIDGE = join(HERE, "../bridge");
 export const FAKE_ADAPTER = join(HERE, "fake-adapter.js");
+const FAKE_SDK = join(HERE, "fake-sdk.mjs");
+/** The methods of an agent (agent.mjs): both return exactly these. */
+export const AGENT_METHODS = ["start", "clear", "prompt", "stop", "permit", "answer", "setMode", "setConfig", "close"];
+// What the adapter's package needs besides what the bridge has itself.
+const OF_ADAPTER = ["@agentclientprotocol/sdk", "zod"];
 /** How long any wait takes before it gives up (ms). A bound, never a pause: every wait ends when what it waits for is there. */
 export const LIMIT = 20000;
 const SAFE = ["ws", "diff", "beautiful-mermaid", "@resvg/resvg-js"];
@@ -55,26 +63,6 @@ const lines = (peer, onLine) => {
   peer.setEncoding("utf8");
   peer.on("data", (d) => { buf += d; let at; while ((at = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, at); buf = buf.slice(at + 1); if (l) onLine(JSON.parse(l)); } });
 };
-
-// What the fake SDK of the copy is: `query()` as commands.mjs calls it. supportedCommands() waits for the test.
-const FAKE_SDK = String.raw`// FAKE-CLAUDE-AGENT-SDK
-import net from "node:net";
-export function query({ options }) {
-  const control = net.connect(Number(process.env.FAKE_ADAPTER_PORT), "127.0.0.1");
-  const opened = { cwd: options.cwd, claude: options.pathToClaudeCodeExecutable ?? null, marker: options.env?.HERDR_ACP_VIEW_BRIDGE ?? null,
-    persistSession: options.persistSession, strictMcpConfig: options.strictMcpConfig, settingSources: options.settingSources, settings: options.settings, settingsDelivery: options.settingsDelivery };
-  control.on("connect", () => control.write(JSON.stringify({ role: "sdk", opened }) + "\n"));
-  control.on("error", () => {});
-  let release, fail;
-  const commands = new Promise((res, no) => { release = res; fail = no; });
-  commands.catch(() => {});
-  options.abortController?.signal.addEventListener("abort", () => fail(new Error("aborted")));
-  let buf = "";
-  control.setEncoding("utf8");
-  control.on("data", (d) => { buf += d; let at; while ((at = buf.indexOf("\n")) >= 0) { const m = JSON.parse(buf.slice(0, at)); buf = buf.slice(at + 1); if (m.error) fail(new Error(m.error)); else release(m.commands); } });
-  return { supportedCommands: () => commands, close: () => control.destroy() };
-}
-`;
 
 /** The control side of one fake adapter. See fake-adapter.js. */
 class AdapterSide {
@@ -144,14 +132,96 @@ export const rpc = (method, params, id) => ({ jsonrpc: "2.0", ...(id === undefin
 /** A session/update notification. */
 export const update = (sessionId, u) => rpc("session/update", { sessionId, update: u });
 
-/** The control side of the fake SDK. */
+/** The control side of the fake SDK: one connection for each process that loaded it. fake-sdk.mjs says how it is used. */
 class SdkSide {
-  constructor() { this.whenOpened = new Promise((r) => (this.open = r)); }
-  /** What the SDK was opened with, when it is (or a failure at LIMIT). */
+  constructor(answers) {
+    this.answers = { ...answers };
+    this.calls = []; // every report, in order
+    this.queries = []; // the session queries: { q, options, lookup, peer }
+    this.peers = new Set();
+    this.waiting = new Set();
+    this.acks = new Map();
+    this.returns = new Map();
+    this.n = 0;
+    this.whenOpened = new Promise((r) => (this.open = r));
+  }
+  attach(peer) {
+    this.peers.add(peer);
+    peer.on("close", () => this.peers.delete(peer));
+    peer.write(JSON.stringify({ op: "ready", answers: this.answers }) + "\n");
+    return (m) => {
+      if (m.ack !== undefined) return this.acks.get(m.ack)?.(m.error);
+      if (m.returned !== undefined) return this.returns.get(m.returned)?.(m);
+      this.calls.push(m);
+      if (m.called === "query") {
+        const o = m.options;
+        if (!m.lookup) this.queries.push({ q: m.q, options: o, lookup: false, peer });
+        else this.open({ cwd: o.cwd, claude: o.pathToClaudeCodeExecutable ?? null, marker: o.env?.HERDR_ACP_VIEW_BRIDGE ?? null,
+          persistSession: o.persistSession, strictMcpConfig: o.strictMcpConfig, settingSources: o.settingSources, settings: o.settings, settingsDelivery: o.settingsDelivery });
+      }
+      for (const check of [...this.waiting]) check();
+    };
+  }
+  /** Settles when get() gives something, asked again at each report. */
+  when(get, what) {
+    let check;
+    return withLimit(new Promise((resolve) => {
+      check = () => { const x = get(); if (x !== undefined) { this.waiting.delete(check); resolve(x); } };
+      this.waiting.add(check);
+      check();
+    }), what + " of the fake SDK").finally(() => this.waiting.delete(check));
+  }
+  /** What the lookup of commands.mjs was opened with, when it is (or a failure at LIMIT). */
   get opened() { return withLimit(this.whenOpened, "call of query() of the fake SDK"); }
-  attach(peer, first) { this.peer = peer; this.open(first.opened); }
-  /** The answer of supportedCommands(). */
-  async release(commands) { await this.opened; this.peer.write(JSON.stringify({ commands }) + "\n"); }
+  query(nth = 1) { return this.when(() => this.queries[nth - 1], "session query " + nth); }
+  called(method, nth = 1) { return this.when(() => this.calls.filter((m) => m.called === method)[nth - 1], "call " + nth + " of " + method); }
+  async pushed(nth = 1) { return (await this.when(() => this.calls.filter((m) => m.called === "push" && !m.lookup)[nth - 1], "message " + nth)).message; }
+
+  async send(peer, c) {
+    const n = ++this.n;
+    const done = new Promise((r) => this.acks.set(n, r));
+    peer.write(JSON.stringify({ ...c, n }) + "\n");
+    const refused = await withLimit(done, "answer of the fake SDK to " + c.op);
+    if (refused) throw new Error("the fake SDK refused " + c.op + ": " + refused);
+    return n;
+  }
+  /** An op for a session query (the latest one, without one given). */
+  async on(query, c) {
+    const to = query ?? (await this.when(() => this.queries.at(-1), "session query"));
+    return this.send(to.peer, { ...c, q: to.q });
+  }
+  frameOn(query, ...messages) { return this.on(query, { op: "frames", messages }); }
+  frame(...messages) { return this.frameOn(undefined, ...messages); }
+  end(query) { return this.on(query, { op: "end" }); }
+  crash(message, query) { return this.on(query, { op: "throw", message }); }
+  async callback(c, query) {
+    const to = query ?? (await this.when(() => this.queries.at(-1), "session query"));
+    const n = this.n + 1; // the number send() gives it
+    const returned = new Promise((resolve, reject) => this.returns.set(n, (m) => (m.error === undefined ? resolve(m.value) : reject(new Error(m.error)))));
+    returned.catch(() => {});
+    await this.on(to, c);
+    return { n, get returned() { return withLimit(returned, "result of " + c.op); } };
+  }
+  canUseTool(name, input, options = {}, query) { return this.callback({ op: "canUseTool", name, input, options }, query); }
+  /** canUseTool with `messages` queued but not read yet: Claude Code asks on a channel of its own. */
+  canUseToolAhead(messages, name, input, options = {}, query) { return this.callback({ op: "canUseTool", messages, name, input, options }, query); }
+  hook(event, input, toolUseID, query) { return this.callback({ op: "hook", event, input, toolUseID }, query); }
+  elicit(request, query) { return this.callback({ op: "elicit", request }, query); }
+  dialog(dialog, query) { return this.callback({ op: "dialog", dialog }, query); }
+  async abort(of) {
+    for (const peer of this.peers) {
+      try { return await this.send(peer, { op: "abort", of }); } catch (e) { if (peer === [...this.peers].at(-1)) throw e; }
+    }
+  }
+  async set(method, answer) {
+    this.answers[method] = answer; // for a process that loads the fake later
+    for (const peer of this.peers) await this.send(peer, { op: "answer", method, answer });
+  }
+  answer(method, value) { return this.set(method, { value }); }
+  fail(method, message) { return this.set(method, { error: message }); }
+  hold(method) { return this.set(method, { hold: true }); }
+  /** The answer of supportedCommands(), once commands.mjs has asked. */
+  async release(commands) { await this.opened; await this.answer("supportedCommands", commands); }
 }
 
 /** A view: what link.js is to the bridge. */
@@ -215,10 +285,10 @@ async function realModules() {
   return realpath(dir);
 }
 
-export async function makeWorld({ replace = {}, args = [], env = {}, pty = false, hc = false, children = false, noInfo = false, defaultArgs = true } = {}) {
+export async function makeWorld({ replace = {}, args = [], env = {}, pty = false, hc = false, children = false, noInfo = false, defaultArgs = true, realAdapter = false, factory, sdkAnswers = {} } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "acp-world-")));
   const w = { root, bridgeDir: join(root, "bridge"), cwd: join(root, "work"), appHome: join(root, "app-home"), home: join(root, "home"), info: join(root, "bridge.json"), log: join(root, "bridge.log"),
-    views: [], strays: [], peers: new Set(), adapter: new AdapterSide(), sdk: new SdkSide(), stdout: "", stderr: "", tty: "", ttyHandlers: [], kids: [] };
+    views: [], strays: [], peers: new Set(), adapter: new AdapterSide(), sdk: new SdkSide(sdkAnswers), stdout: "", stderr: "", tty: "", ttyHandlers: [], kids: [] };
   try {
     for (const d of [w.bridgeDir, w.cwd, w.appHome, w.home, join(root, "bin"), join(root, "tmp")]) await mkdir(d, { recursive: true });
 
@@ -226,15 +296,22 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
     for (const name of (await readdir(BRIDGE, { withFileTypes: true })).filter((e) => e.isFile() && (e.name.endsWith(".mjs") || e.name === "package.json")).map((e) => e.name)) {
       await writeFile(join(w.bridgeDir, name), await readFile(join(BRIDGE, name)));
     }
-    // 2. Its node_modules: links to the safe packages, and the two fakes.
+    // 2. Its node_modules: links to the safe packages, and the two fakes (or the adapter itself).
     const modules = await realModules(), mine = join(w.bridgeDir, "node_modules");
-    for (const pkg of SAFE) {
+    const linked = realAdapter ? [...SAFE, ...OF_ADAPTER] : SAFE;
+    for (const pkg of linked) {
       await mkdir(dirname(join(mine, pkg)), { recursive: true });
       await symlink(join(modules, pkg), join(mine, pkg));
     }
     const fake = async (pkg, files) => { for (const [path, text] of Object.entries(files)) { await mkdir(dirname(join(mine, pkg, path)), { recursive: true }); await writeFile(join(mine, pkg, path), text); } };
-    await fake(ADAPTER, { "package.json": '{"name":"' + ADAPTER + '","version":"0.0.0-fake","type":"commonjs"}', "dist/index.js": await readFile(FAKE_ADAPTER, "utf8") });
-    await fake(SDK, { "package.json": '{"name":"' + SDK + '","version":"0.0.0-fake","type":"module","main":"index.js"}', "index.js": FAKE_SDK });
+    // Copied, not linked: from a link it would import the real SDK beside the installed adapter.
+    if (realAdapter) await cp(join(modules, ADAPTER), join(mine, ADAPTER), { recursive: true });
+    else await fake(ADAPTER, { "package.json": '{"name":"' + ADAPTER + '","version":"0.0.0-fake","type":"commonjs"}', "dist/index.js": await readFile(FAKE_ADAPTER, "utf8") });
+    await fake(SDK, { "package.json": '{"name":"' + SDK + '","version":"0.0.0-fake","type":"module","main":"index.js"}', "index.js": await readFile(FAKE_SDK, "utf8") });
+    if (factory !== undefined) {
+      await mkdir(join(w.home, ".config/herdr-factory"), { recursive: true });
+      await writeFile(join(w.home, ".config/herdr-factory/factory.json"), typeof factory === "string" ? factory : JSON.stringify(factory));
+    }
     // 3. What the test replaces.
     const replaced = {};
     for (const [path, what] of Object.entries(replace)) {
@@ -243,7 +320,7 @@ export async function makeWorld({ replace = {}, args = [], env = {}, pty = false
       await writeFile(join(w.bridgeDir, path), text);
       replaced[path] = text;
     }
-    await check(w, modules, replaced);
+    await check(w, modules, replaced, linked, realAdapter);
 
     // 4. Stubs, the control connection and the environment.
     const stub = join(root, "claude-stub");
@@ -326,7 +403,7 @@ function helpers(w) {
 }
 
 /** The copy, before anything runs. Fails closed. */
-async function check(w, modules, replaced) {
+async function check(w, modules, replaced, linked, realAdapter) {
   const inside = (p) => { const r = realpathSync(p); return r === w.root || r.startsWith(w.root + sep); };
   const same = async (path, bytes) => assert.deepEqual(await readFile(path), bytes, path);
   // Every file of the copy is its own, a regular file inside it.
@@ -342,7 +419,7 @@ async function check(w, modules, replaced) {
     const path = join(entry.parentPath, entry.name);
     if ((await lstat(path)).isSymbolicLink()) links.push(path);
   }
-  assert.deepEqual(links.map((p) => relative(join(w.bridgeDir, "node_modules"), p)).sort(), [...SAFE].sort());
+  assert.deepEqual(links.map((p) => relative(join(w.bridgeDir, "node_modules"), p)).sort(), [...linked].sort());
   for (const p of links) {
     assert.equal(await readlink(p), join(modules, relative(join(w.bridgeDir, "node_modules"), p)));
     const deps = Object.keys(JSON.parse(await readFile(join(p, "package.json"), "utf8")).dependencies ?? {});
@@ -353,9 +430,11 @@ async function check(w, modules, replaced) {
   const adapterJson = require.resolve(ADAPTER + "/package.json");
   assert.ok(inside(adapterJson), "the adapter resolves outside the copy: " + adapterJson);
   const index = join(dirname(adapterJson), "dist/index.js");
-  assert.match(await readFile(index, "utf8"), /^\/\/ FAKE-CLAUDE-AGENT-ACP/, "not the fake adapter: " + index);
+  if (realAdapter) await same(index, await readFile(join(modules, ADAPTER, "dist/index.js")));
+  else assert.match(await readFile(index, "utf8"), /^\/\/ FAKE-CLAUDE-AGENT-ACP/, "not the fake adapter: " + index);
   assert.ok(inside(index));
-  for (const [what, fromHere] of [[SDK, join(w.bridgeDir, "commands.mjs")]]) {
+  // The bridge's files all lie in one folder; the adapter resolves from its own.
+  for (const [what, fromHere] of [[SDK, join(w.bridgeDir, "commands.mjs")], ...(realAdapter ? [[SDK, index]] : [])]) {
     const found = createRequire(fromHere).resolve(what);
     assert.ok(inside(found), "the SDK resolves outside the copy: " + found);
     assert.match(await readFile(found, "utf8"), /^\/\/ FAKE-CLAUDE-AGENT-SDK/, "not the fake SDK: " + found);
@@ -366,7 +445,7 @@ async function check(w, modules, replaced) {
   }
   for (const [path, bytes] of Object.entries(replaced)) { assert.ok(inside(join(w.bridgeDir, path)), path); await same(join(w.bridgeDir, path), bytes); }
   // The safe packages are the real ones, from the packages the lockfile asked for.
-  for (const pkg of SAFE) assert.ok(realpathSync(join(w.bridgeDir, "node_modules", pkg)).startsWith(modules + sep), pkg);
+  for (const pkg of linked) assert.ok(realpathSync(join(w.bridgeDir, "node_modules", pkg)).startsWith(modules + sep), pkg);
 }
 
 /** Ends what runs and removes the folder: the process group of the bridge is killed and waited for, the sockets are closed, each within LIMIT. */

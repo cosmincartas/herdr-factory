@@ -3,30 +3,15 @@
 // agent.mjs.
 
 import { spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
+import { installedClaude } from "./claude-cli.mjs";
 import { builtinCommands, builtinNames, withKinds } from "./commands.mjs";
 
 const require = createRequire(import.meta.url);
 
 // Asks for Claude Code's own message when the commands change: it has the `builtin` marks.
 const SESSION_META = { claudeCode: { emitRawSDKMessages: [{ type: "system", subtype: "commands_changed" }] } };
-
-// The installed Claude Code (so it updates with `claude update` and runs like the
-// terminal one): CLAUDE_CODE_EXECUTABLE if already set, else `claude` on PATH, else
-// ~/.local/bin/claude. With none, the adapter falls back to the CLI its SDK bundles.
-// The adapter needs 2.1.327 or newer here; an older one fails the session at start.
-function installedClaude() {
-  if (process.env.CLAUDE_CODE_EXECUTABLE) return process.env.CLAUDE_CODE_EXECUTABLE;
-  const dirs = [...(process.env.PATH ?? "").split(delimiter).filter(Boolean), join(homedir(), ".local/bin")];
-  for (const dir of dirs) {
-    const p = join(dir, "claude");
-    try { accessSync(p, constants.X_OK); if (statSync(p).isFile()) return p; } catch {}
-  }
-  return null;
-}
 
 // The view never reads Claude Code's raw tool result in `_meta`, and it can be large.
 function withoutResponse(tc) {
@@ -43,6 +28,7 @@ function withoutResponse(tc) {
  */
 export function createAgent({ cwd, emit, log, stderr }) {
   const adapter = join(dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json")), "dist/index.js");
+  // The adapter needs 2.1.327 or newer here; an older one fails the session at start.
   const claude = installedClaude();
   log("claude cli:", claude ?? "(bundled with the adapter)");
 
