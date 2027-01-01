@@ -83,7 +83,8 @@ the adapter's package (`test/interface.test.mjs` searches the other source files
 
 **Today**: `mods/runs` (`main.ts`, `views/`, `logic/`) and `mods/herdr-explorer` (`main.ts`, `link.ts`; `views/`: the tree,
 Find files, Search and the edit row, and what they share; `data/`: listing, search, file operations, preview, the router;
-`logic/`: Find files and Search's pure rules) are TypeScript in the target layout. The other mods are flat JavaScript with a `main.js` (and `link.js` in two). `shared/` is TypeScript:
+`logic/`: Find files and Search's pure rules) are TypeScript in the target layout. The other mods are flat JavaScript
+with a `main.js` (and `link.js` in two). `shared/` is TypeScript:
 `shared/runs/` (`contract.ts`: what `runs.mjs` prints; `machine.ts`, `state.ts`, `store.ts`,
 `ui.ts`, `detail.ts`: the runs), `shared/acp/space.ts`, `shared/ui/sidebar.ts` and `shared/testing/` (the fakes
 of the tests). A file two mods use goes to `shared/`, and a mod imports it from there

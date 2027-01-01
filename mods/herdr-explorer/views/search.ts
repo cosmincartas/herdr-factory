@@ -2,8 +2,8 @@
 // and of its inputs.
 import { div, svg } from "gpui-kit";
 import type { Context, NativeElement, Task } from "gpui-kit";
-import { h_flex, v_flex, InputState } from "gpui-base";
-import type { InputEvent } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
+import type { InputEvent, InputState } from "gpui-base";
 import { theme } from "herdr";
 import { searchContent } from "../data/search.ts";
 import type { Match, Range, SearchResults } from "../logic/search.ts";

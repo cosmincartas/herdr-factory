@@ -2,7 +2,8 @@
 // and of its input.
 import { div } from "gpui-kit";
 import type { Context, FocusHandle, NativeElement } from "gpui-kit";
-import { v_flex, InputState } from "gpui-base";
+import { v_flex } from "gpui-base";
+import type { InputState } from "gpui-base";
 import { listFiles } from "../data/search.ts";
 import { isMarkdown } from "../data/preview.ts";
 import { findFiles, MAX_FILE_RESULTS } from "../logic/search.ts";

@@ -192,6 +192,18 @@ test("edit row: a yes that is forgotten, late or of another folder deletes nothi
   }
 });
 
+test("edit row: a delete that ends after the folder changed leaves the new folder's tree and keyboard alone", async () => {
+  let done;
+  onExec("rm", () => new Promise(resolve => { done = resolve; }));
+  const f = await asked("slow-rm-box");
+  const deleting = f.part.deleteConfirmed(f.cx);
+  await settle();
+  f.place.gen++;
+  done(ok());
+  await deleting;
+  assert.deepEqual([removals(), f.said, f.focus.focusCalls], [["/repo/src"], [], 0]);
+});
+
 test("edit row: no dialog opens when the folder changed while the Trash was looked for", async () => {
   const runs = waiting(), f = make({ on: "slow-box" });
   f.part.askDelete(row("src", true), f.cx);

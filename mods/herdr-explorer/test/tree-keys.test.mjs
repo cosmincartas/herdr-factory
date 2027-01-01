@@ -254,3 +254,51 @@ test("tree: a folder opened before the folder changed adds no listing and no err
     assert.deepEqual([f.part.entries.size, f.part.error], [0, null]);
   }
 });
+
+test("tree: a root that fails to list after the folder changed shows no error in the new one", async () => {
+  const run = waiting(() => ok("")), f = make();
+  f.part.refresh(f.cx);
+  await settle();
+  goTo(f, "/other");
+  await settle();
+  run.lists[1].answer(listing(["new.js"]));
+  await settle();
+  run.lists[0].answer({ code: 1, stdout: "", stderr: "gone" });
+  await settle();
+  assert.deepEqual([paths(f.part), f.part.error, f.part.listNote()], [["new.js"], null, null]);
+});
+
+test("tree: a folder that fails to list after the folder changed does not close the one of the same name", async () => {
+  for (const start of [f => f.part.refresh(f.cx), f => f.part.showChanged({ list: ["a"] }, f.cx)]) {
+    scriptedHost();
+    const run = waiting(() => ok("")), f = tree({ entries: [["", [dir("a")]]], open: ["a"] });
+    start(f);
+    await settle();
+    const old = run.lists.find(l => l.cwd === "/repo/a");
+    goTo(f, "/other");
+    f.part.toggle("a", f.cx);
+    await settle();
+    for (const l of run.lists) {
+      if (l.cwd === "/other") l.answer(ok("d\0a\0"));
+      if (l.cwd === "/other/a") l.answer(listing(["new.js"]));
+    }
+    await settle();
+    old.answer({ code: 1, stdout: "", stderr: "gone" });
+    await settle();
+    assert.deepEqual(paths(f.part), ["a", "a/new.js"]);
+  }
+});
+
+test("tree: a reveal that ends after the folder changed shows nothing of the old folder", async () => {
+  const run = waiting(() => ok("")), f = make();
+  f.part.reveal("a/old.js", f.cx);
+  await settle();
+  goTo(f, "/other");
+  await settle();
+  run.lists.find(l => l.cwd === "/other").answer(listing(["new.js"]));
+  await settle();
+  run.lists.find(l => l.cwd === "/repo").answer(ok("d\0a\0"));
+  run.lists.find(l => l.cwd === "/repo/a").answer(listing(["old.js"]));
+  await settle();
+  assert.deepEqual([paths(f.part), f.part.cursor, f.scrolled()], [["new.js"], null, []]);
+});

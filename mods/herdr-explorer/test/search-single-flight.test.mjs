@@ -94,3 +94,28 @@ test("three queries while the first rg runs: one rg, then one more with the last
   });
   assert.equal(explorer.search.searching, false, "the spinner stops when the last search is shown");
 });
+
+test("a search that fails after the query changed leaves the shown results until the last query answers", async () => {
+  const { explorer, cx } = searchExplorer();
+  const runs = [];
+  onExec(/rg --no-config --json/, () => { const answer = deferred(); runs.push(answer); return answer.promise; });
+  const type = async query => {
+    explorer.search.searchInput.set_value(query);
+    explorer.search.scheduleSearch(cx);
+    cx.advance(300);
+    await settle();
+  };
+
+  await type("a");
+  runs[0].resolve({ code: 0, stdout: rgLine("a here", 1, "a"), stderr: "" });
+  await settle();
+  const shown = explorer.search.results;
+  assert.equal(shown.total, 1);
+
+  await type("ab");
+  await type("abc");
+  runs[1].resolve({ code: 2, stdout: "", stderr: "regex parse error" });
+  await settle();
+  assert.equal(runs.length, 3);
+  assert.deepEqual([explorer.search.results, explorer.search.searchError], [shown, null]);
+});
