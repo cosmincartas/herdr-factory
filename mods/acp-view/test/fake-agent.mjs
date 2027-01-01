@@ -5,7 +5,7 @@
 // { call, n, args }; an undefined argument is { undefined: true }. start, clear, prompt, setMode and setConfig then wait
 // until the test settles them. The test sends, one JSON line each (all answered with { ack }):
 //   { op: "emit", event, from }         calls emit(event, from) now, in the tick of this line
-//   { op: "settle", id, ok, value | message }   resolves or rejects the call with that n
+//   { op: "settle", id, ok, value | message, again }   resolves or rejects the call with that n; `again` is set on the Error
 //   { op: "readMode" }                  answers with what the mode of the last clear() says now
 //   { op: "batch", ops }                the ops in one tick
 // Its session says agent.name "fake": a copy that loaded another agent fails at once in the test.
@@ -33,7 +33,7 @@ export function createAgent({ emit }) {
       case "settle": {
         const p = pending.get(c.id);
         pending.delete(c.id);
-        return c.ok ? p.resolve(c.value) : p.reject(new Error(c.message));
+        return c.ok ? p.resolve(c.value) : p.reject(Object.assign(new Error(c.message), c.again ? { again: true } : {}));
       }
       case "readMode": return tell({ mode: modeNow() });
       case "batch": return c.ops.forEach(run);

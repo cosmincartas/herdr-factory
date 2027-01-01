@@ -487,3 +487,22 @@ test("a call streamed by stopped work and completed after it is shown with its r
   assert.deepEqual(run(t, full([use("d", "Bash", {})]), results([["d", "ok"]])).filter((u) => u.toolCallId).map((u) => u.status), ["pending", "completed"]);
   assert.equal(t.refused("d"), true);
 });
+
+test("Claude Code's own message about a failed request is not Claude's text: the result says it", () => {
+  const synthetic = { ...full([{ type: "text", text: "Credit balance is too low" }], { model: "<synthetic>" }), error: "billing_error", is_api_error_message: true };
+  assert.deepEqual(said(play(synthetic, result({ is_error: true, result: "Credit balance is too low", usage: { output_tokens: 0 } }))), []);
+});
+
+test("retries are said once a turn, from the third on, and what Anthropic answered picks the words", () => {
+  const retry = (attempt, error_status = null) => system("api_retry", { attempt, max_retries: 10, error_status, error: "unknown" });
+  const t = createTranslator({ cwd });
+  assert.deepEqual(run(t, retry(1), retry(2)), []);
+  const description = "It keeps trying for about three minutes. Stop ends the wait.";
+  assert.deepEqual(run(t, retry(3), retry(4), retry(10)),
+    [{ sessionUpdate: "notice", severity: "warning", title: "No answer from Anthropic yet. Claude Code is trying again (attempt 3 of 10).", description }]);
+  run(t, result());
+  for (const status of [429, 529]) {
+    assert.equal(run(t, retry(3, status))[0].title, "Anthropic is busy. Claude Code is trying again (attempt 3 of 10).", String(status));
+    run(t, result());
+  }
+});

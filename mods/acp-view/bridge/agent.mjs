@@ -34,7 +34,8 @@
  *   | AgentWork | AgentUpdate | AgentPermission | AgentQuestion} AgentEvent
  *
  * status, notice: while start() runs. session: the session the agent is in, once, at the end of start() and of
- *   clear(): the bridge switches to it there. exit: the agent's process ended; no method works after it.
+ *   clear(): the bridge switches to it there. exit: the agent's process ended; no method works after it. An agent that
+ *   can start another process for the session (the SDK agent) sends none: its next prompt() does that.
  * question_done (action "cancel"), permit_done (optionId null): the agent withdrew a request the person has not
  *   answered. Never for one the bridge answered itself; the bridge ignores one it has none of.
  *
@@ -81,8 +82,8 @@
  *
  * @typedef {Object} Agent
  * @property {(options: { resume?: string }) => Promise<void>} start
- *   Once. Starts a session, or resumes the one of `resume`: its transcript comes as updates (from that session)
- *   before the session event. A session that cannot be resumed is no error: the agent says so in a notice and starts
+ *   Once, and again after a rejection whose Error has `again: true`. Starts a session, or resumes the one of `resume`:
+ *   its transcript comes as updates (from that session) before the session event. A session that cannot be resumed is no error: the agent says so in a notice and starts
  *   a new one. Resolves after the session event. Rejects when no session could be made; the message of its Error is shown.
  *   The rejection comes one step after the failed reply, so an update that was read together with it may reach the bridge before it.
  * @property {(options: { mode: () => string | null }) => Promise<void>} clear
@@ -94,7 +95,8 @@
  *   As with start(), an update that was read together with the failed reply may reach the bridge before the rejection.
  * @property {(blocks: PromptBlock[]) => Promise<TurnResult>} prompt
  *   Sends a message. Resolves when its turn is over, also a stopped one (stopReason "cancelled"). May be called while a
- *   turn runs (the SDK agent then sends it after that turn). Rejects when the turn failed or the agent ended.
+ *   turn runs (the SDK agent then sends it after that turn). Rejects when the turn failed or the agent ended. The
+ *   message of the Error is shown as it is: it says what happened and what to do.
  * @property {() => void} stop
  *   Stops what runs in the current session. Answers no request: the bridge does that. Harmless without a turn.
  * @property {(id: string, optionId: string | null | undefined) => void} permit

@@ -8,8 +8,9 @@ import { homedir } from "node:os";
 import { filterEscalatingDefaultMode, matchDeniedModels, query, resolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { installedClaude } from "./claude-cli.mjs";
 import { queryOptions, startingMode, underPolicy } from "./sdk-options.mjs";
-import { CANCELLED_CARD, createTurns, EXITED } from "./sdk-turns.mjs";
+import { CANCELLED_CARD, createTurns } from "./sdk-turns.mjs";
 import { createTranslator } from "./sdk-messages.mjs";
+import { died, isApiError } from "./sdk-failures.mjs";
 import { toolCard } from "./sdk-tools.mjs";
 import { deniedSpellings } from "./sdk-model-match.mjs";
 import { permissionRequest, writePreview } from "./sdk-permissions.mjs";
@@ -20,8 +21,11 @@ import {
 } from "./sdk-session.mjs";
 
 const ABORTED = "Tool use aborted";
-// The owner of a subagent's call: no turn's end closes it.
-const SUBAGENT = Symbol("subagent");
+const GONE = "Claude Code has ended. Send a message to start it again.";
+const DIED_CARD = "Claude Code ended unexpectedly before this tool call returned a result.";
+
+// An Error's message without the SDK's own opening words.
+const reason = (e) => e.message.replace(/^Claude Code returned an error result: /, "");
 
 // What a Write would overwrite. Only a regular file is read: a FIFO would block.
 async function readRegular(path) {
@@ -48,29 +52,34 @@ function inbox() {
   };
 }
 
+// What one Claude Code process has to itself: what goes into it, its turns and its end.
+function newProcess() {
+  const cli = { input: inbox(), abortController: new AbortController(), turns: createTurns(), q: null, up: false, gone: null };
+  cli.dead = new Promise((_, reject) => (cli.die = reject));
+  cli.dead.catch(() => {});
+  return cli;
+}
+
 /**
  * @param {import("./agent.mjs").AgentOptions} options
  * @returns {import("./agent.mjs").Agent}
  */
 export function createAgent({ cwd, emit, log, stderr }) {
-  const sessionId = randomUUID();
-  const turns = createTurns();
-  const translator = createTranslator({ cwd, currentTurn: () => turns.current() });
-  const input = inbox();
-  const abortController = new AbortController();
+  let sessionId;
+  let cli = newProcess(); // the one in use; another takes its place when it has ended
+  const translator = createTranslator({ cwd, currentTurn: () => cli.turns.current() });
   const prompts = new Map(); // uuid -> { resolve, reject }
   const timers = new Map(); // uuid -> the backstop of a stopped turn
   const open = new Map(); // id -> { kind, settle }: what waits for the person
   let requests = 0;
-  let q = null;
   let started = false;
   let closed = false;
-  let gone = null; // the Error once Claude Code is gone
-  let goneNow;
-  const dead = new Promise((_, reject) => (goneNow = reject));
-  dead.catch(() => {});
+  let resumable = false; // Claude Code has answered in this session, so there is a transcript to resume
+  let allowBypass = false;
+  let restarting = null;
+  let stops = 0;
   /** A control request, which a dead process may never answer. */
-  const control = (promise) => Promise.race([promise, dead]);
+  const control = (promise) => Promise.race([promise, cli.dead]);
 
   // The session's options, and what they are built from.
   let state = null;
@@ -90,12 +99,12 @@ export function createAgent({ cwd, emit, log, stderr }) {
   const offered = (mode) => state.modes.availableModes.some((m) => m.id === mode);
   const options = () => configOptions(state);
   // Work that was queued before the end publishes nothing after it.
-  const publishOptions = () => closed || gone || update({ sessionUpdate: "config_option_update", configOptions: options() });
+  const publishOptions = () => closed || cli.gone || update({ sessionUpdate: "config_option_update", configOptions: options() });
   const publishCommands = () => update({ sessionUpdate: "available_commands_update", availableCommands: commands(commandList, terminalNames) });
 
   /** `mode`: what auto gave way to. */
   function warnAuto(mode) {
-    if (autoWarned || closed || gone) return;
+    if (autoWarned || closed || cli.gone) return;
     autoWarned = true;
     update(autoNotice(mode));
   }
@@ -110,7 +119,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
   // Changes run one after the other, as they were asked for: each is judged by what the one before it left.
   function inOrder(change) {
     const result = changes.then(() => {
-      if (closed || gone) throw new Error(gone ? EXITED : "the session is closed");
+      if (closed) throw new Error("the session is closed");
+      if (cli.gone) throw new Error(GONE);
       return change();
     });
     changes = result.catch(() => {});
@@ -129,7 +139,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
   async function selectMode(modeId) {
     if (!offered(modeId)) throw new Error(`Mode ${modeId} is not available in this session`);
     const asked = modeForModel(modeId, modelRow());
-    const answer = await control(q.setPermissionMode(asked));
+    const answer = await control(cli.q.setPermissionMode(asked));
     const mode = answer?.mode && offered(answer.mode) ? answer.mode : asked;
     recordMode(mode);
     if (asked !== modeId) warnAuto(mode);
@@ -147,9 +157,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
     if (state.modes.currentModeId === "auto" && modeForModel("auto", model) !== "auto") {
       try {
         const asked = modeForModel("auto", model);
-        const answer = await control(q.setPermissionMode(asked));
+        const answer = await control(cli.q.setPermissionMode(asked));
         recordMode(answer?.mode && offered(answer.mode) ? answer.mode : asked);
-        if (!closed && !gone) update({ sessionUpdate: "current_mode_update", currentModeId: state.modes.currentModeId });
+        if (!closed && !cli.gone) update({ sessionUpdate: "current_mode_update", currentModeId: state.modes.currentModeId });
         warnAuto(state.modes.currentModeId);
       } catch (e) {
         log("could not leave auto mode after the model switch", e.message);
@@ -158,8 +168,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
     const after = effortAfterSwitch({ pinned, model, ultracode: state.ultracode.enabled });
     pinned = after.pinned;
     try {
-      if (after.flags) await control(q.applyFlagSettings(after.flags));
-      const applied = (await control(q.getSettings()))?.applied?.effort;
+      if (after.flags) await control(cli.q.applyFlagSettings(after.flags));
+      const applied = (await control(cli.q.getSettings()))?.applied?.effort;
       state.effort = currentEffort({ model, settings, applied, pinned });
     } catch (e) {
       log("could not read the effort after the model switch", e.message);
@@ -199,7 +209,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
           break;
         }
         case "send":
-          input.push(prompts.get(effect.uuid).message);
+          cli.input.push(prompts.get(effect.uuid).message);
           // After prompt() has returned; a held message's suggestion is spent when it goes.
           queueMicrotask(() => updates(translator.promptSent()));
           break;
@@ -207,13 +217,13 @@ export function createAgent({ cwd, emit, log, stderr }) {
           emit({ t: "work", work: effect.work, ...(effect.error === undefined ? {} : { error: effect.error }) });
           break;
         case "interrupt":
-          q.interrupt(effect.queued ? { cancelQueued: true } : undefined).catch((e) => log("interrupt failed", e.message));
+          cli.q.interrupt(effect.queued ? { cancelQueued: true } : undefined).catch((e) => log("interrupt failed", e.message));
           break;
         case "arm":
           clearTimeout(timers.get(effect.uuid));
           timers.set(effect.uuid, setTimeout(() => {
             log("no result for the stopped turn; taken as cancelled");
-            run(turns.overdue(effect.uuid));
+            run(cli.turns.overdue(effect.uuid));
           }, effect.ms));
           timers.get(effect.uuid).unref?.();
           break;
@@ -262,15 +272,17 @@ export function createAgent({ cwd, emit, log, stderr }) {
     request.settle(answer);
   }
 
-  const over = (signal) => closed || !!gone || !!signal?.aborted;
+  // `of`: the process that asks. One that has ended gets no answer, also with another one running.
+  const over = (signal, of = cli) => closed || !!of.gone || !!signal?.aborted;
 
   // Claude Code asks and runs nothing for these, so no result ends their card. A request that goes away without an
   // answer ends it too, except at a stop: the stopped run's result closes it, with the other cards.
   const endCard = (toolCallId, allowed) => updates(translator.endCard(toolCallId, allowed));
-  const dropCard = (toolCallId) => turns.dropping() || endCard(toolCallId, false);
+  const dropCard = (toolCallId) => cli.turns.dropping() || endCard(toolCallId, false);
 
-  async function askQuestions(toolInput, { toolUseID, signal }) {
-    updates(translator.permissionCard(toolUseID, "AskUserQuestion", toolInput));
+  async function askQuestions(toolInput, { toolUseID, signal, agentID }) {
+    const of = cli;
+    updates(translator.permissionCard(toolUseID, "AskUserQuestion", toolInput, undefined, undefined, agentID));
     const confirm = toolUseID.startsWith("confirm_");
     const form = questionForm(toolInput);
     if (!form) {
@@ -280,7 +292,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     let allowed = null;
     try {
       const reply = await ask("q", signal, { t: "question", toolCallId: toolUseID, ...form });
-      if (!reply || over(signal)) throw new Error(ABORTED);
+      if (!reply || over(signal, of)) throw new Error(ABORTED);
       const result = questionResult(toolInput, reply.action, reply.content, { reportUnanswered });
       allowed = result.behavior === "allow";
       return result;
@@ -293,19 +305,20 @@ export function createAgent({ cwd, emit, log, stderr }) {
   async function canUseTool(name, toolInput, asked) {
     const { signal, toolUseID } = asked;
     const stopped = { behavior: "deny", message: "The user cancelled this prompt.", toolUseID };
-    if (closed || gone) return { behavior: "deny", message: "Session not found" };
+    const of = cli;
+    if (closed || of.gone) return { behavior: "deny", message: "Session not found" };
     if (signal?.aborted) throw new Error(ABORTED);
     // Claude Code asks on another channel than its messages come on: after a stop, read what is there first, which may
     // show that the call is of a prompt sent since, or of stopped work.
-    if (turns.dropping()) await new Promise(setImmediate);
-    if (over(signal)) throw new Error(ABORTED);
-    const barred = () => turns.dropping() || translator.refused(toolUseID);
+    if (of.turns.dropping()) await new Promise(setImmediate);
+    if (over(signal, of)) throw new Error(ABORTED);
+    const barred = () => of.turns.dropping() || translator.refused(toolUseID);
     if (barred()) return stopped;
     if (name === "AskUserQuestion") return askQuestions(toolInput, asked);
     const card = toolCard(name, toolInput, { cwd });
     const preview = name === "Write" ? await writePreview(toolInput, cwd, readRegular) : undefined;
     // The preview was read from the disk: a stop may have come meanwhile.
-    if (over(signal)) throw new Error(ABORTED);
+    if (over(signal, of)) throw new Error(ABORTED);
     if (barred()) return stopped;
     const request = permissionRequest(name, toolInput, asked, {
       cwd,
@@ -314,11 +327,11 @@ export function createAgent({ cwd, emit, log, stderr }) {
       availableModes: state.modes.availableModes,
       prePlanMode,
     });
-    updates(translator.permissionCard(toolUseID, name, toolInput, preview, asked.agentID ? SUBAGENT : undefined));
+    updates(translator.permissionCard(toolUseID, name, toolInput, preview, undefined, asked.agentID));
     let reply, result;
     try {
       reply = await ask("p", signal, { t: "permission", toolCall: request.toolCall, options: request.options });
-      if (!reply?.optionId || over(signal)) throw new Error(ABORTED);
+      if (!reply?.optionId || over(signal, of)) throw new Error(ABORTED);
       // A stop or the turn's end may have come while the person answered.
       result = barred() ? stopped : request.decide(reply.optionId, { auto: modeForModel("auto", modelRow()) });
     } finally {
@@ -333,21 +346,21 @@ export function createAgent({ cwd, emit, log, stderr }) {
           update({ sessionUpdate: "current_mode_update", currentModeId: mode });
           publishOptions();
         }
-      } else if (result.interrupt) turns.keepPlanning();
+      } else if (result.interrupt) of.turns.keepPlanning();
     }
     return result;
   }
 
   async function onElicitation(request, { signal } = {}) {
     const form = mcpForm(request);
-    if (!form || over(signal) || turns.dropping()) return { action: "cancel" };
+    if (!form || over(signal) || cli.turns.dropping()) return { action: "cancel" };
     const reply = await ask("q", signal, { t: "question", toolCallId: null, ...form });
     return mcpResult(reply?.action ?? "cancel", reply?.content);
   }
 
   async function onUserDialog(dialog, { signal } = {}) {
     const form = refusalForm(dialog);
-    if (!form || over(signal) || turns.dropping()) return { behavior: "cancelled" };
+    if (!form || over(signal) || cli.turns.dropping()) return { behavior: "cancelled" };
     const reply = await ask("q", signal, { t: "question", toolCallId: null, ...form });
     return refusalResult(reply?.action ?? "cancel", reply?.content);
   }
@@ -393,6 +406,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
   }
 
   function handle(msg) {
+    const { turns } = cli;
+    if (cli.up && (msg.type === "result" || (msg.type === "assistant" && !isApiError(msg)))) resumable = true;
     // Read before the message moves the turns: the frame that ends the stopped work is still its own.
     const drop = turns.dropping() && (msg.type === "stream_event" || msg.type === "assistant");
     // The late result of a turn that is over, or of work Claude Code did beside the one that runs.
@@ -413,33 +428,43 @@ export function createAgent({ cwd, emit, log, stderr }) {
     if (msg.type === "system" && !msg.parent_tool_use_id) system(msg);
   }
 
-  function end(error) {
-    if (closed || gone) return;
-    gone = error;
-    log("Claude Code ended:", error.message);
-    goneNow(error);
-    input.end();
-    run(turns.ended());
+  // Ends a process for good: nothing more is taken from it or answered to it.
+  function drop(part, error) {
+    part.gone ??= error;
+    part.die(part.gone);
     for (const request of [...open.values()]) request.withdraw();
-    // A start that fails says so itself; the bridge stays, to show why.
-    if (!started) return;
-    const code = /exited with code (\d+)/.exec(error.message)?.[1];
-    const signal = /signal (SIG[A-Z0-9]+)/.exec(error.message)?.[1];
-    emit({ t: "exit", code: code === undefined ? null : Number(code), signal: signal ?? null });
+    part.input.end();
+    try { part.q?.close(); } catch (e) { log("close failed", e.message); }
+    part.abortController.abort();
   }
 
-  async function read() {
+  // A process ended by itself. The session stays: what waits for it is told, and the next message starts another one.
+  function end(part, error) {
+    if (closed || part.gone) return;
+    log("Claude Code ended:", error.message);
+    part.gone = error;
+    part.die(error);
+    part.input.end();
+    // A start or a restart that fails says so itself.
+    if (!part.up) return;
+    updates(translator.closeOpen(part.turns.stopping() ? CANCELLED_CARD : DIED_CARD));
+    run(part.turns.ended(died(error.message)));
+    for (const timer of timers.values()) clearTimeout(timer);
+    for (const request of [...open.values()]) request.withdraw();
+  }
+
+  async function read(part) {
     try {
-      for await (const msg of q) {
+      for await (const msg of part.q) {
         try {
-          handle(msg);
+          if (!part.gone) handle(msg);
         } catch (e) {
           log("handler failed", e);
         }
       }
-      end(new Error("Claude Code process ended"));
+      end(part, new Error("Claude Code process ended"));
     } catch (e) {
-      end(e);
+      end(part, e);
     }
   }
 
@@ -447,10 +472,85 @@ export function createAgent({ cwd, emit, log, stderr }) {
     if (closed) return;
     closed = true;
     for (const timer of timers.values()) clearTimeout(timer);
-    for (const request of [...open.values()]) request.withdraw();
-    input.end();
-    try { q?.close(); } catch (e) { log("close failed", e.message); }
-    abortController.abort();
+    drop(cli, new Error("the session is closed"));
+  }
+
+  /** Starts `cli`'s process. `session`: { sessionId } of a new session, or { resume } of one with a transcript. */
+  function spawn(session, mode) {
+    const claude = installedClaude();
+    log("claude cli:", claude ?? "(bundled with the SDK)");
+    cli.q = query({
+      prompt: cli.input,
+      options: queryOptions({
+        cwd, ...session, mode, allowBypass, claude, env: process.env,
+        canUseTool, onElicitation, onUserDialog, hook, abortController: cli.abortController, stderr,
+      }),
+    });
+    // Read from the first moment, so a claude that dies at once fails the start and nothing hangs.
+    read(cli);
+  }
+
+  /** What Claude Code says is in effect. Rejects when it skipped a settings file. */
+  async function appliedSettings() {
+    const report = await control(cli.q.getSettings()).catch((e) => {
+      if (cli.gone) throw e;
+      log("could not read the applied settings", e.message);
+      return {};
+    });
+    // Claude Code goes on without a settings file it cannot read, and so without its deny and ask rules.
+    if (report?.errors?.length) {
+      const files = report.errors.map((e) => `${e.file ?? "a settings file"} (${e.path ? e.path + ": " : ""}${e.message})`).join("; ");
+      throw new Error(`Claude Code skipped ${files}, so its permission rules, sandbox settings and hooks would not apply. Fix it and start the session again.`);
+    }
+    return report;
+  }
+
+  // The same session in a new process: the pane has the conversation already, so no session event and no replay.
+  async function relaunch(session) {
+    cli = newProcess();
+    const part = cli;
+    try {
+      spawn(session, state.modes.currentModeId);
+      const init = await control(part.q.initializationResult());
+      const report = await appliedSettings();
+      // What the person picked, which a new process does not know.
+      const model = currentModel(state.models, { settings, applied: report?.applied?.model, env: process.env });
+      if (model !== state.model) await control(part.q.setModel(state.model)).catch((e) => log("could not set the model again", e.message));
+      const picked = [["effort", pinned], ["fast", state.fast.enabled ? "on" : undefined], ["ultracode", state.ultracode.enabled ? "on" : undefined],
+        ["agent", state.agent === "default" ? undefined : state.agent]];
+      for (const [id, value] of picked) {
+        if (value === undefined) continue;
+        try {
+          for (const flag of flagSettings(id, value, state)) await control(part.q.applyFlagSettings(flag));
+        } catch (e) {
+          log("could not set", id, "again", e.message);
+        }
+      }
+      if (part.gone) throw part.gone;
+      if (closed) throw new Error("the session is closed");
+      part.up = true;
+      if (init.current_permission_mode) reported(init.current_permission_mode);
+      commandList = init.commands ?? commandList;
+      publishCommands();
+      publishOptions();
+    } catch (e) {
+      // Also takes back a turn of Claude's own that was told.
+      run(part.turns.ended());
+      drop(part, e);
+      throw e;
+    }
+  }
+
+  // One restart for all the messages that wait for it; after one that failed the next message tries again.
+  function restart() {
+    restarting ??= relaunch({ resume: sessionId })
+      .catch((e) => {
+        // A process that ended before Claude answered may have left no transcript: the id is still free then.
+        if (resumable || !/No conversation found/.test(e.message)) throw e;
+        return relaunch({ sessionId });
+      })
+      .finally(() => (restarting = null));
+    return restarting;
   }
 
   // --- the start ---------------------------------------------------------------------------------------------------
@@ -476,28 +576,10 @@ export function createAgent({ cwd, emit, log, stderr }) {
     settings = (await resolve()) ?? {};
     const host = { root: (process.geteuid?.() ?? process.getuid?.()) === 0, sandbox: !!process.env.IS_SANDBOX };
     const spawned = startingMode(settings, host);
-    const claude = installedClaude();
-    log("claude cli:", claude ?? "(bundled with the SDK)");
-    q = query({
-      prompt: input,
-      options: queryOptions({
-        cwd, sessionId, mode: spawned.mode, allowBypass: spawned.allowBypass, claude, env: process.env,
-        canUseTool, onElicitation, onUserDialog, hook, abortController, stderr,
-      }),
-    });
-    // Read from the first moment, so a claude that dies at once fails the start and nothing hangs.
-    read();
-    const init = await control(q.initializationResult());
-    const report = await control(q.getSettings()).catch((e) => {
-      if (gone) throw e;
-      log("could not read the applied settings", e.message);
-      return {};
-    });
-    // Claude Code goes on without a settings file it cannot read, and so without its deny and ask rules.
-    if (report?.errors?.length) {
-      const files = report.errors.map((e) => `${e.file ?? "a settings file"} (${e.path ? e.path + ": " : ""}${e.message})`).join("; ");
-      throw new Error(`Claude Code skipped ${files}, so its permission rules, sandbox settings and hooks would not apply. Fix it and start the session again.`);
-    }
+    allowBypass = spawned.allowBypass;
+    spawn({ sessionId }, spawned.mode);
+    const init = await control(cli.q.initializationResult());
+    const report = await appliedSettings();
     const policy = report?.sources?.find((s) => s.source === "policySettings")?.settings;
     // This process does not read the managed policy that the server sends: what Claude Code reports goes in as that.
     const withPolicy = policy === undefined ? undefined : await resolve({ serverManagedSettings: policy });
@@ -521,7 +603,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     // A pin that stands on a row Claude does not have (an id of the allowlist) is set, so that what runs is what shows.
     if (Array.isArray(allowlist) && model !== "default" && model === currentModel(models, { settings, env: process.env }) && !(init.models ?? []).some((m) => m.value === model)) {
       try {
-        await control(q.setModel(model));
+        await control(cli.q.setModel(model));
       } catch (e) {
         if (!e.message?.includes("blocked by a PreModelSwitch hook")) throw e;
         log("could not set the model", e.message);
@@ -538,7 +620,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
       mode = start.builtInDefault ? "default" : modeForModel(mode, row);
     }
     if (mode !== spawned.mode) {
-      const answer = await control(q.setPermissionMode(mode));
+      const answer = await control(cli.q.setPermissionMode(mode));
       if (answer?.mode && modes.some((m) => m.id === answer.mode)) mode = answer.mode;
     } else if (modes.some((m) => m.id === init.current_permission_mode)) mode = init.current_permission_mode;
 
@@ -553,8 +635,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
       agent: "default",
     };
     commandList = init.commands ?? [];
-    if (gone) throw gone; // no session for a process that is over
-    started = true;
+    if (cli.gone) throw cli.gone; // no session for a process that is over
+    started = cli.up = true;
     emit({
       t: "session", sessionId, cwd,
       agent: { name: "claude-agent-sdk", title: "Claude Agent", version: init.claude_code_version ?? "" },
@@ -567,13 +649,16 @@ export function createAgent({ cwd, emit, log, stderr }) {
   return {
     // The bridge picks the adapter for a resume (agent-choice.mjs), so there is none here.
     async start() {
+      // A new id for each try: a claude that failed may have taken the last one.
+      sessionId = randomUUID();
+      cli = newProcess();
       try {
         await startSession();
       } catch (e) {
         // Also takes back a turn of Claude's own that was told, which would keep the bridge from ever ending.
-        run(turns.ended());
-        close();
-        throw new Error(e.message.replace(/^Claude Code returned an error result: /, ""));
+        run(cli.turns.ended());
+        drop(cli, e);
+        throw Object.assign(new Error(reason(e)), { again: true });
       }
     },
 
@@ -582,7 +667,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     },
 
     async prompt(blocks) {
-      if (gone || closed) throw new Error(gone ? EXITED : "the session is closed");
+      if (closed) throw new Error("the session is closed");
       let first = true;
       const content = blocks.map((b) => {
         if (b.type === "image") return { type: "image", source: { type: "base64", media_type: b.mimeType, data: b.data } };
@@ -598,11 +683,22 @@ export function createAgent({ cwd, emit, log, stderr }) {
       if (cleared && !commandList.some((c) => c.name === cleared && !c.builtin)) {
         throw new Error(`/${cleared} would start a new conversation that this session can't follow. Use + New.`);
       }
+      if (cli.gone || !cli.up) {
+        const before = stops;
+        try {
+          await restart();
+        } catch (e) {
+          throw new Error(`Claude Code could not be started again: ${reason(e).replace(/\.$/, "")}. Send a message to try again.`);
+        }
+        if (closed) throw new Error("the session is closed");
+        if (cli.gone) throw new Error(died(cli.gone.message));
+        if (stops !== before) return { stopReason: "cancelled" };
+      }
       const uuid = randomUUID();
       // Typed by a person, which some of Claude Code's trust checks ask for.
       const message = { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId, uuid, origin: { kind: "human" } };
       const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject, message }));
-      run(turns.add(uuid));
+      run(cli.turns.add(uuid));
       queueMicrotask(() => {
         if (autoWarningDue) {
           warnAuto(autoWarningDue);
@@ -613,9 +709,10 @@ export function createAgent({ cwd, emit, log, stderr }) {
     },
 
     stop() {
-      if (!q || gone || closed) return;
+      stops++;
+      if (!cli.q || cli.gone || closed) return;
       // The work it leaves is said after stop() has returned, as agent.mjs has it for every event.
-      for (const effect of turns.stop()) effect.do === "work" ? queueMicrotask(() => run([effect])) : run([effect]);
+      for (const effect of cli.turns.stop()) effect.do === "work" ? queueMicrotask(() => run([effect])) : run([effect]);
     },
 
     permit: (id, optionId) => answered("p", id, { optionId }),
@@ -636,11 +733,11 @@ export function createAgent({ cwd, emit, log, stderr }) {
       // Throws for an option or a value that is not listed.
       const flags = flagSettings(configId, value, state);
       if (configId === "model") {
-        await control(q.setModel(value));
+        await control(cli.q.setModel(value));
         await modelChanged(value);
         return options();
       }
-      for (const flag of flags) await control(q.applyFlagSettings(flag));
+      for (const flag of flags) await control(cli.q.applyFlagSettings(flag));
       if (configId === "effort") {
         state.effort = value;
         pinned = value === "default" ? undefined : value;

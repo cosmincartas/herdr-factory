@@ -28,7 +28,7 @@ async function control() {
     if (m.ack !== undefined) acks.get(m.ack)?.();
     else if ("mode" in m) readers.shift()(m.mode);
     else {
-      calls.push({ name: m.call, n: m.n, args: m.args, ok: (value) => send({ op: "settle", id: m.n, ok: true, value }), fail: (message) => send({ op: "settle", id: m.n, ok: false, message }) });
+      calls.push({ name: m.call, n: m.n, args: m.args, ok: (value) => send({ op: "settle", id: m.n, ok: true, value }), fail: (message, again) => send({ op: "settle", id: m.n, ok: false, message, again }) });
       for (const w of [...waiting]) w();
     }
   };
@@ -165,6 +165,39 @@ scene("start: an agent that cannot start is an error, and a message before a ses
   await asked(v, "k1");
   assert.deepEqual((await ctl.names()), ["start"]);
   assert.deepEqual(kinds(v), ["hello", "error", "asset"]);
+});
+
+const FAILED = "Could not start Claude: no Claude here. Send a message to try again.";
+
+scene("start: a failed one that can be tried again is started by the next message, which goes once the session is there", async (w, ctl) => {
+  const start = await ctl.call("start");
+  const v = await w.view();
+  await v.next("hello");
+  await start.fail("no Claude here.", true);
+  assert.equal((await v.next("error")).text, FAILED);
+  v.send({ t: "prompt", text: "anyone?", images: [] });
+  const second = await ctl.call("start", 2);
+  assert.deepEqual(await ctl.names(), ["start", "start"]);
+  await ctl.emit(session(w, "s1"));
+  await second.ok();
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "anyone?" }]]);
+  assert.equal((await v.next("user")).text, "anyone?");
+});
+
+scene("the terminal: a failed start says error, and typed text starts again and then goes", { pty: true, hc: true }, async (w, ctl) => {
+  const start = await ctl.call("start");
+  await start.fail("no Claude here", true);
+  await status(w, "error", FAILED);
+  w.type("one");
+  const second = await ctl.call("start", 2);
+  await second.fail("no Claude here", true);
+  await w.ttyUntil((tty) => tty.split("! Could not start Claude").length === 3, "the second error");
+  w.type("two");
+  const third = await ctl.call("start", 3);
+  await ctl.emit(session(w, "s1"));
+  await third.ok();
+  assert.deepEqual((await ctl.call("prompt")).args, [[{ type: "text", text: "one\n\ntwo" }]]);
+  await status(w, "working");
 });
 
 scene("the agent's status and notice go on to the view, numbered", async (w, ctl) => {

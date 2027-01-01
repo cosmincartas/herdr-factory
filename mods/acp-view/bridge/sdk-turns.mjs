@@ -2,6 +2,8 @@
 // no promises and no timers; it says what to do and the agent does it. Each prompt is settled once. Rules ported from the
 // ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
+import { apiFailure, isApiError } from "./sdk-failures.mjs";
+
 /**
  * @typedef {{ do: "send", uuid: string }  The message goes to Claude Code now.
  *   | { do: "work", work: import("./agent.mjs").AgentWork["work"], error?: string }  See AgentWork.
@@ -14,10 +16,11 @@
  *   | { do: "close-turn", uuid: string }} Effect  The cards of a turn that ran to its end.
  */
 
-export const EXITED = "The Claude Agent process exited unexpectedly. Please start a new session.";
 export const CANCELLED_CARD = "The turn was cancelled before this tool call returned a result.";
 // How long a stopped turn may stay without its result.
 export const STOP_MS = 30_000;
+// What the timer of a stopped turn of Claude's own goes by: it has no message.
+const OWN = "own";
 
 // Results of work Claude Code did on its own.
 const AUTONOMOUS = new Set(["task-notification", "peer", "coordinator", "observer", "observer-activity"]);
@@ -33,13 +36,15 @@ const NONE = Object.freeze({ inputTokens: 0, outputTokens: 0, cachedReadTokens: 
 
 const namedBy = (r) => r.user_message_uuids ?? (r.user_message_uuid ? [r.user_message_uuid] : []);
 
-// { stopReason } or { error } of a result.
-function ending(r) {
+// { stopReason } or { error } of a result. `word`: see apiFailure.
+function ending(r, word) {
   if (r.stop_reason === "refusal") return { stopReason: "refusal" };
   const failed = r.is_error && !(r.subtype === "success" && r.terminal_reason === "completed"
     && r.permission_denials?.some((d) => d.auto_mode_unchecked !== undefined));
   const text = r.errors?.join(", ") || r.subtype;
   if (r.subtype === "success") {
+    const known = failed && r.stop_reason !== "max_tokens" && apiFailure(r, word);
+    if (known) return { error: known };
     if (r.is_error && /\brun \/login\b/i.test(r.result ?? "")) return { error: r.result };
     if (r.stop_reason === "max_tokens") return { stopReason: "max_tokens" };
     return failed ? { error: r.result || text } : { stopReason: "end_turn" };
@@ -57,7 +62,8 @@ export function createTurns() {
   const doomed = new Set(); // cancelled before they started: Claude Code may still run them
   const passed = new Set(); // of those, the ones an idle has come after: no unnamed result is theirs
   let running = null; // stopped work that may still run: a doomed message, or a turn whose result was given up on
-  let ended = null;
+  let word; // the `error` of Claude Code's own message about the request that failed, until its result
+  let armed = false; // a turn of Claude's own was stopped and its timer runs
   let owed = 0; // idles that belong to results already seen
   // From a stop until a message sent since is taken up, or Claude Code's own new work: what comes is the stopped work's.
   let window = false;
@@ -89,6 +95,12 @@ export function createTurns() {
     said = now;
     return [{ do: "work", work: now, ...(error === undefined ? {} : { error }) }];
   }
+
+  const disarmOwn = () => {
+    if (!armed || auto) return [];
+    armed = false;
+    return [{ do: "disarm", uuid: OWN }];
+  };
 
   /** @returns {Effect[]} */
   function settle(uuid, effect) {
@@ -181,7 +193,7 @@ export function createTurns() {
     if (uuids.some((u) => !turns.get(u).stopped)) resume();
     const out = uuids.length ? handOff(uuids[0], unfinished) : [];
     const usage = usageOf(msg.usage);
-    const end = ending(msg);
+    const end = ending(msg, word);
     return out.concat(uuids.flatMap((uuid) => finish(uuid, end, usage, unfinished)));
   }
 
@@ -256,14 +268,16 @@ export function createTurns() {
      */
     frame(msg, unfinished = () => []) {
       if (msg.parent_tool_use_id) return [];
+      if (isApiError(msg)) word = msg.error;
       const own = msg.type === "result" && auto;
       const quiet = window || running !== null; // stopped work: its failure is the stop's
       if (msg.type === "result") auto = false;
       const out = apply(msg, unfinished);
       // A turn of its own that failed. One that answered a message too has said so there.
       const answered = out.some((e) => e.do === "resolve" || e.do === "reject");
-      const error = own && !answered && !quiet && !msg.terminal_reason?.startsWith("aborted_") ? ending(msg).error : undefined;
-      return [...out, ...release(), ...work(error)];
+      const error = own && !answered && !quiet && !msg.terminal_reason?.startsWith("aborted_") ? ending(msg, word).error : undefined;
+      if (msg.type === "result") word = undefined;
+      return [...out, ...disarmOwn(), ...release(), ...work(error)];
     },
 
     /** The person stops: what waits ends now, what runs at its result. @returns {Effect[]} */
@@ -282,6 +296,11 @@ export function createTurns() {
           out.push({ do: "arm", uuid, ms: STOP_MS });
         }
       }
+      // Its result or an idle may never come, and what is sent next waits for it.
+      if (auto) {
+        armed = true;
+        out.push({ do: "arm", uuid: OWN, ms: STOP_MS });
+      }
       // Also without a turn: Claude Code can work on its own, and this is harmless when it doesn't.
       out.push({ do: "interrupt", queued: true });
       return [...out, ...work()];
@@ -294,20 +313,29 @@ export function createTurns() {
 
     /** A stopped turn's result did not come in time. @returns {Effect[]} */
     overdue(uuid) {
+      if (uuid === OWN) {
+        if (!armed) return [];
+        armed = auto = false;
+        running = OWN;
+        state = "idle"; // taken as over
+        return [{ do: "close-cards", text: CANCELLED_CARD }, ...release(), ...work()];
+      }
       if (!turns.get(uuid)?.stopped) return [];
       running = uuid; // until Claude Code says that it is over, or takes up other work
       return [...cancelled(uuid), ...work()];
     },
 
-    /** Claude Code is gone. @returns {Effect[]} */
-    ended() {
-      ended ??= new Error(EXITED);
+    /** Claude Code is gone. `text`: what every message that is left is told. @returns {Effect[]} */
+    ended(text) {
+      // A turn of Claude's own has no message to tell it to; of stopped work there is nothing to tell.
+      const untold = auto && !sent().length && !window && running === null;
+      const error = new Error(text);
       doomed.clear();
       running = null;
       auto = false;
       state = null;
-      const out = [...turns].flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid) : settle(uuid, { do: "reject", uuid, error: ended })));
-      return [...out, ...work()];
+      const out = [...turns].flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid) : settle(uuid, { do: "reject", uuid, error })));
+      return [...out, ...disarmOwn(), ...work(untold ? text : undefined)];
     },
 
     /** True while stopped work is known to run, or its result is awaited. */

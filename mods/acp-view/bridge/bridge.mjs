@@ -96,6 +96,8 @@ let unsaid = null;
 const asking = () => permissions.size + questions.size;
 
 function typed(text) {
+  // It waits for the session, as all typed text does.
+  if (!sessionId && startAgain) startSession();
   // Behind a /clear that waits, nothing overtakes it.
   if (!sessionId || inTurn() || asking() || (own !== "none" && queue.length)) {
     queue.push(text);
@@ -346,10 +348,27 @@ const early = []; // the new session's updates from before the switch to it
 const closed = new Set(); // sessions left by /clear: late updates are dropped
 const isClear = (text) => !ownClear && /^\/clear\s*$/.test(text ?? "");
 
+let starting = null; // the start under way
+let startAgain = false; // the last start failed, and the agent says that it can start again
+
 // The session message of the agent is where it begins (see onAgent).
 async function start() {
   emit({ t: "status", text: "Starting Claude…" });
   await agent.start({ resume: args.resume });
+}
+
+function startSession() {
+  starting ??= start()
+    .catch((e) => {
+      log("start failed", e);
+      startAgain = !!e.again;
+      if (!startAgain) return emit({ t: "error", text: `Could not start Claude: ${e.message}` });
+      const text = `Could not start Claude: ${e.message.replace(/\.$/, "")}. Send a message to try again.`;
+      emit({ t: "error", text });
+      term?.status("error", { msg: text });
+    })
+    .finally(() => (starting = null));
+  return starting;
 }
 
 // /clear: a new session in the same agent, in place of the current one.
@@ -390,6 +409,7 @@ function endClear(old) {
 
 async function prompt(msg) {
   if (clearing) await clearing;
+  if (!sessionId && startAgain) await startSession();
   if (!sessionId) return;
   if (isClear(msg.text) && !msg.images?.length) {
     if (busy() || asking()) {
@@ -592,7 +612,7 @@ wss.on("listening", async () => {
     term.print(`Claude over ACP, as hc terminal ${HC_ID}, in ${CWD}.\nThe rich view is the acp-view pane. Text typed or sent here (hc send ${HC_ID}) is a prompt; Esc stops a turn.`);
   }
   armIdle();
-  start().catch((e) => { log("start failed", e); emit({ t: "error", text: `Could not start Claude: ${e.message}` }); });
+  startSession();
 });
 
 let stopping = false;

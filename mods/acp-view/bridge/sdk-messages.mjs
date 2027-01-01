@@ -2,6 +2,7 @@
 // cards are out and the task list. Mode, model and command changes are not here. The rules are those of the Claude
 // ACP adapter (Apache-2.0, Zed Industries).
 
+import { isApiError } from "./sdk-failures.mjs";
 import { finalChange, isAgentTool, planEntries, textContent, toolCard, toolResult } from "./sdk-tools.mjs";
 
 /** @typedef {import("./agent.mjs").AgentSessionUpdate} Update */
@@ -136,7 +137,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   // `compaction`: the card of the turn's last compaction, { id, open }.
   let compaction, compactError;
   const agents = new Map(); // a subagent's id -> the id of the call that launched it
-  let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation;
+  let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation, retrying;
   const made = new Map(); // uuid of an assistant message -> the ids of its calls, for when Claude Code takes it back
   const windows = new Map(); // model -> the window its results reported
 
@@ -161,6 +162,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     delivered = false;
     notices = [];
     explanation = undefined;
+    retrying = false;
   }
   reset();
 
@@ -464,6 +466,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
 
   // The complete message repeats what streamed: only what did not goes out, and all of it when nothing streamed.
   function assistant(msg) {
+    if (isApiError(msg)) return retract(msg.supersedes);
     const { message } = msg;
     if (message.model && message.model !== "<synthetic>") {
       usage = counts(message.usage);
@@ -568,6 +571,16 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
         notices.push(sameText(msg.content));
         const severity = msg.level === "warning" ? "warning" : "info";
         return [notice(severity, noticeText(msg.content, severity === "warning" ? "Claude reported a warning" : "Claude reported a notice"))];
+      }
+      case "api_retry": {
+        // Two quick tries, as after a refused login, are not worth saying.
+        if (retrying || msg.attempt < 3) return [];
+        retrying = true;
+        const busy = msg.error_status === 429 || msg.error_status === 529 ? "Anthropic is busy" : "No answer from Anthropic yet";
+        return [notice("warning", {
+          title: `${busy}. Claude Code is trying again (attempt ${msg.attempt} of ${msg.max_retries}).`,
+          description: "It keeps trying for about three minutes. Stop ends the wait.",
+        })];
       }
       case "model_refusal_fallback":
         return [...retract(msg.retracted_message_uuids), notice("warning", fallbackNotice(msg))];
