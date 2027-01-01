@@ -163,7 +163,7 @@ function liveChildren() {
 // --- the agent (see agent.mjs) ---------------------------------------------------------
 
 // Only the chosen agent is loaded: with the setting off, nothing of the SDK agent runs.
-const choice = chooseAgent({ resume: args.resume });
+const choice = chooseAgent();
 log("agent:", choice.kind, "(" + choice.why + ")");
 const load = () => import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");
 // The SDK agent's packages are held from before they are loaded (see packages-hold.mjs).
@@ -180,7 +180,7 @@ const questions = new Map();
  * @param {string} [from]  The session of an update.
  */
 function fromAgent(ev, from) {
-  onAgent(ev, from).catch((e) => log("handler failed", e));
+  return onAgent(ev, from).catch((e) => log("handler failed", e));
 }
 
 /**
@@ -231,21 +231,20 @@ async function onAgent(ev, from) {
       const old = sessionId;
       sessionId = ev.sessionId;
       mode = ev.modes?.currentModeId ?? null;
-      if (!clearing) {
-        emit(ev);
-        // Until now hc counts it as working (it never reported): sends wait for this.
-        report();
-        drain();
+      if (clearing) {
+        replaceSession(old, ev);
+        endClear(old);
         return;
       }
-      closed.add(old);
-      history.length = 0;
-      lastUsage = null;
-      // Kept as the first event, so a view that connects later knows of it too.
-      emit({ t: "cleared" });
-      emit(ev);
-      term?.title("Claude ACP");
-      endClear(old);
+      // Without a clear(), another session is a new conversation that the agent's Claude started by itself.
+      if (old && old !== sessionId) {
+        renewals++;
+        replaceSession(old, ev);
+        emit({ t: "working", working: busy() });
+      } else emit(ev);
+      // Until now hc counts it as working (it never reported): sends wait for this.
+      report();
+      drain();
       return;
     }
     case "work": {
@@ -271,6 +270,17 @@ async function onAgent(ev, from) {
       setTimeout(() => shutdown(0), 1500);
       return;
   }
+}
+
+// The conversation the views have gives way to the one of `ev`.
+function replaceSession(old, ev) {
+  closed.add(old);
+  history.length = 0;
+  lastUsage = null;
+  // Kept as the first event, so a view that connects later knows of it too.
+  emit({ t: "cleared" });
+  emit(ev);
+  term?.title("Claude ACP");
 }
 
 // --- transforming agent payloads for the view ------------------------------------
@@ -346,6 +356,7 @@ let clearing = null; // while a /clear is under way: a promise that endClear set
 let clearEnded = null; // settles it
 const early = []; // the new session's updates from before the switch to it
 const closed = new Set(); // sessions left by /clear: late updates are dropped
+let renewals = 0; // sessions that took over without a /clear of the bridge's
 const isClear = (text) => !ownClear && /^\/clear\s*$/.test(text ?? "");
 
 let starting = null; // the start under way
@@ -442,10 +453,12 @@ async function prompt(msg) {
   emit({ t: "working", working: busy() });
   report();
   const started = Date.now();
+  const at = renewals;
   let failed = null;
   try {
     const r = await agent.prompt(blocks);
-    emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
+    // Of a turn that started a new conversation the views have nothing left to end.
+    if (renewals === at) emit({ t: "turn_end", stopReason: r?.stopReason ?? "end_turn", usage: r?.usage ?? null, ms: Date.now() - started });
   } catch (e) {
     failed = e.message;
     emit({ t: "error", text: e.message });

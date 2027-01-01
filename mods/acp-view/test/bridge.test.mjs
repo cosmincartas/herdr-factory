@@ -370,6 +370,30 @@ scene("/clear: the agent's session event is the switch; the new session's early 
   assert.equal(hello.sessionId, "s2");
 });
 
+scene("a session event outside clear() is Claude Code's own new conversation: the pane starts it, and that turn has no end", async (w, ctl) => {
+  const { v } = await up(w, ctl);
+  const p = await turn(ctl, v, "/reset");
+  const mark = v.frames.length;
+  await ctl.emit(session(w, "s2"));
+  await v.next("session");
+  await v.next(working(1));
+  assert.deepEqual(kinds(v, mark), ["cleared", "session", "working"]);
+  await ctl.emit(said("late"), "s1");
+  await ctl.emit(said("fresh"), "s2");
+  assert.equal((await v.next("update")).update.content.text, "fresh");
+  await p.ok();
+  await v.next(working(0));
+  assert.ok(!v.frames.some((f) => f.includes("late")));
+  assert.ok(!kinds(v, mark).includes("turn_end"));
+  const v2 = await w.view("v2");
+  const hello = await v2.next("hello");
+  assert.deepEqual(hello.history.map((h) => h.t), ["cleared", "session", "update"]);
+  assert.equal(hello.sessionId, "s2");
+  const next = await turn(ctl, v, "after", 2);
+  await next.ok();
+  await v.next("turn_end");
+});
+
 scene("/clear that fails: an error, the old session goes on, what the new one said is dropped", async (w, ctl) => {
   const { v } = await up(w, ctl);
   v.send({ t: "prompt", text: "/clear", images: [] });

@@ -28,7 +28,8 @@ const METHOD = ["a method of the adapter", /\b(?:session|elicitation|terminal)\/
 const INITIALIZE = ["the adapter's initialize", /\binitialize\b/]; // also a value of the SDK's options
 const EXTENSION = ["an extension of the protocol", /_claude\//];
 const RPC = ["JSON-RPC framing", /jsonrpc|JSON-RPC|-32601|\bnextId\b|"2\.0"/];
-const META = ["_meta", /_meta/];
+// The field, not the stored messages' `is_meta`.
+const META = ["_meta", /(?<![a-z])_meta/];
 const PACKAGE = ["the adapter's package", /claude-agent-acp|agentclientprotocol/];
 const PROTOCOL = [METHOD, INITIALIZE, EXTENSION, RPC, META, PACKAGE];
 /**

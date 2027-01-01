@@ -497,13 +497,280 @@ test("images and MCP commands reach Claude as it reads them", async (t) => {
   ]);
 });
 
-test("/clear is refused with where to go, and the session goes on", async (t) => {
+// --- /clear: Claude Code's own, in the stream ------------------------------------------------------------------------
+
+const NEW = "11111111-2222-3333-4444-555555555555";
+const init = (sessionId, more = {}) => system("init", { session_id: sessionId, capabilities: [], permissionMode: "auto", ...more });
+/** What Claude Code sends for a /clear (probe p4-clear-plain). */
+const cleared = (w, push, sessionId = NEW, more = {}) => w.sdk.frame(
+  { type: "conversation_reset", new_conversation_id: "not-the-id", session_id: push.session_id },
+  init(sessionId, more), echo(push), result(push, { session_id: sessionId }));
+const sessions = (view) => messages(view).filter((m) => m.t === "session").map((m) => m.sessionId);
+const errors = (view) => messages(view).filter((m) => m.t === "error").map((m) => m.text);
+const texts = (view, kind = "agent_message_chunk") => updates(view, kind).map((u) => u.content.text);
+const notCleared = async (w, view, why, pushes) => {
+  await view.seen((m) => m.t === "error", "the error");
+  assert.equal(errors(view).at(-1), "Could not clear the session: " + why);
+  assert.equal(messages(view).some((m) => m.t === "cleared"), false);
+  const push = await turn(w, view, "still here", pushes);
+  assert.equal(push.message.content.at(-1).text, "still here");
+  return push;
+};
+
+test("/clear is Claude Code's own: the same process goes on under a new id, in the same mode", async (t) => {
+  const { w, view, session } = await start(t);
+  view.send({ t: "mode", modeId: "plan" });
+  await view.seen((m) => m.update?.currentModeId === "plan", "the mode");
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  assert.deepEqual(push.message.content, [{ type: "text", text: "/clear" }]);
+  assert.equal(push.session_id, session.sessionId);
+  await cleared(w, push, NEW, { permissionMode: "default" });
+  await view.seen((m) => m.t === "cleared");
+  const next = await view.next((m) => m.t === "session" && m.sessionId === NEW);
+  assert.equal(next.modes.currentModeId, "plan");
+  await view.next((m) => m.update?.sessionUpdate === "available_commands_update", "the commands of the new session");
+  await view.seen((m) => m.t === "working" && m.working === 0);
+  assert.deepEqual((await w.sdk.called("setPermissionMode", 2)).args, ["plan"]);
+  assert.equal(messages(view).filter((m) => m.update?.sessionUpdate === "current_mode_update").at(-1).update.currentModeId, "plan");
+  assert.equal(w.sdk.queries.length, 1);
+  const after = await turn(w, view, "hello again", 2);
+  assert.equal(after.session_id, NEW);
+  await w.sdk.frame(said("fresh"), result(after, { session_id: NEW }));
+  assert.equal((await end(view)).stopReason, "end_turn");
+  assert.deepEqual(texts(view), ["fresh"]);
+  assert.deepEqual(errors(view), []);
+});
+
+test("a /clear that gives no new session says so, and the old one goes on", async (t) => {
+  const { w, view, session } = await start(t);
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(echo(push), result(push, { session_id: session.sessionId }));
+  assert.equal((await notCleared(w, view, "Claude Code did not start a new conversation", 2)).session_id, session.sessionId);
+});
+
+test("a /clear that is stopped before it ran says so", async (t) => {
   const { w, view } = await start(t);
   view.send({ t: "prompt", text: "/clear" });
-  await view.next((m) => m.t === "error" && /Could not clear the session: .*\+ New/.test(m.text), "the refusal");
-  const push = await turn(w, view, "still here");
-  await w.sdk.frame(result(push));
+  await w.sdk.pushed();
+  view.send({ t: "cancel" });
+  await notCleared(w, view, "it was stopped before it ran", 2);
+});
+
+test("a /clear that Claude Code fails says why", async (t) => {
+  const { w, view } = await start(t);
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(echo(push), result(push, { is_error: true, result: "no room" }));
+  await notCleared(w, view, "no room", 2);
+});
+
+for (const name of ["/reset", "/new x"]) {
+  test(name + " is Claude Code's to run, and the pane follows the new session", async (t) => {
+    const { w, view } = await start(t);
+    view.send({ t: "prompt", text: name });
+    const push = await w.sdk.pushed();
+    assert.equal(push.message.content.at(-1).text, name);
+    await cleared(w, push);
+    await view.seen((m) => m.t === "cleared");
+    await view.next((m) => m.t === "session" && m.sessionId === NEW);
+    await view.seen((m) => m.t === "working" && m.working === 0);
+    const after = await turn(w, view, "after", 2);
+    assert.equal(after.session_id, NEW);
+    await w.sdk.frame(result(after, { session_id: NEW }));
+    assert.equal((await end(view)).stopReason, "end_turn");
+    assert.deepEqual(ends(view), ["end_turn"]);
+    assert.deepEqual(sessions(view).slice(-1), [NEW]);
+    const v2 = await w.view("v2");
+    assert.deepEqual((await v2.next("hello")).history.filter((m) => m.t === "user").map((m) => m.text), ["after"]);
+  });
+}
+
+test("the person's own /clear runs, and the session stays", async (t) => {
+  const commands = [{ name: "clear", description: "mine", argumentHint: "" }];
+  const { w, view, session } = await start(t, { sdkAnswers: { initializationResult: { value: { commands, agents: [], models: [{ value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default" }] } }, supportedCommands: { value: commands } } });
+  view.send({ t: "prompt", text: "/clear" });
+  const push = await w.sdk.pushed();
+  await w.sdk.frame(echo(push), said("cleared my things"), result(push, { session_id: session.sessionId }));
   assert.equal((await end(view)).stopReason, "end_turn");
+  assert.equal(messages(view).some((m) => m.t === "cleared"), false);
+});
+
+test("a background command that outlives /clear reports into the new session, and a late frame of the old one moves nothing back", async (t) => {
+  const { w, view, session } = await start(t);
+  view.send({ t: "prompt", text: "/clear" });
+  await cleared(w, await w.sdk.pushed());
+  await view.seen((m) => m.t === "session" && m.sessionId === NEW);
+  await view.seen((m) => m.t === "working" && m.working === 0);
+  await w.sdk.frame(system("task_notification", { session_id: NEW, task_id: "b", tool_use_id: "toolu_old", status: "completed" }),
+    system("session_state_changed", { state: "running" }), init(NEW), said("the command ended"),
+    result({}, { session_id: NEW, user_message_uuid: undefined, origin: { kind: "task-notification" } }),
+    result({ uuid: "late" }, { session_id: session.sessionId, origin: { kind: "task-notification" } }),
+    system("session_state_changed", { state: "idle" }));
+  await until(() => texts(view).includes("the command ended"), "the report");
+  const v2 = await w.view("v2");
+  const hello = await v2.next("hello");
+  assert.equal(hello.sessionId, NEW);
+  assert.equal(hello.history.filter((m) => m.t === "cleared").length, 1);
+});
+
+test("the terminal: a queued /clear runs on its own, and what is behind it goes to the new session", async (t) => {
+  const { w, view } = await start(t, { pty: true, hc: true });
+  const first = await turn(w, view, "one");
+  w.type("/clear");
+  await w.ttyUntil((tty) => tty.includes("(queued: 1 message"), "the queue");
+  w.type("after");
+  await w.ttyUntil((tty) => tty.includes("(queued: 2 message"), "the queue");
+  await w.sdk.frame(result(first));
+  const clear = await w.sdk.pushed(2);
+  assert.deepEqual(clear.message.content, [{ type: "text", text: "/clear" }]);
+  await cleared(w, clear);
+  const after = await w.sdk.pushed(3);
+  assert.deepEqual(after.message.content, [{ type: "text", text: "after" }]);
+  assert.equal(after.session_id, NEW);
+});
+
+// --- resume ----------------------------------------------------------------------------------------------------------
+
+const OLD = "99999999-8888-7777-6666-555555555555";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const stored = (type, uuid, content, more = {}) => ({ type, uuid, session_id: OLD, parent_tool_use_id: null, message: { role: type, content, ...(type === "assistant" ? { id: "msg_" + uuid, model: "claude-haiku-5-5", usage } : {}) }, ...more });
+const CHAIN = [
+  stored("user", "u1", [{ type: "text", text: "look at this" }, { type: "image", source: { type: "base64", media_type: "image/png", data: png } }, { type: "text", text: "please" }]),
+  stored("assistant", "a1", [{ type: "text", text: "a picture" }]),
+];
+const RECORDS = [{ type: "user", uuid: "u1", origin: { kind: "human" }, permissionMode: "acceptEdits" }];
+const answers = (more = {}) => ({ getSessionMessages: { value: CHAIN }, importSessionToStore: { value: RECORDS }, ...more });
+const resume = async (t, sdkAnswers = answers(), options = {}) => {
+  const w = await makeWorld({ factory: { acpViewAgent: "sdk" }, args: ["--resume", OLD], sdkAnswers, ...options });
+  t.after(() => w.stop());
+  return { w, view: await w.view() };
+};
+const sessionOf = async (view) => {
+  const hello = await view.next("hello");
+  return hello.history.find((m) => m.t === "session") ?? view.next("session");
+};
+/** What a view has of the conversation: the kinds up to the session, and the words of each side. */
+const transcript = (view) => messages(view).filter((m) => m.t === "session" || m.t === "notice" || m.update?.sessionUpdate?.endsWith("_chunk"))
+  .map((m) => (m.t === "session" ? "session" : m.t === "notice" ? "notice" : m.update.content.text ?? m.update.content.type));
+const EARLIER = ["look at this", "image", "please", "a picture", "session"];
+/** What a fresh Claude Code says of itself, for a query whose first answer was held. */
+const READY = { commands: [], agents: [], models: [{ value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default" }], claude_code_version: "1" };
+
+test("a resumed session shows its messages, each once and in order, before the session, and goes on under its id", async (t) => {
+  const { w, view } = await resume(t, answers({ getContextUsage: { value: { totalTokens: 1234, rawMaxTokens: 200000 } } }));
+  const session = await sessionOf(view);
+  assert.equal(session.sessionId, OLD);
+  const query = await w.sdk.query();
+  assert.equal(query.options.resume, OLD);
+  assert.equal(query.options.sessionId, undefined);
+  assert.equal(query.options.permissionMode, "acceptEdits");
+  assert.equal(session.modes.currentModeId, "acceptEdits");
+  assert.equal(session.configOptions.find((o) => o.id === "model").currentValue, "haiku");
+  assert.deepEqual(transcript(view), EARLIER);
+  const usageNow = () => messages(view).find((m) => m.t === "usage")?.update;
+  await until(usageNow, "the context");
+  assert.deepEqual([usageNow().used, usageNow().size], [1234, 200000]);
+  const push = await turn(w, view, "next");
+  assert.equal(push.session_id, OLD);
+  await w.sdk.frame(said("sure"), result(push, { session_id: OLD }));
+  assert.equal((await end(view)).stopReason, "end_turn");
+  // A view that comes again, as after a reload of the mod.
+  const v2 = await w.view("v2");
+  await v2.next("hello");
+  assert.deepEqual(transcript(v2), [...EARLIER, "sure"]);
+  assert.equal(w.sdk.queries.length, 1);
+});
+
+test("a compacted session shows what came before the compaction too", async (t) => {
+  const summary = stored("user", "s1", "the summary", { isCompactSummary: true, is_meta: true });
+  const after = stored("assistant", "a2", [{ type: "text", text: "after" }]);
+  const records = [...RECORDS, { type: "assistant", uuid: "a1", parentUuid: "u1" },
+    { type: "system", subtype: "compact_boundary", uuid: "b", parentUuid: null, logicalParentUuid: "a1", compactMetadata: {} }];
+  const { w, view } = await resume(t, { getSessionMessages: { value: [summary, after] }, importSessionToStore: { value: records },
+    getSessionMessagesFromStore: { value: [...CHAIN, summary, after, stored("assistant", "z", [{ type: "text", text: "a branch" }])] } });
+  await sessionOf(view);
+  assert.deepEqual(transcript(view), ["look at this", "image", "please", "a picture", "the summary", "after", "session"]);
+  const [, read] = (await w.sdk.called("getSessionMessagesFromStore")).args;
+  assert.equal(read.at(-1).parentUuid, "a1");
+});
+
+test("the steps of a subagent are in its card after a resume", async (t) => {
+  const call = { type: "tool_use", id: "t_agent", name: "Agent", input: { description: "Look", prompt: "look" } };
+  const chain = [stored("user", "u1", "go"), stored("assistant", "a1", [call]), stored("user", "u2", [{ type: "tool_result", tool_use_id: "t_agent", content: "report" }])];
+  const steps = [stored("assistant", "s1", [{ type: "tool_use", id: "t_ls", name: "Bash", input: { command: "ls" } }], { parent_tool_use_id: "t_agent" }),
+    stored("user", "s2", [{ type: "tool_result", tool_use_id: "t_ls", content: "files" }], { parent_tool_use_id: "t_agent" })];
+  const { w, view } = await resume(t, { getSessionMessages: { value: chain }, listSubagents: { value: ["ag1"] }, getSubagentMessages: { value: steps } });
+  await sessionOf(view);
+  assert.equal(card(view, "t_ls")._meta.claudeCode.parentToolUseId, "t_agent");
+  assert.equal(card(view, "t_ls").status, "completed");
+  assert.equal(card(view, "t_agent").status, "completed");
+  assert.deepEqual((await w.sdk.called("getSubagentMessages")).args, [OLD, "ag1"]);
+});
+
+for (const [name, sdkAnswers] of [
+  ["an empty transcript", {}],
+  ["a transcript that cannot be read", { getSessionMessages: { error: "EIO" }, listSubagents: { error: "EIO" }, importSessionToStore: { error: "EIO" } }],
+]) {
+  test(name + " still resumes the session, with nothing drawn", async (t) => {
+    const { w, view } = await resume(t, sdkAnswers);
+    assert.equal((await sessionOf(view)).sessionId, OLD);
+    assert.deepEqual(transcript(view), ["session"]);
+    assert.equal((await w.sdk.query()).options.resume, OLD);
+  });
+}
+
+for (const [name, held, message] of [
+  ["an id Claude Code does not know", "initializationResult", "No conversation found with session ID: " + OLD],
+  ["a claude that dies while resuming", "getSettings", "Claude Code process terminated by signal SIGKILL"],
+]) {
+  test(name + " gives a notice and a new session, and no transcript above it", async (t) => {
+    const { w, view } = await resume(t, answers({ [held]: { hold: true } }));
+    await w.sdk.query();
+    await w.sdk.called(held);
+    await w.sdk.crash(message);
+    const query = await w.sdk.query(2);
+    assert.equal(query.options.resume, undefined);
+    await w.sdk.answer(held, held === "getSettings" ? {} : READY);
+    const session = await sessionOf(view);
+    assert.equal(session.sessionId, query.options.sessionId);
+    assert.notEqual(session.sessionId, OLD);
+    assert.deepEqual(transcript(view), ["notice", "session"]);
+    assert.equal(messages(view).find((m) => m.t === "notice").text, `Could not resume the previous session (${message}). Started a new one.`);
+    const push = await turn(w, view, "hello");
+    assert.equal(push.session_id, session.sessionId);
+  });
+}
+
+test("the round that unfinished background work gives on resume comes after the session, and ends by itself", async (t) => {
+  const { w, view } = await resume(t, answers({ getSettings: { hold: true } }));
+  await w.sdk.called("getSettings");
+  await w.sdk.frame(system("task_notification", { task_id: "b", tool_use_id: "toolu_b", status: "stopped" }),
+    system("session_state_changed", { state: "running" }), init(OLD, { permissionMode: "acceptEdits" }),
+    result({}, { session_id: OLD, user_message_uuid: undefined, num_turns: 0, origin: { kind: "task-notification" } }),
+    system("session_state_changed", { state: "idle" }));
+  await w.sdk.answer("getSettings", {});
+  await sessionOf(view);
+  await view.seen((m) => m.t === "working" && m.working === 0, "the end of the round");
+  const order = messages(view).filter((m) => m.t === "session" || m.t === "working").map((m) => m.t === "session" ? "session" : m.working);
+  // The count is said again at each change of what Claude does.
+  assert.deepEqual(order.filter((x, i) => x !== order[i - 1]), ["session", 1, 0]);
+  const push = await turn(w, view, "next");
+  await w.sdk.frame(result(push, { session_id: OLD }));
+  assert.equal((await end(view)).stopReason, "end_turn");
+  assert.deepEqual(ends(view), ["end_turn"]);
+});
+
+test("a resumed session whose claude ends is resumed again, never started anew under its id", async (t) => {
+  const { w, view } = await resume(t);
+  await sessionOf(view);
+  await w.sdk.crash("Claude Code process exited with code 1");
+  await w.sdk.fail("initializationResult", "No conversation found with session ID: " + OLD);
+  view.send({ t: "prompt", text: "go on" });
+  assert.match((await end(view)).text, /could not be started again/);
+  assert.equal((await w.sdk.query(2)).options.resume, OLD);
+  assert.equal(w.sdk.queries.length, 2);
 });
 
 test("a failure while the request is built allows nothing", async (t) => {

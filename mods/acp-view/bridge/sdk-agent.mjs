@@ -5,12 +5,16 @@
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { filterEscalatingDefaultMode, matchDeniedModels, query, resolveSettings } from "@anthropic-ai/claude-agent-sdk";
+import {
+  filterEscalatingDefaultMode, getSessionMessages, getSubagentMessages, importSessionToStore, listSubagents, matchDeniedModels, query,
+  resolveSettings, USAGE_LIMIT_ERROR_PREFIXES,
+} from "@anthropic-ai/claude-agent-sdk";
 import { installedClaude } from "./claude-cli.mjs";
 import { queryOptions, startingMode, underPolicy } from "./sdk-options.mjs";
 import { CANCELLED_CARD, createTurns } from "./sdk-turns.mjs";
 import { createTranslator } from "./sdk-messages.mjs";
 import { died, isApiError } from "./sdk-failures.mjs";
+import { lastMode, lastModel, relinked, replay, startsAtSummary, upTo } from "./sdk-history.mjs";
 import { toolCard } from "./sdk-tools.mjs";
 import { deniedSpellings } from "./sdk-model-match.mjs";
 import { permissionRequest, writePreview } from "./sdk-permissions.mjs";
@@ -23,6 +27,7 @@ import {
 const ABORTED = "Tool use aborted";
 const GONE = "Claude Code has ended. Send a message to start it again.";
 const DIED_CARD = "Claude Code ended unexpectedly before this tool call returned a result.";
+const CLEARED_CARD = "The conversation was cleared before this tool call returned a result.";
 
 // An Error's message without the SDK's own opening words.
 const reason = (e) => e.message.replace(/^Claude Code returned an error result: /, "");
@@ -54,7 +59,8 @@ function inbox() {
 
 // What one Claude Code process has to itself: what goes into it, its turns and its end.
 function newProcess() {
-  const cli = { input: inbox(), abortController: new AbortController(), turns: createTurns(), q: null, up: false, gone: null };
+  // `held`: what it sends before its session is shown. `spoke`: a model request of it has been heard.
+  const cli = { input: inbox(), abortController: new AbortController(), turns: createTurns(), q: null, up: false, gone: null, held: null, spoke: false };
   cli.dead = new Promise((_, reject) => (cli.die = reject));
   cli.dead.catch(() => {});
   return cli;
@@ -78,6 +84,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
   let allowBypass = false;
   let restarting = null;
   let stops = 0;
+  let switching = null; // while clear() runs: the session it leaves
+  const left = new Set(); // sessions left for a new one, which nothing moves back to
+  let version = ""; // of Claude Code, as the session says it
   /** A control request, which a dead process may never answer. */
   const control = (promise) => Promise.race([promise, cli.dead]);
 
@@ -98,8 +107,10 @@ export function createAgent({ cwd, emit, log, stderr }) {
   const modelRow = () => state.models.find((m) => m.value === state.model);
   const offered = (mode) => state.modes.availableModes.some((m) => m.id === mode);
   const options = () => configOptions(state);
+  // Between the new session and clear()'s session event, which says how the new one is.
+  const arriving = () => switching !== null && sessionId !== switching;
   // Work that was queued before the end publishes nothing after it.
-  const publishOptions = () => closed || cli.gone || update({ sessionUpdate: "config_option_update", configOptions: options() });
+  const publishOptions = () => closed || cli.gone || arriving() || update({ sessionUpdate: "config_option_update", configOptions: options() });
   const publishCommands = () => update({ sessionUpdate: "available_commands_update", availableCommands: commands(commandList, terminalNames) });
 
   /** `mode`: what auto gave way to. */
@@ -132,6 +143,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     if (!state || mode === state.modes.currentModeId) return;
     if (!offered(mode)) return log("Claude Code reports a mode the session does not offer:", mode);
     recordMode(mode);
+    if (arriving()) return;
     update({ sessionUpdate: "current_mode_update", currentModeId: mode });
     publishOptions();
   }
@@ -405,8 +417,32 @@ export function createAgent({ cwd, emit, log, stderr }) {
     }
   }
 
+  function announce() {
+    emit({
+      t: "session", sessionId, cwd, agent: { name: "claude-agent-sdk", title: "Claude Agent", version },
+      modes: state.modes, models: null, configOptions: options(),
+    });
+    // After the caller has returned.
+    setImmediate(publishCommands);
+  }
+
+  // Claude Code started a new conversation: a /clear, or work of its own such as leaving plan mode with a clear context.
+  function moved(id) {
+    updates(translator.closeOpen(CLEARED_CARD)); // still of the old session
+    left.add(sessionId);
+    sessionId = id;
+    resumable = false;
+    translator.reset();
+    translator.modelSwitched(modelRow() ?? { value: state.model });
+    if (switching === null) announce();
+  }
+
   function handle(msg) {
     const { turns } = cli;
+    // A new id comes with these two; `conversation_reset` names another one.
+    const names = msg.type === "result" || (msg.type === "system" && msg.subtype === "init");
+    if (names && state && !msg.parent_tool_use_id && msg.session_id && msg.session_id !== sessionId && !left.has(msg.session_id)) moved(msg.session_id);
+    if (msg.type === "stream_event" || msg.type === "assistant") cli.spoke = true;
     if (cli.up && (msg.type === "result" || (msg.type === "assistant" && !isApiError(msg)))) resumable = true;
     // Read before the message moves the turns: the frame that ends the stopped work is still its own.
     const drop = turns.dropping() && (msg.type === "stream_event" || msg.type === "assistant");
@@ -446,21 +482,31 @@ export function createAgent({ cwd, emit, log, stderr }) {
     part.die(error);
     part.input.end();
     // A start or a restart that fails says so itself.
-    if (!part.up) return;
+    if (part.up) ended(part);
+  }
+
+  // What waited for a process that has ended is told.
+  function ended(part) {
     updates(translator.closeOpen(part.turns.stopping() ? CANCELLED_CARD : DIED_CARD));
-    run(part.turns.ended(died(error.message)));
+    run(part.turns.ended(died(part.gone.message)));
     for (const timer of timers.values()) clearTimeout(timer);
     for (const request of [...open.values()]) request.withdraw();
+  }
+
+  function take(msg) {
+    try {
+      handle(msg);
+    } catch (e) {
+      log("handler failed", e);
+    }
   }
 
   async function read(part) {
     try {
       for await (const msg of part.q) {
-        try {
-          if (!part.gone) handle(msg);
-        } catch (e) {
-          log("handler failed", e);
-        }
+        if (part.gone) continue;
+        if (part.held) part.held.push(msg);
+        else take(msg);
       }
       end(part, new Error("Claude Code process ended"));
     } catch (e) {
@@ -563,8 +609,57 @@ export function createAgent({ cwd, emit, log, stderr }) {
     return new Set(asked.filter((_, i) => hits[i]).map(([id]) => id));
   }
 
-  async function startSession() {
+  /** What is stored of a session. What cannot be read is left out, and the session is resumed all the same. */
+  async function readStored(id) {
+    const read = async (what, from, fallback) => {
+      try {
+        return await from();
+      } catch (e) {
+        log("could not read", what, e.message);
+        return fallback;
+      }
+    };
+    let messages = await read("the transcript", () => getSessionMessages(id), []);
+    const records = await read("the records of the transcript", async () => {
+      const all = [];
+      await importSessionToStore(id, { append: async (_, batch) => void all.push(...batch), load: async () => null }, { includeSubagents: false });
+      return all;
+    }, []);
+    if (startsAtSummary(messages)) {
+      const sessionStore = { append: async () => {}, load: async () => relinked(records) };
+      messages = upTo(await read("the history before the compaction", () => getSessionMessages(id, { sessionStore }), messages), messages);
+    }
+    const subagents = new Map();
+    for (const agentId of await read("the subagents", () => listSubagents(id), [])) {
+      const steps = await read("a subagent", () => getSubagentMessages(id, agentId), []);
+      const call = steps[0]?.parent_tool_use_id;
+      if (call) subagents.set(call, [...(subagents.get(call) ?? []), ...steps]);
+    }
+    return { messages, records, subagents };
+  }
+
+  function transcript(stored) {
+    try {
+      return replay(stored, translator, { limitPrefixes: USAGE_LIMIT_ERROR_PREFIXES });
+    } catch (e) {
+      log("could not show the transcript", e);
+      return [];
+    }
+  }
+
+  // Not waited for: Claude Code can take tens of seconds over it. What a model request says afterwards counts.
+  function showContext(part) {
+    const id = sessionId;
+    part.q.getContextUsage({ detail: "summary" }).then((context) => {
+      if (closed || part.gone || part !== cli || sessionId !== id || part.spoke || part.turns.current() !== null) return;
+      if (context?.totalTokens > 0) update({ sessionUpdate: "usage_update", used: context.totalTokens, size: context.rawMaxTokens });
+    }).catch((e) => log("could not read the context", e.message));
+  }
+
+  /** `session`: as for spawn(). `stored`: of the one to resume. `notice`: to say once the session is there. */
+  async function startSession(session, stored, notice) {
     let resolved;
+    autoWarningDue = false;
     const resolve = async (more) => {
       try {
         resolved = await control(resolveSettings({ cwd, ...more }));
@@ -577,15 +672,21 @@ export function createAgent({ cwd, emit, log, stderr }) {
     const host = { root: (process.geteuid?.() ?? process.getuid?.()) === 0, sandbox: !!process.env.IS_SANDBOX };
     const spawned = startingMode(settings, host);
     allowBypass = spawned.allowBypass;
-    spawn({ sessionId }, spawned.mode);
+    const offers = (from, mode) => availableModes(from).some((m) => m.id === mode);
+    // A resumed session stays in its mode, which can ask more than a new one's: else the person's choice would be undone.
+    const recorded = stored ? lastMode(stored.records) : undefined;
+    const first = recorded && offers(spawned, recorded) ? recorded : spawned.mode;
+    spawn(session, first);
     const init = await control(cli.q.initializationResult());
     const report = await appliedSettings();
     const policy = report?.sources?.find((s) => s.source === "policySettings")?.settings;
     // This process does not read the managed policy that the server sends: what Claude Code reports goes in as that.
     const withPolicy = policy === undefined ? undefined : await resolve({ serverManagedSettings: policy });
     // A policy that can't be applied can take away what is offered and narrow the mode: then every change is asked about.
-    const start = policy !== undefined && !withPolicy ? { mode: "default", builtInDefault: false, allowBypass: false, allowAuto: false }
+    const unapplied = policy !== undefined && !withPolicy;
+    let start = unapplied ? { mode: "default", builtInDefault: false, allowBypass: false, allowAuto: false }
       : underPolicy(spawned, settings, withPolicy, host);
+    if (!unapplied && recorded && offers(start, recorded)) start = { ...start, mode: recorded, builtInDefault: false };
     const local = withPolicy ?? settings;
     settings = report?.effective && Object.keys(report.effective).length ? report.effective : local;
 
@@ -610,6 +711,12 @@ export function createAgent({ cwd, emit, log, stderr }) {
         model = models[0].value;
       }
     }
+    // Claude Code goes back to the model of the transcript: the one shown has to be it.
+    const ran = stored && lastModel(stored.messages);
+    const runs = (m) => m?.value === ran || m?.resolvedModel === ran;
+    if (ran && !runs(models.find((m) => m.value === model))) {
+      model = (models.find((m) => m.value !== "default" && runs(m)) ?? models.find(runs))?.value ?? model;
+    }
     const row = models.find((m) => m.value === model);
     const modes = availableModes(start);
     let mode = start.mode;
@@ -619,7 +726,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
       autoWarningDue = !start.builtInDefault && modeForModel(mode, row);
       mode = start.builtInDefault ? "default" : modeForModel(mode, row);
     }
-    if (mode !== spawned.mode) {
+    if (mode !== first) {
       const answer = await control(cli.q.setPermissionMode(mode));
       if (answer?.mode && modes.some((m) => m.id === answer.mode)) mode = answer.mode;
     } else if (modes.some((m) => m.id === init.current_permission_mode)) mode = init.current_permission_mode;
@@ -636,34 +743,109 @@ export function createAgent({ cwd, emit, log, stderr }) {
     };
     commandList = init.commands ?? [];
     if (cli.gone) throw cli.gone; // no session for a process that is over
-    started = cli.up = true;
-    emit({
-      t: "session", sessionId, cwd,
-      agent: { name: "claude-agent-sdk", title: "Claude Agent", version: init.claude_code_version ?? "" },
-      modes: state.modes, models: null, configOptions: options(),
+    version = init.claude_code_version ?? "";
+    // Nothing fails the start from here on: a second try would show the transcript twice. Each update is waited for, so
+    // the session cannot overtake it.
+    if (stored) for (const u of transcript(stored)) await update(u);
+    if (closed) return;
+    const part = cli;
+    started = part.up = true;
+    resumable = !!session.resume;
+    if (notice) emit(notice);
+    announce();
+    const held = part.held ?? [];
+    part.held = null;
+    held.forEach(take);
+    if (part.gone) ended(part);
+    else if (stored) showContext(part);
+  }
+
+  async function attempt(session, stored, notice) {
+    sessionId = session.resume ?? session.sessionId;
+    cli = newProcess();
+    if (session.resume) cli.held = [];
+    try {
+      await startSession(session, stored, notice);
+    } catch (e) {
+      // Also takes back a turn of Claude's own that was told, which would keep the bridge from ever ending.
+      run(cli.turns.ended());
+      drop(cli, e);
+      throw e;
+    }
+  }
+
+  // A message for Claude Code: now, or after the turn that runs.
+  async function send(content) {
+    if (cli.gone || !cli.up) {
+      const before = stops;
+      try {
+        await restart();
+      } catch (e) {
+        throw new Error(`Claude Code could not be started again: ${reason(e).replace(/\.$/, "")}. Send a message to try again.`);
+      }
+      if (closed) throw new Error("the session is closed");
+      if (cli.gone) throw new Error(died(cli.gone.message));
+      if (stops !== before) return { stopReason: "cancelled" };
+    }
+    const uuid = randomUUID();
+    // Typed by a person, which some of Claude Code's trust checks ask for.
+    const message = { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId, uuid, origin: { kind: "human" } };
+    const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject, message }));
+    run(cli.turns.add(uuid));
+    queueMicrotask(() => {
+      if (autoWarningDue) {
+        warnAuto(autoWarningDue);
+        autoWarningDue = false;
+      }
     });
-    // After start() has returned.
-    setImmediate(publishCommands);
+    return turn;
   }
 
   return {
-    // The bridge picks the adapter for a resume (agent-choice.mjs), so there is none here.
-    async start() {
-      // A new id for each try: a claude that failed may have taken the last one.
-      sessionId = randomUUID();
-      cli = newProcess();
+    async start({ resume } = {}) {
+      let notice;
+      if (resume) {
+        emit({ t: "status", text: "Loading the previous session…" });
+        const stored = await readStored(resume);
+        try {
+          return await attempt({ resume }, stored);
+        } catch (e) {
+          if (closed) throw e;
+          log("could not resume", e.message);
+          notice = { t: "notice", text: `Could not resume the previous session (${reason(e)}). Started a new one.` };
+        }
+      }
       try {
-        await startSession();
+        // A new id for each try: a claude that failed may have taken the last one.
+        await attempt({ sessionId: randomUUID() }, undefined, notice);
       } catch (e) {
-        // Also takes back a turn of Claude's own that was told, which would keep the bridge from ever ending.
-        run(cli.turns.ended());
-        drop(cli, e);
         throw Object.assign(new Error(reason(e)), { again: true });
       }
     },
 
-    async clear() {
-      throw new Error("this conversation runs through the Claude Agent SDK, which cannot start a new one in place. Use + New.");
+    // Claude Code's own /clear, sent as a turn: it is held, stopped and failed like one.
+    async clear({ mode }) {
+      const old = sessionId;
+      switching = old;
+      try {
+        let outcome, failure;
+        try {
+          outcome = await send([{ type: "text", text: "/clear" }]);
+        } catch (e) {
+          failure = e;
+        }
+        // With a new session there, what became of the turn no longer counts.
+        if (sessionId === old) {
+          throw failure ?? new Error(outcome?.stopReason === "cancelled" ? "it was stopped before it ran" : "Claude Code did not start a new conversation");
+        }
+        const want = mode();
+        if (want && want !== state.modes.currentModeId && offered(want)) {
+          await inOrder(() => selectMode(want)).catch((e) => log("could not keep the mode after /clear", e.message));
+        }
+        announce();
+      } finally {
+        switching = null;
+      }
     },
 
     async prompt(blocks) {
@@ -676,36 +858,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
         first = false;
         return { type: "text", text };
       });
-      // Claude Code's own /clear, under any of its names, starts a conversation that this session would not follow. A
-      // command of the person's by that name runs instead.
-      const last = content.at(-1);
-      const cleared = last?.type === "text" && /^\/(clear|reset|new)(?!\S)/.exec(last.text)?.[1];
-      if (cleared && !commandList.some((c) => c.name === cleared && !c.builtin)) {
-        throw new Error(`/${cleared} would start a new conversation that this session can't follow. Use + New.`);
-      }
-      if (cli.gone || !cli.up) {
-        const before = stops;
-        try {
-          await restart();
-        } catch (e) {
-          throw new Error(`Claude Code could not be started again: ${reason(e).replace(/\.$/, "")}. Send a message to try again.`);
-        }
-        if (closed) throw new Error("the session is closed");
-        if (cli.gone) throw new Error(died(cli.gone.message));
-        if (stops !== before) return { stopReason: "cancelled" };
-      }
-      const uuid = randomUUID();
-      // Typed by a person, which some of Claude Code's trust checks ask for.
-      const message = { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId, uuid, origin: { kind: "human" } };
-      const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject, message }));
-      run(cli.turns.add(uuid));
-      queueMicrotask(() => {
-        if (autoWarningDue) {
-          warnAuto(autoWarningDue);
-          autoWarningDue = false;
-        }
-      });
-      return turn;
+      return send(content);
     },
 
     stop() {

@@ -162,8 +162,9 @@ for (const [name, text, more] of [
   ["a named /clear", "/clear my session", {}], ["/reset", "/reset", {}], ["/new", "/new x", {}],
   ["/clear after a picture", "/clear", { images: [{ name: "a.png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }] }],
 ]) {
-  both(`F6: ${name} does not reach Claude, and the session goes on`, async (t, kind) => {
-    const { w, view } = await session(t, kind);
+  // Only the adapter refuses them: the SDK agent follows the new conversation (sdk-agent.test.mjs).
+  test(`F6: ${name} does not reach Claude, and the session goes on (adapter)`, async (t) => {
+    const { w, view } = await session(t, "adapter");
     view.send({ t: "prompt", text, ...more });
     await view.seen((m) => m.t === "error" && /(\+ New|new session)/.test(m.text));
     const push = await turn(w, view, "still here");

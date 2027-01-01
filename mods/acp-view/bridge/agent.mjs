@@ -33,8 +33,9 @@
  *   | Omit<import("../contract.js").PermitDone, "seq">
  *   | AgentWork | AgentUpdate | AgentPermission | AgentQuestion} AgentEvent
  *
- * status, notice: while start() runs. session: the session the agent is in, once, at the end of start() and of
- *   clear(): the bridge switches to it there. exit: the agent's process ended; no method works after it. An agent that
+ * status, notice: while start() runs. session: the session the agent is in, at the end of start() and of
+ *   clear(): the bridge switches to it there. Also when its Claude started a new conversation by itself (the SDK agent,
+ *   as after /reset): another id than the last, without a clear(). exit: the agent's process ended; no method works after it. An agent that
  *   can start another process for the session (the SDK agent) sends none: its next prompt() does that.
  * question_done (action "cancel"), permit_done (optionId null): the agent withdrew a request the person has not
  *   answered. Never for one the bridge answered itself; the bridge ignores one it has none of.
@@ -65,10 +66,12 @@
  * @property {string | null} message
  * @property {import("../contract.js").FormSchema} schema
  *
- * @typedef {((event: AgentUpdate, sessionId: string) => void) & ((event: Exclude<AgentEvent, AgentUpdate>) => void)} Emit
+ * @typedef {((event: AgentUpdate, sessionId: string) => void | Promise<void>) & ((event: Exclude<AgentEvent, AgentUpdate>) => void | Promise<void>)} Emit
  * Called as things happen, never before the call that causes it has returned; the events of one incoming message in the order
  * of its content. An update comes with the session it is from, always: the bridge drops the updates of a session that clear()
  * left, and holds those of the next one until clear() has made it. The bridge may keep and change the event object.
+ * The bridge returns a promise of having taken the event. An agent awaits it where the order across events counts and
+ * the bridge makes them ready at different speeds: a transcript, before its session event.
  *
  * @typedef {Object} AgentOptions
  * @property {string} cwd  The folder of the session.
