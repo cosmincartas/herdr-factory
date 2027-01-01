@@ -84,11 +84,11 @@ async function trees(colors) {
   s.view.removing = true;
   add("remove question", s);
   await s.tap("menu-connections");
-  s.view.logins.list = [
+  s.view.connections.list = [
     { key: "g", provider: "github", site: "https://github.com", source: "gh", state: "rejected", removable: true },
     { key: "j", provider: "jira", site: "https://a.atlassian.net", source: "token", state: "works", account: "Me", email: "me@a.test", removable: true },
   ];
-  Object.assign(s.view.logins, { checkError: "Couldn't check the logins.", terminalError: "Couldn't open a terminal.", connectNote: { ok: false, text: "Rejected." }, removeNote: { key: "j", text: "Kept." } });
+  Object.assign(s.view.connections, { checkError: "Couldn't check the logins.", terminalError: "Couldn't open a terminal.", connectNote: { ok: false, text: "Rejected." }, removeNote: { key: "j", text: "Kept." } });
   add("connections", s);
   await s.tap("menu-configuration");
   Object.assign(s.view.configuration, { readError: "Couldn't read.", saveError: "Couldn't save.", data: { error: null, runbooks: [{ name: "bug", title: "Bug", error: "broken", gates: [{ id: "a", title: "Fix path", on: true }, { id: "b", title: "Specs", on: false }] }] } });

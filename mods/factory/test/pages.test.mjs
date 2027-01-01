@@ -3,14 +3,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { byId, called, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
+import { all, byId, called, click, fakeCx, says, settle } from "../../../shared/testing/fakes.ts";
 import { host, world } from "./world.mjs";
 
 const { Configuration } = await import("../views/configuration.ts");
+const { Connections } = await import("../views/connections.ts");
+const { Keyboard } = await import("../views/ui.ts");
 
 const VIEWS = new URL("../views/", import.meta.url);
 // The views that still take the screen; the list only gets shorter.
-const TO_MOVE = ["add-project.ts", "connections.ts", "dashboard-tab.ts", "issue-tab.ts", "setup.ts", "start-from.ts", "start-work.ts"];
+const TO_MOVE = ["add-project.ts", "dashboard-tab.ts", "issue-tab.ts", "setup.ts", "start-from.ts", "start-work.ts"];
 
 /** Whether a file imports main.ts, its type included, or takes the screen: as `view`, or typed `Factory`. */
 function takesScreen(name) {
@@ -52,4 +54,30 @@ test("the Configuration page without the screen: shown reads the gates, a switch
   page.check(cx);
   await settle();
   assert.equal(cx.redraws, redraws + 1, "only the read's start");
+});
+
+test("the Connections page without the screen: shown asks for the logins, its own terminal closes the screen, the token is masked and forgotten", async () => {
+  const w = world(), cx = fakeCx(), t = host.theme(), keyboard = new Keyboard(cx.focus_handle()), did = [];
+  const jira = { key: "jira:a", provider: "jira", site: "https://a.atlassian.net", source: "token", state: "rejected", account: null, email: "me@a.test", detail: null, removable: true };
+  w.helper = (args) => { did.push(args[1]); return { code: 0, stderr: "", stdout: JSON.stringify({ ok: true, connections: [jira] }) }; };
+  host.run = (name) => did.push(name);
+  const page = new Connections({ keyboard, closed: () => false, showing: () => true, dismiss: () => did.push("dismiss") });
+  const state = (name) => all(byId(page.draw(t), name + "-field")).find((x) => x.fake.tag === "input").fake.args[0];
+  page.shown(cx);
+  await settle();
+  assert.match(says(byId(page.draw(t), "login-jira:a")), /The login is rejected/);
+  assert.deepEqual([state("site").value(), state("email").value()], [jira.site, jira.email]);
+  click(page.draw(t), "oauth-jira", cx);
+  await settle();
+  assert.deepEqual(did, ["status", "space.new", "dismiss"]);
+  const token = state("token");
+  assert.equal(token.masked, true);
+  for (const forget of [() => page.forgetToken(), () => page.forget()]) {
+    token.set_value("secret");
+    forget();
+    assert.equal(token.value(), "");
+  }
+  state("site").focus();
+  assert.deepEqual([page.escape(cx), state("site").value(), keyboard.typing], [true, "", null]);
+  assert.equal(page.escape(cx), false);
 });

@@ -16,7 +16,7 @@ import { checking, closeOverlay, openOverlay, panes, pickFolder, props, spaces, 
 import type { Project, Repo, Repository, Source } from "./logic/projects.ts";
 import { addProject } from "./views/add-project.ts";
 import { Configuration, CONFIGURATION } from "./views/configuration.ts";
-import { CONNECTIONS, connectionsPage, LOGIN_FIELDS, Logins } from "./views/connections.ts";
+import { CONNECTIONS, Connections } from "./views/connections.ts";
 import type { Provider, Unit } from "../../shared/issues/contract.ts";
 import { needing } from "./logic/dashboard.ts";
 import type { Entry } from "./logic/dashboard.ts";
@@ -50,9 +50,7 @@ type Dialog = {
 type Choice = { error: string };
 type Loaded = ReturnType<Machines["at"]>;
 /** The screen's text fields (`fields`). */
-type FieldName = "name" | "github" | "jira" | "search" | "runs" | "from" | "root" | "folder" | "site" | "email" | "token";
-
-const isLogin = (name: FieldName): name is "site" | "email" | "token" => LOGIN_FIELDS.includes(name);
+type FieldName = "name" | "github" | "jira" | "search" | "runs" | "from" | "root" | "folder";
 
 /** The repositories the runs of a machine were made from. */
 const runRepos = (machine: string | null) => (runsNow() ?? []).filter((r) => (r.machine ?? null) === machine).map((r) => r.repo).filter(Boolean);
@@ -70,7 +68,7 @@ export default class Factory extends View {
   declare picking: boolean;
   declare named: string | null;
   declare fields: Record<FieldName, InputState>;
-  declare logins: Logins;
+  declare connections: Connections;
   declare configuration: Configuration;
   declare closed: boolean;
   declare filters: { provider: Provider | null; sort: string; mine: boolean };
@@ -109,10 +107,9 @@ export default class Factory extends View {
       from: this.textField("from", "Filter branches"), // the Start work dialog's list
       root: this.textField("root", "/home/you/code/app"), // Change… and the Add a project dialog: a folder of
       folder: this.textField("folder", "/home/you/code/app"), // another machine
-      site: this.textField("site", "https://acme.atlassian.net"), email: this.textField("email", "you@example.com"), token: this.textField("token", "API token"),
     };
-    this.fields.token.set_masked(true);
-    this.logins = new Logins(this);
+    this.connections = new Connections({ keyboard: this.keyboard, closed: () => this.closed,
+      showing: () => !this.closed && this.page === CONNECTIONS, dismiss: () => this.dismiss() });
     this.configuration = new Configuration({ closed: () => this.closed });
     this.closed = false;
     this.filters = { provider: null, sort: "recent", mine: false };
@@ -296,15 +293,14 @@ export default class Factory extends View {
     this.fields.github.set_value("");
     this.fields.jira.set_value("");
     this.fields.root.set_value("");
-    this.fields.token.set_value("");
-    this.logins.forget();
+    this.connections.forget();
     this.configuration.forget();
     this.sync();
   }
 
   show(page: string | null, cx: Context) {
     this.go(page);
-    if (page === CONNECTIONS) this.logins.check(cx);
+    if (page === CONNECTIONS) this.connections.shown(cx);
     if (page === CONFIGURATION) this.configuration.shown(cx);
     this.redrawIssues(cx); // also the way back from a project's Setup
   }
@@ -322,7 +318,7 @@ export default class Factory extends View {
   close() {
     this.closed = true;
     this.dialog = null;
-    this.fields.token.set_value("");
+    this.connections.forgetToken();
     this.poll?.cancel();
     this.tick?.cancel();
     this.comments.stop();
@@ -355,15 +351,16 @@ export default class Factory extends View {
   /** Escape: closes the dialog's list, or the dialog unless it is starting or saving; else an open choice; else leaves the text field, the choice list or the remove question, closes a run's details or clears the search; else closes the screen. */
   escape(cx: Context): void {
     if (this.dialog) return this.dialog.escape(cx);
-    this.fields.token.set_value("");
-    const { typing } = this.keyboard;
+    this.connections.forgetToken();
+    const { typing } = this.keyboard, own = Object.values(this.fields).includes(typing); // else it is a page's own
     if (this.choiceOpen) this.choiceOpen = null;
-    else if (typing) this.keyboard.reset(typing, typing === this.fields.name ? this.project()?.name ?? "" : "");
+    else if (own) this.keyboard.reset(typing, typing === this.fields.name ? this.project()?.name ?? "" : "");
     else if (this.choosing) return this.cancelChoice(cx);
     else if (this.removing) return this.keepProject(cx);
     else if (this.page === null && this.runSelected) this.runSelected = null;
     else if (this.page === null && this.fields.runs.value()) this.fields.runs.set_value("");
     else if (this.tab === "issues" && this.project() && this.fields.search.value()) this.fields.search.set_value("");
+    else if (this.connections.escape(cx)) {} // its fields
     else return this.dismiss();
     cx.notify();
   }
@@ -397,7 +394,6 @@ export default class Factory extends View {
   }
 
   submit(name: FieldName, cx: Context): void {
-    if (isLogin(name)) return this.logins.connect(cx);
     if (name === "from" || name === "folder") return this.dialog?.submit?.(cx);
     if (name === "root") return this.useTyped(cx);
     if (name === "search" || name === "runs") { this.leave(); return cx.notify(); } // nothing to store: the keys go to the list
@@ -544,7 +540,7 @@ export default class Factory extends View {
   }
 
   content(t: Theme, project: Project | null, runs: Entry[]): Element {
-    if (this.page === CONNECTIONS) return connectionsPage(this, t);
+    if (this.page === CONNECTIONS) return this.connections.draw(t);
     if (this.page === CONFIGURATION) return this.configuration.draw(t);
     if (!project) return dashboardTab(this, t, runs, this.noProjects() ? this.firstProject(t) : null);
     if (this.tab === "setup") return setup(this, t, project);
