@@ -7,7 +7,7 @@ import { h_flex, TextView } from "gpui-base";
 import type { TextViewElement } from "gpui-base";
 import { home, settings, shared } from "herdr";
 import { fence, diffRanges } from "../logic/segments.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 export const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 // Sizes the header's Aa chip goes through, for Claude's replies and your messages

@@ -12,13 +12,14 @@ import type { Issue } from "../../../shared/issues/contract.ts";
 import { record } from "../../../shared/runs/contract.ts";
 import type { ProjectOptions, Started } from "../../../shared/runs/contract.ts";
 import { gatesText, goTo, idOn } from "../../../shared/runs/state.ts";
-import { command, messageOf, refresh, runsNow } from "../../../shared/runs/store.ts";
-import { errorLine, heading, isViewer, machineChip, showFar, warnLine } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { command, refresh, runsNow } from "../../../shared/runs/store.ts";
+import { isViewer, machineChip, showFar } from "../../../shared/runs/ui.ts";
 import { NO_ANSWER } from "./configuration.ts";
 import { short, StartFrom } from "./start-from.ts";
-import { button, stop, tilde } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
+import { button, errorLine, warnLine, heading, quiet, tilde, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { messageOf } from "../../../shared/ui/text.ts";
 
 const START_MS = 480000;
 const HUNT = "hunt"; // the runbook that needs no issue
@@ -188,13 +189,12 @@ export class StartWork {
     const { machine } = this, gates = gatesText(chosen); // read-only: Configuration switches them, on the run's own machine
     const where = tilde(chosen?.folder ?? "", machine), branch = `${chosen?.branch}${from ? `, from ${short(from.name)}` : ""}`;
     const line = (id: string, el: NativeElement) => el.id(id).flex_none().text_size(12);
-    const quiet = (text: string) => div().text_color(t.muted).child(text);
     const card = (r: ProjectOptions["runbooks"][number]) => {
       const on = r.name === this.runbook && !r.error;
       return v_flex().id("runbook-" + r.name).flex_none().gap(3).px(12).py(8).rounded(7).border(1).border_color(t.border).bg(on ? t.selected : t.background)
         .when(!r.error, (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { if (!this.busy) this.runbook = r.name; cx.notify(); }))
         .child(h_flex().gap(8).child(div().flex_1().font_semibold().child(r.title ?? r.name)).when(r.name === i.suggested, (el) => el.child(div().text_size(12).text_color(t.muted).child("suggested"))))
-        .child((r.error ? errorLine(t, "Can't be used: " + r.error) : quiet(r.description)).text_size(12))
+        .child((r.error ? errorLine(t, "Can't be used: " + r.error) : quiet(t, r.description)).text_size(12))
         .when(on, (el) => el.child(div().text_size(12).text_color(t.muted).child(r.stages.join("  →  "))));
     };
     const panel = v_flex().id("start-work").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
@@ -205,20 +205,20 @@ export class StartWork {
         .child(heading(t, "Runbook").flex_none())
         .child(v_flex().id("runbooks").flex_initial().min_h(0).gap(6).overflow_y_scroll().children(i.runbooks.map(card)))
         .when(this.from.usable(i), (el) => el.children(this.from.draw(t, i, this.busy)))
-        .when(!!chosen?.branch, (el) => el.child(line("start-where", quiet(
+        .when(!!chosen?.branch, (el) => el.child(line("start-where", quiet(t,
           `${machine ? `Runs on ${machine}. Makes a new space there, in ${where} on branch ${branch}, opens it here too,` : `Makes a new space under the root, in ${where} on branch ${branch},`} and starts Claude there in auto mode. ${machine ? "It goes on when you close Herdr here. " : ""}It commits locally; it never pushes or opens a pull request.`)).min_w(0)))
-        .when(!!gates, (el) => el.child(line("start-gates", chosen.gatesError ? errorLine(t, gates) : quiet(gates + (machine ? ` The gates are set on ${machine}.` : "")))))
+        .when(!!gates, (el) => el.child(line("start-gates", chosen.gatesError ? errorLine(t, gates) : quiet(t, gates + (machine ? ` The gates are set on ${machine}.` : "")))))
         .when(!!i.root.problem, (el) => el
           .child(line("start-root", errorLine(t, i.root.problem)))
-          .child(h_flex().flex_none().child(button(t, "start-setup", "Open Setup", (_e, cx) => this.d.setup(cx)))))
+          .child(h_flex().flex_none().child(button("start-setup", "Open Setup", (_e, cx) => this.d.setup(cx), t))))
         .when(!!going, (el) => el.child(line("start-going", warnLine(t, `Run ${going} is already working on this issue. Starting makes a second one.`))))
         .children(i.missing.map((text, k) => line("start-missing-" + k, errorLine(t, text)))))
-      .when(this.looking, (el) => el.child(line("start-looking", quiet("Looking up the runbooks and the branch…"))))
+      .when(this.looking, (el) => el.child(line("start-looking", quiet(t, "Looking up the runbooks and the branch…"))))
       .when(!!this.error, (el) => el.child(line("start-error", errorLine(t, this.error))))
       .child(h_flex().flex_none().gap(8).justify_end()
-        .child(button(t, "start-cancel", "Cancel", (_e, cx) => this.d.close(cx), false, this.busy))
-        .child(button(t, "start-go-ahead", this.busy ? "Starting…" : (going ? "Start another" : "Start") + (machine ? ` on ${machine}` : ""), (_e, cx) => cx.spawn(async (cx) => this.start(cx)), !going, !this.ready()))
-        .when(!!to, (el) => el.child(button(t, "start-go", "Go to its space", () => goThere(to, () => this.d.dismiss()), true))));
+        .child(button("start-cancel", "Cancel", (_e, cx) => this.d.close(cx), t, { off: this.busy }))
+        .child(button("start-go-ahead", this.busy ? "Starting…" : (going ? "Start another" : "Start") + (machine ? ` on ${machine}` : ""), (_e, cx) => cx.spawn(async (cx) => this.start(cx)), t, { primary: !going, off: !this.ready() }))
+        .when(!!to, (el) => el.child(button("start-go", "Go to its space", () => goThere(to, () => this.d.dismiss()), t, { primary: true }))));
     // Over everything: a press or a scroll beside the panel ends here, and does nothing.
     return h_flex().id("start-backdrop").absolute().inset_0().p(24).items_center().justify_center().bg("#00000080").cursor_default()
       .on_mouse_down("left", stop).on_mouse_down("right", stop).on_mouse_down("middle", stop).on_scroll_wheel(stop)

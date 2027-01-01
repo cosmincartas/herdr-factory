@@ -47,8 +47,8 @@ import { TranscriptView } from "./views/transcript.ts";
 import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import { Store } from "./data/store.ts";
 import { Transcript } from "./logic/transcript.ts";
-import type { Theme } from "../../shared/runs/ui.ts";
 import type { FromView, ToView } from "../../shared/acp/contract.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
 
 export default class AcpView extends View {
   // declare: a field is a property only once it is assigned (init, mostly)

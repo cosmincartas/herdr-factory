@@ -5,12 +5,12 @@ import { div } from "gpui-kit";
 import type { Context, NativeElement } from "gpui-kit";
 import { h_flex, v_virtual_list, Scrollbar, VirtualListScrollHandle } from "gpui-base";
 import type { InputState } from "gpui-base";
-import { age } from "../logic/issues.ts";
 import type { Branch, ProjectOptions } from "../../../shared/runs/contract.ts";
-import { heading } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
-import { field, stop } from "./ui.ts";
+import { field } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
+import { heading, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { ago, clamp } from "../../../shared/ui/text.ts";
 
 const ROW_H = 24, ROWS = 6;
 
@@ -62,7 +62,7 @@ export class StartFrom {
   rows(info: ProjectOptions) {
     const want = this.filter.trim().toLowerCase();
     const rows = (info.branches ?? []).filter((b) => b.name.toLowerCase().includes(want));
-    this.at = Math.max(0, Math.min(this.at, rows.length - 1));
+    this.at = clamp(this.at, rows.length - 1);
     return rows;
   }
 
@@ -140,7 +140,7 @@ export class StartFrom {
       .child(div().flex_1().min_w(0).truncate().child(b.name))
       .when(b.ref === def, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child("default")))
       .child(div().flex_none().text_size(12).text_color(t.muted).child(b.kind))
-      .child(div().flex_none().w(64).text_size(12).text_color(t.muted).child(b.at > 0 ? age(b.at * 1000) : ""));
+      .child(div().flex_none().w(64).text_size(12).text_color(t.muted).child(b.at > 0 ? ago(b.at * 1000) : ""));
     const area = div().id("from-list").relative().flex_initial().h(ROW_H * ROWS).min_h(ROW_H * 2).on_mouse_down("left", stop);
     if (!rows.length) return area.child(div().id("from-none").px(8).text_color(t.muted).child("No matching branches."));
     return area

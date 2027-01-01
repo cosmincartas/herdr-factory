@@ -1,6 +1,8 @@
 // What the New space dialog decides: which repositories, places and programs it offers, and the command
 // that results. Pure, tested by node. A machine is its name, or null for this computer.
 
+import { folderName } from "../../../shared/ui/text.ts";
+
 /** A choice of Where or Open with. `off`: why it can't be used. */
 export type Option = { id: string; label: string; about?: string; off: string | null; argv?: unknown };
 /** An agent of `knownAgents`: what the dialog only hands on, or tests for truth, stays unknown. */
@@ -36,7 +38,6 @@ export function agentsIn(known: unknown, machine: string | null): Agent[] {
   return Array.isArray(list) ? list.filter(isAgent) : [];
 }
 
-const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 const absolute = (path: string) => /^(\/|[A-Za-z]:[\\/])/.test(path);
 /** One folder on one machine, as a key. */
 export const at = (machine: string | null | undefined, folder: string) => JSON.stringify([machine ?? null, folder]);
@@ -55,9 +56,9 @@ export function placeOf(space: SpacePlace, panes: PanePlace[]): string | null {
 export function repoFrom(stdout: string): Repo | null {
   const [top, common] = stdout.trim().split(/\r?\n/);
   if (!top || !common) return null;
-  if (common.endsWith("/.git")) return { key: common, folder: common.slice(0, -5), name: base(common.slice(0, -5)) };
+  if (common.endsWith("/.git")) return { key: common, folder: common.slice(0, -5), name: folderName(common.slice(0, -5)) };
   const bare = common.endsWith("/.bare"); // hidden beside its worktrees: named after the folder around both
-  return { key: common, folder: top, name: bare ? base(common.slice(0, -6)) : base(top) };
+  return { key: common, folder: top, name: bare ? folderName(common.slice(0, -6)) : folderName(top) };
 }
 
 /** Why a machine can't be used now, or null. `core`: its entry in `hc machine ls`, if any. */

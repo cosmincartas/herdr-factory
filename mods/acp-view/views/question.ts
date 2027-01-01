@@ -9,8 +9,8 @@ import { md, button } from "./ui.ts";
 import { initialPicks, pick, formContent, missing } from "../logic/questions.ts";
 import type { Field, Picks } from "../logic/questions.ts";
 import type { QuestionItem, Transcript } from "../logic/transcript.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import type { Answer, FromView } from "../../../shared/acp/contract.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** The open question's answers in progress. */
 type Ask = { id: string; picks: Picks; inputs: Map<string, Textbox>; active: number; error: string | null };

@@ -10,7 +10,7 @@ import { diffText, monoFont, prose } from "./ui.ts";
 import type { Copied } from "./ui.ts";
 import { editorLanguage } from "../logic/segments.ts";
 import type { Segment } from "../logic/segments.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** What a code block's editor is made from. */
 type Wanted = { src: string; lang: string; look: string };

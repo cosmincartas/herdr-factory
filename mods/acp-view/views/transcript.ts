@@ -13,11 +13,11 @@ import { segments, hashKey, fence } from "../logic/segments.ts";
 import { commandRanges } from "../logic/slash.ts";
 import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "../logic/groups.ts";
 import { answerLines } from "../logic/questions.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import type { Segment } from "../logic/segments.ts";
 import type { Group, Row } from "../logic/groups.ts";
 import type { BannerItem, ChunkItem, PermissionItem, QuestionItem, ToolItem, Transcript, TurnItem } from "../logic/transcript.ts";
 import type { Block, Command, FromView, Render, ToolContent, ToView } from "../../../shared/acp/contract.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** A picture asked for with `render`, and its `asset` once it is there. */
 type Asset = { state: "pending" | "ok" | "error"; path?: string; width?: number; height?: number; error?: string };

@@ -25,7 +25,7 @@ const MARKS = ["!", "✕", "–", "●", "✓", "○"];
 const EXEMPT = [
   ["the ▾ of a field", (el, text) => text === "▾" || text === "▴"],
   ["a project's square: its name is beside it", (el) => called(el, "size")?.[0] === 18 && !!called(el, "font_bold")],
-  ["a control that is off", (el) => called(el, "opacity")?.[0] === 0.45],
+  ["a control that is off", (el) => [0.45, 0.5].includes(called(el, "opacity")?.[0])], // 0.45: a switch, the Start from box
 ];
 const exempt = (el, text) => EXEMPT.some(([, is]) => is(el, text));
 

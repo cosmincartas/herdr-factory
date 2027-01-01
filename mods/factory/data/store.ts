@@ -6,15 +6,15 @@ import { exec, readTextFile } from "herdr";
 import { homeOf, writeText } from "./files.ts";
 import { parse, remotesFrom, repoFrom, serialize } from "../logic/projects.ts";
 import type { Change, Data, Project, Remote, Repository } from "../logic/projects.ts";
-import { record } from "../../../shared/runs/contract.ts";
 import { bareOf, idOn } from "../../../shared/runs/state.ts";
+import { messageOf } from "../../../shared/ui/text.ts";
 
 /** What git says about a folder. */
 type Found = { repo: Repository; problem?: undefined; why?: undefined } | { repo?: undefined; problem: "git" | "missing" | "plain"; why: string };
 
 const LOOK_MS = 10000;
 const FOLDER = "/.config/herdr-factory", FILE = FOLDER + "/projects.json";
-const why = (e: unknown) => String((record(e) ? e.message : undefined) ?? e).slice(0, 300);
+const why = (e: unknown) => messageOf(e).slice(0, 300);
 
 export class Store {
   declare machine: string | null; // null: this computer

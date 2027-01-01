@@ -9,8 +9,8 @@ import { SPIN, band } from "./ui.ts";
 import { idOn } from "../../../shared/runs/machine.ts";
 import type { Store } from "../data/store.ts";
 import type { Transcript } from "../logic/transcript.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import type { ListedSession } from "../../../shared/acp/contract.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** The Sessions list while it is open. */
 type Picker = { state: "loading" | "ok" | "error"; list?: ListedSession[]; error?: string };

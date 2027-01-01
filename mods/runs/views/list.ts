@@ -8,8 +8,9 @@ import type { RunDetail } from "../../../shared/runs/detail.ts";
 import { condition, refOf, titleOf } from "../../../shared/runs/state.ts";
 import type { Terminal } from "../../../shared/runs/state.ts";
 import { listTerminals, runsError, runsNow } from "../../../shared/runs/store.ts";
-import { button, errorLine, hold, mark, stateText } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { mark, stateText } from "../../../shared/runs/ui.ts";
+import { button, errorLine, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** What the page shows and does. `shown`: the run whose details are beside the list, as it is when asked. */
 type Page = {
@@ -39,7 +40,7 @@ export function drawPastRuns(t: Theme, page: Page): NativeElement {
       .child(div().flex_1().font_semibold().text_size(15).child("Past runs"))
       .child(button("close", "Close", () => close(), t)))
     .when(!!error, (el) => el.child(failure))
-    .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", hold)
+    .child(h_flex().flex_1().min_h(0).items_stretch().on_mouse_down("left", stop)
       .child(v_flex().id("list").w(340).flex_none().min_h(0).border_r(1).border_color(t.border).overflow_y_scrollbar()
         .children(list.length ? list.map((r) => row(t, r, all, page)) : [div().p(16).text_color(t.muted).child(loading ? "Loading…" : "No runs yet. Start one from a project's issue in the Factory.")]))
       .child(side(shown())));

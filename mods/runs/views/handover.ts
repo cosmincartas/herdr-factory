@@ -5,13 +5,14 @@
 import { div } from "gpui-kit";
 import type { AsyncContext, Context, FocusHandle, NativeElement } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
-import { home, panes, spaces, window } from "herdr";
+import { panes, spaces, window } from "herdr";
 import { MAX_GOAL, blockersOf, canStart } from "../logic/handover.ts";
 import type { HandOptions } from "../../../shared/runs/contract.ts";
 import { gatesText, placeOf } from "../../../shared/runs/state.ts";
-import { command, messageOf, refresh } from "../../../shared/runs/store.ts";
-import { button, errorLine, heading, hold, warnLine } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { command, refresh } from "../../../shared/runs/store.ts";
+import { button, errorLine, warnLine, heading, quiet, tilde, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { plural, messageOf } from "../../../shared/ui/text.ts";
 
 const START_TIMEOUT = 480000;
 const FOCUS_EVERY = 1000, TYPED = 800; // ms: how soon a window that came back is noticed; how long a pause ends typing
@@ -23,7 +24,6 @@ const EXISTING: [id: "draft" | "keep", title: string, about: string][] = [
 // The goal typed for a space survives closing the window, as it does a reload. Data only.
 const DRAFTS = Symbol.for("herdr-factory.handover.v1");
 const drafts = () => ((globalThis as { [DRAFTS]?: Record<string, string> })[DRAFTS] ??= {});
-const tilde = (path: string) => (path.startsWith(home() + "/") ? "~" + path.slice(home().length) : path);
 
 export class HandOver {
   declare space: string;
@@ -123,16 +123,16 @@ export class HandOver {
 
   option(t: Theme, id: string, title: string, about: string, on: boolean, pick: (() => void) | null) {
     return v_flex().id(id).flex_none().gap(2).px(12).py(7).rounded(7).border(1).border_color(t.border).bg(on ? t.selected : t.background)
-      .on_mouse_down("left", hold)
+      .on_mouse_down("left", stop)
       .when(!!pick, (el) => el.cursor_pointer().on_click((_e, cx) => { if (!this.busy) pick(); cx.notify(); }))
-      .child(title).when(!!about, (el) => el.child((pick ? div().text_color(t.muted).child(about) : errorLine(t, about)).text_size(12)));
+      .child(title).when(!!about, (el) => el.child((pick ? quiet(t, about) : errorLine(t, about)).text_size(12)));
   }
 
   /** Files to commit first: how many, the first ones, and Look again. */
   uncommitted(t: Theme, tree: HandOptions["tree"]) {
     const { changed, files } = tree, more = changed - files.length;
     return v_flex().id("uncommitted").flex_none().gap(4).px(12).py(9).rounded(7).border(1).border_color(t.border)
-      .child(warnLine(t, changed === 1 ? "1 uncommitted file" : `${changed} uncommitted files`))
+      .child(warnLine(t, plural(changed, "uncommitted file")))
       .children(files.map((f, i) => div().id("file-" + i).truncate().text_size(12).text_color(t.muted).child(f)))
       .when(more > 0, (el) => el.child(div().text_size(12).text_color(t.muted).child(`and ${more} more`)))
       .child(div().text_size(12).child("Commit them first, for example in the Changes tab. The factory never commits your changes."));
@@ -149,7 +149,7 @@ export class HandOver {
         .child(div().truncate().text_size(12).text_color(t.muted).child(tree ? `${tilde(tree.top)} · ${tree.branch ?? "no branch"}` : i || this.error ? "" : "Looking at its folder…")))
       .child(v_flex().id("handover-form").flex_1().min_h(0).gap(12).overflow_y_scrollbar()
         .child(v_flex().flex_none().gap(6).child(heading(t, "Goal"))
-          .child(div().on_mouse_down("left", hold).child(Textarea.new(this.goal).w_full().h(110).p(8).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground)))
+          .child(div().on_mouse_down("left", stop).child(Textarea.new(this.goal).w_full().h(110).p(8).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground)))
           .when(length > MAX_GOAL, (el) => el.child(warn(`At most ${MAX_GOAL} characters: this has ${length}.`, "length"))))
         .when(!!tree && tree.changed > 0, (el) => el.child(this.uncommitted(t, tree)))
         .children(blockers.map(warn))
@@ -159,7 +159,7 @@ export class HandOver {
           .children(i.runbooks.map((r) => this.option(t, "runbook-" + r.name, r.title + (r.name === i.suggested ? " (suggested)" : ""), r.error ? "Can't be used: " + r.error : r.description,
             r.name === this.chosen(), r.error ? null : () => { this.runbook = r.name; })))
           .when(!!gates, (x) => x.child(book.gatesError ? warn(gates, "gates") : div().id("gates").flex_none().text_size(12).child(gates))))))
-      .when(!!tree?.isDefault, (el) => el.child(h_flex().id("on-default").flex_none().gap(8).items_center().cursor_pointer().on_mouse_down("left", hold)
+      .when(!!tree?.isDefault, (el) => el.child(h_flex().id("on-default").flex_none().gap(8).items_center().cursor_pointer().on_mouse_down("left", stop)
         .on_click((_e, cx) => { if (!this.busy) this.onDefault = !this.onDefault; cx.notify(); })
         .child(div().flex_none().w(16).h(16).rounded(4).border(1).border_color(t.input).text_size(12).text_center().child(this.onDefault ? "✓" : ""))
         .child(`The run commits on ${tree.branch}, the default branch.`)))
@@ -168,6 +168,6 @@ export class HandOver {
       .child(h_flex().flex_none().gap(8).justify_end()
         .child(button("cancel", "Close", () => { if (!this.busy) this.close(); }, t))
         .child(button("again", this.looking ? "Looking…" : "Look again", (_e, cx) => cx.spawn(async (cx) => this.look(cx)), t))
-        .child(button("start", this.busy ? "Starting…" : "Start", (_e, cx) => cx.spawn(async (cx) => this.start(cx)), t, true).when(!this.ready(), (el) => el.opacity(0.45))));
+        .child(button("start", this.busy ? "Starting…" : "Start", (_e, cx) => cx.spawn(async (cx) => this.start(cx)), t, { primary: true }).when(!this.ready(), (el) => el.opacity(0.5))));
   }
 }

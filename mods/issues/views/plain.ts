@@ -3,13 +3,14 @@
 
 import { div } from "gpui-kit";
 import type { Context, KeyEvent, NativeElement } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState } from "gpui-base";
+import { h_flex, v_flex, InputState } from "gpui-base";
 import { checking, exec, focused, hc, knownAgents, openOverlay, panes, pickFolder, run, setShared, shared, spaces } from "herdr";
 import { openAcpSpace } from "../../../shared/acp/space.ts";
 import { agentsIn, at, firstPick, groupProjects, machinesIn, placeOf, plan, repoFrom, typedPath, usable, whatChoices, whereChoices } from "../logic/space.ts";
 import type { Group, MachineEntry, Option, Place, Repo } from "../logic/space.ts";
-import { button, heading, stop, tilde } from "./ui.ts";
-import type { Theme } from "./ui.ts";
+import { button, errorText, heading, quiet, textField, tilde, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { messageOf, clamp } from "../../../shared/ui/text.ts";
 
 const KNOWN = "new-menu.agents"; // the + menu's list: each machine's agents as last reported
 const LOOK_MS = 10000;
@@ -20,9 +21,6 @@ export type Opened = { machine?: string | null; folder?: string };
 type Other = { text: string; folder?: string; git?: boolean; error?: string };
 /** The chosen project, see choice(). */
 type Chosen = { machine: string | null; folder: string | null; git: boolean | undefined; other: boolean; error: string };
-
-/** What was thrown, as text. */
-const messageOf = (e: unknown) => String((typeof e === "object" && e !== null && "message" in e ? e.message : null) ?? e);
 
 /** A folder's repository, or null outside git. Throws when git can't start there. */
 async function repoAt(folder: string, on: string | null) {
@@ -259,7 +257,7 @@ export class PlainForm {
     cx.stop_propagation();
     if (side) { this.section = (this.section + side + 3) % 3; return cx.notify(); }
     const groups = this.groups(), c = this.choice(groups);
-    const next = <T>(list: T[], now: number) => list[Math.max(0, Math.min(list.length - 1, now < 0 ? 0 : now + step))];
+    const next = <T>(list: T[], now: number) => list[clamp(now < 0 ? 0 : now + step, list.length - 1)];
     if (this.section === 0) {
       const rows = groups.filter((g) => !g.away).flatMap((g) => [...g.projects.map((p) => ({ machine: g.machine, folder: p.folder })), { machine: g.machine, folder: null }]);
       const to = next(rows, rows.findIndex((r) => c && r.machine === c.machine && r.folder === (c.other ? null : c.folder)));
@@ -311,19 +309,19 @@ export class PlainForm {
     const error = this.error || c?.error;
     return h_flex().size_full().min_h(0).items_stretch()
       .child(v_flex().id("projects").w(380).flex_none().min_h(0).p(8).border_r(1).border_color(t.border).overflow_y_scrollbar()
-        .child(div().px(10).pt(4).child(heading(t, "Repository", this.section === 0)))
+        .child(div().px(10).pt(4).child(heading(t, "Repository", { small: true, on: this.section === 0 })))
         .children(groups.map((g) => this.group(t, g, c))))
       .child(v_flex().flex_1().min_w(0).min_h(0).bg(t.background)
         .child(v_flex().id("choices").flex_1().min_h(0).p(16).gap(16).overflow_y_scrollbar()
-          .when(!c, (el) => el.child(div().text_color(t.muted).child(none)))
-          .when(!!typed, (el) => el.child(v_flex().flex_none().gap(6).child(heading(t, `Folder on ${c.machine}`))
-            .child(div().on_mouse_down("left", stop).child(Input.new(this.path).w_full().h(30).px(8).items_center().rounded(6).border(1).border_color(this.typing ? t.accent : t.input).bg(t.background).text_color(t.foreground)))))
-          .when(!!c && !typed && !c.folder, (el) => el.child(div().text_color(t.muted).child("Press Enter to choose a folder.")))
+          .when(!c, (el) => el.child(quiet(t, none)))
+          .when(!!typed, (el) => el.child(v_flex().flex_none().gap(6).child(heading(t, `Folder on ${c.machine}`, { small: true }))
+            .child(div().on_mouse_down("left", stop).child(textField(t, this.path, this.typing)))))
+          .when(!!c && !typed && !c.folder, (el) => el.child(quiet(t, "Press Enter to choose a folder.")))
           .when(!!c, (el) => el
-            .child(v_flex().flex_none().gap(6).child(heading(t, "Where", this.section === 1)).children(wheres.map((x) => this.option(t, "where-" + x.id, x, x === where, (id) => { this.where = id; }))))
-            .child(v_flex().flex_none().gap(6).child(heading(t, "Open with", this.section === 2)).children(whats.map((x) => this.option(t, "what-" + x.id, x, x === what, (id) => { this.what = id; }))))))
+            .child(v_flex().flex_none().gap(6).child(heading(t, "Where", { small: true, on: this.section === 1 })).children(wheres.map((x) => this.option(t, "where-" + x.id, x, x === where, (id) => { this.where = id; }))))
+            .child(v_flex().flex_none().gap(6).child(heading(t, "Open with", { small: true, on: this.section === 2 })).children(whats.map((x) => this.option(t, "what-" + x.id, x, x === what, (id) => { this.what = id; }))))))
         .child(h_flex().flex_none().gap(12).items_center().px(16).py(10).border_t(1).border_color(t.border)
-          .child(div().id("plain-note").flex_1().min_w(0).text_size(12).text_color(error ? t.blocked : t.muted).child(error || "↑↓ choose · ←→ next list · Enter create"))
-          .when(!!c, (el) => el.child(button("create", this.busy ? "Working…" : !c.folder && !c.machine ? "Choose a folder…" : where.id === "folder" ? "Create" : "Next…", (_e, cx) => this.create(cx), t, "primary")))));
+          .child((error ? errorText(t, error) : quiet(t, "↑↓ choose · ←→ next list · Enter create")).id("plain-note").flex_1().min_w(0).text_size(12))
+          .when(!!c, (el) => el.child(button("create", this.busy ? "Working…" : !c.folder && !c.machine ? "Choose a folder…" : where.id === "folder" ? "Create" : "Next…", (_e, cx) => this.create(cx), t, { primary: true })))));
   }
 }

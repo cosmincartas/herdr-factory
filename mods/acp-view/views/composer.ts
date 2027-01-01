@@ -9,8 +9,8 @@ import { exec, appHome, notify } from "herdr";
 import { newId, wash, button } from "./ui.ts";
 import { slashMatches, completion, commandRanges, kindLabel } from "../logic/slash.ts";
 import type { Transcript } from "../logic/transcript.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import type { Command, FromView } from "../../../shared/acp/contract.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 const SLASH_KEYS = [
   ["up", "acp_slash_up"], ["ctrl-p", "acp_slash_up"],

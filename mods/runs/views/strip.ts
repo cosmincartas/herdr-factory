@@ -11,8 +11,9 @@ import type { Run, RunStatus, Stage } from "../../../shared/runs/contract.ts";
 import { bars, condition, duration, orchestratorOf, refOf, titleOf, word } from "../../../shared/runs/state.ts";
 import type { ShownState } from "../../../shared/runs/state.ts";
 import { listTerminals, runsError, selectedStage } from "../../../shared/runs/store.ts";
-import { Stopper, activeRun, answerButton, button, errorLine, filled, hold, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { Stopper, activeRun, answerButton, filled, inPane, mark, openTerminal, pickStage, reviewButton, stageBar } from "../../../shared/runs/ui.ts";
+import { button, errorLine, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 const GOING: readonly RunStatus[] = ["running", "needs-you"];
 
@@ -27,7 +28,7 @@ export function stageButton(t: Theme, r: Run, s: Omit<Stage, "state"> & { state:
   return v_flex().id("strip-stage-" + s.id).gap(4).py(name ? 3 : 8).cursor_pointer().rounded(4)
     .when(name, (el) => el.flex_1().min_w(0).hover((x) => x.bg(t.hover))).when(!name, (el) => el.flex_none().w(18))
     .tooltip([s.id, s.text ?? s.state].join(": "))
-    .on_mouse_down("left", hold).on_click(() => { pickStage(r, s); after?.(); })
+    .on_mouse_down("left", stop).on_click(() => { pickStage(r, s); after?.(); })
     .child(stageBar(t, state, name))
     .when(name, (el) => el.child(div().truncate().text_size(12).text_color(on ? t.foreground : t.muted).child(s.id)));
 }
@@ -67,7 +68,7 @@ export class StripView {
       .child(ask
         ? filled(h_flex().h(26).flex_none().gap(8).items_center(), t).px(8).rounded(6)
           .child(div().id("strip-says").flex_1().min_w(120).cursor_pointer()
-            .tooltip("Open the Run tab").on_mouse_down("left", hold).on_click(openRunTab)
+            .tooltip("Open the Run tab").on_mouse_down("left", stop).on_click(openRunTab)
             .child(div().truncate().text_size(15).child(c.text.replace(/\s+/g, " "))))
           .when(!!answer, (el) => el.child(answer.py(2)))
         : h_flex().h(26).flex_none().gap(6).items_center().children(stages(true)));

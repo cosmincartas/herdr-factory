@@ -7,6 +7,7 @@ import type { ExecResult, FolderWatch } from "herdr";
 import type { AsyncContext, Context } from "gpui-kit";
 import { farList, listedRuns } from "./contract.ts";
 import type { Answer, FarList, Run } from "./contract.ts";
+import { messageOf } from "../ui/text.ts";
 import { askPlace } from "./machine.ts";
 import type { Place } from "./machine.ts";
 import { bareOf, currentStage, machineOf, runFrom, settled, toEnd, toTell } from "./state.ts";
@@ -116,9 +117,6 @@ function wake() { for (const go of store().waiters.splice(0)) go(); }
 function changed() { store().rev++; wake(); }
 
 // ---------- helper/runs.mjs ----------
-
-/** What a thrown value says. Herdr's rejections weren't checked to be Errors, so the value is read as it is. */
-export const messageOf = (e: unknown): string => (e as Error).message;
 
 let node: string | null = null;
 /** The full path of Node.js. Herdr's PATH may lack version managers (mise, nvm) that the shell rc adds: ask the shell once. */

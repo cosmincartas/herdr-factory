@@ -2,6 +2,8 @@
 // things are there. A machine is its name, or null for this computer.
 
 // No import from Herdr, also not a type: mods/factory's logic/ reaches this file through condition.ts.
+import { messageOf } from "../ui/text.ts";
+
 /** Herdr's `exec`, as far as this file calls it. */
 type Exec = (command: string, args: string[], options: { on: string; timeout: number }) => Promise<{ code: number; stdout: string }>;
 
@@ -22,7 +24,7 @@ const PLACE = 'n=$(command -v node) && command -v hc >/dev/null && printf "\\n@h
 export async function askPlace(exec: Exec, machine: string): Promise<Place> {
   let why = "", answered = false;
   for (const [shell, flags] of [["/bin/sh", "-c"], ["/bin/zsh", "-lic"], ["/bin/bash", "-lic"]]) {
-    const r = await exec(shell, [flags, PLACE], { on: machine, timeout: 15000 }).catch((e: Error) => { why ||= e.message; return null; });
+    const r = await exec(shell, [flags, PLACE], { on: machine, timeout: 15000 }).catch((e: unknown) => { why ||= messageOf(e); return null; });
     const [node, path, app, home] = r?.stdout.split("\n@herdr-factory\n")[1]?.split("\n") ?? [];
     if (r?.code === 0 && node?.startsWith("/")) return { node, path, app, home };
     answered ||= Boolean(r);

@@ -1,14 +1,13 @@
-// Small pieces of the Factory screen: buttons, a project's square, a text field, which field has the
-// keyboard, and the list of folders that Change… offers.
+// Small pieces of the Factory screen: a switch, settings, a project's square, a text field's frame, which field
+// has the keyboard, and the list of folders that Change… offers.
 
 import { div } from "gpui-kit";
 import type { ClickEvent, Context, FocusHandle, NativeElement } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, Switch } from "gpui-base";
-import { home } from "herdr";
+import { h_flex, v_flex, InputState, Switch } from "gpui-base";
 import { fillOf } from "../logic/projects.ts";
 import type { Project, Repository } from "../logic/projects.ts";
-import { errorLine } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { button, errorLine, textField, tilde, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 type Click = (e: ClickEvent, cx: Context) => void;
 /** What the list of folders shows and does. */
@@ -16,24 +15,6 @@ type Folders = {
   machine: string | null; repos: Repository[]; input: InputState; typing: boolean; name: "root" | "folder";
   onPick: (repo: Repository, cx: Context) => void; onFolder?: (cx: Context) => void; onTyped: (cx: Context) => void;
 };
-
-/** For on_mouse_down: a press on a control isn't a press on what is behind it. */
-export const stop = (_e: unknown, cx: Context) => cx.stop_propagation();
-
-/** A folder with ~ for the home folder; one of another machine in full. */
-export const tilde = (path: string, machine: string | null = null) => (machine ? path : path === home() || path.startsWith(home() + "/") ? "~" + path.slice(home().length) : path);
-
-/** `off`: disabled; it is drawn faded and does nothing. */
-export function button(t: Theme, id: string, label: string, onClick: Click, primary = false, off = false) {
-  return div().id(id).flex_none().px(10).py(4).rounded(6).text_size(12)
-    .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-    .when(!off, (el) => el.cursor_pointer().hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))))
-    .when(off, (el) => el.opacity(0.45))
-    .on_mouse_down("left", stop).on_click(off ? () => {} : onClick).child(label);
-}
-
-/** A button that shows whether it is chosen. */
-export const choice = (t: Theme, id: string, label: string, on: boolean, onClick: Click) => button(t, id, label, onClick).bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.muted);
 
 /** An on/off switch, drawn as in Herdr's Settings; its knob slides. `on` null: not known. `label`: what a screen reader says. */
 export function toggle(t: Theme, id: string, label: string, on: boolean | null, onChange: (on: boolean, cx: Context) => void, off = false) {
@@ -61,8 +42,7 @@ export const setting = (t: Theme, title: string, about: string, control: NativeE
 export const square = (project: Project) => h_flex().size(18).flex_none().rounded(5).bg(fillOf(project)).items_center().justify_center()
   .text_size(12).font_bold().text_color("#ffffff").child([...project.name][0].toUpperCase());
 
-export const field = (t: Theme, id: string, state: InputState, on: boolean) => div().id(id).flex_1().min_w(0).on_mouse_down("left", stop)
-  .child(Input.new(state).w_full().h(30).px(8).items_center().rounded(6).border(1).border_color(on ? t.accent : t.input).bg(t.background).text_color(t.foreground));
+export const field = (t: Theme, id: string, state: InputState, on: boolean) => div().id(id).flex_1().min_w(0).on_mouse_down("left", stop).child(textField(t, state, on));
 
 /** Which text field has the keyboard. The screen has one; every field is made with it. */
 export class Keyboard {
@@ -112,14 +92,14 @@ export function folderRows(t: Theme, { machine, repos, input, typing, name, onPi
   if (!machine) return [...rows, folderRow(t, "choose-folder", "Choose folder…", "", (_e, cx) => onFolder(cx))];
   return [...rows, h_flex().flex_none().px(10).py(4).gap(8).items_center()
     .child(field(t, `${name}-field`, input, typing))
-    .child(button(t, `${name}-use`, "Use this folder", (_e, cx) => onTyped(cx)))];
+    .child(button(`${name}-use`, "Use this folder", (_e, cx) => onTyped(cx), t))];
 }
 
 /** Those folders with a heading and Cancel. `busy`: one is being looked at; `error`: why the last one was refused. */
 export function choiceList(t: Theme, { title, busy, error, onCancel, ...folders }: Folders & { title: string; busy: boolean; error: string; onCancel: Click }) {
   return v_flex().id("choices").flex_none().gap(2).p(8).rounded(8).border(1).border_color(t.border).bg(t.surface)
     .child(h_flex().flex_none().px(10).pb(4).items_center().justify_between()
-      .child(div().text_size(15).font_semibold().child(title)).child(button(t, "choices-cancel", "Cancel", onCancel)))
+      .child(div().text_size(15).font_semibold().child(title)).child(button("choices-cancel", "Cancel", onCancel, t)))
     .children(folderRows(t, folders))
     .when(busy, (el) => el.child(div().px(10).pt(4).text_size(12).text_color(t.muted).child("Checking…")))
     .when(!!error, (el) => el.child(errorLine(t, error).id("choices-error").px(10).pt(4).text_size(12)));

@@ -8,10 +8,11 @@ import { checking } from "herdr";
 import { shown } from "../logic/issues.ts";
 import { record } from "../../../shared/runs/contract.ts";
 import type { GateSettings } from "../../../shared/runs/contract.ts";
-import { command, messageOf } from "../../../shared/runs/store.ts";
-import { errorLine } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { command } from "../../../shared/runs/store.ts";
 import { setting, settings, toggle } from "./ui.ts";
+import { errorLine } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { messageOf } from "../../../shared/ui/text.ts";
 
 export const CONFIGURATION = "@configuration"; // a page; no project id has an @
 export const NO_ANSWER = "The helper gave no answer.";
