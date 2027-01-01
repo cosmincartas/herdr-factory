@@ -824,7 +824,7 @@ export function createTranslator({ cwd, currentTurn = () => null }: { cwd?: stri
       const change = calls.get(input.tool_use_id!)?.shown && !over(input.tool_use_id!) && finalChange(input.tool_name!, input.tool_response);
       return change ? [{ sessionUpdate: "tool_call_update", toolCallId: input.tool_use_id, ...change }] : [];
     }
-    const task = tasks.get(input.task_id!);
+    const task = (tasks as Map<string | undefined, Task>).get(input.task_id);
     if (input.hook_event_name === "TaskCreated") {
       if (!input.task_id || !input.task_subject || task) return [];
       tasks.set(input.task_id, { subject: input.task_subject, status: "pending" });
@@ -845,7 +845,7 @@ export function createTranslator({ cwd, currentTurn = () => null }: { cwd?: stri
     const call = entry(id, name, input, agentId ? SUBAGENT : turn);
     // The view places a card when it first sees it.
     const parent = agents.get(agentId);
-    if (calls.get(parent!)?.shown) call.parent = parent;
+    if ((calls as Map<string | undefined, Call>).get(parent)?.shown) call.parent = parent;
     call.ran = true;
     if (preview) call.pinned = true;
     return call.shown ? [] : [newCard(id, call, preview)];
@@ -853,7 +853,8 @@ export function createTranslator({ cwd, currentTurn = () => null }: { cwd?: stri
 
   // The view's field for a subagent's call. Every update of such a call has it.
   const stamped = (update: Update): Update => {
-    const parent = calls.get((update as AgentToolCallUpdate).toolCallId!)?.parent;
+    // Not every update is of a call: a chunk of text has no `toolCallId`.
+    const parent = (calls as Map<string | undefined, Call>).get((update as Update & { toolCallId?: string }).toolCallId)?.parent;
     return parent ? { ...(update as AgentToolCallUpdate), _meta: { claudeCode: { parentToolUseId: parent } } } : update;
   };
   const stamping = <A extends unknown[]>(fn: (...args: A) => Update[]) => (...args: A) => fn(...args).map(stamped);

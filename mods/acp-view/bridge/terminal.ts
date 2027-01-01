@@ -83,7 +83,7 @@ export class TerminalSide {
   // --- input -------------------------------------------------------------------
 
   feed(d: string) {
-    clearTimeout(this.escTimer!);
+    clearTimeout(this.escTimer);
     for (const ch of d) this.char(ch);
     // A lone Esc (not the start of a key sequence) stops the turn.
     if (this.esc === "") this.escTimer = setTimeout(() => { this.esc = null; if (!this.paste) this.onInterrupt(); }, 60);
@@ -196,7 +196,7 @@ export class TerminalSide {
         this.print(`  ? ${ev.message || "Claude has a question"} (answer it in the rich pane)`);
         return;
       case "question_done":
-        this.print(`  ${{ accept: "✓ answered", decline: "– skipped" }[ev.action as "accept" | "decline"] ?? "✗ cancelled"}`);
+        this.print(`  ${({ accept: "✓ answered", decline: "– skipped" } as Partial<Record<typeof ev.action, string>>)[ev.action] ?? "✗ cancelled"}`);
         return;
       case "turn_end":
         this.print(`— turn ended (${ev.stopReason})`);

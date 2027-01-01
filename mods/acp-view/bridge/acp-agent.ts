@@ -15,8 +15,11 @@ import type { Command, ConfigOption, FormSchema, Modes, Session } from "../../..
  * that reads them says what it reads.
  */
 type Line = { id?: number | string; method?: string; params?: any; result?: any; error?: { message?: string } };
-/** The answer to `session/new` and `session/load`. */
-type Reply = { sessionId: string; modes?: Modes | null; models?: object | null; configOptions?: ConfigOption[] | null };
+/** What the answers to `session/new` and `session/load` share. */
+type Reply = { modes?: Modes | null; models?: object | null; configOptions?: ConfigOption[] | null };
+/** Only the answer to `session/new` names the session: a loaded one has the id that was asked for. */
+type Created = Reply & { sessionId: string };
+type Loaded = Reply & { sessionId?: undefined };
 /** A request of ours that waits for its reply. The `any`s are for that reply, as JSON.parse gives it. */
 type Pending = { resolve: (value: any) => void; reject: (reason: Error) => void; map?: (result: any) => unknown };
 
@@ -171,11 +174,11 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
         },
         clientInfo: { name: "herdr-acp-view", title: "Herdr ACP view", version: "0.1.0" },
       });
-      let result: Reply | null = null;
+      let result: Created | Loaded | null = null;
       if (resume && init.agentCapabilities?.loadSession) {
         emit({ t: "status", text: "Loading the previous session…" });
         try {
-          result = await request<Reply>("session/load", { sessionId: resume, cwd, mcpServers: [], _meta: SESSION_META });
+          result = await request<Loaded>("session/load", { sessionId: resume, cwd, mcpServers: [], _meta: SESSION_META });
           sessionId = resume;
         } catch (e) {
           log("session/load failed", (e as Error).message);
@@ -183,7 +186,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
         }
       }
       if (!sessionId) {
-        result = await request<Reply>("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
+        result = await request<Created>("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
         sessionId = result.sessionId;
       }
       agentInfo = init.agentInfo ?? null;
@@ -193,9 +196,9 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
     // A new session in the same agent process, in place of the current one.
     async clear({ mode }) {
       const old = sessionId;
-      let result: Reply;
+      let result: Created;
       try {
-        result = await request<Reply>("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
+        result = await request<Created>("session/new", { cwd, mcpServers: [], _meta: SESSION_META });
       } catch (e) {
         // What a session that did not come to be listed is forgotten, so it is not sent again (see readBuiltin).
         for (const from of commands.keys()) if (from !== old) commands.delete(from);

@@ -29,8 +29,11 @@ type Asked = {
 
 type AskedCard = { title: string; kind: string; content?: AgentToolContent[]; locations?: { path: string }[] };
 
+/** A mode of the session, or just its id. */
+type ModeRef = (string & { id?: undefined }) | { id: string };
+
 /** `card.content` is the preview when there is one. `availableModes`: the session's; a bare id does too. */
-type AskContext = { cwd: string; home?: string; card: AskedCard; availableModes?: { id: string }[]; prePlanMode?: string };
+type AskContext = { cwd: string; home?: string; card: AskedCard; availableModes?: ModeRef[]; prePlanMode?: string };
 
 type Offer = {
   updates: Update[] | undefined;
@@ -38,7 +41,7 @@ type Offer = {
   displayName: string | undefined;
   cwd: string;
   home: string | undefined;
-  availableModes: { id: string }[] | undefined;
+  availableModes: ModeRef[] | undefined;
   prePlanMode: string | undefined;
 };
 
@@ -76,7 +79,7 @@ function isUpdate(u: unknown): u is Update {
   switch (u.type) {
     case "addRules": case "replaceRules": case "removeRules":
       return Array.isArray(u.rules) && u.rules.length <= 100 && (u.type === "replaceRules" || u.rules.length > 0)
-        && u.rules.every(isRule) && ["allow", "deny", "ask"].includes(u.behavior as string);
+        && u.rules.every(isRule) && (["allow", "deny", "ask"] as unknown[]).includes(u.behavior);
     case "setMode": return MODES.includes(u.mode);
     case "addDirectories": case "removeDirectories":
       return Array.isArray(u.directories) && u.directories.length > 0 && u.directories.length <= 100 && u.directories.every((d) => safe(d, 4096));
@@ -216,7 +219,8 @@ function optionsFor(name: string, input: ToolInput, { updates, persistent, displ
     case "Bash": case "PowerShell": return withUpdate(updates && shellLabel(name, updates));
     case "WebFetch": {
       let host;
-      try { host = new URL(plain(input.url)!).hostname; } catch {}
+      // Without a URL this throws, as for one that is none.
+      try { host = new (URL as new (url: string | undefined) => URL)(plain(input.url)).hostname; } catch {}
       return host && persistent ? [once(), always(`Yes, and don't ask again for ${host}`), reject()] : [once(), reject()];
     }
     case "Skill": {

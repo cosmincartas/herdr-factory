@@ -5,7 +5,7 @@ it natively. It isn't tied to a terminal: each pane owns one session in its
 folder, a new one or any earlier Claude Code session there.
 
 ```
-acp-view pane (GPUI mod) ──WebSocket (127.0.0.1, token)──▶ bridge/bridge.mjs ──agent.ts───▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
+acp-view pane (GPUI mod) ──WebSocket (127.0.0.1, token)──▶ bridge/bridge.mjs ──Agent──────▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
                                                                                   └──▶ bridge/sdk-agent.mjs ──Agent SDK──▶ Claude   (off by default)
 ```
 
@@ -13,7 +13,7 @@ Claude and its bridge run on the machine of the pane's space. In a space of anot
 
 ```
 here:    acp-view pane ──WebSocket (127.0.0.1, token)──▶ bridge/relay.mjs ══ssh -W══╗
-there:   ╚══▶ bridge/bridge.mjs ──agent.ts───▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
+there:   ╚══▶ bridge/bridge.mjs ──Agent──────▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
 ```
 
 The files of `bridge/` are TypeScript (`bridge/*.ts`). The `.mjs` files above are what the build writes in `dist/` and
@@ -332,7 +332,7 @@ changing one, restart Herdr (the terminals keep running).
   bridge when the pane is gone). The header's hc chip peeks at it too. The folder is the focused pane's, else a
   terminal's in that tab or space (space folders can be stale).
 - Pinned: `@agentclientprotocol/claude-agent-acp@0.119.2`. Update in `bridge/package.json`, run `npm install --package-lock-only` there, then `npm run build` in the repository; the next pane that starts installs them, and the panes that run keep theirs.
-- Packages: in `dist/mods/acp-view/`, where Herdr runs the bridge from (a build keeps them), `bridge/node_modules` is a link to `bridge/.packages/<time>-<pid>/node_modules`, a folder that one `npm ci` made (`bridge/packages.sh`, run at every start). An old folder stays while a bridge runs from it and goes at the next start after that. The SDK agent's Claude has no path of the bridge in its command line, so its bridge keeps a waiting shell that names the folder (`bridge/packages-hold.ts`) while it runs. A failed install shows npm's reason in the pane, which tries again every few seconds; the full output is `bridge/.packages/npm.log`. To start over by hand, close the Claude (ACP) panes and remove `bridge/node_modules` and `bridge/.packages`.
+- Packages: in `dist/mods/acp-view/`, where Herdr runs the bridge from (a build keeps them), `bridge/node_modules` is a link to `bridge/.packages/<time>-<pid>/node_modules`, a folder that one `npm ci` made (`bridge/packages.sh`, run at every start). An old folder stays while a bridge runs from it and goes at the next start after that. The SDK agent's Claude has no path of the bridge in its command line, so its bridge keeps a waiting shell that names the folder (`bridge/packages-hold.mjs`) while it runs. A failed install shows npm's reason in the pane, which tries again every few seconds; the full output is `bridge/.packages/npm.log`. To start over by hand, close the Claude (ACP) panes and remove `bridge/node_modules` and `bridge/.packages`.
 - Claude Code: the bridge's agent runs your installed `claude` (`CLAUDE_CODE_EXECUTABLE` if set,
   else `claude` on `PATH`, else `~/.local/bin/claude`), so it updates with `claude update`.
   Without one, both agents use the CLI bundled with the SDK. The adapter needs Claude
@@ -346,7 +346,7 @@ message, stop, answer a permission or a question, change mode, model and effort,
 back. A few members are optional, for what only one agent needs, so the bridge never asks which one runs. It has two implementations, and `bridge/agent-choice.ts` picks one at the bridge's start; only that one is loaded.
 `bridge/acp-agent.ts`, with `bridge/commands.ts`, is the adapter's side: the adapter's process, JSON-RPC, the ACP method
 names, `_meta` and the adapter's environment. `bridge/sdk-agent.ts` and the other `bridge/sdk-*.ts` files are the SDK's
-side, which imports nothing of the adapter's (only `sdk-questions.mjs` and `sdk-messages.mjs` write `_meta`, the fields
+side, which imports nothing of the adapter's (only `sdk-questions.ts` and `sdk-messages.ts` write `_meta`, the fields
 the view reads: a question's choice and the subagent of a call). Of those, `sdk-agent.ts` alone calls the SDK and keeps
 the session; the others are pure: the options (`sdk-options`), how each turn ends (`sdk-turns`), the messages and cards
 (`sdk-messages`, `sdk-tools`), a stored session as a resume shows it (`sdk-history`), the texts of failures

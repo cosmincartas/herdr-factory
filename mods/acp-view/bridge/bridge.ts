@@ -33,7 +33,7 @@ import type {
   Agent, AgentBlock, AgentEvent, AgentOptions, AgentSessionUpdate, AgentToolCall, AgentToolContent, AgentWork, Failure, PromptBlock,
 } from "./agent.ts";
 import type {
-  Asset, Block, ChunkUpdate, Command, FromView, Hello, Kept, Numbered, SessionUpdate, ToolCall, ToolCallUpdate, Usage, User,
+  Asset, Block, ChunkUpdate, Command, FromView, Hello, Kept, Numbered, SessionUpdate, ToolCall, ToolContent, Usage, User,
 } from "../../../shared/acp/contract.ts";
 
 /** A numbered message before it has its number: each kind without `seq`. */
@@ -49,6 +49,10 @@ type Queued = {
 };
 /** A tool call or another update, as the agent hands it over, with whatever content it has. */
 type RawUpdate = AgentSessionUpdate & { content?: AgentToolCall["content"] };
+/** What emit() looks at in the last update, whatever its kind. */
+type Probed = { sessionUpdate: SessionUpdate["sessionUpdate"]; content?: { type?: string; text?: string }; messageId?: string | null };
+/** A call as the views get it: the patches and the raw output as the contract has them. The rest stays. */
+type Converted<T extends AgentToolCall> = Omit<T, "content" | "rawOutput"> & Pick<ToolCall, "content" | "rawOutput">;
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce<[string, string][]>((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -80,7 +84,8 @@ function emit(ev: Unnumbered) {
   // Coalesce streamed text so a replay is not thousands of tiny messages.
   const last = history.at(-1);
   const u = sent.t === "update" ? sent.update : null;
-  const lu = (last?.t === "update" ? last.update : null) as ChunkUpdate | null; // only a chunk is merged
+  // Only a chunk is merged. The last update can be of any kind: these are the fields looked at.
+  const lu = (last?.t === "update" ? last.update : null) as Probed | null;
   if (u && lu && u.sessionUpdate === lu.sessionUpdate && (u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk")
     && u.content?.type === "text" && lu.content?.type === "text" && (u.messageId ?? null) === (lu.messageId ?? null)) {
     lu.content.text += u.content.text;
@@ -319,6 +324,8 @@ function replaceSession(old: string | null, ev: Unnumbered) {
 
 // --- transforming agent payloads for the view ------------------------------------
 
+function transformBlock(block: AgentBlock): Promise<Block>;
+function transformBlock(block: AgentBlock | string): Promise<Block | string>;
 async function transformBlock(block: AgentBlock | string): Promise<Block | string> {
   if (!block || typeof block !== "object") return block;
   if (block.type === "image" && block.data) {
@@ -332,19 +339,18 @@ async function transformBlock(block: AgentBlock | string): Promise<Block | strin
   if (block.type === "resource" && block.resource?.blob && /^image\//.test(block.resource.mimeType ?? "")) {
     return transformBlock({ type: "image", data: block.resource.blob, mimeType: block.resource.mimeType! });
   }
-  return block as Block; // anything else stays as it came
+  return block; // anything else stays as it came
 }
 
-/** `T`: what the caller takes the call as. */
-async function transformToolCall<T extends ToolCall = ToolCall>(tc: AgentToolCall): Promise<T> {
-  const out: Omit<AgentToolCall, "content"> & { content?: unknown } = { ...tc };
+async function transformToolCall<T extends AgentToolCall>(tc: T): Promise<Converted<T>> {
+  const out: Omit<T, "content" | "rawOutput"> & { content?: unknown; rawOutput?: unknown } = { ...tc };
   // The view shows raw output only as text. Anything else (a picture Claude read,
   // as base64) is in `content` too, and would grow the replay past the 8 MB or so
   // the pane's WebSocket takes in one message: it could then never reconnect.
   if (typeof out.rawOutput !== "string") delete out.rawOutput;
   else if (out.rawOutput.length > 20000) out.rawOutput = out.rawOutput.slice(0, 20000) + "\n…";
   if (Array.isArray(out.content)) {
-    out.content = await Promise.all(out.content.map(async (c: AgentToolContent) => {
+    out.content = await Promise.all(out.content.map(async (c: AgentToolContent): Promise<ToolContent> => {
       if (c.type === "content") return { ...c, content: await transformBlock(c.content) };
       if (c.type === "diff") {
         const patch = createTwoFilesPatch(c.path, c.path, c.oldText ?? "", c.newText ?? "", "", "", { context: 3 });
@@ -357,7 +363,7 @@ async function transformToolCall<T extends ToolCall = ToolCall>(tc: AgentToolCal
       return c;
     }));
   }
-  return out as T;
+  return out as Converted<T>;
 }
 
 function onUpdate(update: SessionUpdate) {
@@ -374,8 +380,9 @@ function onUpdate(update: SessionUpdate) {
 }
 
 async function transformUpdate(u: RawUpdate): Promise<SessionUpdate> {
+  // A tool call that goes this way is an UncleanedToolCall.
   if (u.content && !Array.isArray(u.content)) return { ...u, content: await transformBlock(u.content) } as SessionUpdate;
-  if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") return transformToolCall<ToolCallUpdate>(u);
+  if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") return transformToolCall(u);
   return u as SessionUpdate;
 }
 
@@ -496,7 +503,7 @@ async function prompt(msg: Queued, { queued = false } = {}): Promise<void> {
       try {
         const data = typeof p === "string" ? await readFile(p) : Buffer.from(p.data, "base64"); // from relay.ts: the file is on its machine
         const a = await assets.save(data, p.name ?? p);
-        const mimeType = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[a.path.split(".").pop() as "png" | "jpg" | "gif" | "webp"];
+        const mimeType = ({ png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" } as Partial<Record<string, string>>)[a.path.split(".").pop() as string];
         if (!mimeType) throw new Error("only PNG, JPEG, GIF and WebP can be sent");
         blocks.push({ type: "image", mimeType, data: data.toString("base64") });
         shown.push(a);
@@ -630,8 +637,8 @@ const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, maxPayload: 32 * 1
 let idleTimer: NodeJS.Timeout | null = null;
 let closeTimer: NodeJS.Timeout | null = null;
 const armIdle = (): void => {
-  clearTimeout(idleTimer!);
-  clearTimeout(closeTimer!);
+  clearTimeout(idleTimer);
+  clearTimeout(closeTimer);
   if (clients.size === 0) idleTimer = setTimeout(async () => {
     // Never walk away from a running turn, an unanswered permission prompt,
     // or subagents (hc ends a terminal's children with it).

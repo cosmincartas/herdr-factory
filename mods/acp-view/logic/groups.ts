@@ -62,7 +62,8 @@ export const running = (it: ToolItem) => it.status === "pending" || it.status ==
 
 // Lines added and removed by a tool call's diffs, or null without any count.
 export function diffStat(it: ToolItem) {
-  const diffs = (it.content ?? []).filter((c): c is Extract<ToolContent, { type: "diff" }> => c.type === "diff" && c.added !== undefined);
+  // Takes the content for a list, which the agent need not send (a string would throw here).
+  const diffs = ((it.content ?? []) as ToolContent[]).filter((c): c is Extract<ToolContent, { type: "diff" }> => c.type === "diff" && c.added !== undefined);
   if (!diffs.length) return null;
   return diffs.reduce((s, c) => ({ added: s.added + c.added, removed: s.removed + c.removed }), { added: 0, removed: 0 });
 }

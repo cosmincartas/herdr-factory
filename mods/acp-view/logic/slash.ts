@@ -12,7 +12,7 @@ export function slashMatches(commands: Command[] | null | undefined, text: strin
   if (!m || !commands?.length) return null;
   const q = m[1].toLowerCase();
   // Just "/": skills first, then MCP prompts, then Claude Code's own.
-  const group = (c: Command) => (q ? 0 : ["skill", "mcp", "claude"].indexOf(c.kind as string));
+  const group = (c: Command) => (q ? 0 : (["skill", "mcp", "claude"] as Command["kind"][]).indexOf(c.kind));
   const rank = (c: Command) => {
     const name = c.name.toLowerCase();
     if (name.startsWith(q)) return 0;
@@ -30,7 +30,7 @@ export function slashMatches(commands: Command[] | null | undefined, text: strin
 }
 
 // What the panel calls a command's kind (set by the bridge, see bridge/commands.ts).
-export const kindLabel = (c: Command) => ({ skill: "Skill", mcp: "MCP", claude: "Claude Code" } as Record<string, string>)[c.kind as string] ?? null;
+export const kindLabel = (c: Command) => ({ skill: "Skill", mcp: "MCP", claude: "Claude Code" } as Partial<Record<`${Command["kind"]}`, string>>)[c.kind as `${Command["kind"]}`] ?? null;
 
 // What choosing a command puts in the composer: its name, and a space after it
 // when it takes input, so the arguments can be typed straight away.

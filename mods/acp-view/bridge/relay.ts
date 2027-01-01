@@ -59,7 +59,7 @@ async function sshTarget() {
   const { machines = [] }: { machines?: Machine[] } = JSON.parse(String(await output("hc", ["machine", "ls", "--json"])));
   const target = machines.find((m) => m.name === MACHINE && m.via === false)?.target;
   if (typeof target !== "string" || !target || target.startsWith("-")) throw new Error(`${MACHINE} isn't an SSH machine, so Claude (ACP) can't be shown from there`);
-  const [, host, port] = /^([^:]+):(\d+)$/.exec(target) ?? [null, target] as string[];
+  const [, host, port] = /^([^:]+):(\d+)$/.exec(target) ?? [null, target] as [string | null, string, string?];
   return [...await sharedLogin(host, port), ...(port ? ["-p", port] : []), host];
 }
 
@@ -140,10 +140,10 @@ function inOrder() {
 let target: string[], bridge: BridgeInfo, idle: NodeJS.Timeout | null = null;
 const token = randomBytes(18).toString("base64url");
 const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, maxPayload: FRAME, verifyClient: ({ req }: { req: IncomingMessage }) => new URL(req.url!, "http://x").searchParams.get("token") === token });
-const armIdle = () => { clearTimeout(idle!); if (!wss.clients.size) idle = setTimeout(() => end(0), IDLE_MS); };
+const armIdle = () => { clearTimeout(idle); if (!wss.clients.size) idle = setTimeout(() => end(0), IDLE_MS); };
 
 wss.on("connection", (view, req) => {
-  clearTimeout(idle!);
+  clearTimeout(idle);
   const id = new URL(req.url!, "http://x").searchParams.get("view") ?? "";
   const there = new WebSocket(`ws://127.0.0.1:${bridge.port}/?token=${bridge.token}&view=${encodeURIComponent(id)}`, { createConnection: () => tunnel(bridge.port), maxPayload: 0 });
   let reached = false;

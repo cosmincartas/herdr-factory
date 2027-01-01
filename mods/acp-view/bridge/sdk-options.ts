@@ -68,7 +68,7 @@ export function underPolicy(started: StartingMode, atStart: Settings, withPolicy
 
 /** `thinking` from MAX_THINKING_TOKENS and CLAUDE_CODE_THINKING_DISPLAY, or undefined for Claude's own default. */
 export function thinkingFromEnv(env: Env): Thinking | undefined {
-  const display = ["summarized", "omitted"].includes(env.CLAUDE_CODE_THINKING_DISPLAY!) ? env.CLAUDE_CODE_THINKING_DISPLAY as "summarized" | "omitted" : undefined;
+  const display = (["summarized", "omitted"] as (string | undefined)[]).includes(env.CLAUDE_CODE_THINKING_DISPLAY) ? env.CLAUDE_CODE_THINKING_DISPLAY as "summarized" | "omitted" : undefined;
   const tokens = Number.parseInt(env.MAX_THINKING_TOKENS ?? "", 10);
   if (!(tokens >= 0)) return display ? { type: "adaptive", display } : undefined;
   return tokens === 0 ? { type: "disabled" } : { type: "enabled", budgetTokens: tokens, ...(display ? { display } : {}) };

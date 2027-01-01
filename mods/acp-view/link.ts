@@ -336,7 +336,8 @@ async function prepare(run: Run, state: string, dir: string, machine?: string | 
 async function readInfo(info: string, machine: string | null): Promise<Info | null> {
   const text = await readTextFile(info, { on: machine }).catch((e) => { if (machine) throw e; return null; });
   let a: Info | null = null;
-  try { a = JSON.parse(text as string) as BridgeInfo | RelayInfo; } catch {}
+  // (null, for no file, is read as the text "null".)
+  try { a = (JSON.parse as (text: string | null) => BridgeInfo | RelayInfo)(text); } catch {}
   if (!a || a.error) return a;
   const r = await exec("kill", ["-0", String(a.pid)], { on: machine }).catch((e) => { if (machine) throw e; return { code: 1 }; });
   return r.code === 0 ? a : null;

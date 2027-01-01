@@ -176,7 +176,7 @@ export function effortOption(model: Model | undefined, level: string | undefined
   if (!levels.length) return undefined;
   return {
     id: "effort", name: "Effort", description: "Available effort levels for this model", category: "thought_level", type: "select",
-    currentValue: levels.includes(level!) ? level : "default",
+    currentValue: (levels as (string | undefined)[]).includes(level) ? level : "default",
     options: [{ value: "default", name: "Default" }, ...levels.map((l) => ({ value: l, name: levelName(l) }))],
   };
 }
@@ -199,8 +199,8 @@ function settingsEffort(settings: Settings, model: Model | undefined) {
 export function currentEffort({ model, settings, applied, pinned }: { model: Model | undefined; settings: Settings; applied?: string | null; pinned?: string }): string {
   const levels = levelsOf(model);
   const wanted = pinned ?? settingsEffort(settings, model);
-  if (!levels.includes(wanted!)) return "default";
-  return levels.includes(applied!) ? applied! : wanted!;
+  if (!(levels as (string | undefined)[]).includes(wanted)) return "default";
+  return (levels as (string | null | undefined)[]).includes(applied) ? applied! : wanted!;
 }
 
 /** After a model switch: a pinned level the new model lacks is cleared (`flags` to apply, else null). */

@@ -16,8 +16,8 @@ type Picture = User["images"][number];
 /** A message of the person, of Claude, or its thoughts. */
 export type ChunkItem = { kind: "user" | "agent" | "thought"; uid?: number; messageId?: string | null; text: string; images: Picture[] };
 /** A tool call. It copies every key of its updates; ACP's `kind` is `toolKind` here. */
-export type ToolItem = Omit<ToolCall, "kind" | "content"> & {
-  kind: "tool"; uid?: number; toolKind?: string; content: ToolContent[];
+export type ToolItem = Omit<ToolCall, "kind" | "content" | "rawOutput"> & {
+  kind: "tool"; uid?: number; toolKind?: string; content: NonNullable<ToolCall["content"]>; rawOutput?: unknown;
   /** A subagent's steps. */
   children?: Item[];
   [more: string]: unknown;
@@ -230,5 +230,5 @@ function stopText(reason: string) {
     max_tokens: "Stopped: the reply hit the token limit.",
     max_turn_requests: "Stopped: too many steps in one turn.",
     refusal: "Claude declined to continue.",
-  } as Record<string, string>)[reason] ?? `Stopped (${reason}).`;
+  } as Partial<Record<string, string>>)[reason] ?? `Stopped (${reason}).`;
 }

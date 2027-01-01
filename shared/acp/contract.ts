@@ -22,6 +22,8 @@
 export type Block =
   | { type: "text"; text: string }
   | { type: "image"; mimeType: string; path: string; width: number; height: number }
+  /** A picture with no data (a resumed session can have one): passed on as it is, no file is made. */
+  | { type: "image"; mimeType: string; data: string; path?: undefined; width?: undefined; height?: undefined }
   | { type: "resource_link"; uri: string; name?: string; title?: string }
   | { type: "resource"; resource: { text?: string } };
 
@@ -36,7 +38,8 @@ export type ToolContent =
 
 /**
  * A tool call as the view reads it: in a `tool_call` or `tool_call_update` update (then only the fields that are new or
- * changed) and in a permission. `rawOutput` is only there when it is a string, cut at 20000 characters.
+ * changed) and in a permission. `rawOutput` is only there when it is a string, cut at 20000 characters (but see
+ * UncleanedToolCall).
  */
 export type ToolCall = {
   toolCallId?: string;
@@ -114,7 +117,10 @@ export type ChunkUpdate = {
   _meta?: ToolCall["_meta"];
 };
 
-export type ToolCallUpdate = { sessionUpdate: "tool_call" | "tool_call_update" } & ToolCall;
+/** A call of an update whose `content` is no list: a block in it is made a file, and nothing else of the call is cleaned. */
+export type UncleanedToolCall = Omit<ToolCall, "content" | "rawOutput"> & { content: Block | string; rawOutput?: unknown };
+
+export type ToolCallUpdate = { sessionUpdate: "tool_call" | "tool_call_update" } & (ToolCall | UncleanedToolCall);
 
 /** It goes as `usage`, not as `update`. */
 export type UsageUpdate = { sessionUpdate: "usage_update"; used: number; size: number; cost?: { amount: number; currency?: string } };

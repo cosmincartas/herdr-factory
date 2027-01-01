@@ -195,7 +195,7 @@ export function createTurns() {
     const ours = [...turns.keys()].filter((u) => named.includes(u));
     if (!ours.length && AUTONOMOUS.has(msg.origin?.kind)) return [];
     owed++;
-    if (ours.length || named.includes(running!)) running = null;
+    if (ours.length || (named as (string | null)[]).includes(running)) running = null;
     for (const u of named) if (doomed.has(u)) gone(u);
     // Without a name it is the oldest running turn's. With none running, no echo has come: it is a cancelled message's
     // that Claude Code ran after all, else the first waiting one's (a local command answers with no echo).

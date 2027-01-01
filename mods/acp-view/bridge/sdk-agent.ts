@@ -67,7 +67,7 @@ type Process = {
   input: ReturnType<typeof inbox>;
   abortController: AbortController;
   turns: ReturnType<typeof createTurns>;
-  q: Claude;
+  q: Claude | null;
   up: boolean;
   gone: Error | null;
   held: Frame[] | null;
@@ -91,6 +91,8 @@ type Answer = { optionId?: string | null; action?: "accept" | "decline" | "cance
 type Request = (Omit<AgentPermission, "id"> & { toolCallId?: undefined }) | (Omit<AgentQuestion, "id"> & { toolCall?: undefined });
 type Waiting = { kind: "p" | "q"; call: string | undefined; withdraw: () => void; settle: (answer: Answer) => void };
 type State = SessionState & { effort: string; fast: Fast; ultracode: Ultracode; agent: string };
+/** A process as newProcess() builds it. */
+type Building = Omit<Process, "dead" | "die"> & Partial<Pick<Process, "dead" | "die">>;
 type Asker = Parameters<CanUseTool>[2];
 type ContentBlock = Exclude<SDKUserMessage["message"]["content"], string>[number];
 type ImageType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
@@ -126,10 +128,10 @@ function inbox() {
 // What one Claude Code process has to itself: what goes into it, its turns and its end.
 function newProcess() {
   // `held`: what it sends before its session is shown. `spoke`: a model request of it has been heard.
-  const cli = { input: inbox(), abortController: new AbortController(), turns: createTurns(), q: null as unknown as Claude, up: false, gone: null, held: null, spoke: false } as Partial<Process> as Process;
+  const cli: Building = { input: inbox(), abortController: new AbortController(), turns: createTurns(), q: null, up: false, gone: null, held: null, spoke: false };
   cli.dead = new Promise((_, reject) => (cli.die = reject));
   cli.dead.catch(() => {});
-  return cli;
+  return cli as Process;
 }
 
 export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
@@ -157,7 +159,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   const control = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, cli.dead]);
 
   // The session's options, and what they are built from.
-  let state = null as unknown as State; // null until the start has built it
+  let state: State | null = null; // null until the start has built it
   let settings: Settings = {};
   let pinned: string | undefined; // the effort the person picked
   let prePlanMode: string | undefined;
@@ -169,7 +171,9 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   let changes: Promise<unknown> = Promise.resolve(); // the last change of mode, model or another option that was asked for
 
   // One event after the other: the bridge is longer with a picture or a diff than with the one behind it.
-  function give(event: AgentUpdate | Exclude<AgentEvent, AgentUpdate>, from?: string): Promise<void> {
+  function give(event: AgentUpdate, from: string): Promise<void>;
+  function give(event: Exclude<AgentEvent, AgentUpdate>): Promise<void>;
+  function give(event: AgentEvent, from?: string): Promise<void> {
     const work = event.t === "work";
     if (work) coming++;
     // The bridge would put it into the conversation that the session event replaces.
@@ -179,15 +183,16 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   function hand(event: AgentEvent, from: string | undefined, work: boolean) {
     return (taken = taken.then(() => {
       if (work) coming--;
-      // Emit's signatures are one per kind of event; what waited here can be any of them.
-      return (emit as (event: AgentEvent, sessionId?: string) => void | Promise<void>)(event, from);
+      // Emit has a signature for an update (with its session) and one for the rest; what waited here is either, as
+      // give()'s signatures let it in. The session is always handed on.
+      return (emit as (event: AgentEvent, sessionId: string | undefined) => void | Promise<void>)(event, from);
     }).catch((e) => log("the bridge did not take an event", e.message)));
   }
   const update = (u: AgentSessionUpdate) => give({ t: "update", update: u }, sessionId);
   const updates = (list: AgentSessionUpdate[]) => list.forEach(update);
-  const modelRow = () => state.models.find((m) => m.value === state.model);
-  const offered = (mode: string) => state.modes.availableModes.some((m) => m.id === mode);
-  const options = () => configOptions(state);
+  const modelRow = () => state!.models.find((m) => m.value === state!.model);
+  const offered = (mode: string) => state!.modes.availableModes.some((m) => m.id === mode);
+  const options = () => configOptions(state!);
   // Between the new session and clear()'s session event, which says how the new one is.
   const arriving = () => switching !== null && sessionId !== switching;
   // Work that was queued before the end publishes nothing after it.
@@ -202,10 +207,10 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   }
 
   function recordMode(mode: string) {
-    const before = state.modes.currentModeId;
+    const before = state!.modes.currentModeId;
     if (mode !== "plan") prePlanMode = undefined;
     else if (before !== "plan") prePlanMode = before;
-    state.modes = { ...state.modes, currentModeId: mode };
+    state!.modes = { ...state!.modes, currentModeId: mode };
   }
 
   // Changes run one after the other, as they were asked for: each is judged by what the one before it left.
@@ -232,7 +237,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   async function selectMode(modeId: string) {
     if (!offered(modeId)) throw new Error(`Mode ${modeId} is not available in this session`);
     const asked = modeForModel(modeId, modelRow());
-    const answer = await control(cli.q.setPermissionMode(asked as PermissionMode));
+    const answer = await control(cli.q!.setPermissionMode(asked as PermissionMode));
     const mode = answer?.mode && offered(answer.mode) ? answer.mode : asked;
     recordMode(mode);
     if (asked !== modeId) warnAuto(mode);
@@ -241,48 +246,48 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
 
   // The session moved to another model: the mode and the effort may not fit it.
   async function modelChanged(value: string) {
-    state.model = value;
+    state!.model = value;
     const model = modelRow();
     translator.modelSwitched(model ?? { value });
-    if (state.fast.disabledReason === "model_not_allowed") state.fast = { ...state.fast, disabledReason: undefined };
+    if (state!.fast.disabledReason === "model_not_allowed") state!.fast = { ...state!.fast, disabledReason: undefined };
     // What Claude said at the start was about the first model.
-    state.ultracode = { ...state.ultracode, available: undefined };
-    if (state.modes.currentModeId === "auto" && modeForModel("auto", model) !== "auto") {
+    state!.ultracode = { ...state!.ultracode, available: undefined };
+    if (state!.modes.currentModeId === "auto" && modeForModel("auto", model) !== "auto") {
       try {
         const asked = modeForModel("auto", model);
-        const answer = await control(cli.q.setPermissionMode(asked as PermissionMode));
+        const answer = await control(cli.q!.setPermissionMode(asked as PermissionMode));
         recordMode(answer?.mode && offered(answer.mode) ? answer.mode : asked);
-        if (!closed && !cli.gone) update({ sessionUpdate: "current_mode_update", currentModeId: state.modes.currentModeId });
-        warnAuto(state.modes.currentModeId);
+        if (!closed && !cli.gone) update({ sessionUpdate: "current_mode_update", currentModeId: state!.modes.currentModeId });
+        warnAuto(state!.modes.currentModeId);
       } catch (e) {
         log("could not leave auto mode after the model switch", (e as Error).message);
       }
     }
-    const after = effortAfterSwitch({ pinned, model, ultracode: state.ultracode.enabled });
+    const after = effortAfterSwitch({ pinned, model, ultracode: state!.ultracode.enabled });
     pinned = after.pinned;
     try {
-      if (after.flags) await control(cli.q.applyFlagSettings(after.flags as Parameters<Query["applyFlagSettings"]>[0]));
-      const applied = (await control(cli.q.getSettings()))?.applied?.effort;
-      state.effort = currentEffort({ model, settings, applied, pinned });
+      if (after.flags) await control(cli.q!.applyFlagSettings(after.flags as Parameters<Query["applyFlagSettings"]>[0]));
+      const applied = (await control(cli.q!.getSettings()))?.applied?.effort;
+      state!.effort = currentEffort({ model, settings, applied, pinned });
     } catch (e) {
       log("could not read the effort after the model switch", (e as Error).message);
-      state.effort = "default";
+      state!.effort = "default";
     }
   }
 
   // A switch the person did not make here (a /model command, a refusal fallback).
   const externalModel = (name: string) => inOrder(async () => {
-    const value = (state.models.find((m) => m.value === name) ?? state.models.find((m) => m.resolvedModel === name))?.value ?? name;
-    if (value === state.model) return;
+    const value = (state!.models.find((m) => m.value === name) ?? state!.models.find((m) => m.resolvedModel === name))?.value ?? name;
+    if (value === state!.model) return;
     await modelChanged(value);
     publishOptions();
   });
 
   function reportFast(msg: { fast_mode_state?: string; fast_mode_disabled_reason?: string }) {
-    const change = fastModeChange(state.fast, msg.fast_mode_state, msg.fast_mode_disabled_reason);
+    const change = fastModeChange(state!.fast, msg.fast_mode_state, msg.fast_mode_disabled_reason);
     if (!change || !modelRow()?.supportsFastMode) return;
     const { notice, ...fast } = change;
-    state.fast = fast;
+    state!.fast = fast;
     if (notice) update(notice);
     publishOptions();
   }
@@ -315,7 +320,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
           give({ t: "work", work: effect.work, ...(effect.error === undefined ? {} : { error: effect.error }) });
           break;
         case "interrupt":
-          cli.q.interrupt(effect.queued ? { cancelQueued: true } : undefined).catch((e) => log("interrupt failed", e.message));
+          cli.q!.interrupt(effect.queued ? { cancelQueued: true } : undefined).catch((e) => log("interrupt failed", e.message));
           break;
         case "arm":
           clearTimeout(timers.get(effect.uuid));
@@ -439,7 +444,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
       cwd,
       home: homedir(), // not only HOME, which need not be set: Claude's own settings are there
       card: { ...card, ...(preview ? { content: preview } : {}) },
-      availableModes: state.modes.availableModes,
+      availableModes: state!.modes.availableModes,
       prePlanMode,
     });
     updates(translator.permissionCard(toolUseID, name, toolInput, preview, undefined, asked.agentID));
@@ -524,7 +529,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   function announce(error?: string) {
     const told = give({
       t: "session", sessionId, cwd, agent: { name: "claude-agent-sdk", title: "Claude Agent", version },
-      modes: state.modes, models: null, configOptions: options(), ...(error === undefined ? {} : { error }),
+      modes: state!.modes, models: null, configOptions: options(), ...(error === undefined ? {} : { error }),
     });
     // After the caller has returned.
     setImmediate(publishCommands);
@@ -539,7 +544,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
     sessionId = id;
     resumable = false;
     translator.reset();
-    translator.modelSwitched(modelRow() ?? { value: state.model });
+    translator.modelSwitched(modelRow() ?? { value: state!.model });
     if (switching === null) announce();
     else kept ??= [];
   }
@@ -660,7 +665,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
 
   /** What Claude Code says is in effect. Rejects when it skipped a settings file. */
   async function appliedSettings(): Promise<Report> {
-    const report = await control(cli.q.getSettings()).catch((e): Report => {
+    const report = await control(cli.q!.getSettings()).catch((e): Report => {
       if (cli.gone) throw e;
       log("could not read the applied settings", e.message);
       return {};
@@ -678,18 +683,18 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
     cli = newProcess();
     const part = cli;
     try {
-      spawn(session, state.modes.currentModeId);
-      const init = await control(part.q.initializationResult());
+      spawn(session, state!.modes.currentModeId);
+      const init = await control(part.q!.initializationResult());
       const report = await appliedSettings();
       // What the person picked, which a new process does not know.
-      const model = currentModel(state.models, { settings, applied: report?.applied?.model, env: process.env });
-      if (model !== state.model) await control(part.q.setModel(state.model)).catch((e) => log("could not set the model again", e.message));
-      const picked: [string, string | undefined][] = [["effort", pinned], ["fast", state.fast.enabled ? "on" : undefined], ["ultracode", state.ultracode.enabled ? "on" : undefined],
-        ["agent", state.agent === "default" ? undefined : state.agent]];
+      const model = currentModel(state!.models, { settings, applied: report?.applied?.model, env: process.env });
+      if (model !== state!.model) await control(part.q!.setModel(state!.model)).catch((e) => log("could not set the model again", e.message));
+      const picked: [string, string | undefined][] = [["effort", pinned], ["fast", state!.fast.enabled ? "on" : undefined], ["ultracode", state!.ultracode.enabled ? "on" : undefined],
+        ["agent", state!.agent === "default" ? undefined : state!.agent]];
       for (const [id, value] of picked) {
         if (value === undefined) continue;
         try {
-          for (const flag of flagSettings(id, value, state)) await control(part.q.applyFlagSettings(flag as Parameters<Query["applyFlagSettings"]>[0]));
+          for (const flag of flagSettings(id, value, state!)) await control(part.q!.applyFlagSettings(flag as Parameters<Query["applyFlagSettings"]>[0]));
         } catch (e) {
           log("could not set", id, "again", (e as Error).message);
         }
@@ -802,7 +807,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
   // Not waited for: Claude Code can take tens of seconds over it. What a model request says afterwards counts.
   function showContext(part: Process) {
     const id = sessionId;
-    part.q.getContextUsage({ detail: "summary" }).then((context) => {
+    part.q!.getContextUsage({ detail: "summary" }).then((context) => {
       if (closed || part.gone || part !== cli || sessionId !== id || part.spoke || part.turns.current() !== null) return;
       if (context?.totalTokens > 0) update({ sessionUpdate: "usage_update", used: context.totalTokens, size: context.rawMaxTokens });
     }).catch((e) => log("could not read the context", e.message));
@@ -829,7 +834,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
     const recorded = stored ? lastMode(stored.records) : undefined;
     const first = recorded && offers(spawned, recorded) ? recorded : spawned.mode;
     spawn(session, first);
-    const init = await control(cli.q.initializationResult());
+    const init = await control(cli.q!.initializationResult());
     const report = await appliedSettings();
     const policy = report?.sources?.find((s) => s.source === "policySettings")?.settings;
     // This process does not read the managed policy that the server sends: what Claude Code reports goes in as that.
@@ -856,7 +861,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
     // A pin that stands on a row Claude does not have (an id of the allowlist) is set, so that what runs is what shows.
     if (Array.isArray(allowlist) && model !== "default" && model === currentModel(models, { settings, env: process.env }) && !(init.models ?? []).some((m) => m.value === model)) {
       try {
-        await control(cli.q.setModel(model));
+        await control(cli.q!.setModel(model));
       } catch (e) {
         if (!(e as Error).message?.includes("blocked by a PreModelSwitch hook")) throw e;
         log("could not set the model", (e as Error).message);
@@ -879,7 +884,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
       mode = start.builtInDefault ? "default" : modeForModel(mode, row);
     }
     if (mode !== first) {
-      const answer = await control(cli.q.setPermissionMode(mode as PermissionMode));
+      const answer = await control(cli.q!.setPermissionMode(mode as PermissionMode));
       if (answer?.mode && modes.some((m) => m.id === answer.mode)) mode = answer.mode;
     } else if (modes.some((m) => m.id === init.current_permission_mode)) mode = init.current_permission_mode!;
 
@@ -995,7 +1000,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
       }
       if (sessionId !== old) {
         const want = mode();
-        if (want && want !== state.modes.currentModeId && offered(want)) {
+        if (want && want !== state!.modes.currentModeId && offered(want)) {
           await inOrder(() => selectMode(want)).catch((e) => log("could not keep the mode after /clear", e.message));
         }
       }
@@ -1032,7 +1037,7 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
     },
 
     ownTurn: (text) => claudeCommand(text) !== undefined,
-    clears: (text) => NEW_CONVERSATION.includes(claudeCommand(text)!),
+    clears: (text) => (NEW_CONVERSATION as (string | undefined)[]).includes(claudeCommand(text)),
     switching: () => switching !== null,
     workToCome: () => coming > 0,
 
@@ -1058,19 +1063,19 @@ export function createAgent({ cwd, emit, log, stderr }: AgentOptions): Agent {
         return options();
       }
       // Throws for an option or a value that is not listed.
-      const flags = flagSettings(configId, value as string, state);
+      const flags = flagSettings(configId, value as string, state!);
       if (configId === "model") {
-        await control(cli.q.setModel(value as string));
+        await control(cli.q!.setModel(value as string));
         await modelChanged(value as string);
         return options();
       }
-      for (const flag of flags) await control(cli.q.applyFlagSettings(flag as Parameters<Query["applyFlagSettings"]>[0]));
+      for (const flag of flags) await control(cli.q!.applyFlagSettings(flag as Parameters<Query["applyFlagSettings"]>[0]));
       if (configId === "effort") {
-        state.effort = value as string;
+        state!.effort = value as string;
         pinned = value === "default" ? undefined : value as string;
-      } else if (configId === "fast") state.fast = { ...state.fast, enabled: value === "on" };
-      else if (configId === "ultracode") state.ultracode = { ...state.ultracode, enabled: value === "on" };
-      else if (configId === "agent") state.agent = value as string;
+      } else if (configId === "fast") state!.fast = { ...state!.fast, enabled: value === "on" };
+      else if (configId === "ultracode") state!.ultracode = { ...state!.ultracode, enabled: value === "on" };
+      else if (configId === "agent") state!.agent = value as string;
       return options();
     }),
 

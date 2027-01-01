@@ -45,7 +45,7 @@ import type { Segment } from "./logic/segments.ts";
 import type { Group, Row } from "./logic/groups.ts";
 import type { Field, Picks } from "./logic/questions.ts";
 import type { BannerItem, ChunkItem, PermissionItem, QuestionItem, ToolItem, TurnItem } from "./logic/transcript.ts";
-import type { Answer, Block, Command, ListedSession, Render, ToView } from "../../shared/acp/contract.ts";
+import type { Answer, Block, Command, ListedSession, Render, ToolContent, ToView } from "../../shared/acp/contract.ts";
 
 /** A picture asked for with `render`, and its `asset` once it is there. */
 type Asset = { state: "pending" | "ok" | "error"; path?: string; width?: number; height?: number; error?: string };
@@ -870,7 +870,7 @@ export default class AcpView extends View {
 
   // A notice from Claude Code: a hook's message, an MCP server that failed, a model fallback.
   banner(it: BannerItem, t: Theme) {
-    const [mark, color]: [string, Color] = ({ warning: ["!", t.working], error: ["✕", t.blocked], success: ["✓", t.done] } as Record<string, [string, Color]>)[it.severity] ?? ["i", t.accent];
+    const [mark, color]: [string, Color] = ({ warning: ["!", t.working], error: ["✕", t.blocked], success: ["✓", t.done] } as Partial<Record<string, [string, Color]>>)[it.severity] ?? ["i", t.accent];
     return h_flex().id(`b-${it.uid}`).w_full().px(10).py(6).gap(8).items_start().rounded(6).bg(t.surface).border_1().border_color(color).text_size(12)
       .child(div().w(10).flex_shrink_0().font_semibold().text_color(color).child(mark))
       .child(v_flex().flex_1().min_w(0).gap(2)
@@ -1056,7 +1056,7 @@ export default class AcpView extends View {
   toolHead(it: ToolItem, open: boolean, t: Theme, extra: Element = null) {
     const key = it.toolCallId;
     // Quiet unless it needs a look: running, or failed.
-    const color = ({ completed: t.dim, failed: t.blocked, in_progress: t.working, pending: t.dim } as Record<string, Color>)[it.status] ?? t.dim;
+    const color = ({ completed: t.dim, failed: t.blocked, in_progress: t.working, pending: t.dim } as Partial<Record<string, Color>>)[it.status] ?? t.dim;
     const mark = it.status === "completed" ? "✓" : it.status === "failed" ? "✕" : null;
     return h_flex().id(`th-${key}`).h(open ? 30 : 26).px(10).gap(8).items_center().text_size(12.5).cursor_pointer()
       .text_color(open ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -1090,7 +1090,8 @@ export default class AcpView extends View {
     const out: Element[] = [];
     const cmd = it.rawInput?.command;
     if (cmd) out.push(mono(`tc-${i}`, fence("sh", "$ " + cmd)));
-    (it.content ?? []).forEach((c, j) => {
+    // Takes the content for a list, which the agent need not send (a string would throw here).
+    ((it.content ?? []) as ToolContent[]).forEach((c, j) => {
       if (c.type === "diff") {
         out.push(div().text_size(12).text_color(t.muted).child(`${c.isNew ? "new file " : ""}${shortPath(c.path, this.cwd)}`));
         out.push(diffText(`td-${i}-${j}`, c.unified.replace(/^(---|\+\+\+) .*\n?/gm, ""), t));
@@ -1338,7 +1339,8 @@ function fenced(text: string) {
 // A title of several lines (a script, say) on the one line there is for it.
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-const hasDiff = (it: ToolItem) => (it.content ?? []).some((c) => c.type === "diff");
+// Takes the content for a list, which the agent need not send (a string would throw here).
+const hasDiff = (it: ToolItem) => ((it.content ?? []) as ToolContent[]).some((c) => c.type === "diff");
 
 const monoFont = () => (settings().font_family as string | undefined) ?? "monospace";
 

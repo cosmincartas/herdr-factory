@@ -127,8 +127,9 @@ symlink; the bundle removes both limits. It also strips the types of a `.ts` fil
 - **Helpers and the bridge's files are never bundled.** `auth.mjs`, `issues.mjs`, `connections.mjs`, `usage.mjs` and `runs.mjs` each run their
   `main` when `import.meta.url` is the started file; merged into one file, all of them would think they were started.
 - **A TypeScript helper or bridge file** (a `.ts` under `helper/` or `bridge/`, also in their subfolders) becomes one `.mjs`
-  file of the same name. `amaro`, which Node itself strips types with, turns each type into blanks, so comments and lines
-  stay; `module.stripTypeScriptTypes` isn't in Node 22.12, and Rolldown's transform loses comments. Only its relative
+  file of the same name. `amaro`, which Node itself strips types with, turns each type into blanks, so lines stay, and
+  so do the comments but those inside a type, which are blanked with it; `module.stripTypeScriptTypes` isn't in Node
+  22.12, and Rolldown's transform loses comments. Only its relative
   imports of `.ts` files of its own `helper/` or `bridge/` folder are renamed to `.mjs`, those of an `import()` only when
   it names the file in one literal. A runtime import of any other `.ts` file fails the build (`import type` is erased), as
   do a `.ts` and a `.mjs` of one name.
