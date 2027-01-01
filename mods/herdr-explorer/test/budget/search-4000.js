@@ -12,9 +12,9 @@ const FILES = 2000;
 export default class Search4000 extends Explorer {
   init(props, cx) {
     super.init(props, cx);
-    this.root = "/tmp/herdr-explorer-budget/search-4000";
-    this.gen = 1;
-    this.entries = new Map([["", []]]);
+    this.place.root = "/tmp/herdr-explorer-budget/search-4000";
+    this.place.gen = 1;
+    this.tree.entries = new Map([["", []]]);
     const files = [];
     for (let i = 0; i < FILES; i++) {
       const path = `packages/app-${i % 50}/src/file-${String(i).padStart(4, "0")}.ts`;
@@ -24,8 +24,8 @@ export default class Search4000 extends Explorer {
       });
     }
     this.view = "search";
-    this.searchInput.set_value("file");
-    this.results = { files, total: FILES, truncated: false };
-    this.ssel = 0;
+    this.search.searchInput.set_value("file");
+    this.search.results = { files, total: FILES, truncated: false };
+    this.search.ssel = 0;
   }
 }

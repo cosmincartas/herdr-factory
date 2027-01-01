@@ -6,6 +6,7 @@ folder, a new one or any earlier Claude Code session there.
 
 ```
 acp-view pane (GPUI mod) ──WebSocket (127.0.0.1, token)──▶ bridge/bridge.mjs ──agent.mjs──▶ bridge/acp-agent.mjs ──stdio ACP──▶ claude-agent-acp ──▶ Claude
+                                                                                  └──▶ bridge/sdk-agent.mjs ──Agent SDK──▶ Claude   (off by default)
 ```
 
 Claude and its bridge run on the machine of the pane's space. In a space of another machine:
@@ -181,6 +182,63 @@ Files: bridge info (`pid`, `port`, `token`) and logs in `~/.local/state/herdr-ac
 pictures in `~/.config/herdr-app/mods/acp-view-assets/` (content-named, safe to delete).
 `bridge/sessions.mjs CWD` prints the session list the picker shows.
 
+## Claude through the Agent SDK (off by default)
+
+The bridge can run Claude through `@anthropic-ai/claude-agent-sdk` itself instead of through the adapter. Turn it on in
+`~/.config/herdr-factory/factory.json` of the machine Claude runs on:
+
+```json
+{ "acpViewAgent": "sdk" }
+```
+
+Without the key, with `"adapter"`, with any other value or with a file that can't be read, the adapter runs, as before. A
+bridge reads it once, at its start: the ones that run keep their agent, and the next one takes the change. In a space of
+another machine that machine's setting counts. The bridge log says which agent it chose, and why.
+
+- A bridge that resumes a session (one picked in **Sessions**, or after a bridge ended) uses the adapter also with the setting
+  on. Both write the same transcript files.
+- `/clear` is refused in a session of the SDK agent (also as `/reset` or `/new`, with a name after it or a picture
+  before it, unless it is a command of your own), and the session goes on: use **+ New**.
+
+The view and the wire are the same, and so is what it shows: the same cards, permission options, questions, modes, config
+options and commands. `test/replay.test.mjs` plays one recorded session through both agents and fails on any difference
+it does not list. Without the adapter there are no `mcp`, `remote-control` and `plugin` commands and no session title.
+
+What the SDK agent does is ported from `@agentclientprotocol/claude-agent-acp` 0.119.2 (Apache-2.0, Zed Industries), so a
+new adapter version does not reach it. Left out of that adapter's handling:
+
+- **Sessions:** resume and replay of a transcript, `/clear`, rewind, fork, session titles, Remote Control.
+- **Subagents and background work:** a subagent's inner calls and text, cards nested under an Agent or Task card, task
+  and progress messages, background tasks (what Claude says on its own when one ends is shown, as after any turn), turns
+  held open for them, steering. A permission of a background subagent that the person cancels is withdrawn, not denied.
+- **Compaction:** its status and card.
+- **Cards:** refinements while a tool's input still streams (the title is the general one until the input is whole),
+  terminal output, git-patch diffs, memory recall and advisor cards, the clean-up of an Agent result's trailer, `_meta`.
+- **Models and settings:** fuzzy matching of a pinned `model` setting (`availableModels` entries are matched as the
+  adapter matches them; of the `setModel` at start, only the one for a pinned id of the allowlist is made), a model id
+  that has no row, `CLAUDE_MODEL_CONFIG`, gateways and provider routes, a settings file edited during the session. The context window is
+  taken to be 1M until a result has said the model's own; Claude Code is not asked for it.
+- **Account and failures:** sign-in methods and status, quota and rate-limit reports, failure categories, the special
+  cases of sign-in and usage-limit messages (such a turn ends with its error's text), the adapter's wording for a Claude
+  Code that is too old.
+- **Commands:** `/mcp`, `/plugin`, `/remote-control`, the adapter's Markdown for `/usage`, text beside a local command's
+  output in a user message.
+- **Old Claude Code:** the accounting for versions whose results don't name their message. Use 2.1.327 or newer.
+
+Where it differs on purpose, it asks or allows less than the adapter:
+
+- After **Stop**, the stopped work's output is dropped from the moment of the stop (the adapter still shows it until it
+  has said that the turn ended), and permission requests are denied, also those of a background subagent. This lasts until
+  your next prompt is taken up, or until the stopped work has ended and Claude Code starts a model request that serves no
+  stopped prompt, such as its follow-up when a background command ends: that shows and asks as usual. A call that the
+  stopped work made stays denied. A Claude Code that doesn't say which prompts a request serves stays silent until your
+  next prompt. After a Stop of work Claude started on its own, the SDK agent also waits for that work to end (the adapter
+  doesn't).
+- A permission answered after its turn ended, or asked for a call whose card has ended, allows nothing.
+- A result that names only a prompt that was already answered ends no other prompt.
+- A card that will get no result ends as failed more often; the adapter leaves some of them running.
+- With auto mode and a model that Claude's list says nothing about, the mode is Manual, not Accept edits.
+
 ## In a space of another machine
 
 **Claude (ACP)** in the + menu, `ctrl-shift-a` and New space start Claude on the machine of the space you are in, for
@@ -244,7 +302,7 @@ changing one, restart Herdr (the terminals keep running).
   bridge when the pane is gone). The header's hc chip peeks at it too. The folder is the focused pane's, else a
   terminal's in that tab or space (space folders can be stale).
 - Pinned: `@agentclientprotocol/claude-agent-acp@0.119.2`. Update in `bridge/package.json`, run `npm install --package-lock-only` there, then `npm run build` in the repository; the next pane that starts installs them, and the panes that run keep theirs.
-- Packages: in `dist/mods/acp-view/`, where Herdr runs the bridge from (a build keeps them), `bridge/node_modules` is a link to `bridge/.packages/<time>-<pid>/node_modules`, a folder that one `npm ci` made (`bridge/packages.sh`, run at every start). An old folder stays while a bridge runs from it and goes at the next start after that. A failed install shows npm's reason in the pane, which tries again every few seconds; the full output is `bridge/.packages/npm.log`. To start over by hand, close the Claude (ACP) panes and remove `bridge/node_modules` and `bridge/.packages`.
+- Packages: in `dist/mods/acp-view/`, where Herdr runs the bridge from (a build keeps them), `bridge/node_modules` is a link to `bridge/.packages/<time>-<pid>/node_modules`, a folder that one `npm ci` made (`bridge/packages.sh`, run at every start). An old folder stays while a bridge runs from it and goes at the next start after that. The SDK agent's Claude has no path of the bridge in its command line, so its bridge keeps a waiting shell that names the folder (`bridge/packages-hold.mjs`) while it runs. A failed install shows npm's reason in the pane, which tries again every few seconds; the full output is `bridge/.packages/npm.log`. To start over by hand, close the Claude (ACP) panes and remove `bridge/node_modules` and `bridge/.packages`.
 - Claude Code: the bridge's agent runs your installed `claude` (`CLAUDE_CODE_EXECUTABLE` if set,
   else `claude` on `PATH`, else `~/.local/bin/claude`), so it updates with `claude update`.
   Without one, the adapter uses the CLI bundled with its SDK. The adapter needs Claude
@@ -255,10 +313,16 @@ changing one, restart Herdr (the terminals keep running).
 
 The bridge knows its agent only through `bridge/agent.mjs`, which is JSDoc and no code: start or resume a session, send a
 message, stop, answer a permission or a question, change mode, model and effort, clear, close, and the events that come
-back. `bridge/acp-agent.mjs` is the one implementation, with `bridge/commands.mjs`: the adapter's process, JSON-RPC, the
-ACP method names, `_meta`, Claude's path and the adapter's environment. They are the only source files of `bridge/` that name
-any of that; `test/interface.test.mjs` searches the other source files (not the manifests `package.json` and
-`package-lock.json`, which name the adapter's package too, nor installed packages or hidden files). Everything else of the bridge is on the view's side:
+back. It has two implementations, and `bridge/agent-choice.mjs` picks one at the bridge's start; only that one is loaded.
+`bridge/acp-agent.mjs`, with `bridge/commands.mjs`, is the adapter's side: the adapter's process, JSON-RPC, the ACP method
+names, `_meta` and the adapter's environment. `bridge/sdk-agent.mjs` and the other `bridge/sdk-*.mjs` files are the SDK's
+side, which imports nothing of the adapter's (`sdk-questions.mjs` alone writes `_meta`, the option of a question's choice
+that the view reads). Of those, `sdk-agent.mjs` alone has state and calls the SDK; the others are pure: the options
+(`sdk-options`), how each turn ends (`sdk-turns`), the messages and cards (`sdk-messages`, `sdk-tools`), what a
+permission offers and allows (`sdk-permissions`: an allow is built there only, for an offered option of that request),
+the forms (`sdk-questions`) and the session's options and commands (`sdk-session`). Both share `claude-cli.mjs` (which `claude` runs) and `command-kinds.mjs`.
+`test/interface.test.mjs` keeps the two apart (it searches the source files of `bridge/`, not the manifests
+`package.json` and `package-lock.json`, which name the packages, nor installed packages or hidden files). Everything else of the bridge is on the view's side:
 `bridge.mjs` (the views' server, the history, the queue, hc status, the timers, pictures and diffs), `relay.mjs`,
 `terminal.mjs`, `assets.mjs`, `sessions.mjs`.
 
@@ -267,8 +331,16 @@ any of that; `test/interface.test.mjs` searches the other source files (not the 
 changes both; #60 makes it `shared/acp/contract.ts`.
 
 The tests run the real `bridge.mjs` as a process in a temporary copy of `bridge/` (`test/world.mjs`), with the copy's own
-`node_modules`: links to four safe packages, and fakes of the adapter's package and the SDK. What stands in for the agent is
-a file replaced in the copy, so shipped code has no switch for it:
+`node_modules`: links to four safe packages, and fakes of the adapter's package and the SDK (`test/fake-sdk.mjs`, which says
+at its top how a test drives it). What stands in for the agent is a file replaced in the copy, so shipped code has no switch for it:
+- `agent-choice.test.mjs`: the setting, `--resume`, and the agent the bridge loads for them.
+- `sdk-agent.test.mjs`: the bridge with the setting on, on the fake SDK: what a view gets and what Claude Code is answered.
+  The other `sdk-*.test.mjs` call the pure files.
+- `replay.test.mjs`: `recordings/session.jsonl`, a real session's messages at the SDK's boundary (an edit, a command, a
+  failed tool, permissions, a question), through the real adapter and through the SDK agent; what the view makes of both
+  is compared. `record-session.mjs` makes the recording anew: run it by hand, with a logged-in `claude` (it costs a few
+  cents), and read the file before committing it.
+- `real-adapter.test.mjs`: the installed adapter, copied into the world (`realAdapter`), on the fake SDK.
 - `bridge.test.mjs`: `acp-agent.mjs` is replaced by `fake-agent.mjs`. The test says what the agent does and checks each
   call the bridge made, with its arguments, and each frame a view got.
 - `acp-agent.test.mjs`: `bridge.mjs` is replaced by a small driver, which runs the real `acp-agent.mjs` against the fake adapter.

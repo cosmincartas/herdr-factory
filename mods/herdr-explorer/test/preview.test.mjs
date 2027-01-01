@@ -31,10 +31,10 @@ async function seeded() {
   const cx = host.inputCx = clockCx();
   const explorer = new Explorer();
   explorer.init(undefined, cx);
-  explorer.root = root;
-  explorer.gen = 1;
-  explorer.entries.set("", await listFolder(root, null));
-  explorer.invalidateRows();
+  explorer.place.root = root;
+  explorer.place.gen = 1;
+  explorer.tree.entries.set("", await listFolder(root, null));
+  explorer.tree.invalidateRows();
   explorer.handle.focus();
   return { explorer, cx, root };
 }
@@ -65,7 +65,7 @@ test("only Markdown rows have the eye", async () => {
 
 test("p on a Markdown row opens a preview pane to the right, with its tab and file", async () => {
   const { explorer, cx, root } = await seeded();
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   explorer.key({ keystroke: "p", key_char: "p", key: "p" }, cx);
   const [split] = splits();
   assert.equal(split.args.mod, "md-preview");
@@ -76,7 +76,7 @@ test("p on a Markdown row opens a preview pane to the right, with its tab and fi
 
 test("p on another file does nothing", async () => {
   const { explorer, cx } = await seeded();
-  explorer.cursor = "main.js";
+  explorer.tree.cursor = "main.js";
   explorer.key({ keystroke: "p", key_char: "p", key: "p" }, cx);
   assert.equal(splits().length, 0);
 });
@@ -87,7 +87,7 @@ test("with a preview open in the tab, the request switches it instead of splitti
     { pane: "p1", tab: TAB, terminal: "t1", program: { key: "zsh" } },
     { pane: "p2", tab: TAB, terminal: null, mod: "md-preview" },
   ];
-  explorer.cursor = "README.md";
+  explorer.tree.cursor = "README.md";
   explorer.key({ keystroke: "p", key_char: "p", key: "p" }, cx);
   assert.equal(splits().length, 0);
   assert.equal(host.shared("md-preview.show")[TAB].file, `${root}/README.md`);

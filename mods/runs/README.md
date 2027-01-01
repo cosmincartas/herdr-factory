@@ -206,6 +206,8 @@ is left alone.
 - `orchestrator`: the command, which gets the first message as its next argument. Don't use a mode that skips permissions:
   the run reads text that other people wrote.
 - `repos`: folders of your code, under a GitHub `owner/repo` or a Jira project's key. Nothing here reads or writes them.
+- `acpViewAgent`: not for runs. `"sdk"` makes Claude (ACP) run Claude through the Agent SDK; see
+  [mods/acp-view](../acp-view/README.md).
 
 ## Needs
 

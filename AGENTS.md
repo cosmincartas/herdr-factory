@@ -75,15 +75,20 @@ types/              Herdr's own types
 - The four clones (`factory-side`, `factory-tabs`, `factory-worktree`, `factory-new-menu`) stay JavaScript and close to
   Herdr's originals.
 
-In `mods/acp-view` the bridge talks to the agent only through `bridge/agent.mjs` (JSDoc, no code). `bridge/acp-agent.mjs` and
-`bridge/commands.mjs` are the adapter's side and the only source files of `bridge/` that name ACP methods, JSON-RPC, `_meta` or
-the adapter's package (`test/interface.test.mjs` searches the other source files of `bridge/`; it leaves out the manifests
-`package.json` and `package-lock.json`, which name the package too, installed packages and hidden files).
+In `mods/acp-view` the bridge talks to the agent only through `bridge/agent.mjs` (JSDoc, no code). It has two
+implementations, picked at the bridge's start by `bridge/agent-choice.mjs` (the adapter unless `factory.json` says
+`"acpViewAgent": "sdk"`). Of the SDK's side only `sdk-agent.mjs` has state and calls the SDK; its other files are pure, and
+`test/replay.test.mjs` compares both agents on `test/recordings/session.jsonl`, which `test/record-session.mjs` records
+from a real, paid session (by hand only). `bridge/acp-agent.mjs` and `bridge/commands.mjs` are the adapter's side and the only source files of
+`bridge/` that name ACP methods, JSON-RPC or the adapter's package; `bridge/sdk-*.mjs` are the SDK's side, of which only
+`sdk-questions.mjs` writes `_meta`, and the two sides don't import each other (`test/interface.test.mjs` searches the source
+files of `bridge/`; it leaves out the manifests `package.json` and `package-lock.json`, installed packages and hidden files).
 `mods/acp-view/contract.js` writes down the messages between bridge and view; #60 makes it `shared/acp/contract.ts`.
 
 **Today**: `mods/runs` (`main.ts`, `views/`, `logic/`), `mods/subagents` (`main.ts`, `views/`, `data/`, `logic/`),
-`mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins) and
-`mods/herdr-explorer` (`main.ts` and `link.ts` flat, `data/`: listing, search, file operations, preview, the router;
+`mods/issues` (`main.ts`, `views/`, `logic/`: what the New space dialog offers; `helper/`: the connectors and their logins),
+`mods/herdr-explorer` (`main.ts`, `link.ts`; `views/`: the tree, Find files, Search and the edit row, and what they share;
+`data/`: listing, search, file operations, preview, the router;
 `logic/`: Find files and Search's pure rules) and `mods/factory` (`main.ts`, `views/`, `data/`, `logic/`) are TypeScript in the target layout. So are `agent-observatory` and
 `agent-usage` (`main.ts`, `helper/`), and the flat `port-forward` (`main.ts`, `link.ts`, `forward.ts`), `md-preview` and
 `herdr-tui-prefix` (`main.ts`). `acp-view` and the four clones are flat JavaScript with a `main.js`
