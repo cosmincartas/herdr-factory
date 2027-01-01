@@ -1,7 +1,7 @@
 // A stored session to the updates a view gets when it is resumed, through the translator of the live messages, so the
 // cards are the live ones. Pure. The rules are those of the Claude ACP adapter (Apache-2.0, Zed Industries).
 
-import { isAgentTool } from "./sdk-tools.mjs";
+import { isAgentTool } from "./sdk-tools.ts";
 
 /** @typedef {import("./agent.mjs").AgentSessionUpdate} Update */
 

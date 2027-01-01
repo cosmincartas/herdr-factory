@@ -2,8 +2,8 @@
 // pane already knows. Nothing here holds state: the agent passes in what is current.
 // Rules ported from the ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
-import { withKinds } from "./command-kinds.mjs";
-import { matchingModel } from "./sdk-model-match.mjs";
+import { withKinds } from "./command-kinds.ts";
+import { matchingModel } from "./sdk-model-match.ts";
 
 // --- modes ---------------------------------------------------------------------------------------------------------
 

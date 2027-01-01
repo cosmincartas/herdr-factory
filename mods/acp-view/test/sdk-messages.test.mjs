@@ -2,13 +2,10 @@
 // What is expected here is what the view gets with the adapter (acceptance criteria A3, A4 and A7).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { createTranslator, SUBAGENT } from "../bridge/sdk-messages.mjs";
+import { createTranslator, SUBAGENT } from "../bridge/sdk-messages.ts";
 
-// The view's own reduction, imported as transcript.test.mjs does.
-const url = async (name, swap = (s) => s) => "data:text/javascript," + encodeURIComponent(swap(await readFile(new URL("../" + name, import.meta.url), "utf8")));
-const questions = await url("questions.js");
-const { Transcript } = await import(await url("transcript.js", (s) => s.replace('"./questions.js"', () => JSON.stringify(questions))));
+// The view's own reduction.
+import { Transcript } from "../logic/transcript.ts";
 /** The cards as the view has them: [id, status, its steps]. */
 function cards(updates) {
   const transcript = new Transcript();

@@ -23,10 +23,10 @@ import { randomBytes } from "node:crypto";
 import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { WebSocketServer } from "ws";
 import { createTwoFilesPatch } from "diff";
-import { Assets } from "./assets.mjs";
-import { TerminalSide } from "./terminal.mjs";
-import { chooseAgent } from "./agent-choice.mjs";
-import { loadHeld } from "./packages-hold.mjs";
+import { Assets } from "./assets.ts";
+import { TerminalSide } from "./terminal.ts";
+import { chooseAgent } from "./agent-choice.ts";
+import { loadHeld } from "./packages-hold.ts";
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -175,7 +175,7 @@ function liveChildren() {
 // Only the chosen agent is loaded: with the setting off, nothing of the SDK agent runs.
 const choice = chooseAgent();
 log("agent:", choice.kind, "(" + choice.why + ")");
-const load = () => import(choice.kind === "sdk" ? "./sdk-agent.mjs" : "./acp-agent.mjs");
+const load = () => (choice.kind === "sdk" ? import("./sdk-agent.ts") : import("./acp-agent.ts"));
 // The SDK agent's packages are held from before they are loaded (see packages-hold.mjs).
 const { loaded: { createAgent }, release: releasePackages } = choice.kind === "sdk" ? await loadHeld(load, { log }) : { loaded: await load(), release: () => {} };
 const agent = createAgent({ cwd: CWD, emit: fromAgent, log, stderr: (d) => logStream.write(d) });

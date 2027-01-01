@@ -1,8 +1,8 @@
 // The forms of the adapter's elicitation.js, and the answers back.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_QUESTIONS, mcpForm, mcpResult, questionForm, questionResult, refusalForm, refusalResult } from "../bridge/sdk-questions.mjs";
-import { formFields } from "../questions.js";
+import { NO_QUESTIONS, mcpForm, mcpResult, questionForm, questionResult, refusalForm, refusalResult } from "../bridge/sdk-questions.ts";
+import { formFields } from "../logic/questions.ts";
 
 const one = { question: "Which store?", header: "Store", multiSelect: false, options: [{ label: "SQLite", description: "A file" }, { label: "Postgres", preview: "pg" }] };
 const many = { question: "Which checks?", header: "Checks", multiSelect: true, options: [{ label: "lint" }, { label: "types" }] };

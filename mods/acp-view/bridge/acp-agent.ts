@@ -5,8 +5,8 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { installedClaude } from "./claude-cli.mjs";
-import { builtinCommands, builtinNames, withKinds } from "./commands.mjs";
+import { installedClaude } from "./claude-cli.ts";
+import { builtinCommands, builtinNames, withKinds } from "./commands.ts";
 
 const require = createRequire(import.meta.url);
 

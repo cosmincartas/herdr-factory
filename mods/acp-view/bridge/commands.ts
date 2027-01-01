@@ -2,7 +2,7 @@
 // leaves out Claude Code's `builtin` mark, so the bridge asks Claude Code itself.
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { withKinds as kinds } from "./command-kinds.mjs";
+import { withKinds as kinds } from "./command-kinds.ts";
 
 // Served by the adapter, not in Claude Code's list as built in.
 const ADAPTER = new Set(["mcp", "plugin", "remote-control"]);

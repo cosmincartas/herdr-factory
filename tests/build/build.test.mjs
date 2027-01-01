@@ -78,7 +78,7 @@ test("build: main.ts and link.ts are entries, built as main.js and link.js witho
 test("build: an unknown import, a syntax error or a missing file fails it, names the file, and changes nothing in dist", async (t) => {
   const c = await built(t), before = await tree(join(c.repo, "dist"));
   // A change that would build, in a mod that sorts before the broken one: a failed build writes none of it.
-  await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n");
+  await edit(c, "mods/acp-view/main.ts", (s) => s + "\nglobalThis.other = 1;\n");
   const breaks = [
     ["an unknown bare import", "mods/issues/main.ts", 'import pad from "left-pad";\nglobalThis.pad = pad;\n', /left-pad/],
     ["a Node module", "mods/issues/main.ts", 'import fs from "node:fs";\nglobalThis.fs = fs;\n', /node:fs/],
@@ -151,7 +151,7 @@ test("build: a mod gone from mods/ loses its built files; one of assets only bui
 
 test("build: a failure while writing removes the staged files and changes no file", async (t) => {
   const c = await built(t), dist = join(c.repo, "dist"), before = await tree(dist), locked = join(dist, "mods/runs/helper");
-  await edit(c, "mods/acp-view/main.js", (s) => s + "\nglobalThis.other = 1;\n"); // staged before the one that fails
+  await edit(c, "mods/acp-view/main.ts", (s) => s + "\nglobalThis.other = 1;\n"); // staged before the one that fails
   await edit(c, "mods/runs/helper/log.ts", (s) => s + "\n// changed\n");
   await chmod(locked, 0o555);
   try {
@@ -237,7 +237,7 @@ test("build: main.ts is built to main.js, and no .ts file of a mod is copied, ap
 test("build: a mod with a .js and a .ts of one entry fails and changes nothing", async (t) => {
   const c = await built(t), dist = join(c.repo, "dist");
   for (const [mod, entry] of [["runs", "main"], ["acp-view", "link"]]) {
-    const other = join(c.repo, "mods", mod, entry + (mod === "runs" ? ".js" : ".ts"));
+    const other = join(c.repo, "mods", mod, entry + ".js");
     await writeFile(other, "export {};\n");
     const before = await tree(dist), r = build(c);
     assert.notEqual(r.status, 0, entry);
@@ -295,6 +295,50 @@ test("build: a folder in dist that it can't read doesn't stop a build", async (t
     assert.deepEqual([r.status, r.stdout], [0, "built runs\n"], r.stderr);
     assert.match(await readFile(join(c.repo, "dist/mods/runs/helper/log.mjs"), "utf8"), /changed/);
   } finally { await chmod(private_, 0o755); }
+});
+
+const BRIDGE = ["acp-agent", "agent", "agent-choice", "assets", "bridge", "claude-cli", "command-kinds", "commands", "packages-hold", "relay", "sdk-agent", "sdk-failures",
+  "sdk-history", "sdk-messages", "sdk-model-match", "sdk-options", "sdk-permissions", "sdk-questions", "sdk-session", "sdk-tools", "sdk-turns", "sessions", "terminal"];
+const BRIDGE_PACKAGES = ["ws", "diff", "beautiful-mermaid", "@resvg/resvg-js", "@anthropic-ai/claude-agent-sdk"];
+
+test("build: each .ts of acp-view's bridge is one .mjs without its types", async (t) => {
+  const c = await built(t), dist = join(c.repo, "dist/mods/acp-view"), home = join(c.repo, "..", "home");
+  const copied = ["package-lock.json", "package.json", "packages.sh"];
+  assert.deepEqual((await readdir(join(dist, "bridge"))).sort(), [...BRIDGE.map((name) => name + ".mjs"), ...copied].sort());
+  assert.deepEqual((await readdir(dist, { recursive: true })).filter((f) => f.endsWith(".ts")), []);
+  assert.deepEqual((await readdir(dist, { recursive: true })).filter((f) => f.endsWith(".js")).sort(), ["link.js", "main.js", "shared/runs/machine.js"]);
+  const mode = async (path) => (await stat(path)).mode & 0o777;
+  for (const name of copied) assert.equal(await mode(join(dist, "bridge", name)), await mode(join(c.repo, "mods/acp-view/bridge", name)), name);
+  assert.equal((await mode(join(dist, "bridge/packages.sh"))) & 0o111, 0o111);
+  const comments = (text) => text.match(/^[ \t]*(\/\/|\/\*|\*).*/gm);
+  for (const name of BRIDGE) {
+    const from = join(c.repo, "mods/acp-view/bridge", name + ".ts"), to = join(dist, "bridge", name + ".mjs");
+    const source = await readFile(from, "utf8"), code = await readFile(to, "utf8");
+    assert.equal(await mode(to), await mode(from), name);
+    assert.equal(code.split("\n").length, source.split("\n").length, name);
+    // agent.ts is types only, and the comments inside a type go with it.
+    if (name !== "agent") assert.deepEqual(comments(code), comments(source), name);
+    const bare = code.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    assert.doesNotMatch(bare, /["'`]\.\.?\/[^"'`\n]*\.ts["'`]/, name);
+    for (const spec of imports(bare)) { // not what a JSDoc comment names
+      if (!spec.startsWith(".")) assert.ok(spec.startsWith("node:") || BRIDGE_PACKAGES.includes(spec), name + " imports " + spec);
+      else assert.ok(/^\.\/[a-z-]+\.mjs$/.test(spec) && await exists(join(dist, "bridge", spec)), name + " imports " + spec);
+    }
+  }
+  assert.deepEqual(imports(await readFile(join(dist, "bridge/bridge.mjs"), "utf8")).filter((spec) => spec.endsWith("-agent.mjs")).sort(), ["./acp-agent.mjs", "./sdk-agent.mjs"]);
+  const r = spawnSync(process.execPath, [join(dist, "bridge/sessions.mjs"), join(c.repo, "..", "none"), "1"], { env: { ...c.env, HOME: home }, encoding: "utf8" });
+  assert.deepEqual([r.status, r.stdout.trim()], [0, "[]"], r.stderr);
+});
+
+test("build: a file of the bridge may not import a .ts file of another folder, also not a helper's", async (t) => {
+  const c = await checkout(t), at = (path) => join(c.repo, "mods/deep", path);
+  for (const dir of ["helper", "bridge"]) await mkdir(at(dir), { recursive: true });
+  await writeFile(at("mod.json"), "{}\n");
+  await writeFile(at("helper/value.ts"), "export const value = 1;\n");
+  await writeFile(at("bridge/run.ts"), 'export { value } from "../helper/value.ts";\n');
+  const failed = build(c, "deep");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /run\.ts imports \.\.\/helper\/value\.ts: .*its own bridge\/ folder/);
 });
 
 const HELPERS = ["answers", "check", "claims", "facts", "flow", "gates", "lifecycle", "log", "repos", "reviews", "runbooks", "runs", "state", "terminals"];
@@ -464,7 +508,7 @@ test("build: the issues helpers are one .mjs each; importing them runs no main, 
 
 test("build: helpers are copied unbundled, and runs.mjs lists the runbooks from dist/ and from mods/", async (t) => {
   const c = await built(t), skills = join(c.repo, "skills/runbooks"), home = join(c.repo, "..", "home");
-  for (const file of (await readdir(join(c.repo, "mods"), { recursive: true })).filter((f) => /(^|\/)helper\/.*\.mjs$|^acp-view\/bridge\/[^/]*\.mjs$/.test(f))) {
+  for (const file of (await readdir(join(c.repo, "mods"), { recursive: true })).filter((f) => /(^|\/)helper\/.*\.mjs$/.test(f))) {
     assert.deepEqual(await readFile(join(c.repo, "dist/mods", file)), await readFile(join(c.repo, "mods", file)), file);
   }
   const { FOLDER } = await import(pathToFileURL(join(c.repo, "dist/mods/runs/helper/runbooks.mjs")));

@@ -2,8 +2,8 @@
 // cards are out and the task list. Mode, model and command changes are not here. The rules are those of the Claude
 // ACP adapter (Apache-2.0, Zed Industries).
 
-import { isApiError } from "./sdk-failures.mjs";
-import { finalChange, isAgentTool, planEntries, textContent, toolCard, toolResult } from "./sdk-tools.mjs";
+import { isApiError } from "./sdk-failures.ts";
+import { finalChange, isAgentTool, planEntries, textContent, toolCard, toolResult } from "./sdk-tools.ts";
 
 /** @typedef {import("./agent.mjs").AgentSessionUpdate} Update */
 

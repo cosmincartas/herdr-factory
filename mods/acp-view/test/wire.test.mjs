@@ -1,4 +1,4 @@
-// The wire of bridge.mjs as it is: the real bridge process (a copy, see world.mjs) behind a fake claude-agent-acp, run
+// The wire of bridge.ts as it is: the real bridge process (a copy, see world.mjs) behind a fake claude-agent-acp, run
 // through the flows below. What the view gets (every frame, hello and its history included) and what the adapter gets (every
 // line) are compared as ordered JSON strings with wire.golden.json, which was made from the bridge before the refactor.
 //

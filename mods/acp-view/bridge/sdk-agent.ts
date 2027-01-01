@@ -9,20 +9,20 @@ import {
   filterEscalatingDefaultMode, getSessionMessages, getSubagentMessages, importSessionToStore, listSubagents, matchDeniedModels, query,
   resolveSettings, USAGE_LIMIT_ERROR_PREFIXES,
 } from "@anthropic-ai/claude-agent-sdk";
-import { installedClaude } from "./claude-cli.mjs";
-import { queryOptions, startingMode, underPolicy } from "./sdk-options.mjs";
-import { CANCELLED_CARD, createTurns, namedBy } from "./sdk-turns.mjs";
-import { createTranslator } from "./sdk-messages.mjs";
-import { died, isApiError } from "./sdk-failures.mjs";
-import { lastMode, lastModel, relinked, replay, startsAtSummary, upTo } from "./sdk-history.mjs";
-import { toolCard } from "./sdk-tools.mjs";
-import { deniedSpellings } from "./sdk-model-match.mjs";
-import { permissionRequest, writePreview } from "./sdk-permissions.mjs";
-import { mcpForm, mcpResult, NO_QUESTIONS, questionForm, questionResult, refusalForm, refusalResult } from "./sdk-questions.mjs";
+import { installedClaude } from "./claude-cli.ts";
+import { queryOptions, startingMode, underPolicy } from "./sdk-options.ts";
+import { CANCELLED_CARD, createTurns, namedBy } from "./sdk-turns.ts";
+import { createTranslator } from "./sdk-messages.ts";
+import { died, isApiError } from "./sdk-failures.ts";
+import { lastMode, lastModel, relinked, replay, startsAtSummary, upTo } from "./sdk-history.ts";
+import { toolCard } from "./sdk-tools.ts";
+import { deniedSpellings } from "./sdk-model-match.ts";
+import { permissionRequest, writePreview } from "./sdk-permissions.ts";
+import { mcpForm, mcpResult, NO_QUESTIONS, questionForm, questionResult, refusalForm, refusalResult } from "./sdk-questions.ts";
 import {
   allowedModels, allowlistEntries, autoNotice, availableModes, commands, configOptions, currentEffort, currentModel, customAgents,
   effortAfterSwitch, fastMode, fastModeChange, flagSettings, modeForModel, rewritePrompt, ultracodeState,
-} from "./sdk-session.mjs";
+} from "./sdk-session.ts";
 
 const ABORTED = "Tool use aborted";
 const GONE = "Claude Code has ended. Send a message to start it again.";

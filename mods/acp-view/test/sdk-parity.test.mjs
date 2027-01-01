@@ -48,7 +48,7 @@ async function turn(w, view, text = "go", n = 1, more = {}) {
   await w.sdk.frame(echo(push));
   return push;
 }
-// bridge.mjs can send a turn's end ahead of what it read just before from the adapter (it transforms an update first).
+// bridge.ts can send a turn's end ahead of what it read just before from the adapter (it transforms an update first).
 // So after the end, ask it for a file: it reads that once everything pending has gone out, and its answer comes after.
 let asked = 0;
 async function ended(view, count) {

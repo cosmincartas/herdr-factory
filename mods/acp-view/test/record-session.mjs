@@ -16,15 +16,15 @@ import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { installedClaude } from "../bridge/claude-cli.mjs";
-import { queryOptions } from "../bridge/sdk-options.mjs";
-import { permissionRequest, writePreview } from "../bridge/sdk-permissions.mjs";
-import { questionForm, questionResult } from "../bridge/sdk-questions.mjs";
-import { toolCard } from "../bridge/sdk-tools.mjs";
+import { installedClaude } from "../bridge/claude-cli.ts";
+import { queryOptions } from "../bridge/sdk-options.ts";
+import { permissionRequest, writePreview } from "../bridge/sdk-permissions.ts";
+import { questionForm, questionResult } from "../bridge/sdk-questions.ts";
+import { toolCard } from "../bridge/sdk-tools.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = resolve(process.argv[2] ?? join(HERE, "recordings"));
-const require = createRequire(join(HERE, "../bridge/bridge.mjs"));
+const require = createRequire(join(HERE, "../bridge/bridge.ts"));
 const { query, getSessionMessages, getSubagentMessages, listSubagents, importSessionToStore } = await import(pathToFileURL(require.resolve("@anthropic-ai/claude-agent-sdk")).href);
 // The adapter's own reading of a compacted session, so that the fixture is not ours.
 const { readHistoryAcrossCompactions } = await import(pathToFileURL(join(HERE, "../bridge/node_modules/@agentclientprotocol/claude-agent-acp/dist/resumed-session.js")).href);

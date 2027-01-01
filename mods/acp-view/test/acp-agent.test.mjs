@@ -1,9 +1,9 @@
-// The real acp-agent.mjs (a copy, see world.mjs) in a child process, against the fake adapter: what it writes to the adapter and
-// what it gives back for each method of the interface (agent.mjs). The wire of the whole bridge is in wire.test.mjs; this is
+// The real acp-agent.ts (a copy, see world.mjs) in a child process, against the fake adapter: what it writes to the adapter and
+// what it gives back for each method of the interface (agent.ts). The wire of the whole bridge is in wire.test.mjs; this is
 // what that does not show: when each call resolves or rejects, with what, the order of the session event and the request that
 // ends the old session, the events (no seq, the question's message null), and what is asked of the adapter.
 //
-// The copy's bridge.mjs is replaced by a small driver, which creates the agent and obeys the test over its stdin and stdout:
+// The copy's bridge.ts is replaced by a small driver, which creates the agent and obeys the test over its stdin and stdout:
 // every event of the agent and every result of a call is one JSON line, in the order they happen. A step that must come after
 // another waits for what it can see; "nothing happened" is a barrier: the adapter's sync (the agent has read all it wrote
 // before) and a ping of the driver (it has written all it was to).
@@ -13,7 +13,7 @@ import { LIMIT, makeWorld, res, rpc, update } from "./world.mjs";
 
 const NONE = { undefined: true }; // how the driver tells an undefined argument and value
 
-const DRIVER = String.raw`import { createAgent } from "./acp-agent.mjs";
+const DRIVER = String.raw`import { createAgent } from "./acp-agent.ts";
 const show = (m) => process.stdout.write(JSON.stringify(m, (_, v) => (v === undefined ? { undefined: true } : v)) + "\n");
 let live = null, afterSession = null;
 const agent = createAgent({
@@ -95,7 +95,7 @@ class Driver {
 
 function scene(name, body) {
   test(name, async () => {
-    const w = await makeWorld({ replace: { "bridge.mjs": { text: DRIVER } }, defaultArgs: false, noInfo: true });
+    const w = await makeWorld({ replace: { "bridge.ts": { text: DRIVER } }, defaultArgs: false, noInfo: true });
     try {
       await body(w, new Driver(w), w.adapter);
       assert.ok(!w.claudeStarted(), "the stub of the real Claude was started");
@@ -511,7 +511,7 @@ scene("commands: the list has kinds once Claude Code's own names are known, and 
   await a.write(commandsUpdate("s1", ["review", "deploy", "mcp:srv:p", "clear"]));
   const first = await d.event("update");
   assert.deepEqual(first.update.availableCommands.map((c) => c.kind), [undefined, undefined, undefined, undefined]);
-  // The names come from the SDK's own list (a lookup of its own, see commands.mjs).
+  // The names come from the SDK's own list (a lookup of its own, see commands.ts).
   const opened = await w.sdk.opened;
   assert.equal(opened.marker, "1", "the lookup runs in the environment the adapter has");
   assert.equal(opened.cwd, w.root);

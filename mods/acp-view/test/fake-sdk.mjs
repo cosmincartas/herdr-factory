@@ -1,6 +1,6 @@
 // FAKE-CLAUDE-AGENT-SDK
 // The fake @anthropic-ai/claude-agent-sdk of every test world (world.mjs copies this file to index.js of a fake package).
-// It runs in the bridge's process (commands.mjs, sdk-agent.mjs) and, with { realAdapter: true }, in the real adapter's.
+// It runs in the bridge's process (commands.ts, sdk-agent.ts) and, with { realAdapter: true }, in the real adapter's.
 // It does nothing by itself: it reports each call over a control connection on FAKE_ADAPTER_PORT and does what the test says.
 //
 // What a test does, on w.sdk of makeWorld() (each op is acked before its promise resolves):
@@ -23,14 +23,14 @@
 //   await w.sdk.fail(method, message)   it rejects from now on
 //   await w.sdk.hold(method)            it waits for the next answer() or fail()
 //   await w.sdk.end() / w.sdk.crash(message)   the query's iterator ends, or throws
-//   await w.sdk.release(commands)       answer("supportedCommands", commands), once commands.mjs has opened its query
-//   await w.sdk.opened                  what the lookup of commands.mjs was opened with
+//   await w.sdk.release(commands)       answer("supportedCommands", commands), once commands.ts has opened its query
+//   await w.sdk.opened                  what the lookup of commands.ts was opened with
 // An answer that must be there before the first call (the real adapter asks while the bridge starts) goes in
 // makeWorld({ sdkAnswers: { method: { value } | { error } | { hold: true } } }).
 // frame, the callbacks, end and crash go to the latest session query. For another one, give what w.sdk.query(n) gave:
 // frameOn(query, …msgs), end(query), crash(message, query), canUseTool(name, input, options, query), hook(…, query).
 //
-// A lookup is a query with persistSession: false and strictMcpConfig: true (commands.mjs): it is not counted by
+// A lookup is a query with persistSession: false and strictMcpConfig: true (commands.ts): it is not counted by
 // query(n), and its supportedCommands() waits for release(). interrupt() aborts the signals of the open callbacks and
 // gives { still_queued: [], cancelled: [] }, unless an answer says otherwise.
 

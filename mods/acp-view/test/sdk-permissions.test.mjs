@@ -2,7 +2,7 @@
 // allow option that this request offered.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { permissionRequest, writePreview } from "../bridge/sdk-permissions.mjs";
+import { permissionRequest, writePreview } from "../bridge/sdk-permissions.ts";
 
 const CARD = { title: "A title", kind: "other", content: [] };
 const ctx = (more) => ({ cwd: "/work/project", home: "/home/p", card: CARD, availableModes: ["default", "acceptEdits", "plan", "auto", "bypassPermissions"], ...more });

@@ -2,7 +2,7 @@
 // The options the adapter passes (createSession of v1/acp-agent.js) and the mode it starts in (session-mode.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { queryOptions, startingMode, thinkingFromEnv, underPolicy } from "../bridge/sdk-options.mjs";
+import { queryOptions, startingMode, thinkingFromEnv, underPolicy } from "../bridge/sdk-options.ts";
 
 const mode = (settings, host) => startingMode(settings, host).mode;
 const set = (defaultMode, more = {}) => ({ permissions: { defaultMode, ...more } });

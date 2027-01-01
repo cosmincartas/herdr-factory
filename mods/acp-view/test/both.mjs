@@ -4,10 +4,8 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { readFile } from "node:fs/promises";
 
-// The view's own reduction, imported as transcript.test.mjs does.
-const url = async (name, swap = (s) => s) => "data:text/javascript," + encodeURIComponent(swap(await readFile(new URL("../" + name, import.meta.url), "utf8")));
-const questions = await url("questions.js");
-const { Transcript } = await import(await url("transcript.js", (s) => s.replace('"./questions.js"', () => JSON.stringify(questions))));
+// The view's own reduction.
+import { Transcript } from "../logic/transcript.ts";
 
 export const recording = (await readFile(new URL("recordings/session.jsonl", import.meta.url), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
 /** What the recorded Claude Code answered, for makeWorld's sdkAnswers. */
@@ -17,12 +15,12 @@ export const recordedAnswers = Object.fromEntries(recording.filter((l) => l.answ
 // So what the adapter sends close together can reach the view out of order (a card left pending, text before the call it
 // follows), each time another way under load. These tests compare the agents, so the adapter's copy of the bridge takes
 // one event after the other instead. The SDK agent runs on the bridge as it is: it gives one event after the other itself.
-const bridge = await readFile(new URL("../bridge/bridge.mjs", import.meta.url), "utf8");
+const bridge = await readFile(new URL("../bridge/bridge.ts", import.meta.url), "utf8");
 const SIDE_BY_SIDE = 'return onAgent(ev, from).catch((e) => log("handler failed", e));';
-assert.ok(bridge.includes(SIDE_BY_SIDE), "bridge.mjs no longer has the line the tests replace");
+assert.ok(bridge.includes(SIDE_BY_SIDE), "bridge.ts no longer has the line the tests replace");
 const IN_TURN = 'return (globalThis.handled = Promise.resolve(globalThis.handled).then(() => onAgent(ev, from)).catch((e) => log("handler failed", e)));';
 /** For makeWorld's replace, of the adapter. */
-export const BRIDGE_IN_TURN = { "bridge.mjs": { text: bridge.replace(SIDE_BY_SIDE, () => IN_TURN) } };
+export const BRIDGE_IN_TURN = { "bridge.ts": { text: bridge.replace(SIDE_BY_SIDE, () => IN_TURN) } };
 
 /** The items and, inside a subagent's card, its steps. */
 export const cards = (items) => items.flatMap((i) => [i, ...cards(i.children ?? [])]);

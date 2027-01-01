@@ -2,8 +2,8 @@
 // Stored messages to updates, through the live translator. The stored shapes are those of the real SDK.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createTranslator } from "../bridge/sdk-messages.mjs";
-import { lastMode, lastModel, relinked, replay, startsAtSummary, upTo } from "../bridge/sdk-history.mjs";
+import { createTranslator } from "../bridge/sdk-messages.ts";
+import { lastMode, lastModel, relinked, replay, startsAtSummary, upTo } from "../bridge/sdk-history.ts";
 
 const usage = { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const user = (uuid, content, more = {}) => ({ type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, ...more });

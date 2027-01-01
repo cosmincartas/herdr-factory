@@ -30,14 +30,14 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, ScrollHandle, Popover } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, terminals, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
-import { Link } from "./link.js";
+import { Link } from "./link.ts";
 import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
-import { Store } from "./store.js";
-import { Transcript } from "./transcript.js";
-import { segments, hashKey, fence, diffRanges, editorLanguage } from "./segments.js";
-import { slashMatches, completion, commandRanges, kindLabel } from "./slash.js";
-import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "./groups.js";
-import { initialPicks, pick, formContent, missing, answerLines } from "./questions.js";
+import { Store } from "./data/store.ts";
+import { Transcript } from "./logic/transcript.ts";
+import { segments, hashKey, fence, diffRanges, editorLanguage } from "./logic/segments.ts";
+import { slashMatches, completion, commandRanges, kindLabel } from "./logic/slash.ts";
+import { rows, gapBefore, groupTitle, running, diffStat, duration, turnTokens } from "./logic/groups.ts";
+import { initialPicks, pick, formContent, missing, answerLines } from "./logic/questions.ts";
 
 const SLASH_KEYS = [
   ["up", "acp_slash_up"], ["ctrl-p", "acp_slash_up"],

@@ -54,7 +54,7 @@ async function play(kind) {
       if (raw.answer) continue;
       if (raw.frame) {
         const { frame } = here(raw);
-        // The result ends the turn, so it goes only once the view has all the text before it. bridge.mjs can send the
+        // The result ends the turn, so it goes only once the view has all the text before it. bridge.ts can send the
         // turn's end ahead of a chunk that it reads together with the adapter's answer to the prompt. An agent that held
         // text back until the result would never get there.
         if (frame.type === "result") {

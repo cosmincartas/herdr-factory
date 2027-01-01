@@ -3,12 +3,18 @@
 //   tsconfig.pure.json   logic/ and contract.ts: neither Herdr nor Node
 //   tsconfig.json        shared/ and the rest of a mod: Herdr's types, strict null checks
 //   tsconfig.views.json  main.ts and views/: Herdr's types, no strict null checks
-//   tsconfig.node.json   helper/ and shared/testing/: Node's types
+//   tsconfig.node.json   helper/, bridge/ and shared/testing/: Node's types
+// The types of the packages a bridge imports are read from its own node_modules, which its packages.sh installs.
 // Only TypeScript is checked. tsrs runs without --fast: that keeps TypeScript's own checker behaviour.
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 const root = import.meta.dirname, tsrs = join(root, "node_modules/.bin/tsrs");
+if (!existsSync(join(root, "mods/acp-view/bridge/node_modules"))) {
+  console.log("type check failed: the bridge's packages are missing: run sh mods/acp-view/bridge/packages.sh");
+  process.exit(1);
+}
 // Without strict null checks a strict file gets errors it doesn't have (TS7018, an unused @ts-expect-error): of the
 // views' program only the errors in its own files count, and those without a file. tsconfig.json checks the others.
 const OWN = { "tsconfig.views.json": /^mods\/[^/]+\/(main\.ts|views\/)/ };

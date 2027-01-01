@@ -2,7 +2,7 @@
 // no promises and no timers; it says what to do and the agent does it. Each prompt is settled once. Rules ported from the
 // ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
-import { apiFailure, failedRequest, isApiError } from "./sdk-failures.mjs";
+import { apiFailure, failedRequest, isApiError } from "./sdk-failures.ts";
 
 /**
  * @typedef {{ do: "send", uuid: string }  The message goes to Claude Code now.

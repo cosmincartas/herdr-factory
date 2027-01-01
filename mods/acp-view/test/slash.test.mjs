@@ -1,10 +1,9 @@
 // node --test mods/acp-view/test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 
-const { builtinNames, withKinds } = await import("../bridge/commands.mjs");
-const { commandRanges, slashMatches } = await import("data:text/javascript," + encodeURIComponent(await readFile(new URL("../slash.js", import.meta.url), "utf8")));
+const { builtinNames, withKinds } = await import("../bridge/commands.ts");
+const { commandRanges, slashMatches } = await import("../logic/slash.ts");
 
 const commands = ["review", "review-pr", "stripe:docs", "clear"].map((name) => ({ name }));
 const named = (text) => commandRanges(commands, text).map((r) => text.slice(r.start, r.end));

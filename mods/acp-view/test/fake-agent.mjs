@@ -1,5 +1,5 @@
-// The fake agent of the bridge test (bridge.test.mjs): it takes the place of acp-agent.mjs in a copy of bridge/ (see
-// world.mjs), so the real bridge.mjs runs against the interface of agent.mjs and nothing else.
+// The fake agent of the bridge test (bridge.test.mjs): it takes the place of acp-agent.ts in a copy of bridge/ (see
+// world.mjs), so the real bridge.ts runs against the interface of agent.ts and nothing else.
 //
 // It does nothing by itself. Every call of the bridge is told to the test over a control connection (FAKE_AGENT_PORT), as
 // { call, n, args }; an undefined argument is { undefined: true }. start, clear, prompt, setMode and setConfig then wait

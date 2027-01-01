@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { userInfo } from "node:os";
-import { AGENT_METHODS, BRIDGE, OPTIONAL_METHODS, makeWorld, until } from "./world.mjs";
+import { AGENT_METHODS, BRIDGE, OPTIONAL_METHODS, makeWorld, patched, until } from "./world.mjs";
 import { NEW, card, cleared, count, echo, end, ends, errors, heard, init, messages, ownResult, pushes, result, said, start, state, system, texts,
   toolResult, toolUse, turn, updates, usage, workingNow } from "./sdk-world.mjs";
 
@@ -24,9 +24,9 @@ test("starts Claude Code as installed, with HC_TERMINAL_ID, and says which agent
   await view.seen((m) => (m.t === "hello" ? m.history : [m]).some((e) => e.update?.availableCommands?.some((c) => c.name === "clear")), "the commands");
 });
 
-test("has the methods of agent.mjs", async () => {
+test("has the methods of agent.ts", async () => {
   // As interface.test.mjs does for the adapter's: read from the source, since creating one needs the SDK.
-  const source = await readFile(join(BRIDGE, "sdk-agent.mjs"), "utf8");
+  const source = await readFile(join(BRIDGE, "sdk-agent.ts"), "utf8");
   const body = source.slice(source.lastIndexOf("  return {\n"));
   const names = [...body.matchAll(/^    (?:async )?([a-zA-Z]+)(?:\(|:|,)/gm)].map((m) => m[1]);
   assert.deepEqual(names.sort(), [...AGENT_METHODS, ...OPTIONAL_METHODS].sort());
@@ -298,16 +298,16 @@ test("a Write's request shows what it overwrites", async (t) => {
   assert.match(request.toolCall.content[0].unified, /-old\n\+new/);
 });
 
-// The agent's own order, so without bridge.mjs, which can send a request ahead of an update that came before it.
+// The agent's own order, so without bridge.ts, which can send a request ahead of an update that came before it.
 test("the agent sends the card before the request", async (t) => {
-  const driver = `import { createAgent } from "./sdk-agent.mjs";
+  const driver = `import { createAgent } from "./sdk-agent.ts";
 const cwd = process.argv[process.argv.indexOf("--cwd") + 1];
 const agent = createAgent({ cwd, emit: (ev) => process.stdout.write(JSON.stringify(ev) + "\\n"), log() {}, stderr() {} });
 setInterval(() => {}, 1000);
 await agent.start({});
 await agent.prompt([{ type: "text", text: "go" }]);
 `;
-  const w = await makeWorld({ replace: { "bridge.mjs": { text: driver } }, noInfo: true });
+  const w = await makeWorld({ replace: { "bridge.ts": { text: driver } }, noInfo: true });
   t.after(() => w.stop());
   await w.sdk.pushed();
   await w.sdk.canUseTool("Write", { file_path: join(w.cwd, "a.txt"), content: "new\n" }, { toolUseID: "toolu_w" });
@@ -353,9 +353,7 @@ test("stop ends a turn that streams, runs a tool or waits, no card stays running
 });
 
 test("a stopped turn whose result never comes still ends", async (t) => {
-  const source = await readFile(join(BRIDGE, "sdk-turns.mjs"), "utf8");
-  assert.ok(source.includes("STOP_MS = 30_000"));
-  const { w, view } = await start(t, { replace: { "sdk-turns.mjs": { text: source.replace("STOP_MS = 30_000", "STOP_MS = 100") } } });
+  const { w, view } = await start(t, { replace: { "sdk-turns.ts": await patched("sdk-turns.ts", "STOP_MS = 30_000", "STOP_MS = 100") } });
   const stuck = await turn(w, view);
   view.send({ t: "cancel" });
   assert.equal((await end(view)).stopReason, "cancelled");
@@ -750,10 +748,8 @@ test("a resumed session whose claude ends is resumed again, never started anew u
 });
 
 test("a failure while the request is built allows nothing", async (t) => {
-  const source = await readFile(join(BRIDGE, "sdk-permissions.mjs"), "utf8");
-  const broken = source.replace("export function permissionRequest(", 'export function permissionRequest() { throw new Error("broken"); }\nfunction unused(');
-  assert.notEqual(broken, source);
-  const { w, view } = await start(t, { replace: { "sdk-permissions.mjs": { text: broken } } });
+  const broken = await patched("sdk-permissions.ts", "export function permissionRequest(", 'export function permissionRequest() { throw new Error("broken"); }\nfunction unused(');
+  const { w, view } = await start(t, { replace: { "sdk-permissions.ts": broken } });
   await turn(w, view);
   const call = await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_b" });
   await assert.rejects(call.returned, /broken/);
@@ -761,18 +757,16 @@ test("a failure while the request is built allows nothing", async (t) => {
 });
 
 test("the SDK agent's bridge has a process that names its packages' folder", async (t) => {
-  // The world's node_modules is no link of packages.sh, which packages-hold.mjs otherwise leaves alone.
-  const source = await readFile(join(BRIDGE, "packages-hold.mjs"), "utf8");
-  const any = source.replace(/^  if \(!.*\.test\(modules.*$/m, "");
-  assert.notEqual(any, source);
+  // The world's node_modules is no link of packages.sh, which packages-hold.ts otherwise leaves alone.
+  const any = await patched("packages-hold.ts", /^  if \(!.*\.test\(modules.*$/m, "");
   const held = async (w) => {
     const pids = (await readFile(`/proc/${w.proc.pid}/task/${w.proc.pid}/children`, "utf8")).split(" ").filter(Boolean);
     const lines = await Promise.all(pids.map((pid) => readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")));
     return lines.some((line) => line.includes("acp-view-packages") && line.includes("/node_modules/"));
   };
-  const { w } = await start(t, { replace: { "packages-hold.mjs": { text: any } } });
+  const { w } = await start(t, { replace: { "packages-hold.ts": any } });
   assert.equal(await held(w), true);
-  const off = await makeWorld({ replace: { "packages-hold.mjs": { text: any } } });
+  const off = await makeWorld({ replace: { "packages-hold.ts": any } });
   t.after(() => off.stop());
   await (await off.view()).next("hello");
   assert.equal(await held(off), false);
@@ -808,10 +802,8 @@ test("a permission-only request that is withdrawn without a stop ends its card o
 test("Claude's own settings are not opened for the whole session, also without HOME", async (t) => {
   // HOME goes after the bridge has read its setting; what Claude's settings are is then the account's home. The paths
   // are only compared: Edit's request reads no file.
-  const source = await readFile(join(BRIDGE, "claude-cli.mjs"), "utf8");
-  const without = source.replace(/export function installedClaude\([^)]*\) \{/, (head) => head + "\n  delete process.env.HOME;");
-  assert.notEqual(without, source);
-  const { w, view } = await start(t, { replace: { "claude-cli.mjs": { text: without } } });
+  const without = await patched("claude-cli.ts", /export function installedClaude\([^)]*\) \{/, (head) => head + "\n  delete process.env.HOME;");
+  const { w, view } = await start(t, { replace: { "claude-cli.ts": without } });
   await turn(w, view);
   const input = { file_path: join(userInfo().homedir, ".claude", "settings.json"), old_string: "a", new_string: "b" };
   await w.sdk.canUseTool("Edit", input, { toolUseID: "toolu_s", suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] });
@@ -923,8 +915,7 @@ test("a turn Claude started itself that fails shows why", async (t) => {
 });
 
 test("after a Stop of a turn of Claude's own that gives nothing, a later message still goes", async (t) => {
-  const source = await readFile(join(BRIDGE, "sdk-turns.mjs"), "utf8");
-  const { w, view } = await start(t, { replace: { "sdk-turns.mjs": { text: source.replace("STOP_MS = 30_000", "STOP_MS = 100") } } });
+  const { w, view } = await start(t, { replace: { "sdk-turns.ts": await patched("sdk-turns.ts", "STOP_MS = 30_000", "STOP_MS = 100") } });
   await w.sdk.frame(state("running"));
   await view.seen((m) => m.t === "working" && m.working === 1, "working");
   view.send({ t: "cancel" });

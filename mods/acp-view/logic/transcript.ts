@@ -1,7 +1,7 @@
 // Folds the bridge's event stream (ACP session/update payloads plus a few
 // bridge events) into a list of transcript items the view draws.
 
-import { formFields } from "./questions.js";
+import { formFields } from "./questions.ts";
 
 export class Transcript {
   constructor() {
