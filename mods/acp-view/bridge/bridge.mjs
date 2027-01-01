@@ -84,12 +84,20 @@ const term = HC_ID && process.stdin.isTTY && process.stdout.isTTY
   : null;
 // Messages typed in while a turn runs (hc notes, reports): sent as the next turn.
 const queue = [];
+// What the agent does beyond the messages sent to it (its work event; see agent.mjs).
+let own = "none";
+const busy = () => working + (own === "none" ? 0 : 1);
+// Typed text waits for a turn, not for what only runs in the background.
+const inTurn = () => working > 0 || own === "turn";
+// A failure hc has yet to say: what still runs may only be Claude Code about to say that it is idle.
+let unsaid = null;
 
 // Waiting on the person: a permission prompt or a question (form elicitation).
 const asking = () => permissions.size + questions.size;
 
 function typed(text) {
-  if (!sessionId || working || asking()) {
+  // Behind a /clear that waits, nothing overtakes it.
+  if (!sessionId || inTurn() || asking() || (own !== "none" && queue.length)) {
     queue.push(text);
     term?.show({ t: "queued", count: queue.length });
     return;
@@ -99,7 +107,8 @@ function typed(text) {
 
 // The next turn from the queue, if it's time for one.
 function drain() {
-  if (!sessionId || working || asking() || !queue.length) return false;
+  if (!sessionId || inTurn() || asking() || !queue.length) return false;
+  if (isClear(queue[0]) && busy()) return false; // refused now, it would be lost
   // A queued /clear runs on its own; the messages after it go to the new session.
   const at = queue.findIndex(isClear);
   prompt({ text: queue.splice(0, at < 0 ? queue.length : Math.max(at, 1)).join("\n\n") });
@@ -117,7 +126,17 @@ function report() {
     const title = [...questions.values()].at(-1);
     return term.status("blocked", { kind: "question", msg: title ?? "Claude has a question" });
   }
-  term.status(working ? "working" : "idle");
+  term.status(busy() ? "working" : "idle");
+}
+
+// An answer can free what was typed while a background agent's request was open: no turn's end comes for it.
+function answeredRequest() {
+  if (own !== "background" || !drain()) report();
+}
+
+function reportFailure() {
+  term?.status("error", { msg: unsaid });
+  unsaid = null;
 }
 
 // Live hc terminals this one started (Claude's subagents).
@@ -191,7 +210,7 @@ async function onAgent(ev, from) {
       await p?.shown;
       if (permissions.delete(ev.id)) {
         emit(ev);
-        report();
+        answeredRequest();
       }
       return;
     }
@@ -203,7 +222,7 @@ async function onAgent(ev, from) {
     case "question_done":
       if (questions.delete(ev.id)) {
         emit(ev);
-        report();
+        answeredRequest();
       }
       return;
     case "session": {
@@ -225,6 +244,20 @@ async function onAgent(ev, from) {
       emit(ev);
       term?.title("Claude ACP");
       endClear(old);
+      return;
+    }
+    case "work": {
+      const was = own;
+      own = ev.work;
+      if (ev.error) {
+        unsaid = ev.error;
+        emit({ t: "error", text: ev.error });
+      } else if (own === "turn") unsaid = null;
+      if (was === own && !ev.error) return;
+      emit({ t: "working", working: busy() });
+      if (!sessionId || (own !== "turn" && drain())) return;
+      if (unsaid && !busy()) reportFailure();
+      else report();
       return;
     }
     case "status":
@@ -326,7 +359,7 @@ async function start() {
 async function clear() {
   const old = sessionId;
   working++;
-  emit({ t: "working", working });
+  emit({ t: "working", working: busy() });
   report();
   try {
     await agent.clear({ mode: () => mode });
@@ -346,7 +379,7 @@ function endClear(old) {
     // After a failed /clear these are from a session that isn't used.
     for (const u of early.splice(0)) if (sessionId !== old) onUpdate(u);
     working--;
-    emit({ t: "working", working });
+    emit({ t: "working", working: busy() });
     if (!drain()) report();
   } finally {
     // Last: what waits for the clear goes on in the continuation that ends it, not in a later one (see prompt).
@@ -359,7 +392,7 @@ async function prompt(msg) {
   if (clearing) await clearing;
   if (!sessionId) return;
   if (isClear(msg.text) && !msg.images?.length) {
-    if (working || asking()) {
+    if (busy() || asking()) {
       emit({ t: "notice", text: "Claude is working. Stop the turn (or let it finish), then /clear." });
       return;
     }
@@ -384,8 +417,9 @@ async function prompt(msg) {
   if (msg.text) blocks.push({ type: "text", text: msg.text });
   if (!blocks.length) return;
   emit({ t: "user", text: msg.text ?? "", images: shown });
+  unsaid = null;
   working++;
-  emit({ t: "working", working });
+  emit({ t: "working", working: busy() });
   report();
   const started = Date.now();
   let failed = null;
@@ -397,10 +431,11 @@ async function prompt(msg) {
     emit({ t: "error", text: e.message });
   } finally {
     working--;
-    emit({ t: "working", working });
+    emit({ t: "working", working: busy() });
+    if (failed && !working) unsaid = failed;
     // Messages that came in during the turn go next, without an idle in between.
     if (!drain()) {
-      if (failed && !working && term) term.status("error", { msg: failed });
+      if (unsaid && !busy()) reportFailure();
       else report();
     }
   }
@@ -434,7 +469,7 @@ async function onClientMessage(ws, msg) {
       permissions.delete(key);
       agent.permit(key, msg.optionId);
       emit({ t: "permit_done", id: key, optionId: msg.optionId ?? null });
-      report();
+      answeredRequest();
       return;
     }
     // An answer to a question: accept with the form's content, decline (Skip) or cancel.
@@ -446,7 +481,7 @@ async function onClientMessage(ws, msg) {
       const content = action === "accept" && msg.content && typeof msg.content === "object" ? msg.content : undefined;
       agent.answer(key, action, content);
       emit({ t: "question_done", id: key, action, ...(content ? { content } : {}) });
-      report();
+      answeredRequest();
       return;
     }
     case "mode":
@@ -495,7 +530,7 @@ const armIdle = () => {
   if (clients.size === 0) idleTimer = setTimeout(async () => {
     // Never walk away from a running turn, an unanswered permission prompt,
     // or subagents (hc ends a terminal's children with it).
-    if (working || asking() || queue.length || (await liveChildren())) return armIdle();
+    if (busy() || asking() || queue.length || (await liveChildren())) return armIdle();
     if (clients.size) return;
     log("no view for", IDLE_MS, "ms; exiting");
     shutdown(0);
@@ -518,7 +553,7 @@ wss.on("connection", (ws, req) => {
   clients.add(ws);
   log("view connected", ws.view ?? "(no id)", "views:", clients.size);
   armIdle();
-  ws.send(JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working, terminal: term ? HC_ID : null }));
+  ws.send(JSON.stringify({ t: "hello", sessionId, cwd: CWD, history: lastUsage ? [...history, lastUsage] : history, working: busy(), terminal: term ? HC_ID : null }));
   ws.on("message", (data) => {
     let msg;
     try { msg = JSON.parse(String(data)); } catch { return; }
@@ -534,7 +569,7 @@ wss.on("connection", (ws, req) => {
       // timer, which waits for it (a pane hidden or closed mid-turn).
       closeTimer = setTimeout(async () => {
         if (clients.size) return;
-        if (working || asking() || queue.length) { log("view gone mid-turn; waiting for it"); return armIdle(); }
+        if (busy() || asking() || queue.length) { log("view gone mid-turn; waiting for it"); return armIdle(); }
         // App quit or a reload also closes the view: keep subagents alive.
         const kids = await liveChildren();
         if (kids) { log("view gone with", kids, "live subagents; waiting for them"); return armIdle(); }

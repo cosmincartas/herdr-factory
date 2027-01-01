@@ -127,7 +127,7 @@
  * @property {string} cwd
  * @property {(Update | Usage | Permission | PermitDone | Question | QuestionDone | Status | Notice | Session | Cleared | User
  *   | TurnEnd | ErrorMessage | Exit)[]} history
- * @property {number} working  Turns and clears that run.
+ * @property {number} working  Turns and clears that run, plus one while Claude Code works on its own.
  * @property {string | null} terminal  The hc terminal the bridge runs in; null without one.
  */
 

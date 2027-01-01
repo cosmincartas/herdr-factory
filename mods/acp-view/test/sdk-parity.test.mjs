@@ -58,6 +58,18 @@ async function ended(view, count) {
   await view.seen((m) => m.t === "asset" && m.key === key, "the rest of the turn");
 }
 
+// A second message while the turn of `first` runs. The adapter hands it to Claude Code at once, and its echo ends the
+// first turn; the SDK agent holds it until that turn has its result.
+async function next(w, view, kind, first) {
+  if (kind === "adapter") return turn(w, view, "two", 2);
+  view.send({ t: "prompt", text: "two" });
+  await view.seen((m) => m.t === "user" && m.text === "two", "the second message");
+  await w.sdk.frame(result(first));
+  const push = await w.sdk.pushed(2);
+  await w.sdk.frame(echo(push));
+  return push;
+}
+
 function both(name, run) {
   for (const kind of ["adapter", "sdk"]) test(`${name} (${kind})`, (t) => run(t, kind));
 }
@@ -121,7 +133,7 @@ both("F3: a mode asked for while the model changes is set for the new model", as
 both("F4: a second prompt's result settles the first at its echo, and nothing stays working", async (t, kind) => {
   const { w, view } = await session(t, kind);
   const first = await turn(w, view, "one");
-  const second = await turn(w, view, "two", 2);
+  const second = await next(w, view, kind, first);
   await w.sdk.frame(result(second), system("session_state_changed", { state: "idle" }));
   await ended(view, 2);
   assert.deepEqual(ends(view), ["end_turn", "end_turn"]);
@@ -297,9 +309,9 @@ const open0 = (block) => ({ type: "stream_event", parent_tool_use_id: null, uuid
 
 both("F19: a call without a result fails the prompt that opened it, also when the next one takes over", async (t, kind) => {
   const { w, view } = await session(t, kind);
-  await turn(w, view, "one");
+  const first = await turn(w, view, "one");
   await w.sdk.frame(assistant("a", [use("toolu_a", "Bash", { command: "ls" })]));
-  const second = await turn(w, view, "two", 2);
+  const second = await next(w, view, kind, first);
   await w.sdk.frame(result(second), idle);
   await ended(view, 2);
   assert.match(ends(view)[0], unfinished("toolu_a"));
@@ -309,9 +321,9 @@ both("F19: a call without a result fails the prompt that opened it, also when th
 
 both("F19: a call that only streamed closes at its turn's end, and the prompt succeeds", async (t, kind) => {
   const { w, view } = await session(t, kind);
-  await turn(w, view, "one");
+  const first = await turn(w, view, "one");
   await w.sdk.frame(open0(use("toolu_s", "Bash", {})));
-  const second = await turn(w, view, "two", 2);
+  const second = await next(w, view, kind, first);
   await w.sdk.frame(result(second), idle);
   await ended(view, 2);
   assert.deepEqual(ends(view), ["end_turn", "end_turn"]);

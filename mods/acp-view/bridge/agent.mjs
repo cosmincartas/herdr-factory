@@ -31,12 +31,20 @@
  *   | Omit<import("../contract.js").Session, "seq">
  *   | Omit<import("../contract.js").QuestionDone, "seq">
  *   | Omit<import("../contract.js").PermitDone, "seq">
- *   | AgentUpdate | AgentPermission | AgentQuestion} AgentEvent
+ *   | AgentWork | AgentUpdate | AgentPermission | AgentQuestion} AgentEvent
  *
  * status, notice: while start() runs. session: the session the agent is in, once, at the end of start() and of
  *   clear(): the bridge switches to it there. exit: the agent's process ended; no method works after it.
  * question_done (action "cancel"), permit_done (optionId null): the agent withdrew a request the person has not
  *   answered. Never for one the bridge answered itself; the bridge ignores one it has none of.
+ *
+ * @typedef {Object} AgentWork  What Claude Code does beyond the messages the bridge sent. Said at every change.
+ * @property {"work"} t
+ * @property {"turn" | "background" | "none"} work
+ *   turn: a turn Claude Code started itself runs (after a background command or agent ended): messages wait for its end.
+ *   background: no turn runs, but Claude Code says it is not idle (a background agent holds it). none: neither, or a
+ *   message of the bridge's is under way, which the bridge counts itself.
+ * @property {string} [error]  With the end of a turn of its own that failed: what to show.
  *
  * @typedef {Object} AgentUpdate  An update of the session. Its session comes with it (see Emit).
  * @property {"update"} t
@@ -86,7 +94,7 @@
  *   As with start(), an update that was read together with the failed reply may reach the bridge before the rejection.
  * @property {(blocks: PromptBlock[]) => Promise<TurnResult>} prompt
  *   Sends a message. Resolves when its turn is over, also a stopped one (stopReason "cancelled"). May be called while a
- *   turn runs. Rejects when the turn failed or the agent ended.
+ *   turn runs (the SDK agent then sends it after that turn). Rejects when the turn failed or the agent ended.
  * @property {() => void} stop
  *   Stops what runs in the current session. Answers no request: the bridge does that. Harmless without a turn.
  * @property {(id: string, optionId: string | null | undefined) => void} permit

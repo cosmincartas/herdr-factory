@@ -1,9 +1,11 @@
-// Which message a turn answers, and how each one ends. A reducer: no promises and no timers; it says what to do and the
-// agent does it. Each prompt is settled once. Rules ported from the ACP adapter for Claude Code (Apache-2.0, Zed
-// Industries); see README.md.
+// Which message a turn answers, how each one ends, when it may be sent and what Claude Code does on its own. A reducer:
+// no promises and no timers; it says what to do and the agent does it. Each prompt is settled once. Rules ported from the
+// ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
 /**
- * @typedef {{ do: "resolve", uuid: string, outcome: import("./agent.mjs").TurnResult }
+ * @typedef {{ do: "send", uuid: string }  The message goes to Claude Code now.
+ *   | { do: "work", work: import("./agent.mjs").AgentWork["work"], error?: string }  See AgentWork.
+ *   | { do: "resolve", uuid: string, outcome: import("./agent.mjs").TurnResult }
  *   | { do: "reject", uuid: string, error: Error }
  *   | { do: "interrupt", queued: boolean }  `queued`: also drop the messages Claude Code has not started.
  *   | { do: "arm", uuid: string, ms: number }
@@ -50,7 +52,7 @@ function ending(r) {
 }
 
 export function createTurns() {
-  /** @type {Map<string, { state: "queued" | "active", stopped: boolean }>} */
+  /** @type {Map<string, { state: "held" | "queued" | "active", stopped: boolean }>} held: not sent yet. */
   const turns = new Map();
   const doomed = new Set(); // cancelled before they started: Claude Code may still run them
   const passed = new Set(); // of those, the ones an idle has come after: no unnamed result is theirs
@@ -64,8 +66,29 @@ export function createTurns() {
   let busy = false;
   let marked = false; // Claude Code says which prompts each model request serves
   let state = null;
+  let auto = false; // a turn Claude Code started itself runs
+  let said = "none"; // the last work told
 
   const active = () => [...turns].filter(([, t]) => t.state === "active");
+  const sent = () => [...turns].filter(([, t]) => t.state !== "held");
+  // A message sent now would be folded into what runs.
+  const inFlight = () => auto || sent().some(([, t]) => !t.stopped);
+
+  /** One held message at a time. @returns {Effect[]} */
+  function release() {
+    const next = [...turns].find(([, t]) => t.state === "held");
+    if (!next || inFlight()) return [];
+    next[1].state = "queued";
+    return [{ do: "send", uuid: next[0] }];
+  }
+
+  /** @returns {Effect[]} */
+  function work(error) {
+    const now = sent().length ? "none" : auto ? "turn" : state === "running" || state === "requires_action" ? "background" : "none";
+    if (now === said && error === undefined) return [];
+    said = now;
+    return [{ do: "work", work: now, ...(error === undefined ? {} : { error }) }];
+  }
 
   /** @returns {Effect[]} */
   function settle(uuid, effect) {
@@ -152,7 +175,7 @@ export function createTurns() {
     if (!named.length && !uuids.length) {
       const theirs = [...doomed].find((u) => !passed.has(u));
       if (theirs) gone(theirs);
-      else uuids = [...turns.keys()].slice(0, 1);
+      else uuids = sent().slice(0, 1).map(([u]) => u);
     }
     // A turn that a result ends without an echo before it is taken up here.
     if (uuids.some((u) => !turns.get(u).stopped)) resume();
@@ -162,10 +185,59 @@ export function createTurns() {
     return out.concat(uuids.flatMap((uuid) => finish(uuid, end, usage, unfinished)));
   }
 
+  /** What the message itself does to the turns. @returns {Effect[]} */
+  function apply(msg, unfinished) {
+    if (msg.type === "user" && msg.isReplay) return echoed(msg.uuid, unfinished);
+    if (msg.type === "command_lifecycle") {
+      if (msg.state === "started") {
+        const turn = turns.get(msg.command_uuid);
+        if (turn) turn.state = "active";
+        return starts(msg.command_uuid);
+      }
+      if (msg.state === "queued") return [];
+      const turn = turns.get(msg.command_uuid);
+      gone(msg.command_uuid);
+      // Claude Code dropped a message that still waited.
+      return turn && turn.state === "queued" && msg.state !== "completed" ? cancelled(msg.command_uuid) : [];
+    }
+    if (msg.type === "result") return result(msg, unfinished);
+    // A turn starts while no message of ours is there: it is Claude Code's own.
+    if (msg.type === "system" && msg.subtype === "init") {
+      marked ||= !!msg.capabilities?.includes("request_marker_lists_v1");
+      auto ||= !sent().length;
+    }
+    if (msg.type === "system" && msg.subtype === "status" && msg.status === "requesting") requested(msg);
+    if (msg.type === "system" && msg.subtype === "session_state_changed") {
+      const before = state;
+      state = msg.state;
+      // A new run proves that every earlier idle has come.
+      if (msg.state === "running" && before !== "running") owed = 0;
+      // After an idle it is a new run: what worked at the stop is over, though that idle was owed to a result before.
+      if (msg.state === "running" && before === "idle") busy = false;
+      // Also a new turn, but not after a wait for an answer, which a background agent can have without one.
+      if (msg.state === "running" && before !== "running" && before !== "requires_action") auto ||= !sent().length;
+      if (msg.state !== "idle") return [];
+      auto = false;
+      if (owed > 0) {
+        owed--;
+        return [];
+      }
+      running = null; // nothing runs
+      busy = false;
+      for (const u of doomed) passed.add(u);
+      return active().flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid)
+        : settle(uuid, { do: "reject", uuid, error: new Error("Claude ended the turn without a result.") })));
+    }
+    return [];
+  }
+
   return {
-    /** A message goes out. */
+    /** A message to send: now, or once what runs has its result. @returns {Effect[]} */
     add(uuid) {
-      turns.set(uuid, { state: "queued", stopped: false });
+      // Never before one that already waits.
+      const held = inFlight() || [...turns.values()].some((t) => t.state === "held");
+      turns.set(uuid, { state: held ? "held" : "queued", stopped: false });
+      return held ? [] : [{ do: "send", uuid }];
     },
 
     /** True for a result that ends none of the turns, while one of them runs: it says nothing about that one's calls. */
@@ -176,7 +248,7 @@ export function createTurns() {
     },
 
     /** The turn that a call made now belongs to: the running one, else the one that waits first. */
-    current: () => (active()[0] ?? [...turns][0])?.[0] ?? null,
+    current: () => (active()[0] ?? sent()[0])?.[0] ?? null,
 
     /**
      * One message of the SDK. `unfinished` gives the calls of a turn that ran and have no result.
@@ -184,41 +256,14 @@ export function createTurns() {
      */
     frame(msg, unfinished = () => []) {
       if (msg.parent_tool_use_id) return [];
-      if (msg.type === "user" && msg.isReplay) return echoed(msg.uuid, unfinished);
-      if (msg.type === "command_lifecycle") {
-        if (msg.state === "started") {
-          const turn = turns.get(msg.command_uuid);
-          if (turn) turn.state = "active";
-          return starts(msg.command_uuid);
-        }
-        if (msg.state === "queued") return [];
-        const turn = turns.get(msg.command_uuid);
-        gone(msg.command_uuid);
-        // Claude Code dropped a message that still waited.
-        return turn && turn.state === "queued" && msg.state !== "completed" ? cancelled(msg.command_uuid) : [];
-      }
-      if (msg.type === "result") return result(msg, unfinished);
-      if (msg.type === "system" && msg.subtype === "init") marked ||= !!msg.capabilities?.includes("request_marker_lists_v1");
-      if (msg.type === "system" && msg.subtype === "status" && msg.status === "requesting") requested(msg);
-      if (msg.type === "system" && msg.subtype === "session_state_changed") {
-        const before = state;
-        state = msg.state;
-        // A new run proves that every earlier idle has come.
-        if (msg.state === "running" && before !== "running") owed = 0;
-        // After an idle it is a new run: what worked at the stop is over, though that idle was owed to a result before.
-        if (msg.state === "running" && before === "idle") busy = false;
-        if (msg.state !== "idle") return [];
-        if (owed > 0) {
-          owed--;
-          return [];
-        }
-        running = null; // nothing runs
-        busy = false;
-        for (const u of doomed) passed.add(u);
-        return active().flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid)
-          : settle(uuid, { do: "reject", uuid, error: new Error("Claude ended the turn without a result.") })));
-      }
-      return [];
+      const own = msg.type === "result" && auto;
+      const quiet = window || running !== null; // stopped work: its failure is the stop's
+      if (msg.type === "result") auto = false;
+      const out = apply(msg, unfinished);
+      // A turn of its own that failed. One that answered a message too has said so there.
+      const answered = out.some((e) => e.do === "resolve" || e.do === "reject");
+      const error = own && !answered && !quiet && !msg.terminal_reason?.startsWith("aborted_") ? ending(msg).error : undefined;
+      return [...out, ...release(), ...work(error)];
     },
 
     /** The person stops: what waits ends now, what runs at its result. @returns {Effect[]} */
@@ -228,8 +273,9 @@ export function createTurns() {
       for (const uuid of turns.keys()) stoppedPrompts.add(uuid);
       const out = [];
       for (const [uuid, turn] of [...turns]) {
-        if (turn.state === "queued") {
-          doom(uuid);
+        if (turn.state !== "active") {
+          // Claude Code never saw a held one.
+          if (turn.state === "queued") doom(uuid);
           out.push(...cancelled(uuid));
         } else if (!turn.stopped) {
           turn.stopped = true;
@@ -238,7 +284,7 @@ export function createTurns() {
       }
       // Also without a turn: Claude Code can work on its own, and this is harmless when it doesn't.
       out.push({ do: "interrupt", queued: true });
-      return out;
+      return [...out, ...work()];
     },
 
     /** A "No" that stops the turn by itself (keep planning): its result counts as cancelled. */
@@ -250,7 +296,7 @@ export function createTurns() {
     overdue(uuid) {
       if (!turns.get(uuid)?.stopped) return [];
       running = uuid; // until Claude Code says that it is over, or takes up other work
-      return cancelled(uuid);
+      return [...cancelled(uuid), ...work()];
     },
 
     /** Claude Code is gone. @returns {Effect[]} */
@@ -258,7 +304,10 @@ export function createTurns() {
       ended ??= new Error(EXITED);
       doomed.clear();
       running = null;
-      return [...turns].flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid) : settle(uuid, { do: "reject", uuid, error: ended })));
+      auto = false;
+      state = null;
+      const out = [...turns].flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid) : settle(uuid, { do: "reject", uuid, error: ended })));
+      return [...out, ...work()];
     },
 
     /** True while stopped work is known to run, or its result is awaited. */

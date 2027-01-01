@@ -242,8 +242,10 @@ test("a second message while a turn runs: each is answered once", async (t) => {
   const { w, view } = await start(t);
   const first = await turn(w, view, "one");
   view.send({ t: "prompt", text: "two" });
+  await view.seen((m) => m.t === "user" && m.text === "two", "the second message");
+  await w.sdk.frame(result(first));
   const second = await w.sdk.pushed(2);
-  await w.sdk.frame(result(first), echo(second), result(second));
+  await w.sdk.frame(echo(second), result(second));
   await end(view);
   await end(view);
   assert.deepEqual(messages(view).filter((m) => m.t === "turn_end" || m.t === "error").map((m) => m.stopReason ?? m.text), ["end_turn", "end_turn"]);
@@ -465,4 +467,68 @@ test("Claude dying while a switch of model waits publishes nothing more", async 
   await view.seen((m) => m.t === "asset" && m.key === "after");
   const after = messages(view);
   assert.equal(after.slice(after.findIndex((m) => m.t === "exit")).some((m) => m.update?.sessionUpdate === "config_option_update"), false);
+});
+
+// --- messages during a turn, and the turns Claude starts itself -----------------------------------------------------
+
+const state = (s) => system("session_state_changed", { state: s });
+const pushes = (w) => w.sdk.calls.filter((c) => c.called === "push").length;
+const workingNow = (view) => messages(view).concat(view.frames.map((f) => JSON.parse(f))).filter((m) => m.t === "working").at(-1)?.working;
+/** What Claude Code sends when a turn it started itself is over: a result that names no message. */
+const ownResult = (more = {}) => { const { user_message_uuid, ...rest } = result({}, { origin: { kind: "task-notification" }, ...more }); return rest; };
+const count = (view, t) => messages(view).filter((m) => m.t === t).length;
+/** The view has what Claude Code said, so the agent has read everything before it. */
+const heard = async (w, view, text) => { await w.sdk.frame(said(text, "msg_" + text)); await view.seen((m) => m.update?.content?.text === text, text); };
+
+test("a message sent during a turn waits for its result, and both are answered once", async (t) => {
+  const { w, view } = await start(t);
+  const first = await turn(w, view, "one");
+  view.send({ t: "prompt", text: "two" });
+  await view.seen((m) => m.t === "user" && m.text === "two", "the second message");
+  await heard(w, view, "still-one");
+  assert.equal(pushes(w), 1);
+  await w.sdk.frame(result(first));
+  const second = await w.sdk.pushed(2);
+  assert.equal(second.message.content[0].text, "two");
+  await w.sdk.frame(echo(second), result(second));
+  await until(() => count(view, "turn_end") === 2, "both ends");
+  await until(() => workingNow(view) === 0, "ready");
+  assert.equal(pushes(w), 2);
+});
+
+test("a turn Claude starts itself is working, and a message sent meanwhile goes after it", async (t) => {
+  const { w, view } = await start(t);
+  await w.sdk.frame(state("running"), system("init", {}));
+  await view.seen((m) => m.t === "working" && m.working === 1, "working");
+  view.send({ t: "prompt", text: "meanwhile" });
+  await view.seen((m) => m.t === "user", "the message");
+  await heard(w, view, "the-report");
+  assert.equal(pushes(w), 0);
+  await w.sdk.frame(ownResult(), state("idle"));
+  const push = await w.sdk.pushed(1);
+  await w.sdk.frame(state("running"), echo(push), result(push), state("idle"));
+  assert.equal((await end(view)).stopReason, "end_turn");
+  await until(() => workingNow(view) === 0, "ready");
+  assert.deepEqual([pushes(w), count(view, "turn_end"), count(view, "error")], [1, 1, 0]);
+});
+
+test("Stop ends a turn Claude started itself, without an error", async (t) => {
+  const { w, view } = await start(t);
+  await w.sdk.frame(state("running"));
+  await view.seen((m) => m.t === "working" && m.working === 1, "working");
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  await w.sdk.frame(ownResult({ subtype: "error_during_execution", is_error: true, errors: ["aborted"], terminal_reason: "aborted_streaming" }), state("idle"));
+  await view.seen((m) => m.t === "working" && m.working === 0, "ready");
+  assert.equal(count(view, "error"), 0);
+  const push = await turn(w, view, "next");
+  await w.sdk.frame(result(push));
+  assert.equal((await end(view)).stopReason, "end_turn");
+});
+
+test("a turn Claude started itself that fails shows why", async (t) => {
+  const { w, view } = await start(t);
+  await w.sdk.frame(state("running"), ownResult({ is_error: true, result: "API Error: 500" }), state("idle"));
+  await view.seen((m) => m.t === "error" && m.text === "API Error: 500", "the error");
+  await until(() => workingNow(view) === 0, "ready");
 });

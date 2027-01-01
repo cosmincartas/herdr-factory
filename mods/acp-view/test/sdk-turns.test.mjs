@@ -302,8 +302,8 @@ test("a request is not new work while the stopped work may still run", () => {
   assert.equal(unended.dropping(), true);
 
   const waiting = createTurns();
-  waiting.frame(marked);
   waiting.add("a");
+  waiting.frame(marked);
   waiting.stop(); // Claude Code has not said that it dropped "a"
   waiting.frame(requesting());
   assert.equal(waiting.dropping(), true);
@@ -373,8 +373,8 @@ test("a request that serves a prompt sent since the stop is not work of Claude C
 
 test("a cancelled message that an earlier window left silent does not hold up a later one", () => {
   const turns = createTurns();
-  turns.frame(marked);
   turns.add("a");
+  turns.frame(marked);
   turns.stop(); // Claude Code drops "a", and says nothing about it
   turns.add("b");
   turns.frame(echo("b"));
@@ -382,4 +382,145 @@ test("a cancelled message that an earlier window left silent does not hold up a 
   turns.frame(result("b"));
   turns.frame(requesting());
   assert.equal(turns.dropping(), false);
+});
+
+// --- held prompts, and the turns Claude starts itself (probe P5, P6, P7) ------------------------------------------
+
+const requiresAction = { type: "system", subtype: "session_state_changed", state: "requires_action" };
+// The result of a turn Claude Code started itself: it names no prompt.
+const ownResult = (more = {}) => result(null, { origin: { kind: "task-notification" }, ...more });
+const sent = (effects) => effects.filter((e) => e.do === "send").map((e) => e.uuid);
+const works = (effects) => effects.filter((e) => e.do === "work").map((e) => e.work);
+const feed = (turns, ...frames) => frames.flatMap((f) => turns.frame(f));
+
+test("a prompt sent during a turn waits for its result, one at a time, and is no turn until it is sent", () => {
+  const turns = createTurns();
+  assert.deepEqual(sent(turns.add("a")), ["a"]);
+  assert.deepEqual(sent(turns.add("b")), []);
+  assert.deepEqual(sent(turns.add("c")), []);
+  assert.deepEqual(sent(feed(turns, running, echo("a"))), []);
+  assert.equal(turns.current(), "a");
+  const first = turns.frame(result("a"));
+  assert.deepEqual([settled(first), sent(first)], [[["a", "end_turn"]], ["b"]]);
+  assert.equal(turns.current(), "b");
+  turns.frame(echo("b"));
+  const second = turns.frame(result("b"));
+  assert.deepEqual([settled(second), sent(second)], [[["b", "end_turn"]], ["c"]]);
+  assert.deepEqual(settled(feed(turns, echo("c"), result("c"))), [["c", "end_turn"]]);
+});
+
+test("a result that names nothing is never a held prompt's", () => {
+  const turns = createTurns();
+  turns.add("a");
+  turns.add("b");
+  const out = turns.frame(result(null));
+  assert.deepEqual([settled(out), sent(out)], [[["a", "end_turn"]], ["b"]]);
+});
+
+test("the next held prompt goes out however the turn before it ends", () => {
+  for (const over of [result("a", { is_error: true, result: "API Error: 500" }), idle, life("a", "cancelled")]) {
+    const turns = createTurns();
+    turns.add("a");
+    turns.add("b");
+    if (over.type !== "command_lifecycle") turns.frame(echo("a"));
+    assert.deepEqual(sent(turns.frame(over)), ["b"], JSON.stringify(over));
+  }
+});
+
+test("stop cancels a held prompt, which Claude Code never saw", () => {
+  const turns = active("a");
+  turns.add("b");
+  assert.deepEqual(settled(turns.stop()), [["b", "cancelled"]]);
+  // Nothing of it is left to interrupt or to send.
+  assert.deepEqual(turns.frame(life("b", "started")), []);
+  const end = turns.frame(result("a"));
+  assert.deepEqual([settled(end), sent(end)], [[["a", "cancelled"]], []]);
+});
+
+test("a stopped turn that still waits for its result holds nothing back", () => {
+  const turns = active("a");
+  turns.stop();
+  assert.deepEqual(sent(turns.add("b")), ["b"]);
+});
+
+test("after a background command, Claude's own turn: idle, running, init, result, idle", () => {
+  const turns = createTurns();
+  turns.add("a");
+  assert.deepEqual(works(feed(turns, running, echo("a"))), []);
+  assert.deepEqual(works(turns.frame(result("a"))), ["background"]); // the idle trails the result
+  assert.deepEqual(works(turns.frame(idle)), ["none"]);
+  assert.deepEqual(works(turns.frame(running)), ["turn"]);
+  assert.deepEqual(works(turns.frame(init())), []);
+  assert.deepEqual(works(turns.frame(ownResult())), ["background"]);
+  assert.deepEqual(works(turns.frame(idle)), ["none"]);
+});
+
+test("a background agent holds the state: no turn until init, and a prompt goes at once", () => {
+  const turns = createTurns();
+  turns.add("a");
+  feed(turns, running, echo("a"));
+  assert.deepEqual(works(turns.frame(result("a"))), ["background"]);
+  assert.deepEqual(turns.frame({ ...init(), parent_tool_use_id: "t1" }), []);
+  assert.deepEqual(sent(turns.add("b")), ["b"]);
+  assert.deepEqual(works(feed(turns, echo("b"), result("b"))), ["none", "background"]);
+  assert.deepEqual(works(turns.frame(init())), ["turn"]);
+  assert.deepEqual(works(turns.frame(ownResult())), ["background"]);
+  assert.deepEqual(works(turns.frame(idle)), ["none"]);
+});
+
+test("a prompt sent during Claude's own turn goes out at its result", () => {
+  const turns = createTurns();
+  turns.frame(running);
+  assert.deepEqual(turns.add("b"), []);
+  assert.equal(turns.current(), null); // the calls of Claude's own turn are no prompt's
+  const out = turns.frame(ownResult());
+  assert.deepEqual([settled(out), sent(out), works(out)], [[], ["b"], ["none"]]);
+  assert.deepEqual(settled(feed(turns, idle, echo("b"), result("b"))), [["b", "end_turn"]]);
+});
+
+test("a follow-up that starts right after a prompt's result, with no state change, is a turn", () => {
+  const turns = createTurns();
+  turns.add("a");
+  feed(turns, running, echo("a"), result("a"));
+  assert.deepEqual(works(turns.frame(init())), ["turn"]);
+});
+
+test("the start of a prompt's own turn is no turn of Claude's own", () => {
+  const turns = createTurns();
+  turns.add("a");
+  assert.deepEqual(works(feed(turns, running, init(), echo("a"))), []);
+});
+
+test("running again after a wait for an answer is no new turn", () => {
+  const turns = createTurns();
+  turns.add("a");
+  feed(turns, running, echo("a"), result("a"));
+  // A background agent asks the person.
+  assert.deepEqual(works(feed(turns, requiresAction, running)), []);
+  assert.deepEqual(sent(turns.add("b")), ["b"]);
+});
+
+test("Claude's own turn never stays: an idle, a result and the process's end each end it", () => {
+  const owed = active("a");
+  owed.frame(result("a")); // its idle is still to come
+  assert.deepEqual(works(owed.frame(init())), ["turn"]);
+  assert.deepEqual(works(owed.frame(idle)), ["none"]);
+
+  const died = createTurns();
+  died.frame(running);
+  died.add("b");
+  const out = died.ended();
+  assert.deepEqual([settled(out), works(out)], [[["b", EXITED]], ["none"]]);
+});
+
+test("a failure of Claude's own turn is said with its end, but not after a Stop", () => {
+  const failed = { is_error: true, result: "API Error: 500" };
+  const turns = createTurns();
+  turns.frame(running);
+  assert.deepEqual(turns.frame(ownResult(failed)), [{ do: "work", work: "background", error: "API Error: 500" }]);
+
+  const stopped = createTurns();
+  stopped.frame(running);
+  stopped.stop();
+  assert.deepEqual(stopped.frame(ownResult({ subtype: "error_during_execution", is_error: true, errors: ["aborted"] })), [{ do: "work", work: "background" }]);
 });

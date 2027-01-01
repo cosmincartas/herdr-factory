@@ -198,6 +198,14 @@ export function createAgent({ cwd, emit, log, stderr }) {
           setImmediate(() => (effect.do === "resolve" ? prompt.resolve(effect.outcome) : prompt.reject(effect.error)));
           break;
         }
+        case "send":
+          input.push(prompts.get(effect.uuid).message);
+          // After prompt() has returned; a held message's suggestion is spent when it goes.
+          queueMicrotask(() => updates(translator.promptSent()));
+          break;
+        case "work":
+          emit({ t: "work", work: effect.work, ...(effect.error === undefined ? {} : { error: effect.error }) });
+          break;
         case "interrupt":
           q.interrupt(effect.queued ? { cancelQueued: true } : undefined).catch((e) => log("interrupt failed", e.message));
           break;
@@ -562,6 +570,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
       try {
         await startSession();
       } catch (e) {
+        // Also takes back a turn of Claude's own that was told, which would keep the bridge from ever ending.
+        run(turns.ended());
         close();
         throw new Error(e.message.replace(/^Claude Code returned an error result: /, ""));
       }
@@ -589,12 +599,11 @@ export function createAgent({ cwd, emit, log, stderr }) {
         throw new Error(`/${cleared} would start a new conversation that this session can't follow. Use + New.`);
       }
       const uuid = randomUUID();
-      const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject }));
-      turns.add(uuid);
       // Typed by a person, which some of Claude Code's trust checks ask for.
-      input.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId, uuid, origin: { kind: "human" } });
+      const message = { type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId, uuid, origin: { kind: "human" } };
+      const turn = new Promise((resolve, reject) => prompts.set(uuid, { resolve, reject, message }));
+      run(turns.add(uuid));
       queueMicrotask(() => {
-        updates(translator.promptSent());
         if (autoWarningDue) {
           warnAuto(autoWarningDue);
           autoWarningDue = false;
@@ -604,7 +613,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
     },
 
     stop() {
-      if (q && !gone && !closed) run(turns.stop());
+      if (!q || gone || closed) return;
+      // The work it leaves is said after stop() has returned, as agent.mjs has it for every event.
+      for (const effect of turns.stop()) effect.do === "work" ? queueMicrotask(() => run([effect])) : run([effect]);
     },
 
     permit: (id, optionId) => answered("p", id, { optionId }),
