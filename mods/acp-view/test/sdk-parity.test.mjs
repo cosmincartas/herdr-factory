@@ -264,3 +264,180 @@ both("F14: the context window is the one of the model in use", async (t, kind) =
   await used(30);
   assert.equal(size(), 200000);
 });
+
+both("F17: a managed policy that can't be applied leaves no mode that does not ask", async (t, kind) => {
+  const own = settings({ permissions: { defaultMode: "bypassPermissions" }, disableAutoMode: "disable" });
+  const { w, view } = await open(t, kind, { sdkAnswers: { initializationResult: initialized(), getSettings: { hold: true }, resolveSettings: own } });
+  await w.sdk.query();
+  await w.sdk.fail("resolveSettings", "cannot read the policy");
+  await w.sdk.answer("getSettings", report({}, [{ source: "policySettings", settings: { permissions: { defaultMode: "default" } } }]).value);
+  assert.deepEqual((await w.sdk.called("setPermissionMode")).args, ["default"]);
+  const hello = await view.next("hello");
+  const found = hello.history.find((m) => m.t === "session") ?? (await view.next("session"));
+  assert.equal(found.modes.currentModeId, "default");
+});
+
+const configured = (effective, sources = []) => ({ initializationResult: initialized(), resolveSettings: { value: { effective, provenance: {}, sources } }, getSettings: report(effective) });
+const pick = async (view, configId, value) => {
+  view.send({ t: "config", configId, value });
+  await until(() => option(view, configId)?.currentValue === value, configId + " " + value);
+};
+
+both("F18: an id of the allowlist with a context hint keeps what its model can do", async (t, kind) => {
+  const { w, view } = await session(t, kind, { sdkAnswers: configured({ availableModels: ["opus[1m]"] }) });
+  await pick(view, "model", "opus[1m]");
+  assert.equal(option(view, "mode").currentValue, "auto");
+  assert.ok(option(view, "effort"));
+  assert.equal(w.sdk.calls.some((c) => c.called === "setPermissionMode" && c.args[0] === "acceptEdits"), false);
+});
+
+const unfinished = (id) => new RegExp("Claude ended the turn without returning results for tool calls: " + id);
+const idle = system("session_state_changed", { state: "idle" });
+const open0 = (block) => ({ type: "stream_event", parent_tool_use_id: null, uuid: "e-open-" + block.id, event: { type: "content_block_start", index: 0, content_block: block } });
+
+both("F19: a call without a result fails the prompt that opened it, also when the next one takes over", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  await turn(w, view, "one");
+  await w.sdk.frame(assistant("a", [use("toolu_a", "Bash", { command: "ls" })]));
+  const second = await turn(w, view, "two", 2);
+  await w.sdk.frame(result(second), idle);
+  await ended(view, 2);
+  assert.match(ends(view)[0], unfinished("toolu_a"));
+  assert.equal(ends(view)[1], "end_turn");
+  assert.equal(card(view, "toolu_a").at(-1).status, "failed");
+});
+
+both("F19: a call that only streamed closes at its turn's end, and the prompt succeeds", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  await turn(w, view, "one");
+  await w.sdk.frame(open0(use("toolu_s", "Bash", {})));
+  const second = await turn(w, view, "two", 2);
+  await w.sdk.frame(result(second), idle);
+  await ended(view, 2);
+  assert.deepEqual(ends(view), ["end_turn", "end_turn"]);
+  assert.equal(card(view, "toolu_s").at(-1).status, "failed");
+});
+
+both("F20: a switch of model queued behind a setting that hangs does not stall the stop", async (t, kind) => {
+  const { w, view } = await session(t, kind, { sdkAnswers: { initializationResult: initialized() } });
+  const push = await turn(w, view);
+  await w.sdk.hold("setPermissionMode");
+  view.send({ t: "config", configId: "mode", value: "plan" });
+  await w.sdk.called("setPermissionMode");
+  await w.sdk.frame(system("model_refusal_fallback", { direction: "retry", scope: "session", original_model: "claude-opus-5-6", fallback_model: "claude-haiku-5-5", content: "x" }));
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  await w.sdk.frame(aborted(push), idle);
+  await ended(view, 1);
+  assert.deepEqual(ends(view), ["cancelled"]);
+});
+
+both("F21: a permission that stopped work asks for late is denied, and the next prompt's is asked", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  view.send({ t: "prompt", text: "one" });
+  const first = await w.sdk.pushed(1);
+  view.send({ t: "cancel" });
+  await ended(view, 1);
+  await w.sdk.frame(echo(first), assistant("a", [use("toolu_a", "Bash", { command: "rm a" })]));
+  await turn(w, view, "two", 2);
+  const late = await w.sdk.canUseTool("Bash", { command: "rm a" }, { toolUseID: "toolu_a" });
+  assert.equal((await late.returned).behavior, "deny");
+  await w.sdk.frame(assistant("b", [use("toolu_b", "Bash", { command: "ls" })]));
+  const call = await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_b" });
+  view.send({ t: "permit", id: (await view.next("permission")).id, optionId: "allow-once" });
+  assert.equal((await call.returned).behavior, "allow");
+  assert.equal(messages(view).filter((m) => m.t === "permission").length, 1);
+});
+
+both("F22: a model that managed settings deny does not come back with the allowlist", async (t, kind) => {
+  const managed = { availableModels: ["claude-haiku-5-5"], deniedModels: ["haiku"] };
+  const answers = configured(managed, [{ source: "managed", settings: managed }]);
+  const { view } = await session(t, kind, { sdkAnswers: { ...answers, initializationResult: initialized({ models: [MODELS[0]] }) } });
+  assert.deepEqual(option(view, "model").options.map((o) => o.value), ["default"]);
+});
+
+both("F23: a late result does not reopen a card that a stop closed", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  await turn(w, view, "one");
+  await w.sdk.frame(assistant("a", [use("toolu_a", "Bash", { command: "ls" })]));
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  const second = await turn(w, view, "two", 2);
+  await ended(view, 1);
+  await w.sdk.frame(toolResult("toolu_a", "ran after all"), result(second), idle);
+  await ended(view, 2);
+  assert.deepEqual(ends(view), ["cancelled", "end_turn"]);
+  assert.deepEqual(card(view, "toolu_a").map((u) => u.status).filter(Boolean), ["pending", "failed"]);
+});
+
+both("F24: a late result of another model leaves the window of the one in use", async (t, kind) => {
+  const { w, view } = await session(t, kind, { sdkAnswers: { initializationResult: initialized() } });
+  const window = (model, size) => ({ [model]: { contextWindow: size, inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } });
+  const last = () => updates(view, "usage_update").at(-1);
+  const first = await turn(w, view, "one");
+  await w.sdk.frame(start("claude-opus-5-6", "m1"), result(first, { modelUsage: window("claude-opus-5-6", 1000000) }), idle);
+  await ended(view, 1);
+  await pick(view, "model", "haiku");
+  const second = await turn(w, view, "two", 2);
+  await w.sdk.frame(start("claude-haiku-5-5", "m2"), result(second, { modelUsage: window("claude-haiku-5-5", 500000) }), idle);
+  await ended(view, 2);
+  const third = await turn(w, view, "three", 3);
+  await w.sdk.frame(result(first, { modelUsage: window("claude-opus-5-6", 200000) }), start("claude-haiku-5-5", "m3"));
+  await until(() => last().used === 5, "the usage of the third turn");
+  assert.equal(last().size, 500000);
+  await w.sdk.frame(result(third), idle);
+  await ended(view, 3);
+  assert.equal(last().size, 500000);
+});
+
+// A local command (/context) answers with no echo, and its result need not name it.
+both("a result that names nothing and comes before any echo is the waiting prompt's", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  view.send({ t: "prompt", text: "/context" });
+  const push = await w.sdk.pushed(1);
+  const { user_message_uuid, ...unnamed } = result(push);
+  await w.sdk.frame(unnamed, idle);
+  await ended(view, 1);
+  assert.deepEqual(ends(view), ["end_turn"]);
+});
+
+// Until the next prompt is taken up, what comes is of the work the stop ended: it is not shown and may not run a tool.
+both("after a stop ended the turn, output and requests before the next prompt is taken up are denied", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  const first = await turn(w, view, "one");
+  view.send({ t: "cancel" });
+  await w.sdk.called("interrupt");
+  await w.sdk.frame(aborted(first), idle);
+  await ended(view, 1);
+  await w.sdk.frame(assistant("late", [use("toolu_late", "Bash", { command: "rm late" })]));
+  const call = await w.sdk.canUseTool("Bash", { command: "rm late" }, { toolUseID: "toolu_late" });
+  assert.equal((await call.returned).behavior, "deny");
+  assert.deepEqual(card(view, "toolu_late"), []);
+  // The next prompt is served as usual.
+  const second = await turn(w, view, "two", 2);
+  await w.sdk.frame(assistant("next", [use("toolu_next", "Bash", { command: "ls" })]));
+  const asked = await w.sdk.canUseTool("Bash", { command: "ls" }, { toolUseID: "toolu_next" });
+  view.send({ t: "permit", id: (await view.next("permission")).id, optionId: "allow-once" });
+  assert.equal((await asked.returned).behavior, "allow");
+  await w.sdk.frame(toolResult("toolu_next", "ok"), result(second), idle);
+  await ended(view, 2);
+  assert.deepEqual(ends(view), ["cancelled", "end_turn"]);
+});
+
+both("a call that was only streamed, outside any turn, ends when Claude Code goes idle", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  const first = await turn(w, view, "one");
+  await w.sdk.frame(result(first), idle);
+  await ended(view, 1);
+  await w.sdk.frame(open0(use("toolu_half", "Bash", {})), idle);
+  await until(() => card(view, "toolu_half").at(-1)?.status === "failed", "the end of the card");
+});
+
+both("a late result of an ended turn leaves the calls made since to their results", async (t, kind) => {
+  const { w, view } = await session(t, kind);
+  const first = await turn(w, view, "one");
+  await w.sdk.frame(result(first), idle);
+  await ended(view, 1);
+  await w.sdk.frame(assistant("bg", [use("toolu_bg", "Bash", { command: "ls" })]), result(first), toolResult("toolu_bg", "ok"));
+  await until(() => card(view, "toolu_bg").at(-1)?.status === "completed", "the result of the call");
+});

@@ -134,11 +134,11 @@ test("closeOpen leaves no card running, and says whether it ran", () => {
   assert.deepEqual(t.closeOpen("x"), []);
 });
 
-test("a turn that ends well closes the cards without a result", () => {
-  const got = play(full([use("t1", "Bash", {})]), result());
-  assert.equal(got[1].status, "failed");
-  assert.equal(got[1].content[0].content.text, "Claude ended the turn without returning a result for this tool.");
-  assert.equal(play(full([use("t1", "Bash", {})]), result({ subtype: "error_during_execution", is_error: true })).some((u) => u.status === "failed"), false);
+test("a turn's end closes its cards without a result; a result alone closes none", () => {
+  const t = createTranslator({ cwd, currentTurn: () => "a" });
+  assert.equal(run(t, full([use("t1", "Bash", {})]), result()).some((u) => u.status === "failed"), false);
+  const [closed] = t.closeTurn("a");
+  assert.deepEqual([closed.status, closed.content[0].content.text], ["failed", "Claude ended the turn without returning a result for this tool."]);
 });
 
 test("a subagent's own frames are not shown, but a result ends its permission card", () => {
@@ -254,20 +254,36 @@ test("a permission-only card ends once, by its request or by a stop, never by a 
   const t = createTranslator({ cwd });
   t.permissionCard("net", "SandboxNetworkAccess", {});
   assert.deepEqual(run(t, result()).filter((u) => u.toolCallId), []);
-  assert.deepEqual(t.unreturned(), []);
+  assert.deepEqual(t.unfinished(null), []);
   assert.deepEqual(t.endCard("net", true), [{ sessionUpdate: "tool_call_update", toolCallId: "net", status: "completed" }]);
   assert.deepEqual([...t.endCard("net", false), ...t.closeOpen("x")], []);
 });
 
-test("unreturned: the calls of the turn's complete messages that have no result", () => {
+test("a turn's calls: the unfinished ones ran; its end closes them, and another turn's stay", () => {
+  let turn = "a";
+  const t = createTranslator({ cwd, currentTurn: () => turn });
+  run(t, full([use("a1", "Bash", {}), use("a2", "Bash", {})]), results([["a1", "ok"]]), open(0, use("half", "Bash", {})));
+  turn = "b";
+  run(t, full([use("b1", "Bash", {})]));
+  assert.deepEqual([t.unfinished("a"), t.unfinished("b")], [["a2"], ["b1"]]);
+  // A result ends no card by itself: the turns say whose end it is.
+  assert.deepEqual(run(t, result()).filter((u) => u.toolCallId), []);
+  assert.deepEqual(t.closeTurn("a").map((u) => [u.toolCallId, u.content[0].content.text]), [
+    ["a2", "Claude ended the turn without returning a result for this tool."],
+    ["half", "Claude stopped this tool call before it ran."],
+  ]);
+  assert.deepEqual([t.unfinished("a"), t.unfinished("b")], [[], ["b1"]]);
+});
+
+test("a card closed for good takes no later result or diff, and may not run; stopped work's calls may not either", () => {
   const t = createTranslator({ cwd });
-  run(t, full([use("a", "Bash", {}), use("b", "Bash", {})]), results([["a", "ok"]]), open(0, use("half", "Bash", {})));
-  assert.deepEqual(t.unreturned(), ["b"]);
-  // A result that is not the running turn's ends nothing of it.
-  assert.deepEqual(t.message(result(), { foreign: true }).filter((u) => u.toolCallId), []);
-  assert.deepEqual(t.unreturned(), ["b"]);
-  run(t, result({ subtype: "error_during_execution", is_error: true }));
-  assert.deepEqual(t.unreturned(), []);
+  run(t, full([use("a", "Edit", { file_path: cwd + "/f", old_string: "a", new_string: "b" }), use("done", "Bash", {})]), results([["done", "ok"]]));
+  t.closeOpen("stopped");
+  assert.deepEqual(run(t, results([["a", "ran after all"]])), []);
+  assert.deepEqual(t.hook({ hook_event_name: "PostToolUse", tool_use_id: "a", tool_name: "Edit", tool_response: { filePath: cwd + "/f", structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-a", "+b"] }] } }), []);
+  t.drop(full([use("dropped", "Bash", {})]));
+  t.drop(open(0, use("streamed", "Bash", {})));
+  assert.deepEqual(["a", "dropped", "streamed", "done", "unknown"].map((id) => t.refused(id)), [true, true, true, false, false]);
 });
 
 test("a task list's text: owners and blockers are not part of the subject; other text changes nothing", () => {
@@ -287,4 +303,11 @@ test("a model switch takes the window that model's result reported, else the def
   assert.equal(at("claude-y", 2), 1000000);
   t.modelSwitched({ value: "x", resolvedModel: "claude-x" });
   assert.equal(at("claude-x", 3), 200000);
+});
+
+test("a call streamed by stopped work and completed after it is shown with its result, and still may not run", () => {
+  const t = createTranslator({ cwd });
+  t.drop(open(0, use("d", "Bash", {})));
+  assert.deepEqual(run(t, full([use("d", "Bash", {})]), results([["d", "ok"]])).filter((u) => u.toolCallId).map((u) => u.status), ["pending", "completed"]);
+  assert.equal(t.refused("d"), true);
 });

@@ -3,6 +3,7 @@
 // Rules ported from the ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
 import { withKinds } from "./command-kinds.mjs";
+import { matchingModel } from "./sdk-model-match.mjs";
 
 // --- modes ---------------------------------------------------------------------------------------------------------
 
@@ -23,8 +24,15 @@ export const AUTO_UNAVAILABLE_NOTICE = Object.freeze({
   description: "The selected model does not support Auto mode; using Accept edits instead.",
 });
 
-/** The mode to set for `mode`: a model without auto accepts edits instead (then show AUTO_UNAVAILABLE_NOTICE, once). */
-export const modeForModel = (mode, model) => (mode === "auto" && model !== undefined && model.supportsAutoMode !== true ? "acceptEdits" : mode);
+/**
+ * The mode to set for `mode`: a model without auto accepts edits instead (then show autoNotice, once). Of a model that
+ * Claude's list says nothing about, that isn't known, so it asks.
+ */
+export const modeForModel = (mode, model) => (mode === "auto" && model !== undefined && model.supportsAutoMode !== true ? (model.unmatched ? "default" : "acceptEdits") : mode);
+
+export const autoNotice = (mode) => (mode === "default"
+  ? { ...AUTO_UNAVAILABLE_NOTICE, description: "The selected model is not known to support Auto mode; using Manual instead." }
+  : AUTO_UNAVAILABLE_NOTICE);
 
 // --- models --------------------------------------------------------------------------------------------------------
 
@@ -75,21 +83,28 @@ export function modelRows(models, current) {
 }
 
 /**
- * The list under the settings' `availableModels`: their ids, as written (or as `modelOverrides` renames them), each with
- * the name and levels of Claude's row for that model. "default" and the person's custom model stay.
+ * The entries of the settings' `availableModels`: the id to offer and set (as written, or as `modelOverrides` renames
+ * it), Claude's row for it, and the ids that a managed `deniedModels` can block it by.
  */
-export function allowedModels(models, allowlist, overrides, custom) {
+export function allowlistEntries(models, allowlist, overrides) {
+  const others = models.filter((m) => m.value !== "default");
+  return allowlist.map((entry) => entry.trim()).filter(Boolean).map((id) => {
+    const value = overrides?.[id] ?? id;
+    const row = matchingModel(others, id);
+    return { id, value, row, ids: [id, value, ...(row?.resolvedModel ? [row.resolvedModel] : [])] };
+  });
+}
+
+/**
+ * The list under the allowlist: its entries but the denied ones, each with the name and abilities of Claude's row for
+ * that model. "default" and the person's custom model stay.
+ */
+export function allowedModels(models, entries, custom, denied = new Set()) {
   const fallback = models.find((m) => m.value === "default") ?? { value: "default", displayName: "Default", description: "" };
   const out = new Map([["default", fallback]]);
-  const others = models.filter((m) => m.value !== "default");
-  for (const entry of allowlist) {
-    const id = entry.trim();
-    if (!id) continue;
-    const value = overrides?.[id] ?? id;
-    if (out.has(id) || out.has(value)) continue;
-    const is = (other) => !!other && canonical(other) === canonical(id);
-    const row = others.find((m) => is(m.value) || is(m.displayName)) ?? others.find((m) => is(m.resolvedModel));
-    out.set(value, row ? { ...row, value } : { value, displayName: id, description: "" });
+  for (const { id, value, row, ids } of entries) {
+    if (out.has(id) || out.has(value) || ids.some((x) => denied.has(x))) continue;
+    out.set(value, row ? { ...row, value } : { value, displayName: id, description: "", unmatched: true });
   }
   const own = models.find((m) => m.value === custom?.trim());
   if (own) out.set(own.value, own);

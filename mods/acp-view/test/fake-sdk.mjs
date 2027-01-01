@@ -12,6 +12,8 @@
 //                                       own functions (resolveSettings, …; no q). w.sdk.calls has every report in order.
 //   await w.sdk.frame(msg, …)           the query yields these SDK messages, in order
 //   const c = await w.sdk.canUseTool(name, input, options)   calls options.canUseTool; await c.returned gives its result
+//   await w.sdk.canUseToolAhead([msg, …], name, input, options)   the same, with those messages given to the query but not
+//                                       read yet
 //   await w.sdk.hook(event, input, toolUseID)                calls every callback of options.hooks[event] (no matcher is
 //                                       applied); .returned is the list of their results
 //   await w.sdk.elicit(request)         calls options.onElicitation; .returned
@@ -198,7 +200,10 @@ function run(c) {
   if (c.op === "frames") for (const message of c.messages) target.feed({ message });
   else if (c.op === "end") target.feed({});
   else if (c.op === "throw") target.feed({ error: c.message });
-  else call(c, target);
+  else {
+    for (const message of c.messages ?? []) target.feed({ message });
+    call(c, target);
+  }
   ack();
 }
 
@@ -209,7 +214,7 @@ async function fn(name, args, fallback) {
 }
 export const resolveSettings = (...args) => fn("resolveSettings", args, () => ({ effective: {}, provenance: {}, sources: [] }));
 export const filterEscalatingDefaultMode = (resolved) => resolved?.effective ?? {};
-export const matchDeniedModels = (...args) => fn("matchDeniedModels", args, () => ({ denied: args[0].map(() => false), warnings: [] }));
+export const matchDeniedModels = (...args) => fn("matchDeniedModels", args, () => ({ denied: args[0].map((id) => (args[1] ?? []).some((entry) => id.includes(entry))), warnings: [] }));
 export const listSessions = (...args) => fn("listSessions", args, () => []);
 export const getSessionInfo = (...args) => fn("getSessionInfo", args, () => undefined);
 export const getSessionMessages = (...args) => fn("getSessionMessages", args, () => []);

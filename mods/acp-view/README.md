@@ -214,9 +214,9 @@ new adapter version does not reach it. Left out of that adapter's handling:
 - **Compaction:** its status and card.
 - **Cards:** refinements while a tool's input still streams (the title is the general one until the input is whole),
   terminal output, git-patch diffs, memory recall and advisor cards, the clean-up of an Agent result's trailer, `_meta`.
-- **Models and settings:** fuzzy model pins (an `availableModels` entry gets Claude's row only when an id or a name is
-  the same; of the `setModel` at start, only the one for a pinned id of the allowlist is made), the `deniedModels` rows, a model id that has no row,
-  `CLAUDE_MODEL_CONFIG`, gateways and provider routes, a settings file edited during the session. The context window is
+- **Models and settings:** fuzzy matching of a pinned `model` setting (`availableModels` entries are matched as the
+  adapter matches them; of the `setModel` at start, only the one for a pinned id of the allowlist is made), a model id
+  that has no row, `CLAUDE_MODEL_CONFIG`, gateways and provider routes, a settings file edited during the session. The context window is
   taken to be 1M until a result has said the model's own; Claude Code is not asked for it.
 - **Account and failures:** sign-in methods and status, quota and rate-limit reports, failure categories, the special
   cases of sign-in and usage-limit messages (such a turn ends with its error's text), the adapter's wording for a Claude
@@ -224,6 +224,16 @@ new adapter version does not reach it. Left out of that adapter's handling:
 - **Commands:** `/mcp`, `/plugin`, `/remote-control`, the adapter's Markdown for `/usage`, text beside a local command's
   output in a user message.
 - **Old Claude Code:** the accounting for versions whose results don't name their message. Use 2.1.327 or newer.
+
+Where it differs on purpose, it asks or allows less than the adapter:
+
+- After **Stop**, the stopped work's output is dropped from the moment of the stop (the adapter still shows it until it
+  has said that the turn ended). Until your next prompt is taken up, a permission request is denied, also one of a
+  background subagent.
+- A permission answered after its turn ended, or asked for a call whose card has ended, allows nothing.
+- A result that names only a prompt that was already answered ends no other prompt.
+- A card that will get no result ends as failed more often; the adapter leaves some of them running.
+- With auto mode and a model that Claude's list says nothing about, the mode is Manual, not Accept edits.
 
 ## In a space of another machine
 

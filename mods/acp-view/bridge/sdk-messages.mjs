@@ -124,11 +124,11 @@ function parsed(value, fits) {
 }
 
 /** @param {{ cwd?: string }} options */
-export function createTranslator({ cwd } = {}) {
-  // Every tool call of the session by id: { name, input, shown, open, ran, pinned }.
+export function createTranslator({ cwd, currentTurn = () => null } = {}) {
+  // Every tool call of the session by id: { name, input, shown, open, ran, pinned, turn, over }. `turn`: the one that
+  // opened it. `open`: its card waits for a result. `over`: "closed", ended for good without one, or "dropped", made by
+  // stopped work and never shown.
   let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation;
-  // The calls that the turn's complete messages made: what Claude Code has to give a result for.
-  let dispatched;
   const made = new Map(); // uuid of an assistant message -> the ids of its calls, for when Claude Code takes it back
   const windows = new Map(); // model -> the window its results reported
 
@@ -149,7 +149,6 @@ export function createTranslator({ cwd } = {}) {
   }
   function turnOver() {
     delivered = false;
-    dispatched = new Set();
     notices = [];
     explanation = undefined;
   }
@@ -186,9 +185,9 @@ export function createTranslator({ cwd } = {}) {
     };
   }
 
-  function entry(id, name, input) {
+  function entry(id, name, input, turn = currentTurn()) {
     let call = calls.get(id);
-    if (!call) calls.set(id, (call = { name, input, shown: false, open: false, ran: false, pinned: false }));
+    if (!call) calls.set(id, (call = { name, input, shown: false, open: false, ran: false, pinned: false, turn, over: null }));
     else call.input = input;
     return call;
   }
@@ -204,7 +203,10 @@ export function createTranslator({ cwd } = {}) {
   /** The complete block of a tool use. */
   function toolUse(block) {
     const call = entry(block.id, block.name, block.input);
-    call.ran = true;
+    // A server tool has run or not by itself: nothing of it can be missing.
+    call.ran ||= block.type !== "server_tool_use";
+    // Streamed by stopped work, completed after its window: shown, and of this turn, but it still may not run.
+    if (call.over === "dropped") Object.assign(call, { over: null, denied: true, turn: currentTurn() });
     if (block.name === "TodoWrite") return Array.isArray(block.input?.todos) ? [{ sessionUpdate: "plan", entries: planEntries(block.input.todos) }] : [];
     if (isTaskTool(block.name)) return [];
     if (!call.shown) return [newCard(block.id, call)];
@@ -259,7 +261,7 @@ export function createTranslator({ cwd } = {}) {
     for (const block of blocks) {
       const id = block.tool_use_id;
       const call = calls.get(id);
-      if (!call) continue;
+      if (!call || call.over) continue;
       call.open = false;
       const status = block.is_error ? "failed" : "completed";
       // A permission made a card for a tool that is the plan.
@@ -275,14 +277,14 @@ export function createTranslator({ cwd } = {}) {
 
   function close(id, call, text) {
     call.open = false;
-    dispatched.delete(id);
+    call.over = "closed";
     return { sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", content: [textContent(text)] };
   }
 
   /** Ends every card that has no result, so none stays running. */
-  function closeOpen(text, keep = () => false) {
+  function closeOpen(text) {
     const out = [];
-    for (const [id, call] of calls) if (call.open && !keep(id, call)) out.push(close(id, call, call.ran ? text : NOT_RUN));
+    for (const [id, call] of calls) if (call.open) out.push(close(id, call, call.ran ? text : NOT_RUN));
     streamed = [];
     turnOver();
     return out;
@@ -296,8 +298,34 @@ export function createTranslator({ cwd } = {}) {
     return [{ sessionUpdate: "tool_call_update", toolCallId: id, status: allowed ? "completed" : "failed" }];
   }
 
-  /** The ids of the calls of this turn that Claude Code ran and has given no result for. */
-  const unreturned = () => [...dispatched].filter((id) => calls.get(id)?.open && !isPermissionOnly(id, calls.get(id).name));
+  // The open calls of a turn that a result has to end.
+  const owed = (turn) => [...calls].filter(([id, call]) => call.open && call.turn === turn && !isPermissionOnly(id, call.name));
+
+  /** The ids of the calls of a turn that Claude Code ran and has given no result for. */
+  const unfinished = (turn) => owed(turn).filter(([, call]) => call.ran).map(([id]) => id);
+
+  /** Ends the cards of a turn that has ended: none of them gets a result now. */
+  const closeTurn = (turn) => owed(turn).map(([id, call]) => close(id, call, call.ran ? NO_RESULT : NOT_RUN));
+
+  /** Ends the cards of the calls that were streamed and never made: no later message completes them. */
+  const closeAbandoned = () => [...calls]
+    .filter(([id, call]) => call.open && !call.ran && typeof call.turn !== "symbol" && !isPermissionOnly(id, call.name))
+    .map(([id, call]) => close(id, call, NOT_RUN));
+
+  /** A message of stopped work, which is not shown: its calls are not to run. */
+  function drop(msg) {
+    const blocks = msg.type === "stream_event"
+      ? (msg.event.type === "content_block_start" ? [msg.event.content_block] : [])
+      : (Array.isArray(msg.message?.content) ? msg.message.content : []);
+    for (const block of blocks) {
+      if (isToolUse(block) && !calls.has(block.id)) entry(block.id, block.name, undefined).over = "dropped";
+    }
+  }
+
+  /** True for a call that may not run: its card has ended for good, or stopped work made it. */
+  const refused = (id) => !!(calls.get(id)?.over || calls.get(id)?.denied);
+  /** True for a call whose card takes nothing more. */
+  const over = (id) => !!calls.get(id)?.over;
 
   // The calls of the messages that Claude Code takes back get no result. `own`: those the message makes again.
   function retract(uuids, own = []) {
@@ -395,7 +423,6 @@ export function createTranslator({ cwd } = {}) {
     const ids = uses.map((b) => b.id);
     const out = retract(msg.supersedes, ids);
     if (msg.uuid && ids.length) made.set(msg.uuid, ids);
-    for (const block of uses) if (block.type !== "server_tool_use") dispatched.add(block.id);
     let pos = 0;
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (block.type === "text" || block.type === "thinking") {
@@ -426,11 +453,12 @@ export function createTranslator({ cwd } = {}) {
     const failed = msg.is_error && !(msg.terminal_reason === "completed" && msg.permission_denials?.some((d) => d.auto_mode_unchecked !== undefined));
     const ok = msg.subtype === "success" && !failed && msg.stop_reason !== "max_tokens" && msg.stop_reason !== "refusal";
     if (used !== null) {
-      const window = model && windowOf(msg.modelUsage, model);
+      // Each window is kept under the id it is of. A foreign result can be of another model than the one in use.
+      for (const [key, u] of Object.entries(msg.modelUsage ?? {})) if (u.contextWindow > 0) windows.set(key, u.contextWindow);
+      const window = !foreign && model && windowOf(msg.modelUsage, model);
       if (window > 0) {
         size = window;
         windows.set(model, window);
-        for (const [key, u] of Object.entries(msg.modelUsage)) if (u.contextWindow > 0) windows.set(key, u.contextWindow);
       }
       out.push({ sessionUpdate: "usage_update", used, size, cost: { amount: msg.total_cost_usd, currency: "USD" } });
     }
@@ -442,10 +470,9 @@ export function createTranslator({ cwd } = {}) {
     }
     expecting = true;
     if (foreign) return out;
-    const closed = ok ? closeOpen(NO_RESULT, (id, call) => isPermissionOnly(id, call.name)) : [];
     turnOver();
     streamed = [];
-    return [...closed, ...out];
+    return out;
   }
 
   /** The person or Claude Code moved to another model: its window, as far as a result has said it. */
@@ -469,7 +496,7 @@ export function createTranslator({ cwd } = {}) {
         return [];
       case "permission_denied":
         // A rule or the classifier turned the call down. Its result follows.
-        if (!calls.get(msg.tool_use_id)?.shown) return [];
+        if (!calls.get(msg.tool_use_id)?.shown || over(msg.tool_use_id)) return [];
         return [{
           sessionUpdate: "tool_call_update", toolCallId: msg.tool_use_id, status: "failed",
           content: [textContent("Permission denied: " + (msg.decision_reason ?? msg.message))],
@@ -510,7 +537,8 @@ export function createTranslator({ cwd } = {}) {
   /** The updates of a PostToolUse, TaskCreated or TaskCompleted hook input. @returns {Update[]} */
   function hook(input) {
     if (input.hook_event_name === "PostToolUse") {
-      const change = calls.get(input.tool_use_id)?.shown && finalChange(input.tool_name, input.tool_response);
+      // The diff of a finished call may come after its result; a call that was closed for good takes nothing more.
+      const change = calls.get(input.tool_use_id)?.shown && !over(input.tool_use_id) && finalChange(input.tool_name, input.tool_response);
       return change ? [{ sessionUpdate: "tool_call_update", toolCallId: input.tool_use_id, ...change }] : [];
     }
     const task = tasks.get(input.task_id);
@@ -531,12 +559,12 @@ export function createTranslator({ cwd } = {}) {
    * the content the request shows: it stays until the result or the hook.
    * @returns {Update[]}
    */
-  function permissionCard(id, name, input, preview) {
-    const call = entry(id, name, input);
+  function permissionCard(id, name, input, preview, turn) {
+    const call = entry(id, name, input, turn);
     call.ran = true;
     if (preview) call.pinned = true;
     return call.shown ? [] : [newCard(id, call, preview)];
   }
 
-  return { message, hook, permissionCard, endCard, unreturned, modelSwitched, closeOpen, promptSent, reset };
+  return { message, hook, permissionCard, endCard, unfinished, closeTurn, closeAbandoned, drop, refused, modelSwitched, closeOpen, promptSent, reset };
 }

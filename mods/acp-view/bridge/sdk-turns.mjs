@@ -8,7 +8,8 @@
  *   | { do: "interrupt", queued: boolean }  `queued`: also drop the messages Claude Code has not started.
  *   | { do: "arm", uuid: string, ms: number }
  *   | { do: "disarm", uuid: string }
- *   | { do: "close-cards", text: string }} Effect
+ *   | { do: "close-cards", text: string }  All cards: the work was stopped.
+ *   | { do: "close-turn", uuid: string }} Effect  The cards of a turn that ran to its end.
  */
 
 export const EXITED = "The Claude Agent process exited unexpectedly. Please start a new session.";
@@ -52,9 +53,11 @@ export function createTurns() {
   /** @type {Map<string, { state: "queued" | "active", stopped: boolean }>} */
   const turns = new Map();
   const doomed = new Set(); // cancelled before they started: Claude Code may still run them
+  const passed = new Set(); // of those, the ones an idle has come after: no unnamed result is theirs
   let running = null; // stopped work that may still run: a doomed message, or a turn whose result was given up on
   let ended = null;
   let owed = 0; // idles that belong to results already seen
+  let window = false; // from a stop until a message sent since is taken up: what comes meanwhile is the stopped work's
   let state = null;
 
   const active = () => [...turns].filter(([, t]) => t.state === "active");
@@ -82,50 +85,62 @@ export function createTurns() {
     if (running === uuid) running = null;
   }
 
+  // A turn that ran to `end`. One that ended well must have a result for each call it made.
+  function finish(uuid, end, usage, unfinished) {
+    if (turns.get(uuid).stopped) return cancelled(uuid, usage);
+    if (end.error !== undefined) return settle(uuid, { do: "reject", uuid, error: new Error(end.error) });
+    const done = { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage } };
+    if (end.stopReason !== "end_turn") return settle(uuid, done);
+    const missing = unfinished(uuid);
+    return [{ do: "close-turn", uuid }, ...settle(uuid, missing.length
+      ? { do: "reject", uuid, error: new Error(`Claude ended the turn without returning results for tool calls: ${missing.join(", ")}`) }
+      : done)];
+  }
+
   // The turns that ran before `uuid` have ended, though no result of theirs came.
-  function handOff(uuid) {
+  function handOff(uuid, unfinished) {
     const out = [];
     for (const [earlier, turn] of [...turns]) {
       if (earlier === uuid) break;
       if (turn.state !== "active") continue;
-      if (turn.stopped) {
-        owed++; // the idle of its interrupt is still to come
-        out.push(...cancelled(earlier, NONE));
-      } else out.push(...settle(earlier, { do: "resolve", uuid: earlier, outcome: { stopReason: "end_turn", usage: NONE } }));
+      if (turn.stopped) owed++; // the idle of its interrupt is still to come
+      out.push(...finish(earlier, { stopReason: "end_turn" }, NONE, unfinished));
     }
     return out;
   }
 
   // The echo of a message: Claude Code is at it now, so what ran before is over, stopped work too.
-  function echoed(uuid) {
+  function echoed(uuid, unfinished) {
     const turn = turns.get(uuid);
     if (!turn) return starts(uuid);
     running = null;
-    const out = handOff(uuid);
+    window = false;
+    const out = handOff(uuid, unfinished);
     turn.state = "active";
     return out;
   }
 
-  function result(msg, unreturned) {
+  function result(msg, unfinished) {
     const named = namedBy(msg);
     const ours = [...turns.keys()].filter((u) => named.includes(u));
     if (!ours.length && AUTONOMOUS.has(msg.origin?.kind)) return [];
     owed++;
     if (ours.length || named.includes(running)) running = null;
     for (const u of named) if (doomed.has(u)) gone(u);
-    // Without a name it is the oldest running turn's.
-    const uuids = named.length ? ours : active().slice(0, 1).map(([u]) => u);
-    const out = uuids.length ? handOff(uuids[0]) : [];
-    const usage = usageOf(msg.usage);
-    let end = ending(msg);
-    if (end.stopReason === "end_turn" && unreturned.length) {
-      end = { error: `Claude ended the turn without returning results for tool calls: ${unreturned.join(", ")}` };
+    // Without a name it is the oldest running turn's. With none running, no echo has come: it is a cancelled message's
+    // that Claude Code ran after all, else the first waiting one's (a local command answers with no echo).
+    let uuids = named.length ? ours : active().slice(0, 1).map(([u]) => u);
+    if (!named.length && !uuids.length) {
+      const theirs = [...doomed].find((u) => !passed.has(u));
+      if (theirs) gone(theirs);
+      else uuids = [...turns.keys()].slice(0, 1);
     }
-    return out.concat(uuids.flatMap((uuid) => {
-      if (turns.get(uuid).stopped) return cancelled(uuid, usage);
-      if (end.error !== undefined) return settle(uuid, { do: "reject", uuid, error: new Error(end.error) });
-      return settle(uuid, { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage } });
-    }));
+    // A turn that a result ends without an echo before it is taken up here.
+    if (uuids.some((u) => !turns.get(u).stopped)) window = false;
+    const out = uuids.length ? handOff(uuids[0], unfinished) : [];
+    const usage = usageOf(msg.usage);
+    const end = ending(msg);
+    return out.concat(uuids.flatMap((uuid) => finish(uuid, end, usage, unfinished)));
   }
 
   return {
@@ -141,13 +156,16 @@ export function createTurns() {
       return !named.some((u) => turns.has(u)) && (named.length > 0 || AUTONOMOUS.has(msg.origin?.kind));
     },
 
+    /** The turn that a call made now belongs to: the running one, else the one that waits first. */
+    current: () => (active()[0] ?? [...turns][0])?.[0] ?? null,
+
     /**
-     * One message of the SDK. `unreturned`: with a result, the tool calls of its turn that ran and gave none.
+     * One message of the SDK. `unfinished` gives the calls of a turn that ran and have no result.
      * @returns {Effect[]}
      */
-    frame(msg, unreturned = []) {
+    frame(msg, unfinished = () => []) {
       if (msg.parent_tool_use_id) return [];
-      if (msg.type === "user" && msg.isReplay) return echoed(msg.uuid);
+      if (msg.type === "user" && msg.isReplay) return echoed(msg.uuid, unfinished);
       if (msg.type === "command_lifecycle") {
         if (msg.state === "started") {
           const turn = turns.get(msg.command_uuid);
@@ -160,7 +178,7 @@ export function createTurns() {
         // Claude Code dropped a message that still waited.
         return turn && turn.state === "queued" && msg.state !== "completed" ? cancelled(msg.command_uuid) : [];
       }
-      if (msg.type === "result") return result(msg, unreturned);
+      if (msg.type === "result") return result(msg, unfinished);
       if (msg.type === "system" && msg.subtype === "session_state_changed") {
         const before = state;
         state = msg.state;
@@ -172,6 +190,7 @@ export function createTurns() {
           return [];
         }
         running = null; // nothing runs
+        for (const u of doomed) passed.add(u);
         return active().flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid)
           : settle(uuid, { do: "reject", uuid, error: new Error("Claude ended the turn without a result.") })));
       }
@@ -180,6 +199,7 @@ export function createTurns() {
 
     /** The person stops: what waits ends now, what runs at its result. @returns {Effect[]} */
     stop() {
+      window = true;
       const out = [];
       for (const [uuid, turn] of [...turns]) {
         if (turn.state === "queued") {
@@ -215,7 +235,9 @@ export function createTurns() {
       return [...turns].flatMap(([uuid, turn]) => (turn.stopped ? cancelled(uuid) : settle(uuid, { do: "reject", uuid, error: ended })));
     },
 
+    /** True while stopped work is known to run, or its result is awaited. */
+    stopping: () => running !== null || active().some(([, t]) => t.stopped),
+
     /** True while what comes is from stopped work: its text is not shown and it may not start a tool. */
-    dropping: () => running !== null || active().some(([, t]) => t.stopped),
-  };
+    dropping: () => window || running !== null || active().some(([, t]) => t.stopped),  };
 }

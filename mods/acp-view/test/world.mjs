@@ -203,6 +203,8 @@ class SdkSide {
     return { n, get returned() { return withLimit(returned, "result of " + c.op); } };
   }
   canUseTool(name, input, options = {}, query) { return this.callback({ op: "canUseTool", name, input, options }, query); }
+  /** canUseTool with `messages` queued but not read yet: Claude Code asks on a channel of its own. */
+  canUseToolAhead(messages, name, input, options = {}, query) { return this.callback({ op: "canUseTool", messages, name, input, options }, query); }
   hook(event, input, toolUseID, query) { return this.callback({ op: "hook", event, input, toolUseID }, query); }
   elicit(request, query) { return this.callback({ op: "elicit", request }, query); }
   dialog(dialog, query) { return this.callback({ op: "dialog", dialog }, query); }

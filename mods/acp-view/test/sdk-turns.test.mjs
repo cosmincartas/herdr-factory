@@ -21,7 +21,7 @@ const active = (...uuids) => {
 
 test("a result settles the turn it names, once", () => {
   const turns = active("a");
-  assert.deepEqual(turns.frame(result("a")), [{ do: "resolve", uuid: "a", outcome: { stopReason: "end_turn", usage: counted } }]);
+  assert.deepEqual(turns.frame(result("a")), [{ do: "close-turn", uuid: "a" }, { do: "resolve", uuid: "a", outcome: { stopReason: "end_turn", usage: counted } }]);
   assert.deepEqual(turns.frame(result("a")), []);
   assert.deepEqual(turns.frame(idle), []);
 });
@@ -79,7 +79,7 @@ test("stop: a waiting prompt ends at once, a running one at its result, and noth
   assert.deepEqual(end.map((e) => e.do), ["disarm", "close-cards", "resolve"]);
   assert.equal(end[1].text, CANCELLED_CARD);
   assert.equal(end[2].outcome.stopReason, "cancelled");
-  assert.equal(turns.dropping(), false);
+  assert.equal(turns.stopping(), false);
   turns.add("c");
   turns.frame(echo("c"));
   assert.deepEqual(settled(turns.frame(result("c"))), [["c", "end_turn"]]);
@@ -95,7 +95,7 @@ test("a stopped prompt that Claude Code runs after all is interrupted again, and
   // Its echo does not interrupt twice.
   assert.deepEqual(turns.frame(echo("a")), []);
   assert.deepEqual(turns.frame(result("a")), []);
-  assert.equal(turns.dropping(), false);
+  assert.equal(turns.stopping(), false);
   turns.frame(echo("b"));
   assert.deepEqual(settled(turns.frame(result("b"))), [["b", "end_turn"]]);
 });
@@ -156,7 +156,7 @@ test("keeping to plan stops the turn without an interrupt of its own", () => {
 test("a second prompt's echo ends the first turn, and its late result is nobody's", () => {
   const turns = active("a", "b");
   const none = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 0 };
-  assert.deepEqual(turns.frame(echo("b")), [{ do: "resolve", uuid: "a", outcome: { stopReason: "end_turn", usage: none } }]);
+  assert.deepEqual(turns.frame(echo("b")), [{ do: "close-turn", uuid: "a" }, { do: "resolve", uuid: "a", outcome: { stopReason: "end_turn", usage: none } }]);
   assert.equal(turns.foreign(result("a")), true);
   assert.deepEqual(turns.frame(result("a", { subtype: "error_during_execution", is_error: true, errors: ["late"] })), []);
   assert.deepEqual(settled(turns.frame(result("b"))), [["b", "end_turn"]]);
@@ -186,7 +186,7 @@ for (const [name, over] of [["an idle", [idle]], ["the next message's echo", [ec
     assert.equal(turns.dropping(), true);
     turns.add("b");
     for (const frame of over) turns.frame(frame);
-    assert.equal(turns.dropping(), false);
+    assert.equal(turns.stopping(), false);
     turns.frame(echo("b"));
     assert.deepEqual(turns.frame(result("a")), []);
     assert.equal(turns.dropping(), false);
@@ -195,10 +195,68 @@ for (const [name, over] of [["an idle", [idle]], ["the next message's echo", [ec
   });
 }
 
-test("a turn that ends well with calls that gave no result fails once", () => {
-  assert.deepEqual(settled(active("a").frame(result("a"), ["t1", "t2"])), [["a", "Claude ended the turn without returning results for tool calls: t1, t2"]]);
-  assert.deepEqual(settled(active("a").frame(result("a", { stop_reason: "max_tokens" }), ["t1"])), [["a", "max_tokens"]]);
+test("a turn that ends well with calls that gave no result fails once, at its result or at the hand-off", () => {
+  const missing = (uuid) => (uuid === "a" ? ["t1", "t2"] : []);
+  const failed = ["a", "Claude ended the turn without returning results for tool calls: t1, t2"];
+  assert.deepEqual(settled(active("a").frame(result("a"), missing)), [failed]);
+  const turns = active("a");
+  turns.add("b");
+  const handed = turns.frame(echo("b"), missing);
+  assert.deepEqual([handed[0], settled(handed)], [{ do: "close-turn", uuid: "a" }, [failed]]);
+  assert.deepEqual(settled(turns.frame(result("b"), missing)), [["b", "end_turn"]]);
+  assert.deepEqual(settled(active("a").frame(result("a", { stop_reason: "max_tokens" }), missing)), [["a", "max_tokens"]]);
   const stopped = active("a");
   stopped.stop();
-  assert.deepEqual(settled(stopped.frame(result("a"), ["t1"])), [["a", "cancelled"]]);
+  assert.deepEqual(settled(stopped.frame(result("a"), missing)), [["a", "cancelled"]]);
+});
+
+test("a result that names nothing, with none running, is the first waiting turn's, unless a cancelled message may have made it", () => {
+  const bare = () => { const { user_message_uuid, ...rest } = result("x"); return rest; };
+  const turns = createTurns();
+  turns.add("a");
+  turns.add("b");
+  assert.deepEqual(settled(turns.frame(bare())), [["a", "end_turn"]]);
+  turns.stop(); // b waits, so it is cancelled, and Claude Code may still answer it
+  turns.add("c");
+  assert.deepEqual(turns.frame(bare()), []);
+  assert.deepEqual(settled(turns.frame(bare())), [["c", "end_turn"]]);
+});
+
+test("a call belongs to the running turn, else to the one that waits first", () => {
+  const turns = createTurns();
+  assert.equal(turns.current(), null);
+  turns.add("a");
+  turns.add("b");
+  assert.equal(turns.current(), "a");
+  turns.frame(echo("b"));
+  assert.equal(turns.current(), "b");
+});
+
+test("from a stop until a prompt sent since is taken up, what comes is the stopped work's", () => {
+  const turns = active("a");
+  turns.stop();
+  turns.frame(result("a"));
+  assert.deepEqual([turns.stopping(), turns.dropping()], [false, true]);
+  turns.add("b");
+  assert.equal(turns.dropping(), true);
+  turns.frame(echo("b"));
+  assert.equal(turns.dropping(), false);
+  // A local command gets no echo: its result takes it up.
+  turns.frame(result("b"));
+  turns.stop();
+  turns.add("c");
+  turns.frame(result("c"));
+  assert.equal(turns.dropping(), false);
+});
+
+test("a cancelled message that an idle has passed takes no later result", () => {
+  const { user_message_uuid, ...bare } = result("x");
+  const turns = createTurns();
+  turns.add("a");
+  turns.stop(); // Claude Code drops "a", and says nothing about it
+  turns.frame(idle);
+  turns.add("b");
+  assert.deepEqual(settled(turns.frame(bare)), [["b", "end_turn"]]);
+  // Should it run after all, it is still interrupted.
+  assert.deepEqual(turns.frame(echo("a")), [{ do: "interrupt", queued: false }]);
 });

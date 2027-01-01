@@ -418,3 +418,51 @@ test("Claude's own settings are not opened for the whole session, also without H
   await w.sdk.canUseTool("Edit", input, { toolUseID: "toolu_s", suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] });
   assert.deepEqual((await view.next("permission")).options.map((o) => o.optionId), ["allow-once", "reject"]);
 });
+
+test("auto on a model Claude's list says nothing about gives way to Manual, not to accepting edits", async (t) => {
+  const effective = { availableModels: ["my-own-model"] };
+  const { w, view } = await start(t, { sdkAnswers: { resolveSettings: { value: { effective, provenance: {}, sources: [] } } } });
+  view.send({ t: "config", configId: "model", value: "my-own-model" });
+  assert.deepEqual((await w.sdk.called("setPermissionMode")).args, ["default"]);
+  await view.seen((m) => m.update?.sessionUpdate === "notice" && /using Manual instead/.test(m.update.description), "the warning");
+});
+
+// Claude Code's request comes on another channel than its messages, so it can be here before they are read.
+test("a request of a cancelled message that arrives before its messages are read is denied", async (t) => {
+  const { w, view } = await start(t);
+  view.send({ t: "prompt", text: "one" });
+  const push = await w.sdk.pushed(1);
+  view.send({ t: "cancel" });
+  await end(view);
+  const call = await w.sdk.canUseToolAhead([echo(push), toolUse("toolu_q", "Bash", { command: "rm q" })], "Bash", { command: "rm q" }, { toolUseID: "toolu_q" });
+  // Denied, or withdrawn by the interrupt that goes out as the cancelled message runs; either way it is never asked.
+  assert.equal(await call.returned.then((r) => r.behavior, (e) => e.message), "Tool use aborted");
+  assert.equal(messages(view).some((m) => m.t === "permission"), false);
+});
+
+test("a permission answered after its turn ended without it allows nothing", async (t) => {
+  const { w, view } = await start(t);
+  const push = await turn(w, view);
+  await w.sdk.frame(toolUse("toolu_p", "Bash", { command: "rm p" }));
+  const call = await w.sdk.canUseTool("Bash", { command: "rm p" }, { toolUseID: "toolu_p" });
+  const request = await view.next("permission");
+  await w.sdk.frame(result(push));
+  await end(view);
+  view.send({ t: "permit", id: request.id, optionId: "allow-once" });
+  assert.equal((await call.returned).behavior, "deny");
+});
+
+test("Claude dying while a switch of model waits publishes nothing more", async (t) => {
+  const { w, view } = await start(t);
+  await turn(w, view);
+  await w.sdk.hold("setPermissionMode");
+  view.send({ t: "config", configId: "mode", value: "plan" });
+  await w.sdk.called("setPermissionMode");
+  await w.sdk.frame({ type: "system", subtype: "model_refusal_fallback", direction: "retry", scope: "session", original_model: "claude-opus-5-6", fallback_model: "claude-haiku-5-5", content: "x", uuid: "f" });
+  await w.sdk.crash("Claude Code process exited with code 1");
+  await view.seen((m) => m.t === "exit", "the exit");
+  view.send({ t: "render", key: "after", src: "" });
+  await view.seen((m) => m.t === "asset" && m.key === "after");
+  const after = messages(view);
+  assert.equal(after.slice(after.findIndex((m) => m.t === "exit")).some((m) => m.update?.sessionUpdate === "config_option_update"), false);
+});

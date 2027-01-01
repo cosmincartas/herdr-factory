@@ -116,7 +116,7 @@ test("ExitPlanMode: the options by the modes offered, the mode each sets, and ke
   assert.deepEqual(req.decide("reject"), { behavior: "deny", message: "User chose to keep planning", interrupt: true, toolUseID: "tu1", decisionClassification: "user_reject" });
   assert.deepEqual(ask("ExitPlanMode", plan, {}, { availableModes: ["default"] }).decide("exit-plan-accept-edits"), allowed(plan, mode("acceptEdits")));
   // A model without auto mode accepts edits instead.
-  assert.deepEqual(ask("ExitPlanMode", plan).decide("exit-plan-auto", { autoSupported: false }), allowed(plan, mode("acceptEdits")));
+  assert.deepEqual(ask("ExitPlanMode", plan).decide("exit-plan-auto", { auto: "acceptEdits" }), allowed(plan, mode("acceptEdits")));
   for (const id of ["allow-once", "allow-with-updates", "exit-plan-accept-edits"]) assert.throws(() => req.decide(id), /not offered/);
 });
 

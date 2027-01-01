@@ -5,20 +5,23 @@
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { filterEscalatingDefaultMode, query, resolveSettings } from "@anthropic-ai/claude-agent-sdk";
+import { filterEscalatingDefaultMode, matchDeniedModels, query, resolveSettings } from "@anthropic-ai/claude-agent-sdk";
 import { installedClaude } from "./claude-cli.mjs";
 import { queryOptions, startingMode, underPolicy } from "./sdk-options.mjs";
 import { CANCELLED_CARD, createTurns, EXITED } from "./sdk-turns.mjs";
 import { createTranslator } from "./sdk-messages.mjs";
 import { toolCard } from "./sdk-tools.mjs";
+import { deniedSpellings } from "./sdk-model-match.mjs";
 import { permissionRequest, writePreview } from "./sdk-permissions.mjs";
 import { mcpForm, mcpResult, NO_QUESTIONS, questionForm, questionResult, refusalForm, refusalResult } from "./sdk-questions.mjs";
 import {
-  allowedModels, AUTO_UNAVAILABLE_NOTICE, availableModes, commands, configOptions, currentEffort, currentModel, customAgents,
+  allowedModels, allowlistEntries, autoNotice, availableModes, commands, configOptions, currentEffort, currentModel, customAgents,
   effortAfterSwitch, fastMode, fastModeChange, flagSettings, modeForModel, rewritePrompt, ultracodeState,
 } from "./sdk-session.mjs";
 
 const ABORTED = "Tool use aborted";
+// The owner of a subagent's call: no turn's end closes it.
+const SUBAGENT = Symbol("subagent");
 
 // What a Write would overwrite. Only a regular file is read: a FIFO would block.
 async function readRegular(path) {
@@ -52,7 +55,7 @@ function inbox() {
 export function createAgent({ cwd, emit, log, stderr }) {
   const sessionId = randomUUID();
   const turns = createTurns();
-  const translator = createTranslator({ cwd });
+  const translator = createTranslator({ cwd, currentTurn: () => turns.current() });
   const input = inbox();
   const abortController = new AbortController();
   const prompts = new Map(); // uuid -> { resolve, reject }
@@ -86,13 +89,15 @@ export function createAgent({ cwd, emit, log, stderr }) {
   const modelRow = () => state.models.find((m) => m.value === state.model);
   const offered = (mode) => state.modes.availableModes.some((m) => m.id === mode);
   const options = () => configOptions(state);
-  const publishOptions = () => update({ sessionUpdate: "config_option_update", configOptions: options() });
+  // Work that was queued before the end publishes nothing after it.
+  const publishOptions = () => closed || gone || update({ sessionUpdate: "config_option_update", configOptions: options() });
   const publishCommands = () => update({ sessionUpdate: "available_commands_update", availableCommands: commands(commandList, terminalNames) });
 
-  function warnAuto() {
-    if (autoWarned) return;
+  /** `mode`: what auto gave way to. */
+  function warnAuto(mode) {
+    if (autoWarned || closed || gone) return;
     autoWarned = true;
-    update(AUTO_UNAVAILABLE_NOTICE);
+    update(autoNotice(mode));
   }
 
   function recordMode(mode) {
@@ -104,7 +109,10 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   // Changes run one after the other, as they were asked for: each is judged by what the one before it left.
   function inOrder(change) {
-    const result = changes.then(change);
+    const result = changes.then(() => {
+      if (closed || gone) throw new Error(gone ? EXITED : "the session is closed");
+      return change();
+    });
     changes = result.catch(() => {});
     return result;
   }
@@ -124,7 +132,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     const answer = await control(q.setPermissionMode(asked));
     const mode = answer?.mode && offered(answer.mode) ? answer.mode : asked;
     recordMode(mode);
-    if (asked !== modeId) warnAuto();
+    if (asked !== modeId) warnAuto(mode);
     return mode;
   }
 
@@ -138,10 +146,11 @@ export function createAgent({ cwd, emit, log, stderr }) {
     state.ultracode = { ...state.ultracode, available: undefined };
     if (state.modes.currentModeId === "auto" && modeForModel("auto", model) !== "auto") {
       try {
-        const answer = await control(q.setPermissionMode(modeForModel("auto", model)));
-        recordMode(answer?.mode && offered(answer.mode) ? answer.mode : "acceptEdits");
-        update({ sessionUpdate: "current_mode_update", currentModeId: state.modes.currentModeId });
-        warnAuto();
+        const asked = modeForModel("auto", model);
+        const answer = await control(q.setPermissionMode(asked));
+        recordMode(answer?.mode && offered(answer.mode) ? answer.mode : asked);
+        if (!closed && !gone) update({ sessionUpdate: "current_mode_update", currentModeId: state.modes.currentModeId });
+        warnAuto(state.modes.currentModeId);
       } catch (e) {
         log("could not leave auto mode after the model switch", e.message);
       }
@@ -206,6 +215,9 @@ export function createAgent({ cwd, emit, log, stderr }) {
           break;
         case "close-cards":
           updates(translator.closeOpen(effect.text));
+          break;
+        case "close-turn":
+          updates(translator.closeTurn(effect.uuid));
           break;
       }
     }
@@ -275,13 +287,18 @@ export function createAgent({ cwd, emit, log, stderr }) {
     const stopped = { behavior: "deny", message: "The user cancelled this prompt.", toolUseID };
     if (closed || gone) return { behavior: "deny", message: "Session not found" };
     if (signal?.aborted) throw new Error(ABORTED);
-    if (turns.dropping()) return stopped;
+    // Claude Code asks on another channel than its messages come on: after a stop, read what is there first, which may
+    // show that the call is of a prompt sent since, or of stopped work.
+    if (turns.dropping()) await new Promise(setImmediate);
+    if (over(signal)) throw new Error(ABORTED);
+    const barred = () => turns.dropping() || translator.refused(toolUseID);
+    if (barred()) return stopped;
     if (name === "AskUserQuestion") return askQuestions(toolInput, asked);
     const card = toolCard(name, toolInput, { cwd });
     const preview = name === "Write" ? await writePreview(toolInput, cwd, readRegular) : undefined;
     // The preview was read from the disk: a stop may have come meanwhile.
     if (over(signal)) throw new Error(ABORTED);
-    if (turns.dropping()) return stopped;
+    if (barred()) return stopped;
     const request = permissionRequest(name, toolInput, asked, {
       cwd,
       home: homedir(), // not only HOME, which need not be set: Claude's own settings are there
@@ -289,20 +306,20 @@ export function createAgent({ cwd, emit, log, stderr }) {
       availableModes: state.modes.availableModes,
       prePlanMode,
     });
-    updates(translator.permissionCard(toolUseID, name, toolInput, preview));
+    updates(translator.permissionCard(toolUseID, name, toolInput, preview, asked.agentID ? SUBAGENT : undefined));
     let reply, result;
     try {
       reply = await ask("p", signal, { t: "permission", toolCall: request.toolCall, options: request.options });
       if (!reply?.optionId || over(signal)) throw new Error(ABORTED);
-      const model = modelRow();
-      result = request.decide(reply.optionId, { autoSupported: !model || model.supportsAutoMode === true });
+      // A stop or the turn's end may have come while the person answered.
+      result = barred() ? stopped : request.decide(reply.optionId, { auto: modeForModel("auto", modelRow()) });
     } finally {
       if (name === "SandboxNetworkAccess") result ? endCard(toolUseID, result.behavior === "allow") : dropCard(toolUseID);
     }
     if (name === "ExitPlanMode") {
       if (result.behavior === "allow") {
         const mode = result.updatedPermissions?.find((u) => u.type === "setMode")?.mode;
-        if (reply.optionId === "exit-plan-auto" && mode !== "auto") warnAuto();
+        if (reply.optionId === "exit-plan-auto" && mode !== "auto") warnAuto(mode);
         if (mode) {
           recordMode(mode);
           update({ sessionUpdate: "current_mode_update", currentModeId: mode });
@@ -347,7 +364,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
 
   // --- what Claude Code sends --------------------------------------------------------------------------------------
 
-  async function system(msg) {
+  function system(msg) {
     if (msg.subtype === "init") {
       if (msg.capabilities?.includes("ask_user_question_unanswered_v1")) reportUnanswered = true;
       if (msg.permissionMode) reported(msg.permissionMode);
@@ -362,23 +379,30 @@ export function createAgent({ cwd, emit, log, stderr }) {
       commandList = msg.commands ?? commandList;
       if (started) publishCommands();
     } else if (msg.subtype === "model_refusal_fallback" && state && msg.direction !== "revert" && msg.scope !== "local") {
-      await externalModel(msg.fallback_model);
+      // Not waited for: a change that hangs would keep every later message unread, the result of a stop with them.
+      externalModel(msg.fallback_model).catch((e) => log("could not follow the model switch", e.message));
     }
   }
 
-  async function handle(msg) {
+  function handle(msg) {
     // Read before the message moves the turns: the frame that ends the stopped work is still its own.
     const drop = turns.dropping() && (msg.type === "stream_event" || msg.type === "assistant");
     // The late result of a turn that is over, or of work Claude Code did beside the one that runs.
     const foreign = turns.foreign(msg);
     const ends = msg.type === "result" && !foreign;
     // A stopped run's cards say so, also one that Claude Code ran on its own, and whatever its result claims.
-    if (ends && (turns.dropping() || msg.terminal_reason?.startsWith("aborted_"))) updates(translator.closeOpen(CANCELLED_CARD));
-    const unreturned = ends ? translator.unreturned() : [];
-    if (!drop) updates(translator.message(msg, { foreign }));
+    if (ends && (turns.stopping() || msg.terminal_reason?.startsWith("aborted_"))) updates(translator.closeOpen(CANCELLED_CARD));
+    // Of work Claude Code did on its own, with no turn to check its calls at.
+    const unnamed = msg.user_message_uuid === undefined && !msg.user_message_uuids;
+    const alone = ends && msg.subtype === "success" && unnamed && turns.current() === null;
+    if (drop) translator.drop(msg);
+    else updates(translator.message(msg, { foreign }));
     if (msg.type === "result" && state) reportFast(msg);
-    run(turns.frame(msg, unreturned));
-    if (msg.type === "system" && !msg.parent_tool_use_id) await system(msg);
+    run(turns.frame(msg, translator.unfinished));
+    if (alone) updates(translator.closeTurn(null));
+    // A call that was only streamed never runs once its message is over.
+    if (ends || (msg.type === "system" && msg.state === "idle" && turns.current() === null)) updates(translator.closeAbandoned());
+    if (msg.type === "system" && !msg.parent_tool_use_id) system(msg);
   }
 
   function end(error) {
@@ -400,7 +424,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     try {
       for await (const msg of q) {
         try {
-          await handle(msg);
+          handle(msg);
         } catch (e) {
           log("handler failed", e);
         }
@@ -422,6 +446,14 @@ export function createAgent({ cwd, emit, log, stderr }) {
   }
 
   // --- the start ---------------------------------------------------------------------------------------------------
+
+  /** Which of `ids` a managed `deniedModels` blocks. Claude Code enforces that; this keeps them out of the list. */
+  async function deniedIds(ids, denied) {
+    if (!ids.length || !denied.length) return new Set();
+    const asked = ids.flatMap((id) => deniedSpellings(id).map((spelling) => [id, spelling]));
+    const { denied: hits } = await control(matchDeniedModels(asked.map(([, spelling]) => spelling), denied));
+    return new Set(asked.filter((_, i) => hits[i]).map(([id]) => id));
+  }
 
   async function startSession() {
     let resolved;
@@ -461,15 +493,22 @@ export function createAgent({ cwd, emit, log, stderr }) {
     const policy = report?.sources?.find((s) => s.source === "policySettings")?.settings;
     // This process does not read the managed policy that the server sends: what Claude Code reports goes in as that.
     const withPolicy = policy === undefined ? undefined : await resolve({ serverManagedSettings: policy });
-    const start = underPolicy(spawned, settings, withPolicy, host);
+    // A policy that can't be applied can take away what is offered and narrow the mode: then every change is asked about.
+    const start = policy !== undefined && !withPolicy ? { mode: "default", builtInDefault: false, allowBypass: false, allowAuto: false }
+      : underPolicy(spawned, settings, withPolicy, host);
     const local = withPolicy ?? settings;
     settings = report?.effective && Object.keys(report.effective).length ? report.effective : local;
 
     // A managed allowlist owns the whole list; the others add up (resolveSettings has done that).
-    const managed = Object.assign({}, ...(resolved?.sources ?? []).filter((s) => s.source === "managed").map((s) => s.settings));
+    const tiers = (resolved?.sources ?? []).filter((s) => s.source === "managed").map((s) => s.settings);
+    const managed = Object.assign({}, ...tiers);
     const allowlist = managed.availableModels ?? local.availableModels;
-    const models = !Array.isArray(allowlist) ? (init.models ?? [])
-      : allowedModels(init.models ?? [], allowlist, { ...local.modelOverrides, ...managed.modelOverrides }, process.env.ANTHROPIC_CUSTOM_MODEL_OPTION);
+    let models = init.models ?? [];
+    if (Array.isArray(allowlist)) {
+      const entries = allowlistEntries(models, allowlist, { ...local.modelOverrides, ...managed.modelOverrides });
+      const denied = await deniedIds(entries.flatMap((e) => e.ids), tiers.flatMap((t) => t.deniedModels ?? []));
+      models = allowedModels(models, entries, process.env.ANTHROPIC_CUSTOM_MODEL_OPTION, denied);
+    }
     let model = currentModel(models, { settings, applied: report?.applied?.model, env: process.env });
     // A pin that stands on a row Claude does not have (an id of the allowlist) is set, so that what runs is what shows.
     if (Array.isArray(allowlist) && model !== "default" && model === currentModel(models, { settings, env: process.env }) && !(init.models ?? []).some((m) => m.value === model)) {
@@ -487,7 +526,7 @@ export function createAgent({ cwd, emit, log, stderr }) {
     if (!modes.some((m) => m.id === mode)) mode = "default";
     else if (modeForModel(mode, row) !== mode) {
       // A built-in default the model can't serve is nobody's choice: no warning and no wider mode.
-      autoWarningDue = !start.builtInDefault;
+      autoWarningDue = !start.builtInDefault && modeForModel(mode, row);
       mode = start.builtInDefault ? "default" : modeForModel(mode, row);
     }
     if (mode !== spawned.mode) {
@@ -557,8 +596,8 @@ export function createAgent({ cwd, emit, log, stderr }) {
       queueMicrotask(() => {
         updates(translator.promptSent());
         if (autoWarningDue) {
+          warnAuto(autoWarningDue);
           autoWarningDue = false;
-          warnAuto();
         }
       });
       return turn;
