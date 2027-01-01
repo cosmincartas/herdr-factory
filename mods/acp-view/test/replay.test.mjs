@@ -15,7 +15,7 @@ const recording = (await readFile(new URL("recordings/session.jsonl", import.met
 
 // Every difference that stays. Each takes it out of both, and anything else fails the test.
 const DIFFERENCES = [
-  { why: "the SDK agent's cards carry no _meta; the view reads only a subagent's parent there, and subagents are left out",
+  { why: "the SDK agent's cards carry no _meta but a subagent's parent, which is all the view reads there; the recording has no subagent",
     drop: (seen) => seen.items.forEach((item) => delete item._meta) },
   { why: "mcp, remote-control and plugin are the adapter's own commands, not Claude Code's",
     drop: (seen) => (seen.commands = seen.commands.filter((c) => !["mcp", "remote-control", "plugin"].includes(c.name))) },

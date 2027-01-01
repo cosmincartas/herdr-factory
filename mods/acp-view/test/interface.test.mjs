@@ -31,8 +31,12 @@ const RPC = ["JSON-RPC framing", /jsonrpc|JSON-RPC|-32601|\bnextId\b|"2\.0"/];
 const META = ["_meta", /_meta/];
 const PACKAGE = ["the adapter's package", /claude-agent-acp|agentclientprotocol/];
 const PROTOCOL = [METHOD, INITIALIZE, EXTENSION, RPC, META, PACKAGE];
-/** What the file must not say. The view reads the option of a question's choice in _meta: sdk-questions.mjs writes it. */
-const banned = (name) => !SDK_SIDE.test(name) ? PROTOCOL : name === "sdk-questions.mjs" ? [METHOD, RPC, PACKAGE] : [METHOD, EXTENSION, RPC, META, PACKAGE];
+/**
+ * What the file must not say. The view reads two fields in _meta, and their writers may name it: the option of a
+ * question's choice (sdk-questions.mjs) and the subagent of a call (sdk-messages.mjs).
+ */
+const banned = (name) => !SDK_SIDE.test(name) ? PROTOCOL : name === "sdk-questions.mjs" ? [METHOD, RPC, PACKAGE]
+  : name === "sdk-messages.mjs" ? [METHOD, EXTENSION, RPC, PACKAGE] : [METHOD, EXTENSION, RPC, META, PACKAGE];
 
 async function sources(dir = BRIDGE) {
   const out = [];
