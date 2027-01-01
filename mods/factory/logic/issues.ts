@@ -27,13 +27,16 @@ const drawableIssue = (x: unknown) => x !== null && (!record(x) || ([x.title, x.
   && absentOr(x.labels, Array.isArray) && absentOr(x.assignees, Array.isArray) && absentOr(x.body, isString)
   && (x.provider !== "github" || !x.status || isString(x.status))));
 
-/** Whether project-issues.json, parsed, can be drawn. */
-export function isProjectIssues(data: unknown): data is ProjectIssues {
+/** Whether project-issues.json, parsed, can be drawn. `ids`: the projects of now, whose records alone count; without it, all do. */
+export function isProjectIssues(data: unknown, ids?: string[]): data is ProjectIssues {
   if (!record(data) || !Array.isArray(data.projects) || !Array.isArray(data.units)) return false;
   const projects: unknown[] = data.projects, units: unknown[] = data.units;
-  if (!projects.every((p) => p !== null && (!record(p) || absentOr(p.units, Array.isArray)))) return false;
-  // A unit that no project names is never drawn.
-  const named = new Set(projects.flatMap((p): unknown[] => (record(p) && Array.isArray(p.units) ? p.units : [])));
+  if (!projects.every((p) => p !== null)) return false;
+  const now = new Set<unknown>(ids);
+  const records = projects.filter(record).filter((p) => !ids || now.has(p.id));
+  if (!records.every((p) => absentOr(p.units, Array.isArray))) return false;
+  // A unit that none of them names is never drawn.
+  const named = new Set(records.flatMap((p): unknown[] => (Array.isArray(p.units) ? p.units : [])));
   return units.every((u) => u !== null && (!record(u) || !named.has(u.id) || (typeof u.name === "string"
     // Nor are the issues of a provider that no project has sources of.
     && ((u.provider !== "github" && u.provider !== "jira") || (Array.isArray(u.issues) && u.issues.every(drawableIssue))))));
@@ -59,7 +62,8 @@ export const sourced = (project: Sources) => project.github.length + project.jir
 /** The project's units, without those of a source that was removed since the fetch. */
 export function unitsOf(data: ProjectIssues | null | undefined, project: Sources) {
   const byId = new Map(data?.units.map((u): [string, Unit] => [u.id, u]));
-  const names = (u: Unit) => (project[u.provider] ?? []).map((n) => n.toLowerCase());
+  // Only the source lists: another provider has none, whatever else the project has under its name.
+  const names = (u: Unit) => ((u.provider === "github" || u.provider === "jira" ? project[u.provider] : null) ?? []).map((n) => n.toLowerCase());
   return (recordOf(data, project)?.units ?? []).map((id) => byId.get(id)).filter((u): u is Unit => !!u && names(u).includes(u.name.toLowerCase()));
 }
 

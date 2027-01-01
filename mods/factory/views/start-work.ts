@@ -29,16 +29,17 @@ type StartIssue = Pick<Issue, "key" | "ref" | "title">;
 // What the dialog would throw on while drawing is refused; what an older or newer runs.mjs leaves out or adds, and the
 // dialog copes with, is taken as it is.
 const isText = (x: unknown) => typeof x === "string";
-const isRunbook = (r: unknown) => record(r) && [r.name, r.title, r.description, r.error, r.gatesError].every(shown)
-  && (!!r.error || Array.isArray(r.stages)) && absentOr(r.folder, isText)
-  && absentOr(r.gates, (gates) => Array.isArray(gates) && gates.every((g: unknown) => g !== null));
+// A runbook that can't be used shows its error, joined to a text, and neither its description nor its stages.
+const isRunbook = (r: unknown) => record(r) && [r.name, r.title, r.gatesError].every(shown)
+  && (!!r.error || (shown(r.description) && Array.isArray(r.stages))) && absentOr(r.folder, isText)
+  && (!r.gates || (Array.isArray(r.gates) && r.gates.every((g: unknown) => g !== null)));
 const isBranch = (b: unknown) => record(b) && isText(b.ref) && isText(b.name) && shown(b.kind);
 const isOptions = (x: unknown): x is ProjectOptions => record(x) && record(x.root) && shown(x.root.problem)
   && Array.isArray(x.missing) && x.missing.every(shown) && Array.isArray(x.runbooks) && x.runbooks.every(isRunbook)
-  && absentOr(x.branches, (branches) => Array.isArray(branches) && branches.every(isBranch))
-  && absentOr(x.defaultBase, (d) => record(d) && isText(d.name));
+  && (!x.branches || (Array.isArray(x.branches) && x.branches.every(isBranch)))
+  && (!x.defaultBase || (record(x.defaultBase) && isText(x.defaultBase.name)));
 /** Whether `start` answered what opens the run's space here. */
-const isStarted = (x: unknown): x is Required<Started> => record(x) && typeof x.worktree === "string" && isViewer(x.viewer);
+const isStarted = (x: unknown): x is Required<Pick<Started, "viewer">> => record(x) && isViewer(x.viewer);
 
 /** Goes there, and closes the screen: it covers the space. */
 export function goThere(view: Factory, to: NonNullable<ReturnType<typeof goTo>>) {
@@ -138,7 +139,8 @@ class StartWork {
   async open(started: unknown) {
     try {
       if (!isStarted(started)) throw new Error("runs.mjs didn't say what opens a viewer");
-      await showFar({ machine: this.machine, worktree: started.worktree }, null, started.viewer);
+      // A new space needs the viewer only: its folder is the run's worktree.
+      await showFar({ machine: this.machine, worktree: started.viewer.folder }, null, started.viewer);
     } catch (e) { notify({ title: "The run started, but its space couldn't be opened", body: `${messageOf(e)}. Go to its space is on the Dashboard.`, level: "warning" }); }
   }
 

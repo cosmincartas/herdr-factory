@@ -112,6 +112,7 @@ test("connections.mjs status: logins the page couldn't draw are the text of no a
   assert.equal(s.text("check-error"), null);
   const bad = {
     "a login that is null": [null],
+    "a login without a key": [{ ...login, key: undefined }],
     "a login without a site": [{ ...login, site: undefined }],
     "a state that is an object": [{ ...login, state: {} }],
     "an email that is an object": [{ ...login, email: {} }],
@@ -131,4 +132,27 @@ test("connections.mjs remove: a message that isn't text is the text of no answer
   await s.tap("menu-connections");
   await s.tap("logout-jira:acme");
   assert.match(s.text("login-jira:acme"), /The helper gave no answer\./);
+});
+
+test("runs.mjs start on another machine: a viewer is all it takes to open the run's space", async () => {
+  const s = await startWork(options()); // for its runbooks
+  const J = (path) => path.replace("/home/me", "/home/j"), viewer = { folder: "/trees/fix", argv: ["sh", "-c", "view"] };
+  const w = world({ files: { [FILE]: file(APP), [ISSUES]: cache }, jarvis: { files: { [J(FILE)]: file(APP), [J(ISSUES)]: cache } } });
+  w.jarvis.helper = async (args) => ({ stdout: JSON.stringify(args[1] === "options" ? options() : { id: "r2", viewer }) });
+  const ran = [], notes = [];
+  Object.assign(host, { props: () => ({ overlay: "o1" }), closeOverlay: () => {}, run: (name, args) => { ran.push([name, args]); }, notify: (n) => notes.push(n) });
+  s.view.init({}, s.cx);
+  await settle();
+  for (const id of ["project-jarvis/app", "row-jira:APP-1", "issue-start", "start-go-ahead"]) await s.tap(id);
+  assert.deepEqual([ran, notes], [[["space.new", { folder: viewer.folder, machine: "jarvis", argv: viewer.argv }]], []]);
+});
+
+test("what is never read or never throws is not refused", async () => {
+  const s = await startWork(options({ branches: "", defaultBase: false, runbooks: [runbook({ gates: "" }), runbook({ name: "broken", error: {}, description: {}, stages: undefined })] }));
+  assert.equal(s.text("start-error"), null);
+  assert.ok(byId(s.draw(), "runbook-fix"));
+  const c = await open();
+  c.answer = () => ({ ok: true, message: {}, connections: [login] });
+  await c.tap("menu-connections");
+  assert.equal(c.text("check-error"), null);
 });

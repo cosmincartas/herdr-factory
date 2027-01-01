@@ -31,10 +31,11 @@ const STATES: Record<string, string> = { works: "Connected.", rejected: "The log
 
 const parse = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
 
-const isAnswer = (x: unknown): x is Answer => record(x) && typeof x.ok === "boolean" && shown(x.message);
+// The message is drawn only when it failed.
+const isAnswer = (x: unknown): x is Answer => record(x) && typeof x.ok === "boolean" && (x.ok || shown(x.message));
 /** Whether the cards of status's connections can be drawn; a login of another provider is never drawn. */
 const isConnections = (x: unknown): x is Connection[] => Array.isArray(x) && x.every((c: unknown) => c !== null
-  && (!record(c) || (c.provider !== "github" && c.provider !== "jira") || (typeof c.site === "string" && [c.state, c.email, c.detail].every(shown))));
+  && (!record(c) || (c.provider !== "github" && c.provider !== "jira") || (typeof c.site === "string" && c.key !== undefined && [c.state, c.email, c.detail].every(shown))));
 const isRendezvous = (x: unknown): x is Rendezvous => record(x) && typeof x.port === "number" && Number.isInteger(x.port) && x.port >= 1024 && x.port <= 65535
   && typeof x.ask === "string" && typeof x.proof === "string";
 

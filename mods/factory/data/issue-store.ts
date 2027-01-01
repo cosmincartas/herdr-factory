@@ -10,7 +10,8 @@ import { PROVIDERS, isComments, isProjectIssues, isWeb, signature, stale, wantsC
 import type { Kept } from "../logic/issues.ts";
 import type { Project } from "../logic/projects.ts";
 import type { Issue, ProjectIssues, Unit } from "../../../shared/issues/contract.ts";
-import { idOn } from "../../../shared/runs/state.ts";
+import { record } from "../../../shared/runs/contract.ts";
+import { bareOf, idOn } from "../../../shared/runs/state.ts";
 import { argvOf, script } from "../../../shared/runs/store.ts";
 
 const RUN_MS = 180000;
@@ -20,7 +21,7 @@ const KEPT = 50; // issues whose comments stay in memory
 const ISSUES = "mods/issues/helper/issues.mjs", AUTH = "mods/issues/helper/auth.mjs";
 const issuesFile = (home: string) => home + "/.local/state/herdr-factory/project-issues.json";
 const projectsFile = (home: string) => home + "/.config/herdr-factory/projects.json";
-const why = (e: unknown) => String((e as Error | null | undefined)?.message ?? e).trim().slice(0, 300);
+const why = (e: unknown) => String((record(e) ? e.message : undefined) ?? e).trim().slice(0, 300);
 
 /** A file's text, or null when there is none. With cat: readTextFile stops at 1 MiB, and every project's issues pass that. */
 async function read(path: string, on: string | null) {
@@ -62,8 +63,8 @@ export class IssueStore {
     this.triedFor = "";
   }
 
-  /** Reads the file again. → whether it is another one now. */
-  async load() {
+  /** Reads the file again. → whether it is another one now. `projects`: those of now; only what is theirs is checked. */
+  async load(projects?: Project[]) {
     let text: string | null | undefined, data: ProjectIssues | null = null, error = "", mark = "";
     try {
       const path = issuesFile(await homeOf(this.machine));
@@ -74,7 +75,8 @@ export class IssueStore {
       text = await read(path, this.machine);
       if (text !== null) {
         const parsed: unknown = JSON.parse(text);
-        if (!isProjectIssues(parsed)) throw new Error("it isn't a list of issues");
+        // The file has this machine's own ids.
+        if (!isProjectIssues(parsed, projects?.map((p) => (this.machine ? bareOf(p.id) : p.id)))) throw new Error("it isn't a list of issues");
         const { machine } = this;
         if (machine) parsed.projects = parsed.projects.map((p) => ({ ...p, id: idOn(machine, p.id) }));
         data = parsed;
@@ -103,7 +105,7 @@ export class IssueStore {
       .then((home) => script(this.machine, ISSUES, ["--projects", projectsFile(home), "--out", issuesFile(home)], RUN_MS))
       .catch((e) => ({ code: -1, stdout: "", stderr: why(e) }));
     if (r.code) this.error = "Refresh failed: " + why(r.stderr || r.stdout || "exit " + r.code);
-    await this.load();
+    await this.load(projects);
     this.refreshing = false;
     redraw();
   }

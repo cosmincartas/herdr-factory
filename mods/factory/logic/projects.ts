@@ -32,12 +32,13 @@ const isList = (x: unknown): x is string[] | undefined => x === undefined || (Ar
 export function parse(text: string | null): { data: Data; error?: undefined } | { error: string; data?: undefined } {
   if (text === null) return { data: NONE };
   let data: unknown;
-  try { data = JSON.parse(text); } catch (e) { return { error: `it isn't JSON (${(e as Error).message})` }; }
+  try { data = JSON.parse(text); } catch (e) { return { error: `it isn't JSON (${e instanceof Error ? e.message : e})` }; }
   if (!isObject(data)) return { error: "it doesn't hold a list of projects" };
   if (data.version !== 1) return { error: "its version isn't 1: a newer version of the Factory may have written it" };
   if (!Array.isArray(data.projects)) return { error: "it doesn't hold a list of projects" };
   const ids = new Set<string>(), projects: Project[] = [];
-  for (const p of data.projects as unknown[]) {
+  const listed: unknown[] = data.projects;
+  for (const p of listed) {
     const lacks = { error: "a project in it lacks an id, a name or a root" };
     if (!isObject(p)) return lacks;
     const { id, name, root, github, jira } = p;
