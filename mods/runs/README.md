@@ -214,9 +214,10 @@ The roles run with the command in their own template. One without a permission m
 
 ## How it works
 
-`helper/runs.ts` keeps each run in `~/.local/state/herdr-factory/runs/<id>/`: `run.json`, `events.jsonl` (append-only; the
-state is read from it), `issue.md` or `goal.md`, `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports
-with, the `check` script and its `checks/`, and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
+`helper/lifecycle.ts` makes each run's folder, `~/.local/state/herdr-factory/runs/<id>/`, and `helper/state.ts` reads the
+run from it. The folder has `run.json`, `events.jsonl` (append-only; the state is read from it), `issue.md` or `goal.md`,
+`brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports with, the `check` script and its `checks/`,
+and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
 whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`. A terminal that
 shows the orchestrator runs `hc attach` and labels itself `factory.view=<id>` for as long as it does (`show` opens one).
 Once `hc attach` returns, it ends its own terminal if `hc get` says that the orchestrator was killed.

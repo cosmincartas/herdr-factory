@@ -1,8 +1,15 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, focused, hc, nextCommand, props, run, theme } from "herdr";
+import type { AsyncContext, Color, Context, FocusHandle, KeyEvent, Modifiers } from "gpui-kit";
 
-const ACTIONS = [
+/** What a key does: one command, or several in order. */
+type Action = { key: string; label: string } & (
+  | { command: string; args: Record<string, unknown>; steps?: undefined }
+  | { steps: [string, Record<string, unknown>][]; command?: undefined; args?: undefined }
+);
+
+const ACTIONS: Action[] = [
   { key: "c", label: "New tab", command: "tab.new", args: {} },
   { key: "v", label: "Split right", command: "pane.split", args: { direction: "right" } },
   { key: "-", label: "Split down", command: "pane.split", args: { direction: "down" } },
@@ -28,9 +35,9 @@ const ACTIONS = [
 ];
 const ACTION_BY_KEY = Object.fromEntries(ACTIONS.map((action) => [action.key, action]));
 
-function normalizeKey(event) {
+function normalizeKey(event: KeyEvent) {
   if (event.key === "escape") return "escape";
-  const modifiers = event.modifiers ?? {};
+  const modifiers: Partial<Modifiers> = event.modifiers ?? {};
   if (modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform && !modifiers.function && event.key.toLowerCase() === "b") {
     return "ctrl-b";
   }
@@ -46,8 +53,15 @@ function normalizeKey(event) {
   return event.key;
 }
 
+/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
+type Theme = Record<string, Color>;
+
 export default class HerdrTuiPrefix extends View {
-  init(_props, cx) {
+  // declare: a field is a property only once it is assigned (init, mostly)
+  declare handle: FocusHandle;
+  declare finished: boolean;
+
+  init(_props: unknown, cx: AsyncContext) {
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.finished = false;
@@ -64,7 +78,7 @@ export default class HerdrTuiPrefix extends View {
     return true;
   }
 
-  sendPrefix(cx) {
+  sendPrefix(cx: Context) {
     if (this.finished) return;
     this.finished = true;
     const terminal = focused()?.terminal;
@@ -82,7 +96,7 @@ export default class HerdrTuiPrefix extends View {
     closeOverlay(props().overlay);
   }
 
-  key(event, cx) {
+  key(event: KeyEvent, cx: Context) {
     cx.stop_propagation();
     if (this.finished) return;
 
@@ -97,7 +111,7 @@ export default class HerdrTuiPrefix extends View {
   }
 
   render() {
-    const t = theme();
+    const t = theme() as Theme;
     return v_flex().id("herdr-tui-prefix").track_focus(this.handle)
       .on_key_down((event, cx) => this.key(event, cx))
       .w_full().min_h(0).p(14).gap(7).bg(t.popover).text_color(t.foreground).text_size(12)

@@ -8,7 +8,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const CORE_PATH = fileURLToPath(new URL("../../mods/port-forward/forward.js", import.meta.url));
+const CORE_PATH = fileURLToPath(new URL("../forward.ts", import.meta.url));
 
 /** Load one required export, or say which piece of the core is missing. */
 export async function loadCore(exportName) {

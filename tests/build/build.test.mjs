@@ -110,7 +110,7 @@ test("build: a second build changes nothing; a rebuild replaces only what change
   }
   const old = Object.fromEntries(await Promise.all(["md-preview/main.js", "md-preview/mod.json", "runs/main.js", "factory/main.js"].map(async (p) => [p, (await stat(at(p))).ino])));
   await rm(join(c.repo, "mods/factory/jira.svg"));
-  await edit(c, "mods/md-preview/main.js", (s) => s + "\nglobalThis.other = 1;\n");
+  await edit(c, "mods/md-preview/main.ts", (s) => s + "\nglobalThis.other = 1;\n");
   await chmod(join(c.repo, "mods/herdr-explorer/bin/herdr-explorer"), 0o644); // a mode alone is a change
   const r = build(c);
   assert.deepEqual([r.status, r.stdout.split("\n").sort()], [0, ["", "built factory", "built herdr-explorer", "built md-preview"]]);
@@ -297,7 +297,7 @@ test("build: a folder in dist that it can't read doesn't stop a build", async (t
   } finally { await chmod(private_, 0o755); }
 });
 
-const HELPERS = ["check", "facts", "flow", "gates", "log", "repos", "runbooks", "runs"];
+const HELPERS = ["answers", "check", "claims", "facts", "flow", "gates", "lifecycle", "log", "repos", "reviews", "runbooks", "runs", "state", "terminals"];
 
 test("build: a .ts helper is written as .mjs without its types, its comments and lines kept, and importing one starts nothing", async (t) => {
   const c = await built(t), dist = join(c.repo, "dist/mods/runs/helper");
@@ -324,7 +324,7 @@ test("build: a run started from the build or from the source has scripts that wo
     await mkdir(repo);
     git(repo, "init", "-q", "-b", "trunk");
     git(repo, "commit", "-q", "--allow-empty", "-m", "one");
-    const { paths, start } = await import(pathToFileURL(join(c.repo, folder, "runs" + ext)));
+    const [{ paths }, { start }] = await Promise.all(["state", "lifecycle"].map((name) => import(pathToFileURL(join(c.repo, folder, name + ext)))));
     const run = await start({ goal: "Try", runbook: "feature", worktree: repo, space: "sp", existing: "keep", onDefault: true },
       { at: paths(state), config: join(root, "no.json"), gates: join(root, "no-gates.json"), check: async () => [], alive: async () => true, open: async () => ({ terminal: "t1", space: "sp", detached: true }) });
     const dir = join(state, "runs", run.id);

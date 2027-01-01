@@ -3,7 +3,7 @@
 import { open, readFile, realpath, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { commitFacts } from "./repos.ts";
-import type { Made } from "./runs.ts";
+import type { Made } from "./log.ts";
 
 const ROLE = /^(scout|oracle|worker|reviewer|tester)(-[a-z0-9-]+)?$/;
 

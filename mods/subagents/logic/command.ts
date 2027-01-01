@@ -1,8 +1,14 @@
 // A template's command line: the harness (program) it starts, its model and its
 // effort, read and rewritten in place so every other flag stays as written.
 
+type Harness = { label: string; base: string; model: (v: string) => string; effort: (v: string) => string; efforts: string[] };
+type Kind = "model" | "effort";
+type Word = { text: string; raw: string };
+type Place = { kind: Kind; value: string; at: number; count: number; write: (next: string) => string };
+export type ParsedCommand = { program: string; model: string | null; effort: string | null };
+
 // What each harness starts with and how it spells its settings.
-export const HARNESSES = {
+export const HARNESSES: Record<string, Harness> = {
   claude: {
     label: "Claude Code", base: "claude",
     model: (v) => "--model " + quote(v), effort: (v) => "--effort " + quote(v),
@@ -21,14 +27,14 @@ export const HARNESSES = {
   },
 };
 
-const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replace(/'/g, () => "'\\''") + "'");
-const setting = (key, v) => (/^[\w@%+=:,./-]+$/.test(v) ? key + '="' + v + '"' : quote(key + "=" + JSON.stringify(v)));
+const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replace(/'/g, () => "'\\''") + "'");
+const setting = (key: string, v: string) => (/^[\w@%+=:,./-]+$/.test(v) ? key + '="' + v + '"' : quote(key + "=" + JSON.stringify(v)));
 
 // Splits like a shell does for plain words and quotes; no expansion.
 // Each word keeps its source text (raw).
-function tokens(line) {
-  const out = [];
-  let word = null, open = null, start = 0;
+function tokens(line: string) {
+  const out: Word[] = [];
+  let word: string | null = null, open: string | null = null, start = 0;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     if (open) {
@@ -51,18 +57,18 @@ function tokens(line) {
   return out;
 }
 
-export const words = (line) => tokens(line).map((t) => t.text);
+export const words = (line: string) => tokens(line).map((t) => t.text);
 
-const FLAGS = { "--model": "model", "-m": "model", "--effort": "effort", "--thinking": "effort" };
-const SETTINGS = { model: "model", model_reasoning_effort: "effort" }; // Codex: -c key=value
+const FLAGS: Record<string, Kind> = { "--model": "model", "-m": "model", "--effort": "effort", "--thinking": "effort" };
+const SETTINGS: Record<string, Kind> = { model: "model", model_reasoning_effort: "effort" }; // Codex: -c key=value
 
 // The program, and each place the line sets the model or effort:
 // { kind, value, at, count (words), write(value) }.
-function scan(line) {
+function scan(line: string | null | undefined) {
   const list = tokens(line ?? "");
   let first = 0;
   while (list[first] && (list[first].text === "env" || /^[A-Za-z_]\w*=/.test(list[first].text))) first++;
-  const places = [];
+  const places: Place[] = [];
   for (let i = first + 1; i < list.length; i++) {
     const { text } = list[i];
     const eq = text.startsWith("--") ? text.indexOf("=") : -1;
@@ -79,34 +85,34 @@ function scan(line) {
     } else places.push({ ...place, kind: FLAGS[flag], value, write: (next) => lead + quote(next) });
     i += place.count - 1;
   }
-  return { list, places, program: (list[first]?.text ?? "").split("/").pop() };
+  return { list, places, program: (list[first]?.text ?? "").split("/").pop()! };
 }
 
-export function parseCommand(line) {
+export function parseCommand(line: string | null | undefined): ParsedCommand {
   const { places, program } = scan(line);
-  const last = (kind) => places.filter((p) => p.kind === kind).pop()?.value || null;
+  const last = (kind: Kind) => places.filter((p) => p.kind === kind).pop()?.value || null;
   return { program, model: last("model"), effort: last("effort") };
 }
 
 // The line with this harness, model and effort (null: the harness's default).
 // Another harness starts from its own plain command: flags don't carry over.
-export function editCommand(line, { harness, model, effort }) {
+export function editCommand(line: string, { harness, model, effort }: { harness: string; model?: string | null; effort?: string | null }) {
   const same = parseCommand(line).program === harness;
   const from = same ? line : HARNESSES[harness].base;
   const now = parseCommand(from);
   const { list, places } = scan(from);
   const want = { model: model || null, effort: effort || null };
-  const raw = list.map((t) => t.raw);
+  const raw: (string | null)[] = list.map((t) => t.raw);
   let changed = false;
-  for (const kind of ["model", "effort"]) {
+  for (const kind of ["model", "effort"] as const) {
     if (want[kind] === now[kind]) continue;
     changed = true;
     const mine = places.filter((p) => p.kind === kind);
     for (const p of mine) {
       raw.fill(null, p.at, p.at + p.count);
-      if (want[kind]) raw[p.at] = p.write(want[kind]);
+      if (want[kind]) raw[p.at] = p.write(want[kind]!);
     }
-    if (!mine.length) raw.push(HARNESSES[harness][kind](want[kind]));
+    if (!mine.length) raw.push(HARNESSES[harness][kind](want[kind]!));
   }
   return changed ? raw.filter((r) => r !== null).join(" ") : from;
 }

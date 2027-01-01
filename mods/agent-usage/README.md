@@ -13,7 +13,7 @@ Command for `keys.json` or `herdr-app do`: `agent-usage.refresh`.
 
 ## How it works
 
-`helper/usage.mjs` (Node 18+, no dependencies) asks each provider with the login its CLI already has, and
+`helper/usage.ts`, built to `helper/usage.mjs` (Node 18+, no dependencies), asks each provider with the login its CLI already has, and
 writes `~/.local/state/herdr-usage/usage.json`; the view watches that folder. Tokens go only to their own
 provider and are never written out.
 
@@ -26,7 +26,7 @@ provider and are never written out.
 If the Codex call fails, it shows the `rate_limits` from the newest Codex session file instead, marked as such.
 
 ```sh
-node helper/usage.mjs [--print] [--out <file>] [--only claude,codex,copilot]
+node ~/.config/herdr-app/mods/agent-usage/helper/usage.mjs [--print] [--out <file>] [--only claude,codex,copilot]
 node --test test        # the response parsers
 ```
 

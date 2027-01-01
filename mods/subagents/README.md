@@ -13,7 +13,7 @@ for the full command.
 - With the same harness, only the model and effort change; other flags stay as written.
 - Another harness starts from its plain command (`codex --no-daemon` for Codex), so the old one's flags go.
 - The model field takes any name. The suggestions are Codex's cached list, `pi --list-models`, and a fixed list in
-  `models.js` for Claude Code, which has no command that lists them.
+  `data/models.ts` for Claude Code, which has no command that lists them.
 
 Subagents are Markdown files in `~/.config/herdr-core/templates/`; the list follows that folder while open. A file
 that changed on disk since the form opened isn't overwritten. Agents already running keep the command they started with.
