@@ -30,12 +30,13 @@
 import { View, div, image } from "gpui-kit";
 import type { AsyncContext, ClickEvent, Color, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
 import type { ScrollHandle as Scroll, TextareaState as Textbox } from "gpui-base";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { theme, props, focused, home, checking, exec, appHome, nextCommand, settings, spaces, agents, panes, notify, playSound, closeOverlay, run, shared, setShared, writeTextFile } from "herdr";
 import { Link } from "./link.ts";
 import { Copied, SPIN, PROSE_SIZES, newId, md, monoFont, prose, mono, diffText, wash, tinted, chip, meter, button, band, fmtK, shortPath } from "./views/ui.ts";
 import { CodeBlocks } from "./views/code-blocks.ts";
 import { Sessions } from "./views/sessions.ts";
+import { Controls } from "./views/controls.ts";
 import { bareOf, idOn, machineOf } from "../../shared/runs/machine.ts";
 import { Store } from "./data/store.ts";
 import { Transcript } from "./logic/transcript.ts";
@@ -84,7 +85,7 @@ export default class AcpView extends View {
   declare size: { width: number; height: number } | null;
   declare busy: boolean;
   declare sessions: Sessions;
-  declare menu: string | null;
+  declare controls: Controls;
   declare scroll: Scroll;
   declare focus: FocusHandle;
   declare slashIndex: number;
@@ -117,7 +118,6 @@ export default class AcpView extends View {
     this.working = 0;
     this.size = null;
     this.busy = false;
-    this.menu = null;
     this.scroll = ScrollHandle.new();
     this.focus = cx.focus_handle();
     // The `/` panel: the highlighted command, and the text Esc closed it on.
@@ -136,6 +136,7 @@ export default class AcpView extends View {
     st.set("cwd", this.cwd);
     this.copied = new Copied();
     this.codes = new CodeBlocks({ copied: this.copied, replaced: () => this.sessions.shown });
+    this.controls = new Controls({ transcript: this.transcript, cycleMode: () => this.cycleMode(), setConfig: (id, value) => this.setConfig(id, value) });
     this.sessions = new Sessions({ transcript: this.transcript, store: this.store, machine: () => this.machine(), connected: () => Boolean(this.link),
       list: () => this.link.script("sessions.mjs", [this.cwd ?? "", "40"]), open: (id, cx) => this.switchTo(id, cx) });
 
@@ -688,41 +689,6 @@ export default class AcpView extends View {
       .child(chip("new", "+ New", t, (_e, cx) => this.switchTo(null, cx), "Start a new session in this folder"));
   }
 
-  // Under the message box: mode (colored by how much it lets Claude do), model, effort.
-  controls(t: Theme) {
-    const tr = this.transcript;
-    const mode = (tr.session?.modes?.availableModes ?? []).find((m) => m.id === tr.mode);
-    const menus = ["model", "thought_level"].map((cat) => this.configMenu(tr.option(cat), t)).filter(Boolean);
-    if (!mode && !menus.length) return null;
-    const color = mode && { acceptEdits: t.done, plan: t.accent, auto: t.working, bypassPermissions: t.blocked }[mode.id];
-    return h_flex().id("controls").gap(6).flex_wrap().items_center()
-      .when(Boolean(mode), (el) => el.child(chip("mode", mode.name, t, () => this.cycleMode(), [mode.description, "Click for the next mode"].filter(Boolean).join(" · "), color as Color)))
-      .children(menus);
-  }
-
-  // A chip that opens a list of a config option's choices, upwards.
-  configMenu(o: ReturnType<Transcript["option"]>, t: Theme) {
-    if (!o || !o.choices.length) return null;
-    const label = o.current?.name ?? o.currentValue;
-    const open = this.menu === o.id;
-    return Popover.new(`cfg-${o.id}`).anchor("bottom_left").open(open)
-      .on_open_change((v, cx) => { this.menu = v ? o.id : (this.menu === o.id ? null : this.menu); cx.notify(); })
-      .trigger(chipFace(`cfg-${o.id}`, `${o.name}: ${label} ▾`, t, open))
-      .content(v_flex().id(`cfg-${o.id}-list`).mb(4).p(4).min_w(220).max_h(420).overflow_y_scrollbar()
-        .rounded(8).bg(t.popover ?? t.raised).border_1().border_color(t.border).shadow_md().text_size(12.5)
-        .children(o.choices.map((c) => {
-          const on = c.value === o.currentValue;
-          return v_flex().id(`cfg-${o.id}-${c.value}`).px(10).py(5).rounded(5).cursor_pointer()
-            .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { this.menu = null; if (!on) this.setConfig(o.id, c.value); cx.notify(); })
-            .child(h_flex().gap(8).items_center()
-              .child(div().w(12).text_color(t.accent).child(on ? "✓" : ""))
-              .child(div().text_color(on ? t.accent : t.foreground).child(c.name ?? c.value as string)))
-            .when(Boolean(c.description), (el) => el.child(div().pl(20).text_size(12).text_color(t.muted).child(c.description)));
-        })));
-  }
-
-
   empty(t: Theme) {
     return v_flex().pt(40).gap(6).items_center().text_color(t.dim)
       .child(div().text_size(28).text_color(t.accent).child("✻"))
@@ -1111,7 +1077,7 @@ export default class AcpView extends View {
     const pendingQ = this.ask ? this.transcript.pendingQuestion : null;
     const slash = this.slashList();
     const suggestion = this.suggested();
-    const controls = this.controls(t);
+    const controls = this.controls.draw(t);
     return v_flex().px(14).pt(8).pb(12).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.attachments.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap().children(this.attachments.map((p, j) =>
         h_flex().id(`att-${j}`).gap(6).px(8).py(2).rounded(6).bg(t.raised).text_size(12).items_center()
@@ -1228,13 +1194,6 @@ function contextMeter(used: number, size: number, t: Theme) {
     .tooltip(`Context: ${fmtK(used)} of ${fmtK(size)} tokens used`)
     .child(meter(48, part, color, t))
     .child(div().child(`${Math.round(part * 100)}%`));
-}
-
-// A chip's look without a click handler, for a Popover trigger (it owns the press).
-function chipFace(id: string, text: string, t: Theme, active: boolean) {
-  return h_flex().id(`chip-${id}`).h(22).px(8).items_center().rounded(5).border_1().border_color(t.border).bg(active ? t.hover : t.raised)
-    .text_size(12).text_color(active ? t.foreground : t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
-    .child(text);
 }
 
 function mermaidColors(t: Theme) {
