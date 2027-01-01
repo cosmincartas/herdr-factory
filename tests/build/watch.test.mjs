@@ -2,12 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { cp, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { checkout } from "../checkout.mjs";
 
+// How long a step may take before it counts as stuck: a busy CI machine needs seconds for a build, and a save in shared/ makes one per mod.
+const STUCK = 60e3;
 const missing = spawnSync("sh", ["-c", "command -v inotifywait && command -v flock"]).status !== 0;
 
 test("watch: a save builds that mod and touches its link and no other; a save in shared/ touches the users of that file, direct or through another shared file; a layout is touched; an error leaves the build", { skip: missing && "needs inotifywait and flock" }, async (t) => {
@@ -28,7 +30,7 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   const lines = (list, pattern) => list.filter((l) => pattern.test(l)).length;
   const said = () => out.concat(err).join("\n") + "\nwatch.sh exit: " + watcher.exitCode;
   const until = async (check, what) => {
-    for (const end = Date.now() + 10e3; !check(); await sleep(20)) {
+    for (const end = Date.now() + STUCK; !check(); await sleep(20)) {
       assert.equal(watcher.exitCode, null, "watch.sh ended: " + what + "\n" + said());
       assert.ok(Date.now() < end, "timed out: " + what + "\n" + said());
     }
@@ -38,7 +40,7 @@ test("watch: a save builds that mod and touches its link and no other; a save in
 
   // Saving the layout is the proof that the watching has begun.
   const text = await readFile(layout, "utf8");
-  for (const end = Date.now() + 10e3; !reloaded("layouts/herdr-factory.json"); await sleep(100)) {
+  for (const end = Date.now() + STUCK; !reloaded("layouts/herdr-factory.json"); await sleep(100)) {
     assert.equal(watcher.exitCode, null, "watch.sh ended before it watched\n" + said());
     assert.ok(Date.now() < end, "timed out: the watching to begin\n" + said());
     await writeFile(layout, text);
@@ -46,8 +48,8 @@ test("watch: a save builds that mod and touches its link and no other; a save in
   await sleep(300);
   const before = await touched("layouts/herdr-factory.json"), seen = reloaded("layouts/herdr-factory.json");
   await writeFile(layout, text);
-  await until(() => reloaded("layouts/herdr-factory.json") > seen, "layout reload");
-  assert.ok(await touched("layouts/herdr-factory.json") > before, "the layout's link is touched");
+  // Both in one wait: the line of a save from the loop above can still arrive now, before this save touches the link.
+  await until(() => reloaded("layouts/herdr-factory.json") > seen && lstatSync(join(home, "layouts/herdr-factory.json"), { bigint: true }).mtimeNs > before, "the layout's link is touched and said to be");
 
   const main = at("mods/md-preview/main.ts"), built = at("dist/mods/md-preview/main.js"), good = await readFile(main, "utf8");
   const [preview, issues] = [await touched("mods/md-preview"), await touched("mods/issues")];
