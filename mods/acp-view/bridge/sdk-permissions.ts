@@ -2,30 +2,81 @@
 // for an allow option that this very request offered; anything else is a deny or throws.
 // Rules ported from the ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
-const MODES = ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"];
-const DESTINATIONS = ["session", "cliArg", "userSettings", "projectSettings", "localSettings"];
-const EXIT_PLAN_MODES = { "exit-plan-auto": "auto", "exit-plan-bypass": "bypassPermissions", "exit-plan-accept-edits": "acceptEdits", "exit-plan-default": "default" };
-const RANK = { allow_once: 0, allow_always: 1, reject_once: 3 };
+import type { PermissionOption } from "../../../shared/acp/contract.ts";
+import type { AgentToolCall, AgentToolContent } from "./agent.ts";
+import type { Mode } from "./sdk-options.ts";
+import type { ToolInput } from "./sdk-tools.ts";
+
+type Rule = { toolName: string; ruleContent?: string };
+type Destination = "userSettings" | "projectSettings" | "localSettings" | "session" | "cliArg";
+type RulesUpdate = { type: "addRules" | "replaceRules" | "removeRules"; rules: Rule[]; behavior: "allow" | "deny" | "ask"; destination: Destination };
+/** A change of the permissions, as Claude Code suggests it and takes it back. */
+type Update =
+  | RulesUpdate
+  | { type: "setMode"; mode: Mode; destination: Destination }
+  | { type: "addDirectories" | "removeDirectories"; directories: string[]; destination: Destination };
+
+/** What `canUseTool` got besides the tool and its input. */
+type Asked = {
+  toolUseID: string;
+  suggestions?: unknown;
+  matchedAskRule?: unknown;
+  suppressAlwaysAllowRule?: boolean;
+  displayName?: string;
+  defaultToNo?: boolean;
+  blockedPath?: string;
+};
+
+type AskedCard = { title: string; kind: string; content?: AgentToolContent[]; locations?: { path: string }[] };
+
+/** `card.content` is the preview when there is one. `availableModes`: the session's; a bare id does too. */
+type AskContext = { cwd: string; home?: string; card: AskedCard; availableModes?: { id: string }[]; prePlanMode?: string };
+
+type Offer = {
+  updates: Update[] | undefined;
+  persistent: boolean;
+  displayName: string | undefined;
+  cwd: string;
+  home: string | undefined;
+  availableModes: { id: string }[] | undefined;
+  prePlanMode: string | undefined;
+};
+
+/** What `canUseTool` returns. */
+type Decision =
+  | {
+    behavior: "allow";
+    updatedInput: ToolInput;
+    updatedPermissions?: Update[];
+    toolUseID: string;
+    decisionClassification: "user_permanent" | "user_temporary";
+  }
+  | { behavior: "deny"; message: string; interrupt?: boolean; toolUseID: string; decisionClassification: "user_reject" };
+
+const MODES: unknown[] = ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"];
+const DESTINATIONS: unknown[] = ["session", "cliArg", "userSettings", "projectSettings", "localSettings"];
+const EXIT_PLAN_MODES: Record<string, Mode> = { "exit-plan-auto": "auto", "exit-plan-bypass": "bypassPermissions", "exit-plan-accept-edits": "acceptEdits", "exit-plan-default": "default" };
+const RANK: Record<string, number> = { allow_once: 0, allow_always: 1, reject_once: 3 };
 const MAX_PREVIEW_BYTES = 1024 * 1024;
 
-const option = (optionId, name, kind) => ({ optionId, name, kind });
+const option = (optionId: string, name: string, kind: string): PermissionOption => ({ optionId, name, kind });
 const once = (name = "Yes") => option("allow-once", name, "allow_once");
-const always = (name) => option("allow-with-updates", name, "allow_always");
+const always = (name: string) => option("allow-with-updates", name, "allow_always");
 const reject = (name = "No") => option("reject", name, "reject_once");
-const plain = (value) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+const plain = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 // --- the suggested rules -------------------------------------------------------------------------------------------
 
-const isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-const safe = (v, max) => typeof v === "string" && v.length <= max && v.trim() !== "" && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v.trim());
-const isRule = (r) => isRecord(r) && safe(r.toolName, 512) && (r.ruleContent === undefined || safe(r.ruleContent, 10_000));
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const safe = (v: unknown, max: number) => typeof v === "string" && v.length <= max && v.trim() !== "" && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v.trim());
+const isRule = (r: unknown): r is Rule => isRecord(r) && safe(r.toolName, 512) && (r.ruleContent === undefined || safe(r.ruleContent, 10_000));
 
-function isUpdate(u) {
+function isUpdate(u: unknown): u is Update {
   if (!isRecord(u) || !DESTINATIONS.includes(u.destination)) return false;
   switch (u.type) {
     case "addRules": case "replaceRules": case "removeRules":
       return Array.isArray(u.rules) && u.rules.length <= 100 && (u.type === "replaceRules" || u.rules.length > 0)
-        && u.rules.every(isRule) && ["allow", "deny", "ask"].includes(u.behavior);
+        && u.rules.every(isRule) && ["allow", "deny", "ask"].includes(u.behavior as string);
     case "setMode": return MODES.includes(u.mode);
     case "addDirectories": case "removeDirectories":
       return Array.isArray(u.directories) && u.directories.length > 0 && u.directories.length <= 100 && u.directories.every((d) => safe(d, 4096));
@@ -34,7 +85,7 @@ function isUpdate(u) {
 }
 
 // A copy of Claude's suggestions, so what the person approved is what goes back; undefined when any part is not valid.
-function changeSet(suggestions) {
+function changeSet(suggestions: unknown): Update[] | undefined {
   try {
     if (!Array.isArray(suggestions) || suggestions.length === 0 || suggestions.length > 100 || !suggestions.every(isUpdate)) return undefined;
     return structuredClone(suggestions);
@@ -43,13 +94,13 @@ function changeSet(suggestions) {
   }
 }
 
-const localRule = (toolName, ruleContent) => [{ type: "addRules", rules: [{ toolName, ...(ruleContent === undefined ? {} : { ruleContent }) }], behavior: "allow", destination: "localSettings" }];
+const localRule = (toolName: string, ruleContent?: string): Update[] => [{ type: "addRules", rules: [{ toolName, ...(ruleContent === undefined ? {} : { ruleContent }) }], behavior: "allow", destination: "localSettings" }];
 
 // --- paths (POSIX; the pure files import nothing of Node) ----------------------------------------------------------
 
-function normalize(p) {
+function normalize(p: string) {
   const absolute = p.startsWith("/");
-  const out = [];
+  const out: string[] = [];
   for (const part of p.split("/")) {
     if (part === "" || part === ".") continue;
     if (part === ".." && out.length && out.at(-1) !== "..") out.pop();
@@ -59,24 +110,24 @@ function normalize(p) {
   if (!joined) return ".";
   return p.endsWith("/") && out.length ? joined + "/" : joined;
 }
-const resolve = (cwd, p) => normalize(p.startsWith("/") ? p : cwd + "/" + p).replace(/(.)\/$/, "$1");
-const isInside = (dir, path) => path === dir || path.startsWith(dir.endsWith("/") ? dir : dir + "/");
-const basename = (p) => p.replace(/\/+$/, "").split("/").at(-1);
-const dirname = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
+const resolve = (cwd: string, p: string) => normalize(p.startsWith("/") ? p : cwd + "/" + p).replace(/(.)\/$/, "$1");
+const isInside = (dir: string, path: string) => path === dir || path.startsWith(dir.endsWith("/") ? dir : dir + "/");
+const basename = (p: string) => p.replace(/\/+$/, "").split("/").at(-1);
+const dirname = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
 
 // --- labels of Bash and PowerShell ---------------------------------------------------------------------------------
 
-function displayList(values) {
+function displayList(values: string[]) {
   if (values.join(", ").length > 50) return "similar";
   if (values.length < 3) return values.join(" and ");
   return `${values.slice(0, -1).join(", ")}, and ${values.at(-1)}`;
 }
 
 // The shortest endings that tell the paths apart.
-function displayPaths(paths) {
+function displayPaths(paths: string[]) {
   const all = [...new Set(paths.map(normalize))];
   const parts = all.map((p) => p.split("/").filter(Boolean));
-  const suffix = (i, depth) => parts[i].slice(-depth).join("/") || all[i];
+  const suffix = (i: number, depth: number) => parts[i].slice(-depth).join("/") || all[i];
   const names = all.map((path, i) => {
     let name = basename(path) || path;
     for (let depth = 1; depth <= parts[i].length; depth++) {
@@ -89,13 +140,13 @@ function displayPaths(paths) {
   return names.length <= 2 ? displayList(names) : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
 }
 
-function shellLabel(toolName, updates) {
+function shellLabel(toolName: string, updates: Update[]) {
   const representable = updates.every((u) => u.type === "addDirectories" ? u.destination === "session"
     : u.type === "addRules" && u.behavior === "allow" && u.rules.every((r) => (r.toolName === toolName || r.toolName === "Read") && plain(r.ruleContent)));
   if (!representable) return undefined;
   const rules = updates.flatMap((u) => (u.type === "addRules" ? u.rules : []));
-  const reads = rules.filter((r) => r.toolName === "Read").map((r) => r.ruleContent.replace(/\/\*\*$/, "")).filter(Boolean);
-  const commands = [...new Set(rules.filter((r) => r.toolName === toolName).map((r) => r.ruleContent.replace(/:\*$/, "")))];
+  const reads = rules.filter((r) => r.toolName === "Read").map((r) => r.ruleContent!.replace(/\/\*\*$/, "")).filter(Boolean);
+  const commands = [...new Set(rules.filter((r) => r.toolName === toolName).map((r) => r.ruleContent!.replace(/:\*$/, "")))];
   const directories = updates.flatMap((u) => (u.type === "addDirectories" ? u.directories : []));
   const paths = [...directories, ...reads];
   if (commands.length === 0) {
@@ -112,9 +163,9 @@ function shellLabel(toolName, updates) {
 // --- labels of the file tools --------------------------------------------------------------------------------------
 
 // The "during this session" label, only when the suggestions are for this session and cover the file.
-function fileLabel(updates, filePath, operation, cwd, home) {
+function fileLabel(updates: Update[], filePath: string | undefined, operation: "read" | "write", cwd: string, home: string | undefined) {
   const tool = operation === "read" ? "Read" : "Edit";
-  const allows = (u) => u.type === "addRules" && u.behavior === "allow";
+  const allows = (u: Update): u is RulesUpdate => u.type === "addRules" && u.behavior === "allow";
   const forSession = updates.every((u) => u.destination === "session" && (
     u.type === "setMode" ? operation === "write" && u.mode === "acceptEdits"
       : u.type === "addDirectories" ? operation === "write"
@@ -140,19 +191,19 @@ function fileLabel(updates, filePath, operation, cwd, home) {
     : `Yes, allow all edits in ${directory}/ during this session`;
 }
 
-const FILE_TOOLS = {
+const FILE_TOOLS: Record<string, [operation: "read" | "write", key: "file_path" | "path" | "notebook_path", orCwd?: boolean]> = {
   Read: ["read", "file_path"], Glob: ["read", "path", true], Grep: ["read", "path", true],
   Edit: ["write", "file_path"], Write: ["write", "file_path"], NotebookEdit: ["write", "notebook_path"],
 };
 
 // --- the options ---------------------------------------------------------------------------------------------------
 
-const isMcpAllow = (updates, name) => !!updates && updates.every((u) => u.type === "addRules" && u.behavior === "allow"
+const isMcpAllow = (updates: Update[] | undefined, name: string) => !!updates && updates.every((u) => u.type === "addRules" && u.behavior === "allow"
   && u.rules.length > 0 && u.rules.every((r) => r.toolName === name && r.ruleContent === undefined));
 
 // `updates` are the suggestions that may be made permanent; `persistent` says whether a rule of our own may be.
-function optionsFor(name, input, { updates, persistent, displayName, cwd, home, availableModes, prePlanMode }) {
-  const withUpdate = (label) => [once(), ...(updates && label ? [always(label)] : []), reject()];
+function optionsFor(name: string, input: ToolInput, { updates, persistent, displayName, cwd, home, availableModes, prePlanMode }: Offer): PermissionOption[] {
+  const withUpdate = (label: string | undefined) => [once(), ...(updates && label ? [always(label)] : []), reject()];
   const label = plain(displayName) ?? name;
   if (name.startsWith("mcp__computer-use__")) {
     return withUpdate(persistent && isMcpAllow(updates, name) ? `Yes, and don't ask again for ${label}` : undefined);
@@ -165,7 +216,7 @@ function optionsFor(name, input, { updates, persistent, displayName, cwd, home, 
     case "Bash": case "PowerShell": return withUpdate(updates && shellLabel(name, updates));
     case "WebFetch": {
       let host;
-      try { host = new URL(plain(input.url)).hostname; } catch {}
+      try { host = new URL(plain(input.url)!).hostname; } catch {}
       return host && persistent ? [once(), always(`Yes, and don't ask again for ${host}`), reject()] : [once(), reject()];
     }
     case "Skill": {
@@ -206,7 +257,7 @@ function optionsFor(name, input, { updates, persistent, displayName, cwd, home, 
 }
 
 // The rules an offered "allow … always" option writes.
-function updatesFor(name, input, optionId, updates) {
+function updatesFor(name: string, input: ToolInput, optionId: string, updates: Update[] | undefined): Update[] {
   if (name === "Skill" && optionId.startsWith("allow-skill-")) {
     const skill = plain(input.skill);
     if (!skill || skill.length > 1_000) throw new Error("Invalid Skill permission input");
@@ -216,7 +267,7 @@ function updatesFor(name, input, optionId, updates) {
     return localRule("Skill", `${skill.slice(0, space)}:*`);
   }
   if (name === "WebFetch") {
-    const host = new URL(input.url).hostname;
+    const host = new URL(input.url!).hostname;
     if (!host) throw new Error("Invalid WebFetch permission input");
     return localRule("WebFetch", `domain:${host}`);
   }
@@ -229,20 +280,20 @@ function updatesFor(name, input, optionId, updates) {
 
 // --- the request ---------------------------------------------------------------------------------------------------
 
-const text = (value, max) => {
+const text = (value: unknown, max: number) => {
   if (typeof value !== "string") return undefined;
   const s = value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").replace(/\s+/g, " ").trim();
   return s && s.length <= max ? s : undefined;
 };
 
 // The card as the request shows it again.
-function requestCall(name, input, asked, card) {
+function requestCall(name: string, input: ToolInput, asked: Asked, card: AskedCard): AgentToolCall {
   const host = name === "SandboxNetworkAccess" ? text(input.host, 160) : undefined;
   const computer = name.startsWith("mcp__computer-use__");
   const subject = host ?? (computer ? text(asked.displayName, 160) : undefined);
   const blocked = text(asked.blockedPath, 4096);
   const extra = blocked && !card.locations?.some((l) => l.path === blocked) ? [{ path: blocked }] : [];
-  let content = card.content ?? [];
+  let content: AgentToolContent[] = card.content ?? [];
   if (!content.length && (host || computer)) {
     content = [{ type: "content", content: { type: "text", text: `\`\`\`json\n${JSON.stringify(input, null, 2)}\n\`\`\`` } }];
   }
@@ -259,16 +310,10 @@ function requestCall(name, input, asked, card) {
 }
 
 /**
- * A request of `canUseTool` (not AskUserQuestion, which is a form).
- * @param {string} name  The tool.
- * @param {Record<string, unknown>} input
- * @param {{ toolUseID: string, suggestions?: unknown, matchedAskRule?: unknown, suppressAlwaysAllowRule?: boolean,
- *   displayName?: string, defaultToNo?: boolean, blockedPath?: string }} asked  What `canUseTool` got besides.
- * @param {{ cwd: string, home?: string, card: { title: string, kind: string, content?: unknown[], locations?: { path: string }[] },
- *   availableModes?: (string | { id: string })[], prePlanMode?: string }} ctx  `card.content` is the preview when there is one.
- *   `decide`'s `auto`: what a plan approved with auto mode gets, when the model has none.
+ * A request of `canUseTool` (not AskUserQuestion, which is a form). `name`: the tool.
+ * `decide`'s `auto`: what a plan approved with auto mode gets, when the model has none.
  */
-export function permissionRequest(name, input, asked, ctx) {
+export function permissionRequest(name: string, input: ToolInput, asked: Asked, ctx: AskContext) {
   if (name === "AskUserQuestion") throw new Error("AskUserQuestion is a question, not a permission");
   // The person's own ask rule, or a rule that would grant more than this one request: no "always".
   const persistent = asked.matchedAskRule === undefined && asked.suppressAlwaysAllowRule !== true;
@@ -278,7 +323,7 @@ export function permissionRequest(name, input, asked, ctx) {
     availableModes: ctx.availableModes, prePlanMode: ctx.prePlanMode,
   });
   // Claude's hint to open on "No": the view has only the order.
-  const rank = (o) => (asked.defaultToNo === true && o.kind === "reject_once" ? -1 : RANK[o.kind]);
+  const rank = (o: PermissionOption) => (asked.defaultToNo === true && o.kind === "reject_once" ? -1 : RANK[o.kind!]);
   options.sort((a, b) => rank(a) - rank(b));
   // Our own list: what the caller does with `options` cannot widen what `decide` takes.
   const offered = new Set(options.map((o) => o.optionId));
@@ -287,16 +332,16 @@ export function permissionRequest(name, input, asked, ctx) {
   // `autoSupported`: of the model in use when the person answers, which need not be the one at the request.
   // `auto`: the mode that stands for auto with the model in use when the person answers, which need not be the one at
   // the request.
-  function decide(optionId, { auto = "auto" } = {}) {
+  function decide(optionId: string, { auto = "auto" }: { auto?: Mode } = {}): Decision {
     if (!offered.has(optionId)) throw new Error(`Permission option was not offered: ${optionId}`);
-    const allow = (updatedPermissions, permanent) => ({
+    const allow = (updatedPermissions: Update[] | undefined, permanent: boolean): Decision => ({
       behavior: "allow",
       updatedInput: input,
       ...(updatedPermissions ? { updatedPermissions } : {}),
       toolUseID,
       decisionClassification: permanent ? "user_permanent" : "user_temporary",
     });
-    const deny = (message, interrupt) => ({ behavior: "deny", message, ...(interrupt ? { interrupt: true } : {}), toolUseID, decisionClassification: "user_reject" });
+    const deny = (message: string, interrupt?: boolean): Decision => ({ behavior: "deny", message, ...(interrupt ? { interrupt: true } : {}), toolUseID, decisionClassification: "user_reject" });
     if (optionId === "reject") {
       // "Keep planning" stops the turn; any other "No" lets Claude go on.
       return name === "ExitPlanMode" ? deny("User chose to keep planning", true) : deny("User refused permission to run tool");
@@ -317,14 +362,14 @@ export function permissionRequest(name, input, asked, ctx) {
 /**
  * The diff a Write's approval shows: its only look at what gets overwritten. Undefined when there is none to show (no
  * path, or a file that is too large, binary or unreadable).
- * @param {(path: string) => Promise<Uint8Array | string>} readFile  Rejects with code ENOENT for a missing file. It must
- *   also reject what is not a regular file: a FIFO would block.
+ * `readFile`: rejects with code ENOENT for a missing file. It must also reject what is not a regular file: a FIFO would
+ * block.
  */
-export async function writePreview(input, cwd, readFile) {
+export async function writePreview(input: ToolInput | undefined, cwd: string, readFile: (path: string) => Promise<Uint8Array | string>): Promise<AgentToolContent[] | undefined> {
   const path = [input?.file_path, input?.path].find((v) => typeof v === "string");
   const content = [input?.content, input?.file_text, input?.file_content].find((v) => typeof v === "string");
   if (path === undefined || content === undefined) return undefined;
-  let oldText;
+  let oldText: string | null;
   try {
     const bytes = await readFile(path.startsWith("/") ? path : resolve(cwd, path));
     const data = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
@@ -332,7 +377,7 @@ export async function writePreview(input, cwd, readFile) {
     // CRLF shows as LF, as in Claude Code's own approval.
     oldText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data).replaceAll("\r\n", "\n");
   } catch (e) {
-    if (e?.code !== "ENOENT") return undefined;
+    if ((e as { code?: string } | undefined)?.code !== "ENOENT") return undefined;
     oldText = null;
   }
   return [{ type: "diff", path, oldText, newText: content }];

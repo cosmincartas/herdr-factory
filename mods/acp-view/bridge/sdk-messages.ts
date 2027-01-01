@@ -4,8 +4,158 @@
 
 import { isApiError } from "./sdk-failures.ts";
 import { finalChange, isAgentTool, planEntries, textContent, toolCard, toolResult } from "./sdk-tools.ts";
+import type { AgentChunkUpdate, AgentSessionUpdate, AgentToolCallUpdate, AgentToolContent } from "./agent.ts";
+import type { ChangeResponse, ContentBlock, ResultContent, Source, Structured, ToolInput } from "./sdk-tools.ts";
 
-/** @typedef {import("./agent.mjs").AgentSessionUpdate} Update */
+type Update = AgentSessionUpdate;
+
+// --- Claude Code's messages, by the fields that are read -------------------------------------------------------------
+
+export type Block = ContentBlock & {
+  id?: string;
+  name?: string;
+  input?: ToolInput;
+  tool_use_id?: string;
+  content?: ResultContent;
+  is_error?: boolean;
+  thinking?: string;
+  signature?: string;
+};
+type ToolUse = Block & { id: string; name: string; input: ToolInput };
+
+export type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number };
+type PartialUsage = { [K in keyof Usage]?: number | null };
+
+export type AssistantMessage = {
+  id?: string;
+  model?: string;
+  content: Block[];
+  usage?: PartialUsage;
+  stop_reason?: string | null;
+  stop_details?: { explanation?: string } | null;
+};
+export type UserMessage = { role?: string; model?: string; content: string | Block[] };
+
+type StreamEvent =
+  | { type: "message_start"; message: { id: string; model?: string; usage?: PartialUsage } }
+  | { type: "message_delta"; usage: PartialUsage & { output_tokens: number } }
+  | { type: "content_block_start"; index: number; content_block: Block }
+  | { type: "content_block_delta"; index: number; delta: { type: string; text?: string; thinking?: string; signature?: string } }
+  | { type: "content_block_stop" | "message_stop" };
+
+type Base = {
+  uuid?: string;
+  session_id?: string;
+  parent_tool_use_id?: string | null;
+  user_message_uuid?: string;
+  user_message_uuids?: string[];
+  error?: string;
+};
+
+type StreamFrame = Base & { type: "stream_event"; event: StreamEvent };
+type AssistantFrame = Base & {
+  type: "assistant";
+  message: AssistantMessage;
+  supersedes?: string[];
+  is_api_error_message?: boolean;
+  tool_use_result?: unknown;
+};
+type UserFrame = Base & { type: "user"; message: UserMessage; isReplay?: boolean; tool_use_result?: unknown };
+export type ResultFrame = Base & {
+  type: "result";
+  subtype: string;
+  result?: string;
+  is_error?: boolean;
+  stop_reason?: string | null;
+  terminal_reason?: string;
+  permission_denials?: { auto_mode_unchecked?: unknown }[];
+  errors?: string[];
+  usage?: Usage;
+  modelUsage?: Record<string, { contextWindow?: number }>;
+  total_cost_usd: number;
+  origin?: { kind: string };
+  api_error?: string;
+  api_error_status?: number | null;
+  fast_mode_state?: string;
+  fast_mode_disabled_reason?: string;
+};
+/** A `system` message of any subtype: a field is there in the subtypes that have it. */
+export type SystemFrame = Base & {
+  type: "system";
+  subtype: string;
+  level?: string;
+  content?: string;
+  tool_use_id?: string;
+  attempt?: number;
+  max_retries?: number;
+  error_status?: number | null;
+  retracted_message_uuids?: string[];
+  refused_user_message_uuid?: string | null;
+  api_refusal_explanation?: string | null;
+  api_refusal_category?: string | null;
+  original_model?: string;
+  fallback_model?: string;
+  direction?: string;
+  scope?: string;
+  decision_reason?: string;
+  message?: string;
+  status?: string | null;
+  compact_result?: string;
+  compact_error?: string;
+  compact_metadata?: { post_tokens?: number };
+  task_type?: string;
+  task_id?: string;
+  is_backgrounded?: boolean;
+  summary?: string;
+  summary_is_report?: boolean;
+  state?: string;
+  capabilities?: string[];
+  permissionMode?: string;
+  terminal_slash_commands?: string[];
+  commands?: { name: string; description?: string; argumentHint?: string | string[]; builtin?: boolean; aliases?: string[] }[];
+  fast_mode_state?: string;
+  fast_mode_disabled_reason?: string;
+};
+type PromptSuggestionFrame = Base & { type: "prompt_suggestion"; suggestion?: string };
+type LifecycleFrame = Base & { type: "command_lifecycle"; command_uuid: string; state: string };
+
+/** One message of the SDK. */
+export type Frame = StreamFrame | AssistantFrame | UserFrame | ResultFrame | SystemFrame | PromptSuggestionFrame | LifecycleFrame;
+
+/** The input of a PostToolUse, TaskCreated or TaskCompleted hook, by the fields that are read. */
+export type HookReport = {
+  hook_event_name: string;
+  tool_use_id?: string;
+  tool_name?: string;
+  tool_response?: ChangeResponse;
+  task_id?: string;
+  task_subject?: string;
+};
+
+// --- what the translator keeps ---------------------------------------------------------------------------------------
+
+/** The turn that opened a call: its message's uuid, null for Claude Code's own, SUBAGENT for a subagent's. */
+type Turn = string | null | typeof SUBAGENT;
+type Call = {
+  name: string;
+  input: ToolInput | undefined;
+  shown: boolean;
+  open: boolean;
+  ran: boolean;
+  pinned: boolean;
+  turn: Turn;
+  over: "closed" | "dropped" | null;
+  denied?: boolean;
+  background?: boolean;
+  reported?: boolean;
+  parent?: string;
+};
+type Task = { subject: string; status: string; activeForm?: string };
+type ListedTask = { id: string; subject: string; status: string };
+/** What a result of a task tool can say. */
+type TaskData = { task?: { id?: string; subject?: string }; success?: boolean; taskId?: string; tasks?: ListedTask[] };
+type Streamed = { index: number; type: "text" | "thinking"; text: string; held?: number };
+type Compaction = { id: string; open: boolean };
 
 /** The turn of a subagent's calls: no turn's end counts or closes them, their subagent's does. */
 export const SUBAGENT = Symbol("subagent");
@@ -19,22 +169,22 @@ const NO_RESULT = "Claude ended the turn without returning a result for this too
 const NOT_COMPACTED = "Compaction failed: the turn ended before it finished.";
 const RETRACTED = "Claude Code replaced the response that made this tool call, and stopped the call. If it had started, some of its effects may have happened.";
 
-const isToolUse = (block) => block.type === "tool_use" || block.type === "server_tool_use" || block.type === "mcp_tool_use";
-const isTaskTool = (name) => name === "TaskCreate" || name === "TaskUpdate" || name === "TaskList" || name === "TaskGet";
+const isToolUse = (block: Block): block is ToolUse => block.type === "tool_use" || block.type === "server_tool_use" || block.type === "mcp_tool_use";
+const isTaskTool = (name: string) => name === "TaskCreate" || name === "TaskUpdate" || name === "TaskList" || name === "TaskGet";
 // These are the plan, not cards.
-const isPlanTool = (name) => name === "TodoWrite" || isTaskTool(name);
+const isPlanTool = (name: string) => name === "TodoWrite" || isTaskTool(name);
 // Claude Code asks for these and runs nothing, so no result ends their card: the agent does.
-const isPermissionOnly = (id, name) => name === "SandboxNetworkAccess" || id.startsWith("confirm_");
+const isPermissionOnly = (id: string, name: string) => name === "SandboxNetworkAccess" || id.startsWith("confirm_");
 
 // Narration is the server's summary of the prose between tool calls, sent as a thinking block. Only the signature
 // tells: protobuf field 2, its field 1, that one's field 8 names the kind.
-function isNarration(signature) {
-  let bytes = Buffer.from(signature ?? "", "base64");
+function isNarration(signature: string | undefined) {
+  let bytes: Buffer = Buffer.from(signature ?? "", "base64");
   for (const field of [2, 1, 8]) bytes = bytesField(bytes, field);
   return bytes.toString() === "narration";
 }
 
-function bytesField(message, field) {
+function bytesField(message: Buffer, field: number) {
   let pos = 0;
   const varint = () => {
     let value = 0;
@@ -58,12 +208,12 @@ function bytesField(message, field) {
 }
 
 // What a tool's result says in words, for when it comes without a structured one.
-const texts = (values) => values.flat(2).map((b) => (typeof b === "string" ? b : b?.text)).filter((t) => typeof t === "string").map((t) => t.trim());
+const texts = (values: unknown[]) => (values.flat(2) as (string | { text?: string } | undefined)[]).map((b) => (typeof b === "string" ? b : b?.text)).filter((t) => typeof t === "string").map((t) => t.trim());
 
 /** The tasks of a TaskList's text, or undefined when it is something else. */
-function listedTasks(text) {
+function listedTasks(text: string): ListedTask[] | undefined {
   if (text === "No tasks found") return [];
-  const tasks = [];
+  const tasks: ListedTask[] = [];
   for (const line of text.split("\n")) {
     const match = /^#(\S+) \[(pending|in_progress|completed)\] (.+)$/.exec(line);
     if (!match) return undefined;
@@ -74,7 +224,7 @@ function listedTasks(text) {
   return tasks;
 }
 
-function noticeText(text, fallback) {
+function noticeText(text: string, fallback: string): { title: string; description?: string } {
   const plain = text
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
     .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
@@ -88,9 +238,9 @@ function noticeText(text, fallback) {
   return rest ? { title: first, description: rest } : { title: first };
 }
 
-const sameText = (text) => text.trim().replace(/\s+/g, " ");
+const sameText = (text: string) => text.trim().replace(/\s+/g, " ");
 
-function fallbackNotice(msg) {
+function fallbackNotice(msg: SystemFrame) {
   const local = msg.scope === "local";
   const outcome = msg.direction !== "revert" && !local ? `The session will continue on ${msg.fallback_model}.`
     : local ? `Only that response came from ${msg.fallback_model}; the session stays on ${msg.original_model}.`
@@ -102,17 +252,17 @@ function fallbackNotice(msg) {
   return { title: summary, ...(why ? { description: why } : {}) };
 }
 
-const counts = (usage) => ({
+const counts = (usage?: PartialUsage): Usage => ({
   input_tokens: usage?.input_tokens ?? 0,
   output_tokens: usage?.output_tokens ?? 0,
   cache_read_input_tokens: usage?.cache_read_input_tokens ?? 0,
   cache_creation_input_tokens: usage?.cache_creation_input_tokens ?? 0,
 });
-const total = (u) => u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens;
+const total = (u: Usage) => u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens;
 
 // The key of `modelUsage` is the resolved id, such as "name[1m]" for the message's "name": the longest common start.
-function windowOf(modelUsage, model) {
-  let best, length = 0;
+function windowOf(modelUsage: ResultFrame["modelUsage"], model: string) {
+  let best: { contextWindow?: number } | undefined, length = 0;
   for (const [key, usage] of Object.entries(modelUsage ?? {})) {
     let n = 0;
     while (n < key.length && n < model.length && key[n] === model[n]) n++;
@@ -122,24 +272,25 @@ function windowOf(modelUsage, model) {
 }
 
 // A tool result is structured, or JSON in its text.
-function parsed(value, fits) {
-  const parse = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
+function parsed(value: unknown, fits: (v: TaskData) => unknown): TaskData | undefined {
+  const parse = (text: string) => { try { return JSON.parse(text); } catch { return undefined; } };
   const texts = typeof value === "string" ? [value] : Array.isArray(value) ? value.map((b) => b?.text) : [];
-  return [value, ...texts.map(parse)].find((v) => v && typeof v === "object" && fits(v));
+  return [value as TaskData, ...texts.map(parse)].find((v) => v && typeof v === "object" && fits(v));
 }
 
-/** @param {{ cwd?: string }} options */
-export function createTranslator({ cwd, currentTurn = () => null } = {}) {
+export function createTranslator({ cwd, currentTurn = () => null }: { cwd?: string; currentTurn?: () => string | null } = {}) {
   // Every tool call of the session by id: { name, input, shown, open, ran, pinned, turn, over }. `turn`: the one that
   // opened it. `open`: its card waits for a result. `over`: "closed", ended for good without one, or "dropped", made by
   // stopped work and never shown. `parent`: the call of the subagent that made it. A subagent's own call can have
   // `background`: launched, its end comes as a notification of its task; `reported`: that end came.
   // `compaction`: the card of the turn's last compaction, { id, open }.
-  let compaction, compactError;
-  const agents = new Map(); // a subagent's id -> the id of the call that launched it
-  let calls, tasks, streamed, messageId, usage, used, size, model, suggestion, expecting, delivered, notices, noticed, explanation, retrying;
-  const made = new Map(); // uuid of an assistant message -> the ids of its calls, for when Claude Code takes it back
-  const windows = new Map(); // model -> the window its results reported
+  let compaction: Compaction | undefined, compactError: string | undefined;
+  const agents = new Map<string | undefined, string | undefined>(); // a subagent's id -> the id of the call that launched it
+  let calls: Map<string, Call>, tasks: Map<string, Task>, streamed: Streamed[], messageId: string | undefined, usage: Usage | null,
+    used: number | null, size: number, model: string | null, suggestion: string | null, expecting: boolean, delivered: boolean,
+    notices: string[], noticed: Set<string | undefined>, explanation: string | undefined, retrying: boolean;
+  const made = new Map<string, string[]>(); // uuid of an assistant message -> the ids of its calls, for when Claude Code takes it back
+  const windows = new Map<string | null | undefined, number>(); // model -> the window its results reported
 
   function reset() {
     calls = new Map();
@@ -167,17 +318,15 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
   reset();
 
-  /** @returns {Update} */
-  function chunk(sessionUpdate, content, id) {
+  function chunk(sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk", content: AgentChunkUpdate["content"], id: string | undefined): Update {
     if (sessionUpdate === "agent_message_chunk") delivered = true;
     return { sessionUpdate, content, ...(id ? { messageId: id } : {}) };
   }
-  const say = (text, id) => chunk("agent_message_chunk", { type: "text", text }, id);
-  const thought = (text, narration, id) => chunk(narration ? "agent_message_chunk" : "agent_thought_chunk", { type: "text", text }, id);
-  /** @returns {Update} */
-  const notice = (severity, rest) => ({ sessionUpdate: "notice", severity, ...rest });
+  const say = (text: string, id: string | undefined) => chunk("agent_message_chunk", { type: "text", text }, id);
+  const thought = (text: string, narration: boolean, id: string | undefined) => chunk(narration ? "agent_message_chunk" : "agent_thought_chunk", { type: "text", text }, id);
+  const notice = (severity: string, rest: { title: string; description?: string }): Update => ({ sessionUpdate: "notice", severity, ...rest });
 
-  function suggest(text) {
+  function suggest(text: string | null): Update[] {
     if (text === suggestion) return [];
     suggestion = text;
     return [{ sessionUpdate: "prompt_suggestions_update", suggestions: text === null ? [] : [{ prompt: [{ type: "text", text }] }] }];
@@ -189,7 +338,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     return suggest(null);
   }
 
-  function plan() {
+  function plan(): Update {
     return {
       sessionUpdate: "plan",
       entries: [...tasks.values()].map((t) => ({
@@ -198,23 +347,22 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     };
   }
 
-  function entry(id, name, input, turn = currentTurn()) {
+  function entry(id: string, name: string, input: ToolInput | undefined, turn: Turn = currentTurn()) {
     let call = calls.get(id);
     if (!call) calls.set(id, (call = { name, input, shown: false, open: false, ran: false, pinned: false, turn, over: null }));
     else call.input = input;
     return call;
   }
 
-  /** @returns {Update} */
-  function newCard(id, call, content) {
-    const card = toolCard(call.name, call.input, { cwd });
+  function newCard(id: string, call: Call, content?: AgentToolContent[]): Update {
+    const card = toolCard(call.name, call.input!, { cwd });
     call.shown = true;
     call.open = true;
     return { sessionUpdate: "tool_call", toolCallId: id, name: call.name, status: "pending", rawInput: call.input, ...card, ...(content ? { content } : {}) };
   }
 
   /** The complete block of a tool use. */
-  function toolUse(block) {
+  function toolUse(block: ToolUse): Update[] {
     const call = entry(block.id, block.name, block.input);
     // A server tool has run or not by itself: nothing of it can be missing.
     call.ran ||= block.type !== "server_tool_use";
@@ -223,23 +371,23 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     if (block.name === "TodoWrite") return Array.isArray(block.input?.todos) ? [{ sessionUpdate: "plan", entries: planEntries(block.input.todos) }] : [];
     if (isTaskTool(block.name)) return [];
     if (!call.shown) return [newCard(block.id, call)];
-    const { content, ...card } = toolCard(call.name, call.input, { cwd });
+    const { content, ...card } = toolCard(call.name, call.input!, { cwd });
     // The preview of a permission stays the content.
     return [{ sessionUpdate: "tool_call_update", toolCallId: block.id, rawInput: block.input, ...card, ...(call.pinned ? {} : { content }) }];
   }
 
   // `values`: the structured result, and the content for when there is none.
-  function applyTask(call, values) {
+  function applyTask(call: Call, values: unknown[]) {
     const { name, input } = call;
-    const found = (fits) => values.map((v) => parsed(v, fits)).find(Boolean);
+    const found = (fits: (v: TaskData) => unknown) => values.map((v) => parsed(v, fits)).find(Boolean);
     if (name === "TaskCreate") {
-      let task = found((v) => typeof v.task?.id === "string")?.task;
+      let task: TaskData["task"] = found((v) => typeof v.task?.id === "string")?.task;
       if (!task) {
         const line = texts(values).map((t) => /^Task #(\S+) created successfully: (.+)$/.exec(t)).find(Boolean);
         if (line) task = { id: line[1], subject: line[2] };
       }
       if (!task || !input) return false;
-      tasks.set(task.id, { subject: task.subject ?? input.subject, status: "pending", activeForm: input.activeForm });
+      tasks.set(task.id!, { subject: task.subject ?? input.subject!, status: "pending", activeForm: input.activeForm });
       return true;
     }
     if (name === "TaskUpdate") {
@@ -266,13 +414,13 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     return false;
   }
 
-  function results(msg) {
+  function results(msg: AssistantFrame | UserFrame): Update[] {
     const blocks = Array.isArray(msg.message.content) ? msg.message.content.filter((b) => b.tool_use_id) : [];
     // `tool_use_result` has no id: it describes the one result of its message.
-    const structured = blocks.length === 1 ? msg.tool_use_result : undefined;
-    const out = [];
+    const structured = blocks.length === 1 ? msg.tool_use_result as Structured | undefined : undefined;
+    const out: Update[] = [];
     for (const block of blocks) {
-      const id = block.tool_use_id;
+      const id = block.tool_use_id!;
       const call = calls.get(id);
       if (!call || call.over || call.reported) continue;
       call.open = false;
@@ -295,19 +443,19 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   // The calls of a subagent that still wait end with its card: nothing more comes for them.
-  const closeChildren = (parent, text) => [...calls]
+  const closeChildren = (parent: string, text: string): Update[] => [...calls]
     .filter(([, call]) => call.parent === parent && call.open)
     .flatMap(([id, call]) => close(id, call, call.ran ? text : NOT_RUN));
 
-  function close(id, call, text) {
+  function close(id: string, call: Call, text: string): Update[] {
     call.open = call.background = false;
     call.over = "closed";
     return [{ sessionUpdate: "tool_call_update", toolCallId: id, status: "failed", content: [textContent(text)] }, ...closeChildren(id, text)];
   }
 
   /** The end of a subagent, as its task tells it: the card of a background one ends here, with the report. */
-  function taskEnded(msg) {
-    const id = msg.tool_use_id;
+  function taskEnded(msg: SystemFrame): Update[] {
+    const id = msg.tool_use_id!;
     const call = calls.get(id);
     // A foreground one's own result follows.
     if (!call?.shown || call.over || !isAgentTool(call.name) || (call.open && !call.background)) return [];
@@ -317,7 +465,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     return [{ sessionUpdate: "tool_call_update", toolCallId: id, status: msg.status === "completed" ? "completed" : "failed", ...report }, ...closeChildren(id, NO_RESULT)];
   }
 
-  function startCompaction(msg) {
+  function startCompaction(msg: SystemFrame): Update[] {
     // It says so again while it runs.
     if (compaction?.open) return [];
     compaction = { id: "compact-" + msg.uuid, open: true };
@@ -326,10 +474,10 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   // A compaction can tell its end alone, and then again with its boundary.
-  function endCompaction(msg, status, text) {
+  function endCompaction(msg: Frame | undefined, status: string, text?: string): Update[] {
     const content = text ? { content: [textContent(text)] } : {};
     if (!compaction) {
-      compaction = { id: "compact-" + msg.uuid, open: false };
+      compaction = { id: "compact-" + msg!.uuid, open: false };
       delivered = true;
       return [{ sessionUpdate: "tool_call", toolCallId: compaction.id, title: "Compact conversation", kind: "think", status, ...content }];
     }
@@ -339,8 +487,8 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   /** Ends every card that has no result, so none stays running. */
-  function closeOpen(text) {
-    const out = compaction?.open ? endCompaction(undefined, "failed", text) : [];
+  function closeOpen(text: string) {
+    const out: Update[] = compaction?.open ? endCompaction(undefined, "failed", text) : [];
     // A subagent comes before its calls, and closes them with itself.
     for (const [id, call] of calls) if (call.open || call.background) out.push(...close(id, call, call.ran ? text : NOT_RUN));
     streamed = [];
@@ -349,7 +497,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   /** The end of a permission-only card (see isPermissionOnly). */
-  function endCard(id, allowed) {
+  function endCard(id: string, allowed: boolean): Update[] {
     const call = calls.get(id);
     if (!call?.open) return [];
     call.open = false;
@@ -357,16 +505,16 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   // The open calls of a turn that a result has to end.
-  const owed = (turn) => [...calls].filter(([id, call]) => call.open && call.turn === turn && !isPermissionOnly(id, call.name));
+  const owed = (turn: Turn) => [...calls].filter(([id, call]) => call.open && call.turn === turn && !isPermissionOnly(id, call.name));
 
   /** The ids of the calls of a turn that Claude Code ran and has given no result for. */
-  const unfinished = (turn) => owed(turn).filter(([, call]) => call.ran).map(([id]) => id);
+  const unfinished = (turn: Turn) => owed(turn).filter(([, call]) => call.ran).map(([id]) => id);
 
   /**
    * Ends the cards of a turn that has ended: none of them gets a result now. `failed`: the turn ended badly, and the
    * cards that only ask end with it.
    */
-  const closeTurn = (turn, failed = false) => [
+  const closeTurn = (turn: Turn, failed = false): Update[] => [
     ...(compaction?.open ? endCompaction(undefined, "failed", NOT_COMPACTED) : []),
     ...[...calls]
       .filter(([id, call]) => call.open && call.turn === turn && (failed || !isPermissionOnly(id, call.name)))
@@ -379,7 +527,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     .flatMap(([id, call]) => close(id, call, NOT_RUN));
 
   /** A message of stopped work, which is not shown: its calls are not to run. */
-  function drop(msg) {
+  function drop(msg: StreamFrame | AssistantFrame) {
     const blocks = msg.type === "stream_event"
       ? (msg.event.type === "content_block_start" ? [msg.event.content_block] : [])
       : (Array.isArray(msg.message?.content) ? msg.message.content : []);
@@ -389,13 +537,13 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   /** True for a call that may not run: its card has ended for good, or stopped work made it. */
-  const refused = (id) => !!(calls.get(id)?.over || calls.get(id)?.denied);
+  const refused = (id: string) => !!(calls.get(id)?.over || calls.get(id)?.denied);
   /** True for a call whose card takes nothing more. */
-  const over = (id) => !!calls.get(id)?.over;
+  const over = (id: string) => !!calls.get(id)?.over;
 
   // The calls of the messages that Claude Code takes back get no result. `own`: those the message makes again.
-  function retract(uuids, own = []) {
-    const out = [];
+  function retract(uuids: string[] | undefined, own: string[] = []) {
+    const out: Update[] = [];
     for (const uuid of uuids ?? []) {
       for (const id of made.get(uuid) ?? []) {
         const call = calls.get(id);
@@ -406,7 +554,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     return out;
   }
 
-  function context(next) {
+  function context(next: Usage): Update[] {
     usage = next;
     const sum = total(usage);
     if (sum === used) return [];
@@ -415,7 +563,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   // Thinking is held while it can be narration: that goes out as the reply, which only the signature at its end tells.
-  function delta(event) {
+  function delta(event: Extract<StreamEvent, { type: "content_block_delta" }>): Update[] {
     const { index, delta: d } = event;
     const last = streamed.at(-1);
     if (d.type === "signature_delta") {
@@ -431,7 +579,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     if (!type || !text) return [];
     let block = last;
     if (block?.index === index && block.type === type) block.text += text;
-    else streamed.push((block = { index, type, text }));
+    else streamed.push((block = { index, type, text: text! }));
     if (type === "text") return [say(text, messageId)];
     if (block.held === undefined) return [thought(text, false, messageId)];
     if (performance.now() - block.held < NARRATION_MS) return [];
@@ -439,7 +587,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     return [thought(block.text, false, messageId)];
   }
 
-  function stream({ event }) {
+  function stream({ event }: StreamFrame): Update[] {
     switch (event.type) {
       case "message_start": {
         streamed = [];
@@ -473,10 +621,10 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     }
   }
 
-  const saysCompactError = (content) => content?.length === 1 && content[0].text?.trim().replace(/^Error: /, "") === compactError.trim();
+  const saysCompactError = (content: Block[] | undefined) => content?.length === 1 && content[0].text?.trim().replace(/^Error: /, "") === compactError!.trim();
 
   // The complete message repeats what streamed: only what did not goes out, and all of it when nothing streamed.
-  function assistant(msg) {
+  function assistant(msg: AssistantFrame): Update[] {
     if (isApiError(msg)) return retract(msg.supersedes);
     const { message } = msg;
     // Claude Code says a failed compaction once more as a message of its own.
@@ -512,7 +660,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
         }
         out.push(block.type === "text" ? say(text, id) : thought(text, isNarration(block.signature), id));
       } else if (block.type === "image") {
-        const { source } = block;
+        const { source } = block as Block & { source: Source };
         out.push(chunk("agent_message_chunk", { type: "image", data: source.data ?? "", mimeType: source.media_type ?? "" }, id));
       } else if (isToolUse(block)) out.push(...toolUse(block));
     }
@@ -522,22 +670,22 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
 
   // A subagent's messages come whole, never streamed. Only its calls and their results show: its text, its usage,
   // its model and its tasks are not Claude's.
-  function nested(msg) {
+  function nested(msg: Frame): Update[] {
     if (msg.type === "user") return results(msg);
-    const parent = calls.get(msg.parent_tool_use_id);
+    const parent = calls.get(msg.parent_tool_use_id!);
     // Without the card of its subagent the view would take a call for Claude's own.
     if (msg.type !== "assistant" || !parent?.shown) return [];
     if (parent.over) {
       drop(msg);
       return [];
     }
-    const uses = (Array.isArray(msg.message.content) ? msg.message.content : []).filter((b) => isToolUse(b) && !isPlanTool(b.name));
+    const uses = (Array.isArray(msg.message.content) ? msg.message.content : []).filter((b): b is ToolUse => isToolUse(b) && !isPlanTool(b.name!));
     const ids = uses.map((b) => b.id);
     const out = retract(msg.supersedes, ids);
     if (msg.uuid && ids.length) made.set(msg.uuid, ids);
     for (const block of uses) {
       const call = entry(block.id, block.name, block.input, SUBAGENT);
-      call.parent = msg.parent_tool_use_id;
+      call.parent = msg.parent_tool_use_id!;
       out.push(...toolUse(block));
       call.turn = SUBAGENT;
     }
@@ -545,19 +693,19 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   // `foreign`: not the result of the turn that runs, so it ends nothing of it.
-  function result(msg, foreign) {
-    const out = compaction?.open ? endCompaction(msg, "failed", NOT_COMPACTED) : [];
+  function result(msg: ResultFrame, foreign: boolean): Update[] {
+    const out: Update[] = compaction?.open ? endCompaction(msg, "failed", NOT_COMPACTED) : [];
     compaction = undefined;
     // Auto mode's refusals of what it could not check set the error flag of a turn that ran to its end.
     const failed = msg.is_error && !(msg.terminal_reason === "completed" && msg.permission_denials?.some((d) => d.auto_mode_unchecked !== undefined));
     const ok = msg.subtype === "success" && !failed && msg.stop_reason !== "max_tokens" && msg.stop_reason !== "refusal";
     if (used !== null) {
       // Each window is kept under the id it is of. A foreign result can be of another model than the one in use.
-      for (const [key, u] of Object.entries(msg.modelUsage ?? {})) if (u.contextWindow > 0) windows.set(key, u.contextWindow);
-      const window = !foreign && model && windowOf(msg.modelUsage, model);
-      if (window > 0) {
-        size = window;
-        windows.set(model, window);
+      for (const [key, u] of Object.entries(msg.modelUsage ?? {})) if (u.contextWindow! > 0) windows.set(key, u.contextWindow!);
+      const window = (!foreign && model && windowOf(msg.modelUsage, model)) as number | undefined;
+      if (window! > 0) {
+        size = window!;
+        windows.set(model, window!);
       }
       out.push({ sessionUpdate: "usage_update", used, size, cost: { amount: msg.total_cost_usd, currency: "USD" } });
     }
@@ -575,22 +723,22 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   }
 
   /** The person or Claude Code moved to another model: its window, as far as a result has said it. */
-  function modelSwitched(row) {
+  function modelSwitched(row: { resolvedModel?: string; value?: string } | undefined) {
     size = windows.get(row?.resolvedModel) ?? windows.get(row?.value) ?? DEFAULT_WINDOW;
   }
 
-  function system(msg) {
+  function system(msg: SystemFrame): Update[] {
     switch (msg.subtype) {
       case "informational": {
         if (msg.level === "info" || noticed.has(msg.tool_use_id)) return [];
         if (msg.tool_use_id) noticed.add(msg.tool_use_id);
-        notices.push(sameText(msg.content));
+        notices.push(sameText(msg.content!));
         const severity = msg.level === "warning" ? "warning" : "info";
-        return [notice(severity, noticeText(msg.content, severity === "warning" ? "Claude reported a warning" : "Claude reported a notice"))];
+        return [notice(severity, noticeText(msg.content!, severity === "warning" ? "Claude reported a warning" : "Claude reported a notice"))];
       }
       case "api_retry": {
         // Two quick tries, as after a refused login, are not worth saying.
-        if (retrying || msg.attempt < 3) return [];
+        if (retrying || msg.attempt! < 3) return [];
         retrying = true;
         const busy = msg.error_status === 429 || msg.error_status === 529 ? "Anthropic is busy" : "No answer from Anthropic yet";
         return [notice("warning", {
@@ -605,18 +753,18 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
         return [];
       case "permission_denied":
         // A rule or the classifier turned the call down. Its result follows.
-        if (!calls.get(msg.tool_use_id)?.shown || over(msg.tool_use_id)) return [];
+        if (!calls.get(msg.tool_use_id!)?.shown || over(msg.tool_use_id!)) return [];
         return [{
           sessionUpdate: "tool_call_update", toolCallId: msg.tool_use_id, status: "failed",
           content: [textContent("Permission denied: " + (msg.decision_reason ?? msg.message))],
         }];
       case "local_command_output":
         // A failed compaction's card has said it already.
-        if (msg.content.trim() === compactError?.trim()) {
+        if (msg.content!.trim() === compactError?.trim()) {
           compactError = undefined;
           return [];
         }
-        return [say(msg.content, msg.uuid)];
+        return [say(msg.content!, msg.uuid)];
       case "status":
         if (msg.status === "compacting") return startCompaction(msg);
         if (msg.compact_result === "success") return endCompaction(msg, "completed");
@@ -633,7 +781,7 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
       case "task_started": {
         if (msg.task_type !== "local_agent") return [];
         agents.set(msg.task_id, msg.tool_use_id);
-        const call = calls.get(msg.tool_use_id);
+        const call = calls.get(msg.tool_use_id!);
         if (call && msg.is_backgrounded) call.background = true;
         return [];
       }
@@ -644,8 +792,8 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     }
   }
 
-  /** The updates of one message of the SDK, in order. @returns {Update[]} */
-  function message(msg, { foreign = false } = {}) {
+  /** The updates of one message of the SDK, in order. */
+  function message(msg: Frame, { foreign = false }: { foreign?: boolean } = {}): Update[] {
     if (msg.parent_tool_use_id) return nested(msg);
     switch (msg.type) {
       case "stream_event":
@@ -669,14 +817,14 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
     }
   }
 
-  /** The updates of a PostToolUse, TaskCreated or TaskCompleted hook input. @returns {Update[]} */
-  function hook(input) {
+  /** The updates of a PostToolUse, TaskCreated or TaskCompleted hook input. */
+  function hook(input: HookReport): Update[] {
     if (input.hook_event_name === "PostToolUse") {
       // The diff of a finished call may come after its result; a call that was closed for good takes nothing more.
-      const change = calls.get(input.tool_use_id)?.shown && !over(input.tool_use_id) && finalChange(input.tool_name, input.tool_response);
+      const change = calls.get(input.tool_use_id!)?.shown && !over(input.tool_use_id!) && finalChange(input.tool_name!, input.tool_response);
       return change ? [{ sessionUpdate: "tool_call_update", toolCallId: input.tool_use_id, ...change }] : [];
     }
-    const task = tasks.get(input.task_id);
+    const task = tasks.get(input.task_id!);
     if (input.hook_event_name === "TaskCreated") {
       if (!input.task_id || !input.task_subject || task) return [];
       tasks.set(input.task_id, { subject: input.task_subject, status: "pending" });
@@ -692,24 +840,23 @@ export function createTranslator({ cwd, currentTurn = () => null } = {}) {
   /**
    * The card that a permission or a question is about, sent before the request when it is not out yet. `preview` is
    * the content the request shows: it stays until the result or the hook. `agentId`: the subagent that asks.
-   * @returns {Update[]}
    */
-  function permissionCard(id, name, input, preview, turn, agentId) {
+  function permissionCard(id: string, name: string, input: ToolInput, preview: AgentToolContent[] | undefined, turn: Turn | undefined, agentId?: string): Update[] {
     const call = entry(id, name, input, agentId ? SUBAGENT : turn);
     // The view places a card when it first sees it.
     const parent = agents.get(agentId);
-    if (calls.get(parent)?.shown) call.parent = parent;
+    if (calls.get(parent!)?.shown) call.parent = parent;
     call.ran = true;
     if (preview) call.pinned = true;
     return call.shown ? [] : [newCard(id, call, preview)];
   }
 
   // The view's field for a subagent's call. Every update of such a call has it.
-  const stamped = (update) => {
-    const parent = calls.get(update.toolCallId)?.parent;
-    return parent ? { ...update, _meta: { claudeCode: { parentToolUseId: parent } } } : update;
+  const stamped = (update: Update): Update => {
+    const parent = calls.get((update as AgentToolCallUpdate).toolCallId!)?.parent;
+    return parent ? { ...(update as AgentToolCallUpdate), _meta: { claudeCode: { parentToolUseId: parent } } } : update;
   };
-  const stamping = (fn) => (...args) => fn(...args).map(stamped);
+  const stamping = <A extends unknown[]>(fn: (...args: A) => Update[]) => (...args: A) => fn(...args).map(stamped);
 
   return {
     message: stamping(message), hook: stamping(hook), permissionCard: stamping(permissionCard), endCard: stamping(endCard),

@@ -3,20 +3,32 @@
 // ACP adapter for Claude Code (Apache-2.0, Zed Industries); see README.md.
 
 import { apiFailure, failedRequest, isApiError } from "./sdk-failures.ts";
+import type { AgentWork, TurnResult } from "./agent.ts";
+import type { Frame, ResultFrame, Usage } from "./sdk-messages.ts";
 
-/**
- * @typedef {{ do: "send", uuid: string }  The message goes to Claude Code now.
- *   | { do: "work", work: import("./agent.mjs").AgentWork["work"], error?: string }  See AgentWork.
- *   | { do: "resolve", uuid: string, outcome: import("./agent.mjs").TurnResult }
- *   | { do: "reject", uuid: string, error: Error }
- *   | { do: "again", uuid: string }  Never sent, and Claude Code is gone: it goes to the next one.
- *   | { do: "interrupt", queued: boolean }  `queued`: also drop the messages Claude Code has not started.
- *   | { do: "arm", uuid: string, ms: number }
- *   | { do: "disarm", uuid: string }
- *   | { do: "close-cards", text: string }  All cards: the work was stopped.
- *   | { do: "close-turn", uuid: string | null, failed?: true }} Effect  The cards of a turn that ran to its end; null: of
- *   Claude Code's own. `failed`: what they asked is taken back.
- */
+// What the agent is to do. "send": the message goes to Claude Code now. "work": see AgentWork. "again": never sent, and
+// Claude Code is gone: it goes to the next one. "interrupt" with `queued`: also drop the messages Claude Code has not
+// started. "close-cards": all cards, the work was stopped. "close-turn": the cards of a turn that ran to its end; `uuid`
+// null: of Claude Code's own. `failed`: what they asked is taken back.
+export type Effect =
+  | { do: "send"; uuid: string }
+  | { do: "work"; work: AgentWork["work"]; error?: string }
+  | { do: "resolve"; uuid: string; outcome: TurnResult }
+  | { do: "reject"; uuid: string; error: Error }
+  | { do: "again"; uuid: string }
+  | { do: "interrupt"; queued: boolean }
+  | { do: "arm"; uuid: string; ms: number }
+  | { do: "disarm"; uuid: string }
+  | { do: "close-cards"; text: string }
+  | { do: "close-turn"; uuid: string | null; failed?: true };
+
+type Settling = Extract<Effect, { do: "resolve" | "reject" }>;
+
+/** `held`: not sent yet. */
+type Turn = { state: "held" | "queued" | "active"; stopped: boolean; awaited: boolean };
+
+/** The calls of a turn that ran and have no result. */
+type Unfinished = (uuid: string) => string[];
 
 export const CANCELLED_CARD = "The turn was cancelled before this tool call returned a result.";
 // How long a stopped turn may stay without its result.
@@ -25,9 +37,9 @@ export const STOP_MS = 30_000;
 const OWN = "own";
 
 // Results of work Claude Code did on its own.
-const AUTONOMOUS = new Set(["task-notification", "peer", "coordinator", "observer", "observer-activity"]);
+const AUTONOMOUS = new Set<string | undefined>(["task-notification", "peer", "coordinator", "observer", "observer-activity"]);
 
-const usageOf = (u) => (u ? {
+const usageOf = (u: Usage | undefined) => (u ? {
   inputTokens: u.input_tokens, outputTokens: u.output_tokens,
   cachedReadTokens: u.cache_read_input_tokens, cachedWriteTokens: u.cache_creation_input_tokens,
   totalTokens: u.input_tokens + u.output_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens,
@@ -37,10 +49,10 @@ const usageOf = (u) => (u ? {
 const NONE = Object.freeze({ inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 0 });
 
 /** The prompts a result says it answers. */
-export const namedBy = (r) => r.user_message_uuids ?? (r.user_message_uuid ? [r.user_message_uuid] : []);
+export const namedBy = (r: { user_message_uuids?: string[]; user_message_uuid?: string }) => r.user_message_uuids ?? (r.user_message_uuid ? [r.user_message_uuid] : []);
 
 // { stopReason } or { error } of a result. `word`: see apiFailure.
-function ending(r, word) {
+function ending(r: ResultFrame, word: string | undefined): { stopReason?: string; error?: string } {
   if (r.stop_reason === "refusal") return { stopReason: "refusal" };
   const failed = r.is_error && !(r.subtype === "success" && r.terminal_reason === "completed"
     && r.permission_denials?.some((d) => d.auto_mode_unchecked !== undefined));
@@ -60,22 +72,21 @@ function ending(r, word) {
 }
 
 export function createTurns() {
-  /** @type {Map<string, { state: "held" | "queued" | "active", stopped: boolean, awaited: boolean }>} held: not sent yet. */
-  const turns = new Map();
-  const doomed = new Set(); // cancelled before they started: Claude Code may still run them
-  const passed = new Set(); // of those, the ones an idle has come after: no unnamed result is theirs
-  let running = null; // stopped work that may still run: a doomed message, or a turn whose result was given up on
-  let word; // the `error` of Claude Code's own message about the request that failed, until its result
-  let unwell; // what a compaction failed by, until a model answers or the turn ends
+  const turns = new Map<string, Turn>();
+  const doomed = new Set<string>(); // cancelled before they started: Claude Code may still run them
+  const passed = new Set<string>(); // of those, the ones an idle has come after: no unnamed result is theirs
+  let running: string | null = null; // stopped work that may still run: a doomed message, or a turn whose result was given up on
+  let word: string | undefined; // the `error` of Claude Code's own message about the request that failed, until its result
+  let unwell: string | undefined; // what a compaction failed by, until a model answers or the turn ends
   let armed = false; // a turn of Claude's own was stopped and its timer runs
   let owed = 0; // idles that belong to results already seen
   // From a stop until a message sent since is taken up, or Claude Code's own new work: what comes is the stopped work's.
   let window = false;
-  const stoppedPrompts = new Set(); // what the stops of this window cancelled
+  const stoppedPrompts = new Set<string>(); // what the stops of this window cancelled
   // A stop came while Claude Code worked, and no result, no idle and no run after an idle has come since.
   let busy = false;
   let marked = false; // Claude Code says which prompts each model request serves
-  let state = null;
+  let state: string | null = null;
   let auto = false; // a turn Claude Code started itself runs
   let said = "none"; // the last work told
 
@@ -84,58 +95,56 @@ export function createTurns() {
   // A message sent now would be folded into what runs.
   const inFlight = () => auto || sent().some(([, t]) => !t.stopped);
 
-  /** One held message at a time. @returns {Effect[]} */
-  function release() {
+  /** One held message at a time. */
+  function release(): Effect[] {
     const next = [...turns].find(([, t]) => t.state === "held");
     if (!next || inFlight()) return [];
     next[1].state = "queued";
     return [{ do: "send", uuid: next[0] }];
   }
 
-  /** @returns {Effect[]} */
-  function work(error) {
-    const now = sent().length ? "none" : auto ? "turn" : state === "running" || state === "requires_action" ? "background" : "none";
+  function work(error?: string): Effect[] {
+    const now: AgentWork["work"] = sent().length ? "none" : auto ? "turn" : state === "running" || state === "requires_action" ? "background" : "none";
     if (now === said && error === undefined) return [];
     said = now;
     return [{ do: "work", work: now, ...(error === undefined ? {} : { error }) }];
   }
 
-  const disarmOwn = () => {
+  const disarmOwn = (): Effect[] => {
     if (!armed || auto) return [];
     armed = false;
     return [{ do: "disarm", uuid: OWN }];
   };
 
-  /** @returns {Effect[]} */
-  function settle(uuid, effect) {
-    const turn = turns.get(uuid);
+  function settle(uuid: string, effect: Settling): Effect[] {
+    const turn = turns.get(uuid)!;
     turns.delete(uuid);
     if (!turn.stopped) return [{ ...effect, uuid }];
     return [{ do: "disarm", uuid }, { do: "close-cards", text: CANCELLED_CARD }, { ...effect, uuid }];
   }
-  const cancelled = (uuid, usage) => settle(uuid, { do: "resolve", uuid, outcome: { stopReason: "cancelled", ...(usage === undefined ? {} : { usage }) } });
+  const cancelled = (uuid: string, usage?: object | null) => settle(uuid, { do: "resolve", uuid, outcome: { stopReason: "cancelled", ...(usage === undefined ? {} : { usage }) } });
 
-  function doom(uuid) {
+  function doom(uuid: string) {
     doomed.add(uuid);
   }
   // A doomed message runs after all: an interrupt that reaches it before it started does nothing.
-  function starts(uuid) {
+  function starts(uuid: string): Effect[] {
     if (!doomed.has(uuid) || running === uuid) return [];
     running = uuid;
     return [{ do: "interrupt", queued: false }];
   }
-  function gone(uuid) {
+  function gone(uuid: string) {
     doomed.delete(uuid);
     if (running === uuid) running = null;
   }
 
-  const closed = (uuid) => ({ do: "close-turn", uuid, failed: true });
+  const closed = (uuid: string | null): Effect => ({ do: "close-turn", uuid, failed: true });
 
   // A turn that ran to `end`. One that ended well must have a result for each call it made.
-  function finish(uuid, end, usage, unfinished) {
-    if (turns.get(uuid).stopped) return cancelled(uuid, usage);
+  function finish(uuid: string, end: ReturnType<typeof ending> & { failed?: string }, usage: object | null, unfinished: Unfinished): Effect[] {
+    if (turns.get(uuid)!.stopped) return cancelled(uuid, usage);
     if (end.error !== undefined) return [closed(uuid), ...settle(uuid, { do: "reject", uuid, error: new Error(end.error) })];
-    const done = { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage, ...(end.failed ? { failed: end.failed } : {}) } };
+    const done: Settling = { do: "resolve", uuid, outcome: { stopReason: end.stopReason, usage, ...(end.failed ? { failed: end.failed } : {}) } };
     if (end.stopReason !== "end_turn") return settle(uuid, done);
     const missing = unfinished(uuid);
     // Without the results it owes it ended badly too.
@@ -145,8 +154,8 @@ export function createTurns() {
   }
 
   // The turns that ran before `uuid` have ended, though no result of theirs came.
-  function handOff(uuid, unfinished) {
-    const out = [];
+  function handOff(uuid: string, unfinished: Unfinished) {
+    const out: Effect[] = [];
     for (const [earlier, turn] of [...turns]) {
       if (earlier === uuid) break;
       if (turn.state !== "active") continue;
@@ -163,14 +172,14 @@ export function createTurns() {
 
   // A model request that serves no stopped prompt is new work, such as Claude Code's follow-up after a background
   // command ended, once the stopped work is over. One that serves a waiting prompt is that prompt's: its echo follows.
-  function requested(msg) {
+  function requested(msg: Frame) {
     if (!marked || busy || running !== null || active().some(([, t]) => t.stopped)) return;
     if ([...stoppedPrompts].some((u) => doomed.has(u))) return; // Claude Code may still run it
     if (!namedBy(msg).some((u) => stoppedPrompts.has(u) || turns.has(u))) resume();
   }
 
   // The echo of a message: Claude Code is at it now, so what ran before is over, stopped work too.
-  function echoed(uuid, unfinished) {
+  function echoed(uuid: string, unfinished: Unfinished) {
     const turn = turns.get(uuid);
     if (!turn) return starts(uuid);
     running = null;
@@ -180,13 +189,13 @@ export function createTurns() {
     return out;
   }
 
-  function result(msg, unfinished) {
+  function result(msg: ResultFrame, unfinished: Unfinished): Effect[] {
     const named = namedBy(msg);
     busy = false;
     const ours = [...turns.keys()].filter((u) => named.includes(u));
     if (!ours.length && AUTONOMOUS.has(msg.origin?.kind)) return [];
     owed++;
-    if (ours.length || named.includes(running)) running = null;
+    if (ours.length || named.includes(running!)) running = null;
     for (const u of named) if (doomed.has(u)) gone(u);
     // Without a name it is the oldest running turn's. With none running, no echo has come: it is a cancelled message's
     // that Claude Code ran after all, else the first waiting one's (a local command answers with no echo).
@@ -197,7 +206,7 @@ export function createTurns() {
       else uuids = sent().slice(0, 1).map(([u]) => u);
     }
     // A turn that a result ends without an echo before it is taken up here.
-    if (uuids.some((u) => !turns.get(u).stopped)) resume();
+    if (uuids.some((u) => !turns.get(u)!.stopped)) resume();
     const out = uuids.length ? handOff(uuids[0], unfinished) : [];
     const usage = usageOf(msg.usage);
     const end = { ...ending(msg, word), failed: unwell };
@@ -205,9 +214,9 @@ export function createTurns() {
     return out.concat(uuids.flatMap((uuid) => finish(uuid, end, usage, unfinished)));
   }
 
-  /** What the message itself does to the turns. @returns {Effect[]} */
-  function apply(msg, unfinished) {
-    if (msg.type === "user" && msg.isReplay) return echoed(msg.uuid, unfinished);
+  /** What the message itself does to the turns. */
+  function apply(msg: Frame, unfinished: Unfinished): Effect[] {
+    if (msg.type === "user" && msg.isReplay) return echoed(msg.uuid!, unfinished);
     if (msg.type === "command_lifecycle") {
       if (msg.state === "started") {
         const turn = turns.get(msg.command_uuid);
@@ -229,7 +238,7 @@ export function createTurns() {
     if (msg.type === "system" && msg.subtype === "status" && msg.status === "requesting") requested(msg);
     if (msg.type === "system" && msg.subtype === "session_state_changed") {
       const before = state;
-      state = msg.state;
+      state = msg.state!;
       // A new run proves that every earlier idle has come.
       if (msg.state === "running" && before !== "running") owed = 0;
       // After an idle it is a new run: what worked at the stop is over, though that idle was owed to a result before.
@@ -256,9 +265,9 @@ export function createTurns() {
   return {
     /**
      * A message to send: now, or once what runs has its result. `awaited`: once it is with Claude Code, a stop waits
-     * for what it did with it. @returns {Effect[]}
+     * for what it did with it.
      */
-    add(uuid, { awaited = false } = {}) {
+    add(uuid: string, { awaited = false }: { awaited?: boolean } = {}): Effect[] {
       // Never before one that already waits.
       const held = inFlight() || [...turns.values()].some((t) => t.state === "held");
       turns.set(uuid, { state: held ? "held" : "queued", stopped: false, awaited });
@@ -266,7 +275,7 @@ export function createTurns() {
     },
 
     /** True for a result that ends none of the turns, while one of them runs: it says nothing about that one's calls. */
-    foreign(msg) {
+    foreign(msg: Frame) {
       if (msg.type !== "result" || !active().length) return false;
       const named = namedBy(msg);
       return !named.some((u) => turns.has(u)) && (named.length > 0 || AUTONOMOUS.has(msg.origin?.kind));
@@ -275,11 +284,8 @@ export function createTurns() {
     /** The turn that a call made now belongs to: the running one, else the one that waits first. */
     current: () => (active()[0] ?? sent()[0])?.[0] ?? null,
 
-    /**
-     * One message of the SDK. `unfinished` gives the calls of a turn that ran and have no result.
-     * @returns {Effect[]}
-     */
-    frame(msg, unfinished = () => []) {
+    /** One message of the SDK. `unfinished` gives the calls of a turn that ran and have no result. */
+    frame(msg: Frame, unfinished: Unfinished = () => []): Effect[] {
       if (msg.parent_tool_use_id) return [];
       if (isApiError(msg)) word = msg.error;
       if (msg.type === "system" && msg.compact_result === "failed" && failedRequest(msg.compact_error)) unwell = msg.compact_error;
@@ -295,12 +301,12 @@ export function createTurns() {
       return [...out, ...disarmOwn(), ...release(), ...work(error)];
     },
 
-    /** The person stops: what waits ends now, what runs at its result. @returns {Effect[]} */
-    stop() {
+    /** The person stops: what waits ends now, what runs at its result. */
+    stop(): Effect[] {
       window = true;
       busy = state !== null && state !== "idle";
       for (const uuid of turns.keys()) stoppedPrompts.add(uuid);
-      const out = [];
+      const out: Effect[] = [];
       for (const [uuid, turn] of [...turns]) {
         if (turn.state !== "active" && !(turn.awaited && turn.state === "queued")) {
           // Claude Code never saw a held one.
@@ -326,8 +332,8 @@ export function createTurns() {
       for (const [, turn] of active()) turn.stopped = true;
     },
 
-    /** A stopped turn's result did not come in time. @returns {Effect[]} */
-    overdue(uuid) {
+    /** A stopped turn's result did not come in time. */
+    overdue(uuid: string): Effect[] {
       if (uuid === OWN) {
         if (!armed) return [];
         armed = auto = false;
@@ -343,13 +349,13 @@ export function createTurns() {
 
     /**
      * Claude Code is gone. `text`: what every message it had is told. `between`: what to say when it ended by itself and
-     * no turn ran; with it, the messages it never got go to the next one. @returns {Effect[]}
+     * no turn ran; with it, the messages it never got go to the next one.
      */
-    ended(text, between) {
+    ended(text?: string, between?: string): Effect[] {
       // With no message to tell it to, it is said by itself; of stopped work there is nothing to tell.
       const quiet = sent().length || armed || running !== null || (auto && window);
       const untold = quiet ? undefined : auto ? text : between;
-      const again = between === undefined ? [] : [...turns].filter(([, t]) => t.state === "held").map(([uuid]) => ({ do: "again", uuid }));
+      const again: Extract<Effect, { do: "again" }>[] = between === undefined ? [] : [...turns].filter(([, t]) => t.state === "held").map(([uuid]) => ({ do: "again", uuid }));
       for (const { uuid } of again) turns.delete(uuid);
       const error = new Error(text);
       doomed.clear();

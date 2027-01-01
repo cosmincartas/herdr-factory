@@ -1,19 +1,21 @@
 // What the person is told when Claude Code fails: one text for each cause, told apart by the fields measured on the
 // real SDK. Pure.
 
-/** A message Claude Code wrote itself about a failed request. Its result says the same, so only the result is shown. */
-export const isApiError = (msg) => msg.type === "assistant" && !!(msg.is_api_error_message || (msg.error && msg.message?.model === "<synthetic>"));
+import type { Frame, ResultFrame } from "./sdk-messages.ts";
 
-const sentence = (text) => (/[.!?…]$/.test(text) ? text : text + ".");
+/** A message Claude Code wrote itself about a failed request. Its result says the same, so only the result is shown. */
+export const isApiError = (msg: Frame) => msg.type === "assistant" && !!(msg.is_api_error_message || (msg.error && msg.message?.model === "<synthetic>"));
+
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : text + ".");
 
 /**
  * The text of a failed result, or undefined when it is no failed request. `word`: the `error` of Claude Code's own
  * message about it.
  */
-export function apiFailure(result, word) {
+export function apiFailure(result: ResultFrame, word?: string) {
   const { api_error: cause, api_error_status: status } = result;
   if (!word && !cause) return undefined;
-  const said = (result.result || word || cause).trim();
+  const said = (result.result || word || cause!).trim();
   if (cause === "no_credential") return "Claude Code is not logged in. Run claude in a terminal and log in with /login, then send your message again.";
   if (cause === "usage_limit_reached") return `Usage limit reached: ${sentence(said)} Send your message again after that, or switch the account or the model.`;
   if (cause === "connection_failed") return `Claude Code could not reach Anthropic (${said.replace(/^API Error:\s*/, "")}). Check the network, then send your message again.`;
@@ -33,11 +35,11 @@ export function apiFailure(result, word) {
 }
 
 /** True when a compaction's `compact_error` tells of a request that failed, and not of nothing to compact or a Stop. */
-export const failedRequest = (error) =>
+export const failedRequest = (error: string | null | undefined) =>
   !/aborted/i.test(error ?? "") && /API Error|authenticat|not logged in|usage limit|hit your .{0,30}limit|overloaded|connection/i.test(error ?? "");
 
 /** Claude Code ended by itself. `message`: of the Error the SDK threw. `inTurn`: while a turn ran. */
-export function died(message, inTurn = true) {
+export function died(message: string, inTurn = true) {
   const signal = /signal (SIG[A-Z0-9]+)/.exec(message)?.[1];
   const code = /exited with code (\d+)/.exec(message)?.[1];
   const how = signal ? ` (signal ${signal})` : code !== undefined ? ` (exit code ${code})` : "";
