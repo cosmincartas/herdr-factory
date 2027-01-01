@@ -70,7 +70,7 @@ for (const part of ["strip", "run"]) {
   test(`${part}: a question shows with only Answer, which opens the terminal that waits`, async () => {
     const w = await view({ part }, { runs: [ASKS], terminals: [WAITS] });
     const el = await w.draw();
-    has(el, part === "strip" ? ASKS.text.replace(/\s+/g, " ") : ASKS.text, "Answer"); lacks(el, "Keep it", "-rf $(x)");
+    has(el, part === "strip" ? ASKS.text.replace(/\s+/g, " ").trim() : ASKS.text, "Answer"); lacks(el, "Keep it", "-rf $(x)");
     click(el, "answer", w.cx); await settle();
     assert.deepEqual(w.commands, [["pane.focus", { terminal: "t1" }]]);
     assert.deepEqual(sent(w), []); // nothing is typed for the person

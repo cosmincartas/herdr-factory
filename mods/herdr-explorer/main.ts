@@ -13,6 +13,7 @@ import { v_flex, h_flex, Popover } from "gpui-base";
 import type { InputState } from "gpui-base";
 import { spaces, panes, focused, theme, nextCommand, notify, checking, exec, readTextFile, watchFolder, props } from "herdr";
 import type { FolderWatch } from "herdr";
+import { baseOf, messageOf } from "../../shared/ui/text.ts";
 import { gitTop } from "./data/listing.ts";
 import { columnOf, MAX_MATCHES } from "./logic/search.ts";
 import type { Match } from "./logic/search.ts";
@@ -23,8 +24,9 @@ import { FindFiles } from "./views/find.ts";
 import { Search } from "./views/search.ts";
 import { Tree } from "./views/tree.ts";
 import { EditRow } from "./views/edit.ts";
-import { ICON, iconButton, message, parentOf, placeKey } from "./views/ui.ts";
-import type { Open, Place, Theme } from "./views/ui.ts";
+import { ICON, iconButton, parentOf, placeKey } from "./views/ui.ts";
+import type { Open, Place } from "./views/ui.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
 
 /** The folder the tree should follow. */
 type Want = { cwd: string; on: string | null; key: string };
@@ -213,7 +215,7 @@ export default class Explorer extends View {
         const left = await exec("sh", ["-c", 'test -e "$1"', "sh", sent.queued], { on: sent.on }).catch((): null => null);
         if (left?.code === 0) notify({ level: "warning", title: "The editor didn't open the file",
           body: `Bind F12 to read the path from herdr-explorer take. See the herdr-explorer README.` });
-      } catch (e) { notify({ level: "error", title: "Explorer", body: message(e) }); }
+      } catch (e) { notify({ level: "error", title: "Explorer", body: messageOf(e) }); }
       cx.notify();
     });
   }
@@ -224,7 +226,7 @@ export default class Explorer extends View {
     const tab = focused()?.tab;
     const beside = this.router.target(tab)?.pane ?? (tab ? this.router.lastPane.get(tab) : null);
     try { previewMarkdown(`${this.place.root}/${rel}`, this.place.on, { beside }); }
-    catch (e) { notify({ level: "error", title: "Markdown preview", body: message(e) }); }
+    catch (e) { notify({ level: "error", title: "Markdown preview", body: messageOf(e) }); }
   }
 
   async watchReveals(cx: Context) {
@@ -352,7 +354,7 @@ export default class Explorer extends View {
     return h_flex().h(32).min_h(32).flex_none().px(8).gap(8).items_center().border_b(1).border_color(focusLine ? t.accent : t.border)
       .child(div().id("explorer-root").flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground)
         .tooltip(this.place.root ? `${this.place.root}\n${where}` : where)
-        .child(this.place.root?.split("/").pop() || "Explorer"))
+        .child((this.place.root && baseOf(this.place.root)) || "Explorer"))
       .child(iconButton("explorer-collapse", "list-collapse", "Collapse All", () => this.tree.collapseAll(), t, this.tree.open.size === 0))
       .child(iconButton("explorer-refresh", this.tree.loading ? "loader-circle" : "refresh-cw", "Refresh Explorer (R)", cx => this.tree.refresh(cx), t, !this.place.root))
       .child(more);

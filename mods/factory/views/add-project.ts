@@ -8,13 +8,13 @@ import { h_flex, v_flex } from "gpui-base";
 import type { InputState } from "gpui-base";
 import { pickFolder } from "herdr";
 import type { Machines } from "../data/machines.ts";
-import { errorLine, heading } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
 import { add, inFactory, mainGithub, taken } from "../logic/projects.ts";
 import type { Change, Repository } from "../logic/projects.ts";
 import { short } from "./start-from.ts";
-import { button, choice, folderRows, stop, tilde } from "./ui.ts";
+import { folderRows } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
+import { button, choice, errorLine, heading, quiet, tilde, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** What git says about a chosen folder, and whether it can be added. */
 type Checked = { repo?: Repository; error?: string };
@@ -168,14 +168,13 @@ export class AddProject {
     const github = this.repo && mainGithub(this.repo.remotes);
     // The one part that gives way: a long message scrolls, and the buttons stay.
     const line = (id: string, el: NativeElement) => div().id(id).flex_initial().min_h(0).min_w(0).overflow_y_scroll().text_size(12).child(el);
-    const quiet = (text: string) => div().text_color(t.muted).child(text);
     const { d, machine } = this, open = d.machines.open().map((m) => m.name);
     const chosen = div().id("add-folder").flex_1().min_w(0).text_color(this.folder ? t.foreground : t.muted)
       .child(this.folder ? short(tilde(this.folder, machine)) : "No folder chosen");
     const panel = v_flex().id("add-project").w(520).max_w_full().max_h_full().p(18).gap(12).rounded(10).border(1).border_color(t.border).bg(t.surface)
       .child(div().flex_none().text_size(15).font_semibold().child("Add a project"))
       .when(open.length > 1 || !!machine, (el) => el.child(v_flex().flex_none().gap(6).child(heading(t, "Machine"))
-        .child(h_flex().flex_wrap().gap(6).children(open.map((name) => choice(t, "add-on-" + (name ?? "here"), name ?? "This computer", name === machine, (_e, cx) => this.on(name, cx)))))))
+        .child(h_flex().flex_wrap().gap(6).children(open.map((name) => choice("add-on-" + (name ?? "here"), name ?? "This computer", name === machine, (_e, cx) => this.on(name, cx), t))))))
       .child(v_flex().flex_none().gap(6)
         .child(heading(t, "Folder"))
         .when(!!machine, (el) => el.child(chosen).child(v_flex().id("add-folders").max_h(200).overflow_y_scroll()
@@ -183,15 +182,15 @@ export class AddProject {
             onPick: (r, cx) => cx.spawn(async (cx) => this.use(r.folder, cx)), onTyped: (cx) => this.submit(cx) }))))
         .when(!machine, (el) => el.child(h_flex().gap(8).items_center()
           .child(chosen)
-          .child(button(t, "add-choose", "Choose folder…", (_e, cx) => cx.spawn(async (cx) => this.choose(cx)), false, this.picking || this.adding)))))
-      .when(checking, (el) => el.child(line("add-checking", quiet("Checking…"))))
+          .child(button("add-choose", "Choose folder…", (_e, cx) => cx.spawn(async (cx) => this.choose(cx)), t, { off: this.picking || this.adding })))))
+      .when(checking, (el) => el.child(line("add-checking", quiet(t, "Checking…"))))
       .when(!checking && !!this.error, (el) => el.child(line("add-error", errorLine(t, this.error))))
-      .when(!checking && !this.error && !!this.repo, (el) => el.child(line("add-source", quiet(github
+      .when(!checking && !this.error && !!this.repo, (el) => el.child(line("add-source", quiet(t, github
         ? `Issues will come from GitHub ${github}. You can change this in Setup.`
         : "It has no GitHub remote. You can add an issue source in Setup."))))
       .child(h_flex().flex_none().gap(8).justify_end()
-        .child(button(t, "add-cancel", "Cancel", (_e, cx) => this.escape(cx), false, this.writing))
-        .child(button(t, "add-go-ahead", "Add project", (_e, cx) => cx.spawn(async (cx) => this.add(cx)), true, !this.ready())));
+        .child(button("add-cancel", "Cancel", (_e, cx) => this.escape(cx), t, { off: this.writing }))
+        .child(button("add-go-ahead", "Add project", (_e, cx) => cx.spawn(async (cx) => this.add(cx)), t, { primary: true, off: !this.ready() })));
     // Over everything: a press or a scroll beside the panel ends here, and does nothing.
     return h_flex().id("add-backdrop").absolute().inset_0().p(24).items_center().justify_center().bg("#00000080").cursor_default()
       .on_mouse_down("left", stop).on_mouse_down("right", stop).on_mouse_down("middle", stop).on_scroll_wheel(stop)

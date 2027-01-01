@@ -1,18 +1,18 @@
-// What the views of a run share: buttons, state marks, stage rows and bars, errors and the panel that asks, a run's files, Review, Answer and Stop.
+// What the views of a run share: state marks, stage rows and bars, the panel that asks, a run's files, Review, Answer and Stop.
 
 import { div } from "gpui-kit";
-import { h_flex, TextView, v_flex } from "gpui-base";
-import { checking, exec, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, notify, openOverlay, panes, props, readTextFile, run, spaces, terminals } from "herdr";
 import type { SpaceInfo } from "herdr";
-import type { ClickEvent, Color, Context, Element, NativeElement } from "gpui-kit";
+import type { Color, Context, Element, NativeElement } from "gpui-kit";
 import { record } from "./contract.ts";
 import type { Run, RunStatus, RunTexts, RunViewer, Stage } from "./contract.ts";
 import { bars, currentStage, duration, idOn, machineOf, openSpace, reviewWindow, runOf, viewed } from "./state.ts";
 import type { Condition, ShownState } from "./state.ts";
-import { command, listTerminals, messageOf, reached, refresh, runsNow, selectStage, setStopError, stopError } from "./store.ts";
-
-/** The colors of `theme()`, by name. */
-export type Theme = Record<string, Color>;
+import { command, listTerminals, reached, refresh, runsNow, selectStage, setStopError, stopError } from "./store.ts";
+import { button } from "../ui/elements.ts";
+import type { Theme } from "../ui/elements.ts";
+import { messageOf } from "../ui/text.ts";
 
 const MAX_TEXT = 64 << 10;
 const GOING: readonly RunStatus[] = ["running", "needs-you"];
@@ -73,15 +73,6 @@ export async function showFar(...args: FarViewing): Promise<void> {
   else run("space.new", { folder, machine: r.machine, argv });
 }
 
-/** For on_mouse_down: a press on a control doesn't also press what is behind it. */
-export const hold = (_e: unknown, cx: Context) => cx.stop_propagation();
-
-export function button(id: string, text: string, onClick: (e: ClickEvent, cx: Context) => void, t: Theme, primary = false): NativeElement {
-  return div().id(id).flex_none().px(10).py(4).rounded(6).text_size(12).cursor_pointer()
-    .bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-    .hover((s) => (primary ? s.opacity(0.88) : s.bg(t.hover))).on_mouse_down("left", hold).on_click(onClick).child(text);
-}
-
 // One meaning per colour, and a shape of its own per state: colour is never all that tells one.
 const MARKS: Record<string, string> = { needs: "!", blocked: "!", failed: "✕", error: "✕", stopped: "–", working: "●", done: "✓" };
 const color = (t: Theme, kind: string): Color => {
@@ -114,16 +105,6 @@ export function stageBar(t: Theme, state: ShownState, wide = false): NativeEleme
   return state === "waiting" || state === "skipped" ? slot.rounded(2).border(1).border_color(t.muted) : slot.rounded(2).bg(color(t, state));
 }
 
-const flagged = (t: Theme, sign: string, ink: Color, text: string, clip?: boolean) => h_flex().min_w(0).gap(6).items_start()
-  .child(div().flex_none().text_color(ink).child(sign))
-  .child(div().flex_1().min_w(0).when(!!clip, (el) => el.truncate()).text_color(t.foreground).child(text));
-/** What went wrong: only the ✕ is coloured. */
-export const errorLine = (t: Theme, text: string, clip?: boolean) => flagged(t, "✕", t.blocked, text, clip);
-/** What the person should know, and isn't a failure. */
-export const warnLine = (t: Theme, text: string) => flagged(t, "!", t.foreground, text);
-
-export const heading = (t: Theme, text: string) => div().text_size(15).font_semibold().text_color(t.muted).child(text);
-
 /** A run's state in its own words. A failed one's reason alone doesn't say that it failed. */
 export const stateText = (c: { kind: string; text: string }): string => (c.kind === "failed" && c.text.toLowerCase() !== "failed" ? "failed · " + c.text : c.text);
 
@@ -149,13 +130,6 @@ export function stageRow(t: Theme, r: Run, s: Omit<Stage, "state"> & { state: Sh
     .when(!!text, (el) => el.child(div().min_w(0).pl(22).text_color(t.muted).child(text)));
 }
 
-/** Only web addresses: an issue's text can name any other handler of the desktop. */
-export const isWeb = (url: string | null | undefined): url is string => /^https?:\/\//i.test(url ?? "");
-export function browse(url: string | null | undefined): void { if (isWeb(url)) exec("xdg-open", [url]).catch(() => exec("open", [url]).catch(() => {})); }
-
-/** Text that agents or other people wrote. */
-export const markdown = (id: string, text: string) => TextView.markdown(id, text).raw_html(false).selectable(true).on_link_click((url) => browse(url));
-
 /** A text file of a run's folder, on the run's machine; "" when it isn't there. */
 export async function readRunFile(r: { dir: string; machine?: string | null }, name: string): Promise<string> {
   const text = await readTextFile(`${r.dir}/${name}`, { on: r.machine }).catch(() => `Couldn't read \`${r.dir}/${name}\`.`);
@@ -164,11 +138,11 @@ export async function readRunFile(r: { dir: string; machine?: string | null }, n
 
 /** Opens the terminal that waits for the person, `c` the run's condition; null when none does. */
 export const answerButton = (t: Theme, c: Condition) => c.kind === "needs" && c.terminal
-  ? button("answer", "Answer", () => openTerminal(c.terminal!), t, true).tooltip("Open the terminal that waits for you") : null;
+  ? button("answer", "Answer", () => openTerminal(c.terminal!), t, { primary: true }).tooltip("Open the terminal that waits for you") : null;
 
 /** Opens the review window of a run that waits at an approval gate; null for any other. Views show it in place of Answer. */
 export const reviewButton = (t: Theme, r: Run, c: Condition) => c.review
-  ? button("review", "Review", () => openOverlay(reviewWindow(r.id, props()?.overlay)), t, true).tooltip("Read it, then approve or comment") : null;
+  ? button("review", "Review", () => openOverlay(reviewWindow(r.id, props()?.overlay)), t, { primary: true }).tooltip("Read it, then approve or comment") : null;
 
 // Its textHash is checked where it is used: only one that equals the list's entry is kept.
 const isTexts = (x: unknown): x is RunTexts => record(x) && record(x.texts) && Object.values(x.texts).every((v) => typeof v === "string");

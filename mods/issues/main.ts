@@ -8,8 +8,8 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, nextCommand, openOverlay, props, theme } from "herdr";
 import { PlainForm } from "./views/plain.ts";
 import type { Opened } from "./views/plain.ts";
-import { button } from "./views/ui.ts";
-import type { Theme } from "./views/ui.ts";
+import { button } from "../../shared/ui/elements.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
 
 /** What a copy is opened with, see above. */
 type Props = Opened & { tab?: string; overlay?: string };

@@ -10,9 +10,11 @@ import { record } from "./contract.ts";
 import type { Answer, AnsweredReview, Run, RunDiff, RunEvent, RunReviews, RunStatus } from "./contract.ts";
 import { agentsOf, condition, currentStage, duration, goTo, label, orchestratorOf, refOf, titleOf } from "./state.ts";
 import type { Terminal } from "./state.ts";
-import { command, messageOf } from "./store.ts";
-import { FullTexts, Stopper, browse, button, errorLine, heading, hold, isWeb, mark, markdown, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./ui.ts";
-import type { Theme } from "./ui.ts";
+import { command } from "./store.ts";
+import { FullTexts, Stopper, mark, readRunFile, reviewButton, stageRow, stagesNow, stateBox, stateText } from "./ui.ts";
+import { browse, button, errorLine, heading, markdown, quiet, stop } from "../ui/elements.ts";
+import type { Theme } from "../ui/elements.ts";
+import { isWeb, messageOf } from "../ui/text.ts";
 
 const GOING: readonly RunStatus[] = ["running", "needs-you"];
 export const goes = (r: Run): boolean => GOING.includes(r.status);
@@ -96,7 +98,7 @@ export class RunDetail {
     const status = x.state === "live" ? x.status ?? "starting" : "ended";
     return h_flex().id("agent-" + x.address).gap(8).items_center().px(10).py(6).rounded(6).bg(t.raised)
       .when(x.state === "live", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Open its terminal")
-        .on_mouse_down("left", hold).on_click(() => this.open(x.address)))
+        .on_mouse_down("left", stop).on_click(() => this.open(x.address)))
       .child(mark(t, status))
       .child(div().flex_none().child(name))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(x.program?.name ?? ""))
@@ -131,13 +133,13 @@ export class RunDetail {
         .child(needs ? sign.text_size(15) : sign)
         .child(div().flex_1().min_w(0).when(needs, (el) => el.text_size(15)).when(c.kind === "stopped", (el) => el.text_color(t.muted)).child(stateText(c)))
         .when(!!review, (el) => el.child(review!))
-        .when(!review && !!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal!), t, true))))
+        .when(!review && !!c.terminal, (el) => el.child(button("answer", "Answer", () => this.open(c.terminal!), t, { primary: true }))))
       .when(answers.length > 0 || !!historyError, (el) => el.child(v_flex().gap(7).child(heading(t, "Approvals"))
         .when(!!historyError, (x) => x.child(errorLine(t, `Couldn't read all of them: ${historyError}`).id("history-error").text_size(12)))
         .children(answers.map((x) => v_flex().id("approval-" + x.id).gap(2).text_size(13)
           .child(div().child(`${x.title}, revision ${x.rev}: ${said(x.answer)}`))
           .child(div().text_size(12).text_color(t.muted).child(date(x.answer.at) + (x.answer.via === "terminal" ? " in the orchestrator's terminal" : "")))
-          .when(x.answer.answer === "comment", (y) => y.child(div().text_color(t.muted).child(x.answer.text ?? "")))
+          .when(x.answer.answer === "comment", (y) => y.child(quiet(t, x.answer.text ?? "")))
           .when(x.answer.answer === "comment" && (x.answer.text?.length ?? 0) >= 500 && !!x.answer.file, (y) => y.child(div().text_size(12).text_color(t.muted).child(`All of it: ${r.dir}/${x.answer.file}`)))))))
       .child(v_flex().gap(7).child(heading(t, "Stages")).children(stagesNow(r, c.kind).map((s) => stageRow(t, r, s, over, s.id === currentStage(r)?.id ? c.text : null))))
       .when(!!lead || agents.length > 0, (el) => el.child(v_flex().gap(5).child(heading(t, "Agents"))

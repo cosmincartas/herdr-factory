@@ -11,9 +11,11 @@ import { MAX_COMMENT, docOf, standing } from "../logic/review.ts";
 import type { Doc } from "../logic/review.ts";
 import type { AnsweredReview, Run, RunReviews } from "../../../shared/runs/contract.ts";
 import { machineOf, orchestratorOf, titleOf } from "../../../shared/runs/state.ts";
-import { answeredOf, command, join, listTerminals, messageOf, refresh, review, reviewOf, runsError, runsNow } from "../../../shared/runs/store.ts";
-import { button, errorLine, hold, mark, markdown, openTerminal, warnLine } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
+import { answeredOf, command, join, listTerminals, refresh, review, reviewOf, runsError, runsNow } from "../../../shared/runs/store.ts";
+import { mark, openTerminal } from "../../../shared/runs/ui.ts";
+import { button, errorLine, warnLine, quiet, markdown, stop } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
+import { messageOf } from "../../../shared/ui/text.ts";
 
 /** The review being read: one the list has as open, or one of its history, with its answer. */
 type Read = NonNullable<Run["review"]> | AnsweredReview;
@@ -117,9 +119,8 @@ export class ReviewView {
     const r = this.run(), s = this.shown;
     const root = v_flex().id("review-window").size_full().p(18).gap(10).bg(t.surface).text_color(t.foreground).text_size(13);
     const line = (id: string, el: NativeElement) => el.id(id).flex_none().text_size(13);
-    const quiet = (text: string) => div().text_color(t.muted).child(text);
     const done = (text: string) => h_flex().gap(6).items_start().line_height("20px").child(mark(t, "done").mt(3)).child(div().flex_1().min_w(0).child(text));
-    const off = (b: NativeElement, is: boolean) => b.when(is, (el) => el.opacity(0.45));
+    const off = (b: NativeElement, is: boolean) => b.when(is, (el) => el.opacity(0.5));
 
     const past = this.past?.answer;
     const pending = r && s ? reviewOf(r, s.id) : null;
@@ -131,14 +132,14 @@ export class ReviewView {
     const newerName = newer && (newer.gate === s.gate ? `revision ${newer.rev}` : `${newer.title}, revision ${newer.rev}`);
 
     const says: NativeElement[] = [];
-    if (!s || (!r && !answered)) says.push(line("state", quiet(!runsNow() ? "Loading…" : "This review isn't open any more")));
-    else if (sending) says.push(line("state", quiet("Sending… This waits while someone types in the orchestrator's terminal.")));
+    if (!s || (!r && !answered)) says.push(line("state", quiet(t, !runsNow() ? "Loading…" : "This review isn't open any more")));
+    else if (sending) says.push(line("state", quiet(t, "Sending… This waits while someone types in the orchestrator's terminal.")));
     else if (answered && !answered.delivered) says.push(line("state", warnLine(t, "Not sure that your answer arrived: look at the orchestrator's terminal")));
     else if (answered && answered.via === "terminal") says.push(line("state", done(answered.answer === "approved" ? "Approved in the orchestrator's terminal" : "Commented there")));
     else if (answered) says.push(line("state", done(answered.answer === "approved" ? "Approved" : "Comment sent: the orchestrator revises the document")));
     else {
       if (pending?.error) says.push(line("refused", errorLine(t, pending.error)));
-      if (!open && !newer) says.push(line("state", quiet(r.status === "stopped" ? "This run was stopped" : "This review isn't open any more")));
+      if (!open && !newer) says.push(line("state", quiet(t, r.status === "stopped" ? "This run was stopped" : "This review isn't open any more")));
     }
     if (!answered && this.pastError) says.push(line("history-error", errorLine(t, `Couldn't read what was answered: ${this.pastError}`)));
     const listError = runsError(machineOf(this.id));
@@ -152,7 +153,7 @@ export class ReviewView {
         .when(!!s?.note, (el) => el.child(div().text_size(13).child(s.note))))
       .child(div().id("review-doc").flex_1().min_h(0).p(12).rounded(7).border(1).border_color(t.border).bg(t.background).overflow_y_scrollbar()
         .child(this.doc?.text !== undefined ? markdown(`review-${this.id}-${s.id}`, this.doc.text)
-          : this.doc ? errorLine(t, this.doc.problem) : div().text_color(t.muted).child(s || !runsNow() ? "Loading…" : "")))
+          : this.doc ? errorLine(t, this.doc.problem) : quiet(t, s || !runsNow() ? "Loading…" : "")))
       .when(!!newer, (el) => el.child(h_flex().flex_none().gap(8).items_center()
         .child(warnLine(t, `The orchestrator sent ${newerName}.` + (typed && !mineWent && !sending ? " Your comment wasn't sent." : "")).flex_1())
         .child(off(button("newer", `Show ${newerName}`, (_e, cx) => {
@@ -160,9 +161,9 @@ export class ReviewView {
           if (mineWent) { this.comment.set_value(""); this.commenting = false; }
           this.show(r, newer, cx);
           cx.notify();
-        }, t, true), sending))))
+        }, t, { primary: true }), sending))))
       .children(says)
-      .when(writing, (el) => el.child(div().flex_none().on_mouse_down("left", hold)
+      .when(writing, (el) => el.child(div().flex_none().on_mouse_down("left", stop)
         .child(Textarea.new(this.comment).w_full().h(120).p(8).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))))
       .when(writing && length > MAX_COMMENT, (el) => el.child(line("length", errorLine(t, `At most ${MAX_COMMENT} characters: this has ${length}.`))))
       .child(h_flex().flex_none().gap(8).items_center()
@@ -172,12 +173,12 @@ export class ReviewView {
         .child(off(button("close", "Close", () => { if (!sending) this.close(); }, t), sending))
         .when(!!s && !answered && !writing, (el) => el
           .child(off(button("comment", "Add Comment", (_e, cx) => { if (!canSend) return; this.commenting = true; this.comment.focus(); cx.notify(); }, t), !canSend))
-          .child(off(button("approve", "Approve", (_e, cx) => { if (canSend && this.doc?.text !== undefined) this.send(r, "approve", cx); }, t, true), !canSend || this.doc?.text === undefined)))
+          .child(off(button("approve", "Approve", (_e, cx) => { if (canSend && this.doc?.text !== undefined) this.send(r, "approve", cx); }, t, { primary: true }), !canSend || this.doc?.text === undefined)))
         .when(!!s && !answered && writing, (el) => el
           .child(off(button("cancel", "Cancel", (_e, cx) => { if (sending) return; this.commenting = false; cx.notify(); }, t), sending))
           .child(off(button("send", "Send comment", (_e, cx) => {
             const now = this.comment.value().trim(); // typed since the last draw
             if (canSend && now && [...now].length <= MAX_COMMENT) this.send(r, "comment", cx);
-          }, t, true), !canSend || !typed || length > MAX_COMMENT))));
+          }, t, { primary: true }), !canSend || !typed || length > MAX_COMMENT))));
   }
 }

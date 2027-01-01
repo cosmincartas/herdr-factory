@@ -7,6 +7,7 @@
 import type { Category, Comment, Comments, Issue, ProjectIssues, Provider, Unit } from "../../../shared/issues/contract.ts";
 import { record } from "../../../shared/runs/contract.ts";
 import type { Project } from "./projects.ts";
+import { ago, plural, hasWords } from "../../../shared/ui/text.ts";
 
 type Sources = Pick<Project, "id" | "github" | "jira">;
 
@@ -80,12 +81,10 @@ export function counts(data: ProjectIssues | null | undefined, projects: Sources
 
 /** `provider`: "github", "jira" or null for both. `words`: every one of them has to be there. */
 export function matches(issues: Issue[], { provider = null, mine = false, words = "" }: { provider?: Provider | null; mine?: boolean; words?: string }) {
-  const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
   return issues.filter((x) => {
     if (provider && x.provider !== provider) return false;
     if (mine && x.assignedToMe !== true) return false;
-    const text = [x.title, x.ref, x.status, x.type, x.priority, ...(x.labels ?? []), ...(x.assignees ?? [])].join(" ").toLowerCase();
-    return wanted.every((w) => text.includes(w));
+    return hasWords([x.title, x.ref, x.status, x.type, x.priority, ...(x.labels ?? []), ...(x.assignees ?? [])].join(" "), words);
   });
 }
 
@@ -117,16 +116,11 @@ export function stale(data: ProjectIssues | null | undefined, projects: Sources[
   return signature(projects) !== triedFor && projects.some((p) => !known(data, p));
 }
 
-export function age(t: number, now = Date.now()) {
-  const s = (now - t) / 1000;
-  return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago";
-}
-
 /** The sources that failed or were cut off: [{ unit, text, reconnect }]. */
 export function problems(units: Unit[], now = Date.now()) {
   return units.flatMap((unit) => {
     const name = `${PROVIDERS[unit.provider]} ${unit.name}`;
-    const older = unit.fetched ? ` (showing issues from ${age(unit.fetched, now)})` : "";
+    const older = unit.fetched ? ` (showing issues from ${ago(unit.fetched, { now })})` : "";
     return [
       unit.error && { unit, text: `${name}: ${unit.error.text}${older}`, reconnect: unit.error.kind === "login" },
       unit.truncated && { unit, text: `${name}: the list was cut off, not every open issue is here. Its "limit" in connectors.json is ${unit.limit}.`, reconnect: false, cut: true },
@@ -144,12 +138,12 @@ export type Kept = { tried?: number | null; updated?: number | null; total?: num
 
 export const wantsComments = (entry: Pick<Kept, "tried" | "updated" | "comments"> | undefined, updated: number | null, opened: boolean) => !entry || (opened ? !entry.comments || entry.updated !== updated : entry.tried !== updated);
 
-export const commentsTitle = (total: number) => (total === 0 ? "No comments." : total === 1 ? "1 comment" : `${total} comments`);
+export const commentsTitle = (total: number) => (total === 0 ? "No comments." : plural(total, "comment"));
 
 /** The line for the comments that aren't shown, or "". */
 export function leftOut(total: number, shown: number) {
   const n = total - shown;
-  return n > 0 ? `${n} older ${n === 1 ? "comment isn't" : "comments aren't"} shown.` : "";
+  return n > 0 ? `${plural(n, "older comment isn't", "older comments aren't")} shown.` : "";
 }
 
 /** Why the list has no rows. A project without a source has its own words in the view. */
@@ -160,6 +154,3 @@ export function emptyText({ loaded, refreshing, fetched, failed, total }: { load
   if (failed) return "No issues to show: an issue source failed.";
   return fetched ? "No open issues." : "Not fetched yet.";
 }
-
-/** Only web addresses: an issue's text can name any other handler of the desktop. */
-export const isWeb = (url: string | null | undefined) => /^https?:\/\//i.test(url ?? "");

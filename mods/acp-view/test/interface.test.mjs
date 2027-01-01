@@ -188,7 +188,7 @@ test("every message of the recording is a kind of its direction in contract.ts, 
 // --- 3. the types alone -----------------------------------------------------------------------------------------
 
 test("the contract and agent.ts are imported for their types only", async () => {
-  const view = ["main.ts", "link.ts", "logic", "data"].map((f) => join(MOD, f));
+  const view = ["main.ts", "link.ts", "logic", "data", "views"].map((f) => join(MOD, f));
   const files = (await Promise.all(view.map(async (path) => (path.endsWith(".ts") ? [path] : sources(path))))).flat();
   files.push(...(await sources()).filter((p) => p.endsWith(".ts")));
   let n = 0;

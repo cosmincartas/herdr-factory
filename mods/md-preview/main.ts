@@ -8,22 +8,19 @@
 import { div, svg, View } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { checking, props, readTextFile, shared, theme, watchFolder } from "herdr";
-import type { AsyncContext, Color, Context } from "gpui-kit";
+import type { AsyncContext, Context } from "gpui-kit";
 import type { FolderWatch } from "herdr";
+import { errorText, quiet } from "../../shared/ui/elements.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
+import { baseOf, dirOf, messageOf } from "../../shared/ui/text.ts";
 
 export const SHOW = "md-preview.show";
 const ICON = (name: string) => `mods/md-preview/${name}.svg`;
 /** How often the file is read again besides the folder watch (remote files, ignored folders). */
 const POLL = 3000;
 
-const dirOf = (path: string) => { const at = path.lastIndexOf("/"); return at > 0 ? path.slice(0, at) : "/"; };
-const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-
 /** The file to show, and when it was asked for. */
 type Want = { file: string | null; on: string | null; at: number };
-
-/** The colors of `theme()`, by name: Herdr's types say only that they are strings. */
-type Theme = Record<string, Color>;
 
 export default class MarkdownPreview extends View {
   // declare: a field is a property only once it is assigned (init, mostly)
@@ -93,7 +90,7 @@ export default class MarkdownPreview extends View {
       const error = text === null ? "File not found" : null;
       if (text !== this.text || error !== this.error) { this.text = text; this.error = error; cx.notify(); }
     } catch (e) {
-      if (file === this.file) { this.error = String((e as Error)?.message ?? e); cx.notify(); }  // whatever was thrown
+      if (file === this.file) { this.error = messageOf(e); cx.notify(); }
     } finally { this.loading = false; }
   }
 
@@ -110,8 +107,8 @@ export default class MarkdownPreview extends View {
         .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Reload")
         .on_click((_e, cx) => { this.load(cx); })
         .child(svg(ICON("refresh-cw")).size(12)));
-    const body = this.error ? div().p(16).text_size(12).text_color(t.ansi1).child(this.error)
-      : this.text === null ? div().p(16).text_size(12).text_color(t.muted).child(this.file ? "Loading…" : "No file")
+    const body = this.error ? errorText(t, this.error).p(16).text_size(12)
+      : this.text === null ? quiet(t, this.file ? "Loading…" : "No file").p(16).text_size(12)
       : TextView.markdown("md-preview-text", this.text).selectable(true);
     return v_flex().id("md-preview").size_full().min_h(0).overflow_hidden()
       .bg(t.background).text_color(t.foreground)

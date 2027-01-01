@@ -1,7 +1,8 @@
 // The rules of the Issues tab, without a screen.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { age, counts, emptyText, issuesOf, isWeb, known, matches, ordered, problems, signature, stale, statusOf, unitsOf, unknownMe } from "../logic/issues.ts";
+import { counts, emptyText, issuesOf, known, matches, ordered, problems, signature, stale, statusOf, unitsOf, unknownMe } from "../logic/issues.ts";
+import { ago, isWeb } from "../../../shared/ui/text.ts";
 
 const issue = (ref, more) => ({ key: "github:" + ref, provider: "github", ref, title: ref, status: "Open", category: "todo", labels: [], assignees: [], updated: 1, assignedToMe: false, ...more });
 const unit = (provider, name, issues, more) => ({ id: `${provider}:${name}`, provider, name, fetched: 1000, truncated: false, error: null, limit: 100, issues, ...more });
@@ -95,6 +96,6 @@ test("each empty state has its own text", () => {
 });
 
 test("ages and web addresses", () => {
-  assert.deepEqual([30e3, 120e3, 7200e3, 172800e3].map((ms) => age(0, ms)), ["just now", "2 min ago", "2 h ago", "2 d ago"]);
+  assert.deepEqual([30e3, 120e3, 7200e3, 172800e3].map((ms) => ago(0, { now: ms })), ["just now", "2 min ago", "2 h ago", "2 d ago"]);
   assert.deepEqual(["https://a", "HTTP://a", "file:///etc", "javascript:x", null].map(isWeb), [true, true, false, false, false]);
 });

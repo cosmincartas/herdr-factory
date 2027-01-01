@@ -1,6 +1,8 @@
 // The models to suggest per harness: [{ id, efforts? }]. Only suggestions: the
 // field takes any name, and a list that can't be read is empty.
 
+import { hasWords } from "../../../shared/ui/text.ts";
+
 export type Model = { id: string; efforts?: string[] };
 type CodexModel = { slug: string; visibility?: string; supported_reasoning_levels?: { effort: string }[] };
 /** What loadModels asks the machine with: Herdr's functions, and fakes in the test. */
@@ -34,6 +36,5 @@ export async function loadModels(harness: string, { exec, home, readTextFile }: 
 }
 
 export function matching(models: Model[], query: string) {
-  const parts = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return models.filter((m) => parts.every((p) => m.id.toLowerCase().includes(p)));
+  return models.filter((m) => hasWords(m.id, query));
 }

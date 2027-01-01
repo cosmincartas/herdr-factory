@@ -3,6 +3,7 @@
 
 import type { Run, Stage } from "./contract.ts";
 import { bareOf, machineOf } from "./machine.ts";
+import { firstLine } from "../ui/text.ts";
 
 export const STARTING_MS = 45e3; // an agent reports no status until it has started
 const ANSWER_MS = 120e3; // how long an orchestrator may take to go on after an answer
@@ -70,7 +71,6 @@ export function duration(ms: number): string {
   return Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min";
 }
 
-const firstLine = (s: string | null | undefined) => (s ?? "").trim().split("\n")[0];
 /** What a run is about: its issue, or the goal a person wrote. */
 export const titleOf = (run: Run): string => run.issue?.title ?? firstLine(run.goal);
 export const refOf = (run: Run): string => run.issue?.ref ?? "Goal";

@@ -365,8 +365,10 @@ option of that request), the forms (`sdk-questions`) and the session's options a
 `test/interface.test.mjs` checks that it has the kinds and fields that `test/wire.golden.json` has. A change of the wire
 changes both.
 
-The view is `main.ts` (the pane) and `link.ts` (its connection to the bridge), with `logic/` (pure rules: the transcript,
-the tool rows, questions, segments, slash commands) and `data/store.ts` (what the pane keeps).
+The view is `main.ts` (the pane: its session, the connection, the header and the layout) and `link.ts` (its connection
+to the bridge), with `views/` (the parts of the pane, each with its own state: `composer.ts`, `question.ts`,
+`code-blocks.ts`, `transcript.ts`, `sessions.ts`, `controls.ts`, and `ui.ts` for what they share), `logic/` (pure rules:
+the transcript, the tool rows, questions, segments, slash commands) and `data/store.ts` (what the pane keeps).
 
 The tests run the real `bridge.ts` as a process in a temporary copy of `bridge/` (`test/world.mjs`), with the copy's own
 `node_modules`: links to four safe packages, and fakes of the adapter's package and the SDK (`test/fake-sdk.mjs`, which says
@@ -397,6 +399,11 @@ at its top how a test drives it). What stands in for the agent is a file replace
   A refactor leaves it as it is; a difference is then a defect of the change. A write of the fake adapter that has several
   lines holds under 4096 bytes, so that it reaches the bridge as one read, and the flows may rely on that. The scenarios that run the bridge on
   a terminal need util-linux `script`.
+- `composer.test.mjs`: the composer's keys, without the rest of the view (`keys.mjs` presses a bound key).
+- `question.test.mjs`: the question form's keys, without the rest of the view.
+- `views.test.mjs`: no file of `views/` imports `main.ts` or names its class, and `main.ts` hands no part the pane.
+- `reload.test.mjs`: the real `main.ts` and `link.ts` with a fake host: after a reload, the pane writes what it wrote
+  before and finds the same bridge and session.
 - One difference from before the split is accepted: when a start or a /clear fails, an update that came in the same read as
   the failed reply may be numbered before the error. The error reaches the bridge one step after the reply, through the
   rejection of `start()` or `clear()`; the two do not depend on each other for the view.

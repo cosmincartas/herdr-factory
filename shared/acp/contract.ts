@@ -1,6 +1,6 @@
 // The messages between the bridge and the view, as sent today. Types only, no code: nothing here changes the wire.
 //
-//   view (link.ts, main.ts, logic/transcript.ts)  <--JSON text, one per WebSocket message-->  bridge/bridge.ts
+//   view (link.ts, main.ts, views/, logic/transcript.ts)  <--JSON text, one per WebSocket message-->  bridge/bridge.ts
 //
 // On another machine the relay (bridge/relay.ts) sits between them. It passes every message on, with two changes:
 // a prompt's images go from paths to { name, data } (the files are on the view's computer), and it sends a `notice`
@@ -14,7 +14,7 @@
 //
 // The payloads that are raw session content (`update`, `permission.toolCall`, `question.schema`, `turn_end.usage`) stay
 // as the agent made them, but for what the bridge turns into files or patches. They are described here by the fields
-// the view reads (logic/transcript.ts, logic/questions.ts, logic/groups.ts, main.ts): there are more.
+// the view reads (logic/transcript.ts, logic/questions.ts, logic/groups.ts, main.ts, views/): there are more.
 
 // --- payloads ---------------------------------------------------------------------------
 

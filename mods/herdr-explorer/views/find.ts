@@ -10,8 +10,10 @@ import { findFiles, MAX_FILE_RESULTS } from "../logic/search.ts";
 import type { FileMatch, Range } from "../logic/search.ts";
 import { LIST_PAD, RowList, nodeRow } from "./list.ts";
 import type { Git, Keyboard, Row } from "./list.ts";
-import { ROW_H, clamp, clearButton, field, message, note, parentOf, placeKey, spinner, textInput } from "./ui.ts";
-import type { Open, Place, Theme } from "./ui.ts";
+import { clamp, messageOf } from "../../../shared/ui/text.ts";
+import { ROW_H, clearButton, field, note, parentOf, placeKey, spinner, textInput } from "./ui.ts";
+import type { Open, Place } from "./ui.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 /** Find files' list of a checkout. */
 type Files = { key: string | null; paths: string[]; stale: boolean; loading: boolean; error?: string };
@@ -85,7 +87,7 @@ export class FindFiles {
     files.loading = true;
     cx.spawn(async cx => {
       try { const paths = await listFiles(root, on); if (this.files === files) { files.paths = paths; files.stale = false; } }
-      catch (e) { if (this.files === files) files.error = message(e); }
+      catch (e) { if (this.files === files) files.error = messageOf(e); }
       finally { files.loading = false; if (this.files === files) this.filterFiles(); cx.notify(); }
     });
   }
@@ -199,7 +201,7 @@ export class FindFiles {
   draw(t: Theme, active: boolean) {
     const text = this.listNote();
     return v_flex().id("herdr-explorer-found").flex_1().min_h(0)
-      .when(Boolean(text), el => el.child(note(text, t, this.files.error ? t.ansi1 : null)))
+      .when(Boolean(text), el => el.child(note(text, t, this.files.error ? t.blocked : null)))
       .child(this.rowList(t, active));
   }
 

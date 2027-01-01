@@ -25,7 +25,7 @@ import { join, refresh, runsNow } from "../../shared/runs/store.ts";
 import { RunView } from "./views/run.ts";
 import { StripView } from "./views/strip.ts";
 import { openTerminal } from "../../shared/runs/ui.ts";
-import type { Theme } from "../../shared/runs/ui.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
 
 /** What a copy is opened with, see above. */
 type Props = { part?: string; run?: string; space?: string; under?: string; overlay?: string };

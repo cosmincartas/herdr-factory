@@ -10,10 +10,10 @@ import type { Machines } from "../data/machines.ts";
 import type { Store } from "../data/store.ts";
 import { addSource, mainRemote, mismatch, remove, removeSource, rename, setRoot } from "../logic/projects.ts";
 import type { Project, Repo, Repository, Source } from "../logic/projects.ts";
-import { errorLine, heading, warnLine } from "../../../shared/runs/ui.ts";
-import type { Theme } from "../../../shared/runs/ui.ts";
-import { button, choiceList, field, tilde } from "./ui.ts";
+import { choiceList, field } from "./ui.ts";
 import type { Keyboard } from "./ui.ts";
+import { button, errorLine, warnLine, heading, tilde } from "../../../shared/ui/elements.ts";
+import type { Theme } from "../../../shared/ui/elements.ts";
 
 const KINDS: [Source, string][] = [["github", "GitHub repositories"], ["jira", "Jira projects"]];
 
@@ -238,7 +238,7 @@ export class Setup {
           .child(div().id("root-folder").truncate().child(tilde(project.root, project.machine)))
           .child((found?.problem ? errorLine(t, found.why, true)
             : div().truncate().text_color(t.muted).child(!found ? "Looking…" : remote ? `${remote.name}  ${remote.url}` : "No remote.")).id("root-remote").text_size(12)))
-        .child(button(t, "root-change", "Change…", (_e, cx) => this.choose(cx))))
+        .child(button("root-change", "Change…", (_e, cx) => this.choose(cx), t)))
       .when(!!this.choice, (el) => el.child(this.choices(t)));
   }
 
@@ -246,10 +246,10 @@ export class Setup {
     return section(t, title)
       .children(project[kind].map((name) => h_flex().id(`${kind}-${name}`).flex_none().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().child(name))
-        .child(button(t, `${kind}-remove-${name}`, "Remove", (_e, cx) => this.drop(kind, name, cx)))))
+        .child(button(`${kind}-remove-${name}`, "Remove", (_e, cx) => this.drop(kind, name, cx), t))))
       .child(h_flex().flex_none().gap(8).items_center()
         .child(field(t, `${kind}-field`, this[kind], this.d.keyboard.typing === this[kind]))
-        .child(button(t, `${kind}-add`, "Add", (_e, cx) => this.add(kind, cx))));
+        .child(button(`${kind}-add`, "Add", (_e, cx) => this.add(kind, cx), t)));
   }
 
   warning(t: Theme, project: Project) {
@@ -261,12 +261,12 @@ export class Setup {
   }
 
   removal(t: Theme, project: Project): NativeElement {
-    if (!this.removing) return h_flex().flex_none().child(button(t, "remove", "Remove project", (_e, cx) => this.askRemove(cx)));
+    if (!this.removing) return h_flex().flex_none().child(button("remove", "Remove project", (_e, cx) => this.askRemove(cx), t));
     return v_flex().id("remove-question").flex_none().gap(8).p(10).rounded(8).border(1).border_color(t.border)
       .child(div().text_size(15).child(`Remove "${project.name}"? The Factory only forgets it: no folder, space or login is touched.`))
       .child(h_flex().flex_none().gap(8)
-        .child(button(t, "remove-yes", "Remove", (_e, cx) => this.removeProject(cx)))
-        .child(button(t, "remove-no", "Keep", (_e, cx) => this.keepProject(cx), true)));
+        .child(button("remove-yes", "Remove", (_e, cx) => this.removeProject(cx), t))
+        .child(button("remove-no", "Keep", (_e, cx) => this.keepProject(cx), t, { primary: true })));
   }
 
   draw(t: Theme, project: Project): NativeElement {
@@ -274,7 +274,7 @@ export class Setup {
     return v_flex().id("setup").flex_1().min_h(0).gap(18).py(14).overflow_y_scrollbar()
       .child(section(t, "Name").child(h_flex().flex_none().gap(8).items_center()
         .child(field(t, "name-field", this.name, this.d.keyboard.typing === this.name))
-        .child(button(t, "rename", "Rename", (_e, cx) => this.rename(cx)))))
+        .child(button("rename", "Rename", (_e, cx) => this.rename(cx), t))))
       .child(this.workspace(t, project))
       .when(!!warn, (el) => el.child(warn))
       .children(KINDS.map((kind) => this.sources(t, project, kind)))

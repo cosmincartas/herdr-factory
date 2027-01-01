@@ -27,11 +27,12 @@ import { counts } from "./logic/issues.ts";
 import { Machines, openFolders } from "./data/machines.ts";
 import { placeOf } from "../../shared/runs/state.ts";
 import { join, reached, refresh, runsNow } from "../../shared/runs/store.ts";
-import { errorLine, filled, heading, machineChip } from "../../shared/runs/ui.ts";
-import type { Theme } from "../../shared/runs/ui.ts";
+import { filled, machineChip } from "../../shared/runs/ui.ts";
 import { Setup } from "./views/setup.ts";
 import { StartWork } from "./views/start-work.ts";
-import { button, Keyboard, square, stop } from "./views/ui.ts";
+import { Keyboard, square } from "./views/ui.ts";
+import { button, errorLine, heading, quiet, stop } from "../../shared/ui/elements.ts";
+import type { Theme } from "../../shared/ui/elements.ts";
 
 const REFRESH_MS = 10000, TICK_MS = 30e3;
 const TABS = [["issues", "Issues"], ["setup", "Setup"]];
@@ -297,9 +298,9 @@ export default class Factory extends View {
   /** The other machines' projects, each under its machine's name. */
   farRows(t: Theme) {
     return this.machines.others().flatMap((name) => {
-      const rows = this.projectRows(t, name), quiet = (id: string, text: string) => div().id(id).flex_none().px(8).py(4).text_size(12).text_color(t.muted).child(text);
-      return [quiet("machine-" + name, name + (reached(name) ? "" : " · not reached")).pt(10),
-        ...(rows.length || !this.machines.at(name).store.loaded ? rows : [quiet("machine-empty-" + name, "No projects yet.")])];
+      const rows = this.projectRows(t, name), line = (id: string, text: string) => quiet(t, text).id(id).flex_none().px(8).py(4).text_size(12);
+      return [line("machine-" + name, name + (reached(name) ? "" : " · not reached")).pt(10),
+        ...(rows.length || !this.machines.at(name).store.loaded ? rows : [line("machine-empty-" + name, "No projects yet.")])];
     });
   }
 
@@ -313,7 +314,7 @@ export default class Factory extends View {
         .when(waiting > 0, (el) => el.child(filled(div().id("needs-count").flex_none().px(5).rounded(7).text_size(12).font_bold(), t).child(String(waiting)))))
       .child(h_flex().flex_none().px(8).pt(10).pb(2).items_center().justify_between()
         .child(heading(t, "Projects"))
-        .when(this.machines.open().length > 0, (el) => el.child(button(t, "projects-add", "+", (_e, cx) => this.addProject(cx)))))
+        .when(this.machines.open().length > 0, (el) => el.child(button("projects-add", "+", (_e, cx) => this.addProject(cx), t))))
       .when(far.length > 0, (el) => el.child(div().id("machine-here").flex_none().px(8).py(4).text_size(12).text_color(t.muted).child("This computer")))
       .children(this.projectRows(t, null))
       .children(far);
@@ -330,7 +331,7 @@ export default class Factory extends View {
   firstProject(t: Theme) {
     return v_flex().flex_none().gap(10).pb(10)
       .child(div().id("empty").flex_none().text_color(t.muted).child(ABOUT))
-      .child(h_flex().flex_none().child(button(t, "empty-add", "+ Add a project", (_e, cx) => this.addProject(cx), true)));
+      .child(h_flex().flex_none().child(button("empty-add", "+ Add a project", (_e, cx) => this.addProject(cx), t, { primary: true })));
   }
 
   content(t: Theme, project: Project | null, runs: Entry[]): Element {
@@ -361,8 +362,8 @@ export default class Factory extends View {
           .when(!!project?.machine, (el) => el.child(machineChip(t, project.machine)))
           .when(!!project, (el) => el.children(TABS.map(tab)))
           .child(div().flex_1())
-          .when(!!project, (el) => el.child(button(t, "hunt", "Hunt for bugs…", (_e, cx) => this.startWork(project, null, cx), false, !reached(project.machine))))
-          .when(this.page === null, (el) => el.child(button(t, "past-runs", "Past runs…", () => this.pastRuns())))
+          .when(!!project, (el) => el.child(button("hunt", "Hunt for bugs…", (_e, cx) => this.startWork(project, null, cx), t, { off: !reached(project.machine) })))
+          .when(this.page === null, (el) => el.child(button("past-runs", "Past runs…", () => this.pastRuns(), t)))
           .child(h_flex().id("close").size(28).mr(-8).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
             .accessibility_label("Close").tooltip("Close (Esc)").text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click(() => this.dismiss()).child(svg("mods/factory-tabs/win-close.svg").size(16))))

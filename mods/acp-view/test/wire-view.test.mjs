@@ -40,9 +40,9 @@ test("the pane, given the frames of the main flow, sends what that flow sent to 
     // after the frame of that kind (the nth of it), what the person does
     session: () => view.setConfig("model", "sonnet"),
     config_option_update: () => view.cycleMode(),
-    current_mode_update: () => { view.input.set_value("Fix the bug"); view.submit(w.cx); },
-    permission: (frame) => { if (frame.id === "700") view.permit(frame.id, frame.options.find((o) => o.kind === "allow_once").optionId); else view.cancel(); },
-    question: () => { const q = view.transcript.pendingQuestion; pick(view.ask.picks, q.fields[0], q.fields[0].options[0].value); view.answerAsk("accept", w.cx); },
+    current_mode_update: () => { view.composer.input.set_value("Fix the bug"); view.composer.submit(w.cx); },
+    permission: (frame) => { if (frame.id === "700") view.conversation.permit(frame.id, frame.options.find((o) => o.kind === "allow_once").optionId); else view.cancel(); },
+    question: () => { const q = view.transcript.pendingQuestion; pick(view.form.ask.picks, q.fields[0], q.fields[0].options[0].value); view.form.answerAsk("accept", w.cx); },
   };
   for (const frame of flow.views.v1) {
     await w.feed(frame);
@@ -64,9 +64,9 @@ test("the pane, given the frames of the clear flow, sends its three messages and
     await w.feed(frame);
     const kind = frame.t === "update" ? frame.update.sessionUpdate : frame.t;
     if (kind === "session" && ++sessions === 1) view.cycleMode();
-    else if (kind === "current_mode_update") { view.input.set_value("hi"); view.submit(w.cx); }
+    else if (kind === "current_mode_update") { view.composer.input.set_value("hi"); view.composer.submit(w.cx); }
     else if (kind === "user") assert.equal(w.stored("session"), "s1", "a message was sent: this session is the one to resume");
-    else if (kind === "turn_end") { view.input.set_value("/clear"); view.submit(w.cx); }
+    else if (kind === "turn_end") { view.composer.input.set_value("/clear"); view.composer.submit(w.cx); }
     else if (kind === "cleared") {
       assert.equal(w.stored("session"), null, "after the clear the old session is not resumed");
       assert.deepEqual(view.transcript.items, [], "the transcript starts again");
@@ -99,8 +99,8 @@ test("a pane that reconnects gets the history with both cards open, answers them
   assert.equal(view.transcript.pendingPermission.id, "930");
   assert.equal(view.transcript.pendingQuestion.id, "931");
   assert.equal(view.transcript.items.some((it) => it.kind === "user"), true, "the history is there");
-  view.permit("930", view.transcript.pendingPermission.options.find((o) => o.kind === "allow_once").optionId);
-  view.answerAsk("decline", w.cx);
+  view.conversation.permit("930", view.transcript.pendingPermission.options.find((o) => o.kind === "allow_once").optionId);
+  view.form.answerAsk("decline", w.cx);
   assert.deepEqual(w.sent, [flow.sent.v2[0], flow.sent["v1#2"][0]].map((m) => JSON.stringify(m)));
   produced.push(...w.sent);
   for (const frame of rest) await w.feed(frame);
@@ -118,10 +118,10 @@ test("the other shapes the pane sends are those of the flows: a skipped question
   const w = await open(), { view } = w;
   const frames = golden.question.views.v1;
   for (const frame of frames.slice(0, frames.findIndex((f) => f.t === "question") + 1)) await w.feed(frame);
-  view.answerAsk("decline", w.cx);
-  view.attach(["/code/app/shot.png"]);
-  view.input.set_value("with a picture");
-  view.submit(w.cx);
+  view.form.answerAsk("decline", w.cx);
+  view.composer.attach(["/code/app/shot.png"]);
+  view.composer.input.set_value("with a picture");
+  view.composer.submit(w.cx);
   assert.deepEqual(w.sent, ['{"t":"answer","id":"920","action":"decline"}', '{"t":"prompt","text":"with a picture","images":["/code/app/shot.png"]}']);
   // Every message of those kinds in the flows has the keys, in the order, of one that the pane makes.
   produced.push(...w.sent);

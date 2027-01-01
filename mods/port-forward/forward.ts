@@ -1,9 +1,11 @@
 // Port-forwarding core: URL classification, SSH machine lookup, and the
 // labeled `ssh -N -L` herdr-core terminal that forwards one local port.
 //
-// This module imports nothing. Mods cannot load in Node, so the core performs
+// It imports only pure helpers. Mods cannot load in Node, so the core performs
 // every effect through injected Deps (spec "Interfaces or Classes") and
 // node --test can run it with fakes at the process boundary.
+
+import { messageOf, outputOf } from "../../shared/ui/text.ts";
 
 /**
  * One herdr-core or process result.
@@ -103,7 +105,7 @@ export function parseForwardForm(
  */
 export async function sshMachines(deps: Deps): Promise<Machine[]> {
   const result = await deps.hc(["machine", "ls", "--json"]);
-  if (result.code !== 0) throw new Error(reasonOf(result, "hc machine ls failed"));
+  if (result.code !== 0) throw new Error(outputOf(result, { fallback: "hc machine ls failed" }));
   const machines = parseJson<{ machines?: { name: unknown; target: string; via: unknown }[] }>(result.stdout)?.machines ?? [];
   return machines
     .filter((machine) => machine && machine.via === false && isTarget(machine.target))
@@ -150,7 +152,7 @@ export async function ensureForward(request: ForwardRequest, deps: Deps): Promis
  */
 export async function listForwards(deps: Deps): Promise<Forward[]> {
   const result = await deps.hc(["ls", "--json", "--label", "port-forward=1"]);
-  if (result.code !== 0) throw new Error(reasonOf(result, "hc ls failed"));
+  if (result.code !== 0) throw new Error(outputOf(result, { fallback: "hc ls failed" }));
   const forwards: Forward[] = [];
   for (const terminal of parseJson<TerminalList>(result.stdout)?.terminals ?? []) {
     if (!isLocalAddress(terminal.address)) continue;
@@ -173,7 +175,7 @@ export async function stopForward(address: string, deps: Deps): Promise<Outcome>
     const killed = await deps.hc(["kill", address]);
     if (killed.code !== 0) return { ok: false, reason: stderrOf(killed, "hc kill failed") };
     const removed = await deps.hc(["rm", address]);
-    if (removed.code !== 0) return { ok: false, reason: reasonOf(removed, "hc rm failed") };
+    if (removed.code !== 0) return { ok: false, reason: outputOf(removed, { fallback: "hc rm failed" }) };
     return { ok: true };
   } catch (e) {
     return { ok: false, reason: messageOf(e) };
@@ -264,7 +266,7 @@ async function findForward(localPort: number, deps: Deps): Promise<Forward | nul
   const result = await deps.hc([
     "ls", "--json", "--label", "port-forward=1", "--label", `port-forward.local=${localPort}`,
   ]);
-  if (result.code !== 0) throw new Error(reasonOf(result, "hc ls failed"));
+  if (result.code !== 0) throw new Error(outputOf(result, { fallback: "hc ls failed" }));
   for (const terminal of parseJson<TerminalList>(result.stdout)?.terminals ?? []) {
     if (!isLocalAddress(terminal.address)) continue;
     const info = await terminalInfo(terminal.address, deps);
@@ -335,7 +337,7 @@ async function failAfterStart(address: string, reason: string, exited: boolean, 
 async function removeTerminal(address: string, deps: Deps): Promise<Outcome> {
   try {
     const result = await deps.hc(["rm", address]);
-    if (result.code !== 0) return { ok: false, reason: reasonOf(result, "hc rm failed") };
+    if (result.code !== 0) return { ok: false, reason: outputOf(result, { fallback: "hc rm failed" }) };
     return { ok: true };
   } catch (e) {
     return { ok: false, reason: messageOf(e) };
@@ -353,7 +355,7 @@ async function killAndRemove(address: string, deps: Deps): Promise<Outcome> {
   }
   try {
     const removed = await deps.hc(["rm", address]);
-    if (removed.code !== 0) errors.push(reasonOf(removed, "hc rm failed"));
+    if (removed.code !== 0) errors.push(outputOf(removed, { fallback: "hc rm failed" }));
   } catch (e) {
     errors.push(messageOf(e));
   }
@@ -425,7 +427,7 @@ async function startForward(
   } catch (e) {
     return { ok: false, reason: messageOf(e) };
   }
-  if (result.code !== 0) return { ok: false, reason: reasonOf(result, "hc run failed") };
+  if (result.code !== 0) return { ok: false, reason: outputOf(result, { fallback: "hc run failed" }) };
   const address = parseJson<{ address?: unknown }>(result.stdout)?.address;
   if (typeof address !== "string" || address === "") {
     return { ok: false, reason: "hc run printed no terminal address" };
@@ -449,7 +451,7 @@ async function inspectTerminal(
   } catch (e) {
     return { ok: false, reason: messageOf(e) };
   }
-  if (result.code !== 0) return { ok: false, reason: reasonOf(result, "hc get failed") };
+  if (result.code !== 0) return { ok: false, reason: outputOf(result, { fallback: "hc get failed" }) };
   const info = parseJson<TerminalInfo>(result.stdout);
   if (!info || typeof info !== "object") {
     return { ok: false, reason: "hc get printed no terminal" };
@@ -471,16 +473,6 @@ const parseJson = <T>(text: string): T | null => {
     return null;
   }
 };
-
-const messageOf = (e: unknown) => String((e as Error)?.message ?? e ?? "failed"); // whatever was thrown
-
-/** The reason a failed hc result carries: stderr, then stdout, then a fallback. */
-function reasonOf(result: ExecResult, fallback: string) {
-  const stderr = String(result?.stderr ?? "").trim();
-  if (stderr) return stderr;
-  const stdout = String(result?.stdout ?? "").trim();
-  return stdout || fallback;
-}
 
 /** F-9's reason: stderr, or exactly the fallback when stderr is empty. */
 function stderrOf(result: ExecResult, fallback: string) {
