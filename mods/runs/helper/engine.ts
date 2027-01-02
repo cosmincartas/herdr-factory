@@ -32,13 +32,13 @@ const ORCHESTRATOR = ["claude", "--permission-mode", "auto"];
 /** An issue as the host has it; of one, only its key is checked, so ref and title may be missing. */
 export type ProjectIssue = { key: string; ref?: string; title?: string; url?: string | null; status?: string; type?: string | null; priority?: string | null; labels?: string[]; body?: string };
 
-/** What a run needs from the program around it. */
+/**
+ * What a run needs from the program around it. `issue`: an issue by its key; throws when it isn't known. `trees`: the
+ * folder that new worktrees go in. `open`: shows a run's orchestrator, in `space` or without one in a new space → the space.
+ */
 export type Host = {
-  /** An issue by its key. Throws when it isn't known. */
   issue(key: string | undefined): Promise<ProjectIssue>;
-  /** The folder that new worktrees go in. */
   trees(): Promise<string>;
-  /** Shows a run's orchestrator, in `space` or without one in a new space → the space. */
   open(viewer: RunViewer, where: { space: string | null; focus: boolean }): Promise<string | null>;
 };
 
