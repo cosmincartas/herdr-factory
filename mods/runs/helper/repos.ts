@@ -29,15 +29,6 @@ export async function mainCheckout(folder: string): Promise<string | null> {
   return r.out.endsWith("/.git") ? r.out.slice(0, -5) : r.out;
 }
 
-/** Where Herdr puts worktrees (settings.json, as in its own dialog). */
-export async function worktreeRoot(appHome = process.env.HERDR_APP_HOME ?? join(homedir(), ".config/herdr-app")) {
-  const settings = await readJson(join(appHome, "settings.json"), {});
-  const worktrees = isObject(settings) ? settings.worktrees : undefined;
-  const dir = (isObject(worktrees) ? worktrees.directory : undefined) ?? "~/.herdr/worktrees";
-  if (typeof dir !== "string") throw new TypeError("dir.replace is not a function"); // only text is a folder
-  return dir.replace(/^~(?=\/|$)/, homedir()).replace(/\/+$/, "");
-}
-
 const shortRef = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//, "");
 const hasRef = async (repo: string, ref: string) => (await git(repo, ["show-ref", "--verify", "--quiet", ref])).ok;
 

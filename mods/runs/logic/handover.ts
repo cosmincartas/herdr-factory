@@ -2,7 +2,7 @@
 
 import type { HandOptions, OfferedRunbook } from "../../../shared/runs/contract.ts";
 
-export const MAX_GOAL = 4000; // as in helper/lifecycle.ts
+export const MAX_GOAL = 4000; // as in helper/engine.ts
 
 /** What keeps it from starting, as sentences. */
 export const blockersOf = (i: HandOptions | null): string[] => (i ? [...(i.problem ? [i.problem] : []), ...i.missing] : []);
