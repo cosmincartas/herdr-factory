@@ -341,7 +341,7 @@ test("build: a file of the bridge may not import a .ts file of another folder, a
   assert.match(failed.stderr, /run\.ts imports \.\.\/helper\/value\.ts: .*its own bridge\/ folder/);
 });
 
-const HELPERS = ["answers", "check", "claims", "facts", "flow", "gates", "lifecycle", "log", "repos", "reviews", "runbooks", "runs", "state", "terminals"];
+const HELPERS = ["answers", "check", "claims", "engine", "facts", "flow", "gates", "herdr", "lifecycle", "log", "repos", "reviews", "runbooks", "runs", "state", "terminals"];
 
 test("build: a .ts helper is written as .mjs without its types, its comments and lines kept, and importing one starts nothing", async (t) => {
   const c = await built(t), dist = join(c.repo, "dist/mods/runs/helper");

@@ -216,13 +216,17 @@ The roles run with the command in their own template. One without a permission m
 
 ## How it works
 
-`helper/lifecycle.ts` makes each run's folder, `~/.local/state/herdr-factory/runs/<id>/`, and `helper/state.ts` reads the
+`helper/engine.ts` makes each run's folder, `~/.local/state/herdr-factory/runs/<id>/`, and `helper/state.ts` reads the
 run from it. The folder has `run.json`, `events.jsonl` (append-only; the state is read from it), `issue.md` or `goal.md`,
 `brief.md`, `report.md`, `agents/`, the `progress` script the orchestrator reports with, the `check` script and its `checks/`,
 and an `answer-<question>.json` from just before an answer is sent. Without an answer event after it, nobody knows
 whether the answer arrived, so it is never sent again. Agents are found by shepherd's label, `shepherd=<id>`, and the orchestrator by `factory.run=<id>`. A terminal that
 shows the orchestrator runs `hc attach` and labels itself `factory.view=<id>` for as long as it does (`show` opens one).
 Once `hc attach` returns, it ends its own terminal if `hc get` says that the orchestrator was killed.
+
+The engine (`engine.ts` and the files it imports) knows git and `hc`, and not Herdr. The projects' issues, the folder for
+worktrees and the opening of a space or tab it asks of a `Host`: `helper/herdr.ts` is Herdr's, and `helper/lifecycle.ts`
+gives it to the engine. `test/engine.test.mjs` fails when a file of the engine imports those two or names Herdr's program.
 
 The helper is TypeScript. The build writes it to `dist/mods/runs/helper/` as `.mjs` files without types, and a run's
 `progress` and `check` scripts call the files that it was started from. Runs started before the build existed (#51)

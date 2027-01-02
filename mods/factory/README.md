@@ -139,7 +139,7 @@ login is the problem, and opens a terminal for it.
 suggested one is selected), then **Start**. It shows the worktree's folder, the new branch and the
 branch it starts from before they are made. The run starts from the project's root workspace,
 whatever `factory.json` remembers and whatever remote the root has; `factory.json` isn't written.
-`../runs/helper/lifecycle.ts` does the work (see `../runs/README.md`). It opens the run's new space and
+`../runs/helper/engine.ts` does the work (see `../runs/README.md`). It opens the run's new space and
 focuses it, and the Factory's screen closes, so that space is in front.
 
 For a runbook with approval gates the dialog also says at which ones the run will stop, or that none is on;
